@@ -22,6 +22,23 @@
       "RouteBattleConfigurations": {
         "ResetBadgeExpOnChange": false
       }
+    },
+    "OnlineMatching": {
+      "Enabled": false,
+      "MatchUrl": "",
+      "StunHost": "",
+      "StunPort": 3478,
+      "StunUser": "",
+      "StunPass": "",
+      "PollingIntervalSeconds": 3,
+      "FillAfterSeconds": 30,
+      "AllowPartialRooms": true,
+      "SoftAttributeWaitSeconds": 15,
+      "StaleAfterSeconds": 20,
+      "NodeIdStateFile": "mms_nodeids.json",
+      "FirstNodeId": 1000,
+      "ClassMatchScheduleMode": "Both",
+      "PersistClassMatchResult": true
     }
   }
 }

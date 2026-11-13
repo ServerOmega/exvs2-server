@@ -1,38 +1,38 @@
 using MediatR;
-using Microsoft.Extensions.Caching.Memory;
 using nue.protocol.mms;
-using ServerInfinite.Persistence;
+using ServerInfinite.Matchmaking;
 
 namespace ServerInfinite.Handlers.Match;
 
 public record MatchIssueNodeIdCommand(Request Request) : IRequest<Response>;
 
+/// <summary>
+/// exvs2-lobbies: was "always [1]". The cabinet asks for issue_count = 2 and rejects replies with fewer
+/// ids; ids must be globally unique because each cabinet finds itself in CheckMatching by node_id.
+/// </summary>
 public class MatchIssueNodeIdCommandHandler : IRequestHandler<MatchIssueNodeIdCommand, Response>
 {
-    private readonly IMemoryCache _memoryCache;
-    private readonly ServerDbContext _context;
-    
-    public MatchIssueNodeIdCommandHandler(IMemoryCache memoryCache, ServerDbContext context)
+    private readonly INodeIdAllocator _ids;
+    private readonly ILogger<MatchIssueNodeIdCommandHandler> _logger;
+
+    public MatchIssueNodeIdCommandHandler(INodeIdAllocator ids, ILogger<MatchIssueNodeIdCommandHandler> logger)
     {
-        _memoryCache = memoryCache;
-        _context = context;
+        _ids = ids;
+        _logger = logger;
     }
-    
+
     public Task<Response> Handle(MatchIssueNodeIdCommand request, CancellationToken cancellationToken)
     {
-        var nodeList = new List<uint> { 1 };
-        
-        var response = new Response
+        var count = (int)Math.Clamp(request.Request.issue_node_id?.IssueCount ?? 1u, 1u, 16u);
+        var ids = _ids.Take(count);
+        _logger.LogInformation("MMS IssueNodeId x{Count} -> [{Ids}]", count, string.Join(",", ids));
+
+        return Task.FromResult(new Response
         {
             Type = request.Request.Type,
-            RequestId = request.Request.RequestId,
+            RequestId = request.Request.RequestId ?? "",
             Code = ErrorCode.Success,
-            issue_node_id = new Response.IssueNodeId
-            {
-                NodeIds = nodeList.ToArray()
-            }
-        };
-
-        return Task.FromResult(response);
+            issue_node_id = new Response.IssueNodeId { NodeIds = ids }
+        });
     }
 }

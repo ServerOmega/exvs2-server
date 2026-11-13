@@ -11,6 +11,9 @@ public class CardServerConfig
 
     public GameConfigurations GameConfigurations { get; set; } = new();
 
+    // exvs2-lobbies: online matchmaking (experimental)
+    public OnlineMatchingConfigurations OnlineMatching { get; set; } = new();
+
     public override string ToString()
     {
         var options = new JsonSerializerOptions

@@ -17,6 +17,11 @@ public class BaseClassMatchRecord : BaseEntity
 
     [Required] 
     public float Rate { get; set; } = 1500.0f;
+
+    // exvs2-lobbies: grade inside the class (10 -> 1), as reported by the cabinet in
+    // SaveVsmOnResult.class_match_result.grade_id. 0 = never reported (upstream behaviour: grade_* sent as 0).
+    [Required]
+    public uint Grade { get; set; } = 0;
     
     [Required] 
     public uint MaxPosition { get; set; } = 0;

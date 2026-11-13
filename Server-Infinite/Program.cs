@@ -28,7 +28,9 @@ var failed = false;
 
 try
 {
+#if !LINUX_HOST
     DisclaimerMessageBox.Start();
+#endif
     SQLitePCL.Batteries_V2.Init();
     
     var builder = WebApplication.CreateBuilder(args);
@@ -36,7 +38,9 @@ try
     const string configurationsDirectory = "Configurations";
     builder.Configuration.AddJsonFile($"{configurationsDirectory}/kestrel.json", optional: false)
         .AddJsonFile($"{configurationsDirectory}/log.json", optional: false)
-        .AddJsonFile($"{configurationsDirectory}/server.json", optional: false);
+        .AddJsonFile($"{configurationsDirectory}/server.json", optional: false)
+        // exvs2-lobbies: re-add env vars after the json files so CardServerConfig__... overrides actually win
+        .AddEnvironmentVariables();
 
     builder.Services.AddOptions<CardServerConfig>()
         .Bind(builder.Configuration.GetSection(CardServerConfig.CARD_SERVER_SECTION))
@@ -67,6 +71,31 @@ try
     builder.Services.AddSingleton<ServerInfinite.Processor.Tracker.ITrackerCatalog>(sp =>
         new ServerInfinite.Processor.Tracker.TrackerCatalog(sp.GetRequiredService<IWebHostEnvironment>().WebRootFileProvider));
     builder.Services.AddMemoryCache();
+
+    // exvs2-lobbies: in-process online matchmaking (EXPERIMENTAL, see OnlineMatchingConfigurations)
+    builder.Services.AddSingleton<ServerInfinite.Matchmaking.INodeIdAllocator>(sp =>
+    {
+        var mm = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching;
+        return new ServerInfinite.Matchmaking.FileNodeIdAllocator(mm.NodeIdStateFile, mm.FirstNodeId);
+    });
+    builder.Services.AddSingleton(sp =>
+    {
+        var mm = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching;
+        var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Matchmaker");
+        var alloc = sp.GetRequiredService<ServerInfinite.Matchmaking.INodeIdAllocator>();
+        return new ServerInfinite.Matchmaking.Matchmaker(mm.FillAfterSeconds, mm.AllowPartialRooms,
+            mm.SoftAttributeWaitSeconds, mm.ShuffleSeed)
+        {
+            Log = message => logger.LogInformation("{Message}", message),
+            Warn = message => logger.LogWarning("{Message}", message),
+            Verbose = mm.VerboseLog,
+            Realms = ServerInfinite.Matchmaking.NetDiag.ParseRealms(mm.NetworkRealms),
+            InStoreScope = mm.InStoreScope,
+            ShopKeys = ServerInfinite.Matchmaking.NetDiag.ParseShopKeys(mm.ShopKeys),
+            StaleAfter = Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
+            FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0
+        };
+    });
     builder.Services.AddHttpContextAccessor();
     
     var app = builder.Build();

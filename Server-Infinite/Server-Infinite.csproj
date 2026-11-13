@@ -10,6 +10,17 @@
     <UseWindowsForms>true</UseWindowsForms>
     <CetCompat>false</CetCompat>
   </PropertyGroup>
+  <!-- exvs2-lobbies: optional Linux build (no WinForms disclaimer dialog): dotnet build -p:LinuxHost=true -->
+  <PropertyGroup Condition="'$(LinuxHost)' == 'true'">
+    <TargetFramework>net9.0</TargetFramework>
+    <UseWindowsForms>false</UseWindowsForms>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <DefineConstants>$(DefineConstants);LINUX_HOST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LinuxHost)' == 'true'">
+    <Compile Remove="Common\Disclaimer\**" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Remove="Extensions\**" />
     <Compile Remove="Services\**" />

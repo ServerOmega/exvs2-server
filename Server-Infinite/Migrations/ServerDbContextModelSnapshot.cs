@@ -577,6 +577,9 @@ namespace ServerInfinite.Migrations
                     b.Property<DateTime>("CreateTime")
                         .HasColumnType("TEXT");
 
+                    b.Property<uint>("Grade")
+                        .HasColumnType("INTEGER");
+
                     b.Property<uint>("MaxPosition")
                         .HasColumnType("INTEGER");
 
@@ -622,6 +625,9 @@ namespace ServerInfinite.Migrations
 
                     b.Property<DateTime>("CreateTime")
                         .HasColumnType("TEXT");
+
+                    b.Property<uint>("Grade")
+                        .HasColumnType("INTEGER");
 
                     b.Property<uint>("MaxPosition")
                         .HasColumnType("INTEGER");

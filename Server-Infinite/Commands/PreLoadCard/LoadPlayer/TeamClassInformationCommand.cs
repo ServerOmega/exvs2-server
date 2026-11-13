@@ -25,6 +25,8 @@ public class TeamClassInformationCommand : IPreLoadPlayerCommand
         
         loadPlayer.TopPointRankNumTeam = teamClassInformation.TopPointRankEntryCount;
         loadPlayer.RateTeam = teamClassInformation.Rate;
+        // exvs2-lobbies: grade reported by the last ranked result (0 = never reported)
+        loadPlayer.GradeTeam = teamClassInformation.Grade;
         
         if (teamClassInformation.ClassId < 4)
         {

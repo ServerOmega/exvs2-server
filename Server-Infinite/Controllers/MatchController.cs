@@ -16,7 +16,9 @@ public class MatchController : BaseController<MatchController>
         _mediator = mediator;
     }
     
+    // exvs2-lobbies: "/mms" is an alias so a MatchUrl written for the Python server also works here.
     [Route("match")]
+    [Route("mms")]
     [HttpPost]
     [Produces("application/protobuf")]
     public async Task<IActionResult> Match([FromBody] Request request)
@@ -28,6 +30,9 @@ public class MatchController : BaseController<MatchController>
             MethodType.Ping => await _mediator.Send(new MatchPingCommand(request)),
             MethodType.IssueNodeId => await _mediator.Send(new MatchIssueNodeIdCommand(request)),
             MethodType.MatchingSetting => await _mediator.Send(new MatchingSettingCommand(request)),
+            MethodType.EntryMatching => await _mediator.Send(new EntryMatchingCommand(request)),
+            MethodType.CheckMatching => await _mediator.Send(new CheckMatchingCommand(request)),
+            MethodType.CancelMatching => await _mediator.Send(new CancelMatchingCommand(request)),
             _ => UnhandledResponse(request)
         };
         
@@ -39,8 +44,8 @@ public class MatchController : BaseController<MatchController>
         return new Response
         {
             Type = request.Type,
-            RequestId = request.RequestId,
-            Code = ErrorCode.ErrServer
+            RequestId = request.RequestId ?? "",
+            Code = ErrorCode.ErrRequest
         };
     }
 }

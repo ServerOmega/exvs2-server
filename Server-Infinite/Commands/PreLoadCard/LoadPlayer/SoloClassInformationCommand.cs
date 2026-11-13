@@ -25,6 +25,8 @@ public class SoloClassInformationCommand : IPreLoadPlayerCommand
 
         loadPlayer.TopPointRankNumSolo = soloClassInformation.TopPointRankEntryCount;
         loadPlayer.RateSolo = soloClassInformation.Rate;
+        // exvs2-lobbies: grade reported by the last ranked result (0 = never reported)
+        loadPlayer.GradeSolo = soloClassInformation.Grade;
 
         if (soloClassInformation.ClassId < 4)
         {

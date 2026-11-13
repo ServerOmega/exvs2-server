@@ -13,7 +13,8 @@ public class MatchingSettingCommandHandler : IRequestHandler<MatchingSettingComm
         {
             Type = request.Request.Type,
             RequestId = request.Request.RequestId,
-            Code = ErrorCode.Success
+            Code = ErrorCode.Success,
+            matching_setting = new Response.MatchingSetting() // exvs2-lobbies: always include the submessage
         };
 
         return Task.FromResult(response);
