@@ -96,6 +96,7 @@ try
             FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0
         };
     });
+    builder.Services.AddHostedService<ServerInfinite.Matchmaking.BuiltinStunServer>();
     builder.Services.AddHttpContextAccessor();
     
     var app = builder.Build();

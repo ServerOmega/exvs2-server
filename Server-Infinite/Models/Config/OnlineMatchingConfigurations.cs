@@ -21,6 +21,15 @@ public class OnlineMatchingConfigurations
     /// <summary>STUN host (an IP literal is safest). Empty = the host part of the request's Host header.</summary>
     public string StunHost { get; set; } = "";
     public uint StunPort { get; set; } = 3478;
+    /// <summary>Run a STUN server inside this process (UDP BuiltinStunPort + BuiltinStunAltPort) instead of coturn.
+    /// Set StunHost to this host's address as cabinets reach it (an IP literal).</summary>
+    public bool BuiltinStun { get; set; } = false;
+    /// <summary>0 = same as StunPort.</summary>
+    public uint BuiltinStunPort { get; set; } = 0;
+    /// <summary>Alternate port for RFC 5780 tests (0 = port + 1).</summary>
+    public uint BuiltinStunAltPort { get; set; } = 0;
+    /// <summary>Optional second local IP for full RFC 5780 change-IP tests ("" = single-IP mode).</summary>
+    public string BuiltinStunAltIp { get; set; } = "";
     /// <summary>Only used if the STUN server answers 401/438 (long-term credentials).</summary>
     public string StunUser { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore] // keep it out of the startup config log
