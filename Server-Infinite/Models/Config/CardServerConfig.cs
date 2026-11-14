@@ -14,6 +14,9 @@ public class CardServerConfig
     // exvs2-lobbies: online matchmaking (experimental)
     public OnlineMatchingConfigurations OnlineMatching { get; set; } = new();
 
+    // exvs2-lobbies: online tag / partner invites (experimental)
+    public OnlineTagConfigurations OnlineTag { get; set; } = new();
+
     public override string ToString()
     {
         var options = new JsonSerializerOptions

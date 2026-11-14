@@ -142,7 +142,8 @@
         {
             AccessCode = CustomizeCardContext.AccessCode,
             ChipId = CustomizeCardContext.ChipId,
-            PartnerCardId = profileResult.PlayerId
+            PartnerCardId = profileResult.PlayerId,
+            PartnerToken = FriendTeamToken
         };
         
         var preCreate = await Http.PostAsJsonAsync("/ui/team/preCreateTeam", preCreateRequest);
@@ -160,10 +161,11 @@
             return;
         }
 
-        if (preCreateRequest.PartnerCardId == 0)
+        if (preCreateRequest.PartnerCardId == 0 || preCreateResult.NewTeamId == 0)
         {
             return;
         }
+        FriendTeamToken = string.Empty;   // invitation codes are one-time by default (OnlineTag.OneTimeInviteCode)
         
         CustomizeCardContext.TeamResponse.Teams.Add(new Team()
         {

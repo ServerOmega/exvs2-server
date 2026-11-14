@@ -9,6 +9,8 @@ using ServerInfinite.Persistence;
 using ServerInfinite.Processor.Tracker;
 using Microsoft.EntityFrameworkCore;
 using ServerInfinite.Strategy.Team;
+using Microsoft.Extensions.Options;
+using ServerInfinite.Models.Config;
 
 namespace ServerInfinite.Handlers.Game;
 
@@ -19,12 +21,15 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
     private readonly ILogger<LoadCardQueryHandler> _logger;
     private readonly ServerDbContext _context;
     private readonly ITrackerCatalog _trackerCatalog;
+    private readonly OnlineTagConfigurations _onlineTag;
 
-    public LoadCardQueryHandler(ILogger<LoadCardQueryHandler> logger, ServerDbContext context, ITrackerCatalog? trackerCatalog = null)
+    public LoadCardQueryHandler(ILogger<LoadCardQueryHandler> logger, ServerDbContext context, ITrackerCatalog? trackerCatalog = null,
+        IOptions<CardServerConfig>? options = null)
     {
         _logger = logger;
         _context = context;
         _trackerCatalog = trackerCatalog ?? TrackerCatalog.FromOutput();
+        _onlineTag = options?.Value.OnlineTag ?? new OnlineTagConfigurations();
     }
 
     public Task<Response> Handle(LoadCardQuery query, CancellationToken cancellationToken)
@@ -116,6 +121,7 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
             new DefaultStickerCommand(_context, trackers),
             new MobileSuitStickerCommand(_context, trackers),
             new QuickTagCommand(_context),
+            new OnlineTagTeamsCommand(_context, _onlineTag, _logger),   // exvs2-lobbies: online tag list (36)
             new LoadQuickStartInfoCommand(_context),
             new LoadStageSaveDataCommand(_context)
         };

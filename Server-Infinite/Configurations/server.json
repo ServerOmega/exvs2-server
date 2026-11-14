@@ -40,6 +40,12 @@
       "FirstNodeId": 1000,
       "ClassMatchScheduleMode": "Both",
       "PersistClassMatchResult": true
+    },
+    "OnlineTag": {
+      "SendTagTeams": true,
+      "TagStatus": 0,
+      "MaxTeams": 20,
+      "OneTimeInviteCode": true
     }
   }
 }

@@ -14,7 +14,7 @@ namespace ServerInfinite.Strategy.Team;
 // styling/economy fields that are still owned by the WebUI editor.
 internal static class TagTeamGroupBuilder
 {
-    public static TagTeamGroup Build(ServerDbContext context, TagTeamData tagTeam, int partnerCardId)
+    public static TagTeamGroup Build(ServerDbContext context, TagTeamData tagTeam, int partnerCardId, uint tagStatus = 0)
     {
         var group = new TagTeamGroup
         {
@@ -23,7 +23,8 @@ internal static class TagTeamGroupBuilder
             PartnerId = (uint)partnerCardId,
             // Client schema marks `tag_status` as required. Server has no team-status concept
             // yet, so default to 0 ("active/idle") until a richer team lifecycle is modelled.
-            TagStatus = 0,
+            // exvs2-lobbies: configurable (OnlineTag.TagStatus) for the online-tag list test.
+            TagStatus = tagStatus,
             // Legacy server-only fields (tags 50-57), preserved for WebUI round-trip.
             SkillPoint = tagTeam.SkillPoint,
             SkillPointBoost = TeamConstants.TagSkillPointBoost,
