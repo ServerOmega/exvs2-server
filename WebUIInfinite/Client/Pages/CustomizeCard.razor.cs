@@ -42,7 +42,7 @@ public partial class CustomizeCard
     [Inject] private DefaultStickerSettingFiller _defaultStickerSettingFiller { get; set; } = null!;
     [Inject] private MobileSuitStickersSettingFiller _mobileSuitStickersSettingFiller { get; set; } = null!;
     // [Inject] private CpuTriadPartnerFiller _cpuTriadPartnerFiller { get; set; } = null!; // Triad CPU Partner disabled (Q1=B)
-    // [Inject] private TeamResponseFiller _teamResponseFiller { get; set; } = null!; // Teams tab temporarily hidden
+    [Inject] private TeamResponseFiller _teamResponseFiller { get; set; } = null!; // exvs2-lobbies: Teams tab re-enabled (online tag)
     [Inject] private GamepadConfigFiller _gamepadConfigFiller { get; set; } = null!;
     [Inject] private TrainingProfileFiller _trainingProfileFiller { get; set; } = null!;
     
@@ -93,7 +93,7 @@ public partial class CustomizeCard
         await _defaultStickerSettingFiller.Fill(_customizeCardContext);
         await _mobileSuitStickersSettingFiller.Fill(_customizeCardContext);
         // await _cpuTriadPartnerFiller.Fill(_customizeCardContext); // Triad CPU Partner disabled (Q1=B)
-        // await _teamResponseFiller.Fill(_customizeCardContext); // Teams tab temporarily hidden
+        await _teamResponseFiller.Fill(_customizeCardContext);
         await _gamepadConfigFiller.Fill(_customizeCardContext);
         await _trainingProfileFiller.Fill(_customizeCardContext);
     }
@@ -120,7 +120,7 @@ public partial class CustomizeCard
         await _defaultStickerSettingSaver.Save(_customizeCardContext, _progressContext, Snackbar, StateHasChanged);
         await _mobileSuitStickerSettingsSaver.Save(_customizeCardContext, _progressContext, Snackbar, StateHasChanged);
         // await _cpuTriadPartnerSaver.Save(_customizeCardContext, _progressContext, Snackbar, StateHasChanged); // Triad CPU Partner disabled (Q1=B)
-        // await _teamSaver.Save(_customizeCardContext, _progressContext, Snackbar, StateHasChanged); // Teams tab temporarily hidden
+        await _teamSaver.Save(_customizeCardContext, _progressContext, Snackbar, StateHasChanged);
         await _gamepadConfigSaver.Save(_customizeCardContext, _progressContext, Snackbar, StateHasChanged);
         await _TrainingProfileSaver.Save(_customizeCardContext, _progressContext, Snackbar, StateHasChanged);
         

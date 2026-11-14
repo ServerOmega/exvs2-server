@@ -73,15 +73,16 @@
                 <MudField Label="@localizer["teamtag_team_bgm"]" Variant="Variant.Outlined">
                     @{
                         var bgm = CommonDataService.GetBgmById(CurrentTeam.BgmId);
-                        var bgmName = bgm.Value;
+                        // exvs2-lobbies: a new team has BgmId 0 (no entry) -> the tab crashed with a NullReferenceException
+                        var bgmName = bgm?.Value ?? "-";
                         var cultureName = Thread.CurrentThread.CurrentCulture.Name;
 
-                        if (cultureName == "ja")
+                        if (bgm is not null && cultureName == "ja")
                         {
                             bgmName = bgm.ValueJP;
                         }
 
-                        if (cultureName == "zh-Hans")
+                        if (bgm is not null && cultureName == "zh-Hans")
                         {
                             bgmName = bgm.ValueCN;
                         }

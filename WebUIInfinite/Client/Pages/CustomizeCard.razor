@@ -103,7 +103,7 @@ else
             </MudTabPanel>
             *@
 
-            @* Teams tab temporarily hidden; keep the code so it can be turned back on.
+            @* exvs2-lobbies: Teams tab re-enabled - creating a team here is the online-tag invite (partner user id + invitation code) *@
             <MudTabPanel Text="@localizer["teamtag"]">
                 <WebUIInfinite.Client.Pages.Components.Customize.CustomizeTeamTagsTab
                     CustomizeCardContext="@_customizeCardContext"
@@ -111,7 +111,6 @@ else
                     SaveTask="() => _teamSaver.Save(_customizeCardContext, _progressContext, Snackbar, StateHasChanged)"
                     EnableImagePreview="@EnableImagePreview"/>
             </MudTabPanel>
-            *@
             
             <MudTabPanel Text="@localizer["gamepadconfig"]">
                 <WebUIInfinite.Client.Pages.Components.Customize.CustomizeGamepad
