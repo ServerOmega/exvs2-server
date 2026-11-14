@@ -31,6 +31,10 @@ public class CardServerConfig
     /// <summary>exvs2-lobbies: mask AccessCode / ChipId / SessionId / Token values in the "Request is" dump. Logging only.</summary>
     public bool MaskCardSecretsInLog { get; set; } = true;
 
+    /// <summary>exvs2-lobbies: RESULT-SAVE / RESULT-WAIT / RESULT-GAP lines that time each cabinet's results screen from
+    /// its result save to its next request (Lobbies/ResultGapTrace.cs). Logging only.</summary>
+    public bool LogResultGap { get; set; } = true;
+
     /// <summary>exvs2-lobbies: values of the LoadBlackList reply (the game's online-match quality limits). Defaults are
     /// upstream's fixed values, so nothing changes unless they are edited.</summary>
     public LoadBlackListConfigurations LoadBlackList { get; set; } = new();

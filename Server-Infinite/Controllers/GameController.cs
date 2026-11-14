@@ -28,6 +28,8 @@ public class GameController : BaseController<GameController>
         this.scopeFactory = scopeFactory;
     }
     
+    private static readonly ServerInfinite.Lobbies.ResultGapTrace ResultGap = new();
+
     [Route("")]
     [HttpPost]
     [Produces("application/protobuf")]
@@ -38,6 +40,11 @@ public class GameController : BaseController<GameController>
             config.MaskCardSecretsInLog ? ServerInfinite.Lobbies.LogMask.Mask(request.Stringify()) : request.Stringify());
         
         var baseAddress = Request.Host.ToString();
+
+        // exvs2-lobbies: results-screen timing (logging only)
+        if (config.LogResultGap)
+            foreach (var line in ResultGap.Observe(request.Type, request.PcbSerial, Environment.TickCount64 / 1000.0))
+                Logger.LogInformation("{Line}", line);
 
         // exvs2-lobbies results-hang draft: PostMatchWatchdogMs (default 0 = off). The handler runs in its own DI scope so
         // it can finish (and save) after the early reply.
