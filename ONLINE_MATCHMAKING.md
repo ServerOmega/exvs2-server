@@ -1,7 +1,10 @@
-# Online matchmaking patch (exvs2-lobbies) — EXPERIMENTAL, NOT WORKING IN-GAME YET
+# Online matchmaking patch (exvs2-lobbies) — EXPERIMENTAL
 
-> ⚠️ This branch has **never been tested with the real game**. Everything is based on static analysis of the
-> IB exe ([exvs2-lobbies](https://github.com/ServerOmega/exvs2-lobbies)) and on fake-cabinet tests.
+> ⚠️ Experimental. **First real-game test 2026-11-13:** two cabinets queued online (`battleMode: 0` + built-in
+> STUN), matched through this server and played full matches in Mix Match and Class Match solo; results were
+> saved. Both cabinets ran on **one PC**, so cabinet-to-cabinet play over separate machines / the internet is still
+> untested, and the results screen hangs after every 2-cabinet versus match (see "Real-game results" below; the
+> hang is not caused by this server). Project: [exvs2-matchmaking](https://github.com/ServerOmega/exvs2-matchmaking).
 > You must already have a copy of the game. Upstream: Chiang-17/EXVS2-IB-Server (v1.2.0, commit 7f4b280).
 
 ## What this changes
@@ -34,8 +37,13 @@
   "StunHost": "203.0.113.10",  // coturn; IP literal recommended ("" = same host as this server)
   "StunPort": 3478,
   "StunUser": "", "StunPass": "",
+  "BuiltinStun": false,        // true = run the STUN server in this process (UDP StunPort and StunPort+1)
+                               // instead of coturn; StunHost must be this host's IP as cabinets reach it
+  "BuiltinStunPort": 0, "BuiltinStunAltPort": 0, "BuiltinStunAltIp": "",   // 0 = StunPort / port+1; "" = single-IP
   "PollingIntervalSeconds": 3,
-  "FillAfterSeconds": 30, "AllowPartialRooms": true,
+  "FillAfterSeconds": 15,      // short-handed room (>= 2 humans) after this wait; 3 works on a LAN, 10-15 public
+  "AllowPartialRooms": true,
+  "CpuStandInSeats": false,    // experimental: list a CPU client for each empty seat (did not fix the results hang)
   "StaleAfterSeconds": 20,     // drop a waiting cabinet that stopped polling (min 3 x poll interval)
   "ClassMatchScheduleMode": "Both",  // Both | Hours | UnixTime
   "VerboseLog": false,         // true = also one line per CheckMatching poll (debugging only)
@@ -99,6 +107,26 @@ server serves cabinets from any number of stores / LMs and home setups at once, 
 * **In-store match stays inside one shop:** every POC install sends the same shop code (place id JPN1), so the
   in-store worlds 15/16 are also keyed by the shop site: `ShopKeys` name > STUN public IP > LAN/overlay realm >
   request source. Different stores never meet in in-store mode; they still meet in the online modes.
+
+## Real-game results (2026-11-13, times PT)
+Setup: two IB cabinets (POC) on one Windows 11 PC, each with its own IP and its own card server; cab1's card
+server (a second instance on another port) had `MatchUrl` pointing at the main server's `/match` (split setup), cab2 used the main server
+directly. Built-in STUN on the main server.
+* **Works:** RegisterPcb → SRV_MATCH + SRV_STUN; IssueNodeId; STUN NAT test; EntryMatching / CheckMatching;
+  per-mode queues (Mix Match world 23 and Class Match solo world 13 stay separate); in-game cancel
+  (CancelMatching); short-handed 1v1 room after `FillAfterSeconds`; the battle starts and finishes; each cabinet's
+  own card server got `SaveVsmOnResult` (HTTP 200) and stored class-match rate and badge.
+* **Split card server works:** a cabinet's card server can be a different server than the matchmaker (`MatchUrl`).
+* **Fixed – STUN source address:** on a multi-homed PC the built-in STUN socket bound to 0.0.0.0 replied from the
+  N2N adapter's IP; the game dropped those replies. Now bound to `StunHost` when it is a local IP.
+* **Fixed – badge exp:** a lost match took badge exp 0 → −20; now clamped at 0.
+* **FillAfterSeconds:** 30 felt slow; 3 works on a LAN; default now 15 (10–15 recommended for a public server).
+* **Open – results-screen hang** after every 2-cabinet **versus** match: both cabinets sit on the results screen
+  for minutes, then recover. Packet captures: every message answered, cabinets stay in sync, both card servers
+  answered 200. Holding Start does not clear it. CPU stand-in seats (`CpuStandInSeats`) reached both cabinets but
+  did not help. The same hang happens in **local LM mode with no matchmaker at all** (with two LMs and with one
+  shared LM); a solo route battle vs CPU does not hang. So it is **not caused by this server**; most likely two
+  game instances on one OS interfering. Pending: cab2 in Windows Sandbox (own network stack) and a real two-PC test.
 
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.
