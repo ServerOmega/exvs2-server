@@ -76,8 +76,8 @@ public class MatchmakerTests
     public void TwoTeamsWithCpuPartnersMatch()
     {
         var mm = New();
-        var a = Entry(5, "TN");
-        var b = Entry(5, "TN");
+        var a = Entry(23, "TN");
+        var b = Entry(23, "TN");
         mm.Entry(a, 0);
         mm.Entry(b, 0);
         var room = mm.Check(a.Myclient.NodeId, 1).Room!;

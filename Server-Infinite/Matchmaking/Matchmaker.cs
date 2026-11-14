@@ -14,6 +14,10 @@ namespace ServerInfinite.Matchmaking;
 /// * Ranked (Class Match G) = worlds 13 (solo) / 14 (team); attr2 = class (hard key), attr4 = level,
 ///   level band widens with waiting time.
 /// * group_id (team) is decided here; the cabinet only derives "same team as the first listed client".
+/// * Pair worlds (analysis/partner-invites.md): 5 = online tag (attr2 = pair key = min(own pilot id, partner id)),
+///   21 = casual partner recruit (first come), 22 = ranked partner recruit (attr2 = team class). Exactly two solo
+///   cabinets form a 2-client room, both group 0; never short rooms, never CPU stand-ins. The two cabinets then pair
+///   over P2P and the leader sends a normal team entry (groups=[partner]) that matches like any other team.
 /// </summary>
 public sealed class Matchmaker
 {
@@ -27,18 +31,23 @@ public sealed class Matchmaker
     // (seconds waited, max |level diff|)
     private static readonly (double Waited, int MaxLevelDiff)[] RankedBands = { (0, 0), (15, 1), (35, 2), (60, 99) };
 
-    private enum Policy { None, Hard, Soft, Class }
+    private enum Policy { None, Hard, Soft, Class, Pair }
+
+    /// <summary>Pair worlds: 5 online tag, 21 casual recruit, 22 ranked recruit (partner-invites.md section 2).</summary>
+    public const uint OnlineTagWorld = 5, CasualRecruitWorld = 21, RankedRecruitWorld = 22;
+    /// <summary>The cabinet's own timeouts for these modes (used only when the entry says 0).</summary>
+    private const double OnlineTagTimeout = 90, RecruitTimeout = 150;
 
     // world_id -> (name, attr2 policy); source: analysis/casual-shuffle-matching.md + ranked-matching.md
     private static readonly Dictionary<uint, (string Name, Policy Policy)> Worlds = new()
     {
-        [5] = ("legacy-mode0", Policy.None),
+        [OnlineTagWorld] = ("online-tag", Policy.Pair),
         [13] = ("class-solo", Policy.Class), [14] = ("class-team", Policy.Class),
         [15] = ("instore-solo", Policy.Hard), [16] = ("instore-team", Policy.Hard),
         [17] = ("shop-setting", Policy.Hard),
         [18] = ("free-solo", Policy.Soft), [19] = ("free-team", Policy.Soft), [20] = ("free-solo-b", Policy.Soft),
         [25] = ("free-mixed", Policy.Soft), [23] = ("mix-match", Policy.Soft),
-        [21] = ("mode1", Policy.None), [22] = ("mode2", Policy.None),
+        [CasualRecruitWorld] = ("recruit-casual", Policy.Pair), [RankedRecruitWorld] = ("recruit-ranked", Policy.Pair),
         [6] = ("tag-solo", Policy.Hard), [7] = ("tag-team", Policy.Hard), [24] = ("tag-mixed", Policy.Hard),
         [26] = ("tag-solo-def", Policy.Hard), [27] = ("tag-team-def", Policy.Hard), [32] = ("tag-mixed-def", Policy.Hard),
         [33] = ("tag7", Policy.Hard), [8] = ("mode8", Policy.Hard), [9] = ("mode9", Policy.Hard),
@@ -65,6 +74,10 @@ public sealed class Matchmaker
         public uint World;
         public string WorldName = "";
         public bool Ranked;
+        /// <summary>Pair world (5/21/22): two solo cabinets become partners; see <see cref="Matchmaker"/>.</summary>
+        public bool Pair;
+        /// <summary>attr2 as sent (world 5: the pair key; world 22: the team class).</summary>
+        public long Attr2;
         public string Key = "";
         public long? Soft;
         public long Level;
@@ -103,8 +116,13 @@ public sealed class Matchmaker
             var (name, policy) = Worlds.TryGetValue(u.World, out var w) ? w : ($"world{u.World}", Policy.Hard);
             u.WorldName = name;
             u.Ranked = policy == Policy.Class;
+            u.Pair = policy == Policy.Pair;
+            u.Attr2 = attrs.GetValueOrDefault(AExtra);
+            if (u.Pair && e.MatchingTimeout == 0) u.Timeout = u.World == OnlineTagWorld ? OnlineTagTimeout : RecruitTimeout;
             u.Key = $"{e.World?.MuchaGameId}|{e.World?.Version}|{u.World}|{attrs.GetValueOrDefault(AGroup)}";
-            if (policy is Policy.Class or Policy.Hard) u.Key += $"|{attrs.GetValueOrDefault(AExtra)}";
+            // world 5: only identical pair keys meet; world 22: same team class; world 21: one first-come pool
+            if (policy is Policy.Class or Policy.Hard || (u.Pair && u.World != CasualRecruitWorld))
+                u.Key += $"|{attrs.GetValueOrDefault(AExtra)}";
             u.Soft = policy == Policy.Soft ? attrs.GetValueOrDefault(AExtra) : null;
             u.Level = attrs.GetValueOrDefault(ALevel);
             if (e.BlBanapassportAmIds != null) u.BlAm.UnionWith(e.BlBanapassportAmIds);
@@ -189,13 +207,23 @@ public sealed class Matchmaker
             // load test 2026-11-13: a node id held by ANOTHER cabinet (different pcb_serial) must not replace or
             // merge into that cabinet's entry (node ids are sequential, so guessable).
             if (e.Myclient.NodeId == 0) return ErrorCode.ErrNodeid;   // never issued by IssueNodeId
+            // online tag 2026-11-13: pair worlds are solo searches for a partner (codes 0-2 never send groups, 
+            // partner-invites.md section 2). A team entry there would make a 3-4 cabinet "pair": refuse it.
+            if (t.Pair && t.Slots > 1)
+            {
+                Log?.Invoke($"entry {t.WorldName} node={e.Myclient.NodeId} refused: pair worlds take solo entries only (groups={t.Slots - 1})");
+                return ErrorCode.ErrMatchCondition;
+            }
             foreach (var c in t.Humans)
                 if (_byNode.TryGetValue(c.NodeId, out var owner) &&
                     owner.Clients.Any(x => x.NodeId == c.NodeId && x.PcbSerial != c.PcbSerial))
                     return ErrorCode.ErrDuplicateEntry;
             // load test 2026-11-13: a repeated EntryMatching (same node, same apply_id) that arrives after the
             // unit was matched used to queue a second unit -> the cabinet was put into two rooms.
-            if (_byNode.TryGetValue(e.Myclient.NodeId, out var done) && done.Room != null && done.ApplyId == e.ApplyId)
+            // online tag 2026-11-13: same world too, so a leader whose team entry re-uses the node (and apply_id) of its
+            // finished world-5 pair search is not handed the old 2-cabinet pair room as its team match.
+            if (_byNode.TryGetValue(e.Myclient.NodeId, out var done) && done.Room != null && done.ApplyId == e.ApplyId &&
+                done.World == t.World)
             {
                 done.LastSeen = now;
                 return ErrorCode.Success;                              // next CheckMatching returns the same room
@@ -232,6 +260,8 @@ public sealed class Matchmaker
             NetEntry(e.Myclient, sourceIp, "entry");
             TryMatch(now);
             Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key} level={t.Level} queue={_queue.Count}");
+            if (t.World == OnlineTagWorld && t.Attr2 == 0 && t.Room == null)
+                (Warn ?? Log)?.Invoke($"TAG-WARN node={e.Myclient.NodeId} online-tag entry with pair key 0 (no partner id from the card server?) - it will never pair");
         }
         return ErrorCode.Success;
     }
@@ -317,7 +347,10 @@ public sealed class Matchmaker
     private bool Compatible(Unit a, Unit b, double now)
     {
         if (a.Key != b.Key) return false;
+        if (a.Pair != b.Pair) return false;
+        if (a.Pair && a.World == OnlineTagWorld && a.Attr2 == 0) return false;   // no pair key: never pair at random
         if (a.NodeIds.Overlaps(b.NodeIds)) return false;                 // same cabinet(s)
+        if (a.Pair && a.Humans.Any(c => b.Humans.Any(c2 => NetDiag.SameCabinet(c, c2)))) return false;   // never with itself
         if (a.AmIds.Overlaps(b.AmIds)) return false;                     // same card twice
         if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) return false;
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
@@ -419,6 +452,19 @@ public sealed class Matchmaker
             foreach (var bucket in _queue.GroupBy(u => u.Key).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
+                if (bucket[0].Pair)
+                {
+                    // pair worlds: first come, first paired; exactly 2 cabinets; never short rooms / CPU fill
+                    for (var i = 0; i < bucket.Count && !made; i++)
+                    {
+                        var b = bucket.Skip(i + 1).FirstOrDefault(u => Compatible(bucket[i], u, now));
+                        if (b == null) continue;
+                        MakePairRoom(bucket[i], b, now);
+                        made = true;
+                    }
+                    if (made) break;
+                    continue;
+                }
                 for (var i = 0; i < bucket.Count && !made; i++)
                 {
                     var a = bucket[i];
@@ -477,6 +523,41 @@ public sealed class Matchmaker
         var src = new Dictionary<uint, string>();
         foreach (var u in all) foreach (var kv in u.SourceByNode) src[kv.Key] = kv.Value;
         Log?.Invoke(NetDiag.MatchLine(room.RoomId, clients.Select(c => (c.GroupId, c.Client)), src, Realms));
+    }
+
+    /// <summary>
+    /// Pair worlds: one room with the two cabinets, both group 0, in a fixed order so both see the same list.
+    /// World 5: lower am_id first = the cabinet the game makes the leader (own pilot id &lt; partner id, assuming
+    /// am_id == pilot_id as on our card server); worlds 21/22: lower node id first (the recruit leader rule is unknown).
+    /// </summary>
+    private void MakePairRoom(Unit a, Unit b, double now)
+    {
+        static long Am(Unit u) => u.Players.Count > 0 ? u.Players[0].BanapassportAmId : 0;
+        var ordered = a.World == OnlineTagWorld
+            ? new[] { a, b }.OrderBy(u => Am(u) == 0 ? long.MaxValue : Am(u)).ThenBy(u => u.LeaderNode).ToList()
+            : new[] { a, b }.OrderBy(u => u.LeaderNode).ToList();
+        var room = new Room
+        {
+            RoomId = _nextRoom++, At = now, World = a.World, Humans = 2,
+            Clients = ordered.Select(u => new RoomClient(0, u.Clients[0])).ToList(),
+        };
+        foreach (var u in ordered)
+        {
+            _queue.Remove(u);
+            u.Room = room;
+        }
+        Log?.Invoke($"MATCH room={room.RoomId} {a.WorldName} pair [{string.Join(",", ordered.Select(u => u.LeaderNode))}] " +
+                    $"key={a.Attr2} am=[{string.Join(",", ordered.Select(Am))}] (humans=2/2, both group 0)");
+        if (a.World == OnlineTagWorld)
+        {
+            var ams = ordered.Select(Am).ToList();
+            if (ams.All(x => x != 0) && ams.Min() != a.Attr2)
+                (Warn ?? Log)?.Invoke($"TAG-WARN room={room.RoomId} pair key {a.Attr2} != lower am_id {ams.Min()}: am_id is not the " +
+                                      "pilot id here (or ids come from different card servers) - leader/member may disagree");
+        }
+        var src = new Dictionary<uint, string>();
+        foreach (var u in ordered) foreach (var kv in u.SourceByNode) src[kv.Key] = kv.Value;
+        Log?.Invoke(NetDiag.MatchLine(room.RoomId, room.Clients.Select(c => (c.GroupId, c.Client)), src, Realms));
     }
 
     /// <summary>The cabinet's own unused 2nd IssueNodeId id; unknown batch (server restarted) -> id + 1 unless that id
