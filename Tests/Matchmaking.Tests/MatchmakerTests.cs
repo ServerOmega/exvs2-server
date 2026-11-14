@@ -128,8 +128,95 @@ public class MatchmakerTests
         mm.Entry(a, 0); mm.Entry(b, 0);
         Assert.Null(mm.Check(a.Myclient.NodeId, 10).Room);
         var room = mm.Check(a.Myclient.NodeId, 31).Room!;
-        Assert.Equal(2, room.Clients.Count);
-        Assert.NotEqual(room.Clients[0].GroupId, room.Clients[1].GroupId);  // 1v1
+        var humans = room.Clients.Where(c => Matchmaker.Unit.IsHuman(c.Client)).ToList();
+        Assert.Equal(2, humans.Count);
+        Assert.NotEqual(humans[0].GroupId, humans[1].GroupId);  // 1v1
+    }
+
+    // ---- CPU stand-ins for empty seats (results-screen hang test, 2026-11-13) ----
+
+    private static Request.EntryMatching Solo(uint node, uint world = 23)
+    {
+        var e = new Request.EntryMatching
+        {
+            ApplyId = 1, Myclient = Cl(node, true, $"L{node}"), MatchingTimeout = 150,
+            Myplayer = new Player { BanapassportAmId = node },
+            World = new World { MuchaGameId = "GIB1", Version = 1, WorldId = world }
+        };
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 1, parameter = 0 });
+        return e;
+    }
+
+    [Fact]
+    public void OneVsOneGetsACpuStandInPerSideOnTheCabinetsSecondNodeId()
+    {
+        var mm = New(); mm.CpuStandIns = true;
+        mm.RegisterIssued(new uint[] { 1100, 1101 });
+        mm.RegisterIssued(new uint[] { 1102, 1103 });
+        var a = Solo(1100); var b = Solo(1102);
+        mm.Entry(a, 0); mm.Entry(b, 0);
+        var room = mm.Check(1100, 31).Room!;
+        Assert.Equal(4, room.Clients.Count);
+        Assert.Equal(2, room.Clients.Count(c => c.GroupId == 0));
+        Assert.Equal(2, room.Clients.Count(c => c.GroupId == 1));
+        foreach (var (human, npc) in new[] { (1100u, 1101u), (1102u, 1103u) })
+        {
+            var h = room.Clients.Single(c => c.Client.NodeId == human);
+            var n = room.Clients.Single(c => c.Client.NodeId == npc);
+            Assert.Equal(h.GroupId, n.GroupId);
+            Assert.Equal(Matchmaker.NpcSerial, n.Client.PcbSerial);
+            Assert.Equal("N", n.Client.Properties[0].PropertyValue);
+            Assert.Equal(h.Client.LocId, n.Client.LocId);
+            Assert.False(Matchmaker.Unit.IsHuman(n.Client));
+            // listed right after its owner
+            var i = room.Clients.ToList().FindIndex(c => c.Client.NodeId == human);
+            Assert.Equal(npc, room.Clients[i + 1].Client.NodeId);
+        }
+        Assert.Equal(2, room.Humans);
+        Assert.Same(room, mm.Check(1102, 31).Room);   // both cabinets see the same 4-entry room
+    }
+
+    [Fact]
+    public void CpuStandInsAreOffByDefault()
+    {
+        var mm = New();
+        mm.RegisterIssued(new uint[] { 1100, 1101 });
+        mm.RegisterIssued(new uint[] { 1102, 1103 });
+        mm.Entry(Solo(1100), 0); mm.Entry(Solo(1102), 0);
+        Assert.Equal(2, mm.Check(1100, 31).Room!.Clients.Count);
+    }
+
+    [Fact]
+    public void TeamWithItsOwnCpuIsNotFilledAgainAndFullRoomsGetNoStandIns()
+    {
+        var mm = New(); mm.CpuStandIns = true;
+        var tn = Entry(23, "TN"); var s = Entry(23);
+        mm.Entry(tn, 0); mm.Entry(s, 0);
+        var room = mm.Check(s.Myclient.NodeId, 31).Room!;
+        Assert.Equal(4, room.Clients.Count);                       // TN = 2 + solo + 1 stand-in
+        Assert.Equal(2, room.Clients.Count(c => c.Client.PcbSerial == Matchmaker.NpcSerial));
+        var sg = room.Clients.Single(c => c.Client.NodeId == s.Myclient.NodeId).GroupId;
+        Assert.Equal(2, room.Clients.Count(c => c.GroupId == sg));
+
+        var full = New(); full.CpuStandIns = true;
+        var es = Enumerable.Range(0, 4).Select(_ => Entry(23)).ToList();
+        es.ForEach(e => full.Entry(e, 0));
+        var r4 = full.Check(es[0].Myclient.NodeId, 1).Room!;
+        Assert.Equal(4, r4.Clients.Count);
+        Assert.All(r4.Clients, c => Assert.True(Matchmaker.Unit.IsHuman(c.Client)));
+    }
+
+    [Fact]
+    public void StandInNeverReusesAHumanNodeId()
+    {
+        // unknown batch (e.g. server restarted after IssueNodeId): id + 1 is used only if no human holds it
+        var mm = New(); mm.CpuStandIns = true;
+        mm.Entry(Solo(2000), 0); mm.Entry(Solo(2001), 0);
+        var room = mm.Check(2000, 31).Room!;
+        var ids = room.Clients.Select(c => c.Client.NodeId).ToList();
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.Contains(2002u, ids);                               // 2001's fallback
+        Assert.DoesNotContain(room.Clients, c => c.Client.NodeId == 2001 && c.Client.PcbSerial == Matchmaker.NpcSerial);
     }
 
     [Fact]
@@ -518,8 +605,8 @@ public class MatchmakerTests
         Assert.Equal(4, mm.QueueLength);                                         // no cross-realm 2v2
         var r0 = mm.Check(es[0].Myclient.NodeId, 31).Room!;                      // fill timer: 1v1 per realm
         var r2 = mm.Check(es[2].Myclient.NodeId, 31).Room!;
-        Assert.Equal(es[1].Myclient.NodeId, r0.Clients.Single(c => c.Client.NodeId != es[0].Myclient.NodeId).Client.NodeId);
-        Assert.Equal(es[3].Myclient.NodeId, r2.Clients.Single(c => c.Client.NodeId != es[2].Myclient.NodeId).Client.NodeId);
+        Assert.Equal(es[1].Myclient.NodeId, r0.Clients.Single(c => Matchmaker.Unit.IsHuman(c.Client) && c.Client.NodeId != es[0].Myclient.NodeId).Client.NodeId);
+        Assert.Equal(es[3].Myclient.NodeId, r2.Clients.Single(c => Matchmaker.Unit.IsHuman(c.Client) && c.Client.NodeId != es[2].Myclient.NodeId).Client.NodeId);
 
         var off = New(); off.Realms = null;                                      // realm matching off: one pool
         foreach (var e in es) { e.Myclient.NodeId += 1000; off.Entry(e, 0); }
@@ -558,7 +645,7 @@ public class MatchmakerTests
         es.ForEach(e => mm.Entry(e, 0));
         var got = es.Select(e => mm.Check(e.Myclient.NodeId, 31).Room).Where(r => r != null).Distinct().ToList();
         Assert.Equal(rooms, got.Count);
-        Assert.All(got, r => Assert.Equal(humansPerRoom, r!.Clients.Count));
+        Assert.All(got, r => Assert.Equal(humansPerRoom, r!.Clients.Count(c => Matchmaker.Unit.IsHuman(c.Client))));
     }
 
     [Fact]

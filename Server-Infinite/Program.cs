@@ -89,6 +89,7 @@ try
             Log = message => logger.LogInformation("{Message}", message),
             Warn = message => logger.LogWarning("{Message}", message),
             Verbose = mm.VerboseLog,
+            CpuStandIns = mm.CpuStandInSeats,
             Realms = ServerInfinite.Matchmaking.NetDiag.ParseRealms(mm.NetworkRealms),
             InStoreScope = mm.InStoreScope,
             ShopKeys = ServerInfinite.Matchmaking.NetDiag.ParseShopKeys(mm.ShopKeys),

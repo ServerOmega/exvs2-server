@@ -14,17 +14,21 @@ public class MatchIssueNodeIdCommandHandler : IRequestHandler<MatchIssueNodeIdCo
 {
     private readonly INodeIdAllocator _ids;
     private readonly ILogger<MatchIssueNodeIdCommandHandler> _logger;
+    private readonly Matchmaker? _mm;
 
-    public MatchIssueNodeIdCommandHandler(INodeIdAllocator ids, ILogger<MatchIssueNodeIdCommandHandler> logger)
+    public MatchIssueNodeIdCommandHandler(INodeIdAllocator ids, ILogger<MatchIssueNodeIdCommandHandler> logger,
+        Matchmaker? mm = null)
     {
         _ids = ids;
         _logger = logger;
+        _mm = mm;
     }
 
     public Task<Response> Handle(MatchIssueNodeIdCommand request, CancellationToken cancellationToken)
     {
         var count = (int)Math.Clamp(request.Request.issue_node_id?.IssueCount ?? 1u, 1u, 16u);
         var ids = _ids.Take(count);
+        _mm?.RegisterIssued(ids);   // ids[1] = this cabinet's CPU seat node id
         _logger.LogInformation("MMS IssueNodeId x{Count} -> [{Ids}]", count, string.Join(",", ids));
 
         return Task.FromResult(new Response

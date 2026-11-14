@@ -38,9 +38,13 @@ public class OnlineMatchingConfigurations
     /// <summary>Seconds between CheckMatching polls (EntryMatching.poling_interval).</summary>
     public uint PollingIntervalSeconds { get; set; } = 3;
     /// <summary>Seconds the oldest waiter waits for a full 2v2 before a short-handed (1v1 / 2v1) room may form.</summary>
-    public double FillAfterSeconds { get; set; } = 30;
+    public double FillAfterSeconds { get; set; } = 15;
     /// <summary>Allow short-handed rooms at all (false = only full 4-slot rooms).</summary>
     public bool AllowPartialRooms { get; set; } = true;
+    /// <summary>Short-handed rooms: list a CPU stand-in client ("N", PCB00000NPC, the cabinet's 2nd node id, same
+    /// group) for every empty seat, so each seat is owned by a cabinet. Experimental, off by default: tested
+    /// 2026-11-13, it did not fix the results-screen hang.</summary>
+    public bool CpuStandInSeats { get; set; } = false;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>

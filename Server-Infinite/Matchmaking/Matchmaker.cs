@@ -130,12 +130,23 @@ public sealed class Matchmaker
     private readonly Dictionary<uint, double> _ended = new();   // node -> when its unit was dropped by the server
     private readonly Random _rng;
     private uint _nextRoom = 1;
+    // first node id of an IssueNodeId batch -> the other ids of that batch (the game uses ids[1] for its CPU)
+    private readonly Dictionary<uint, uint[]> _siblings = new();
+    private readonly Queue<uint> _siblingOrder = new();
+    private const int SiblingsMax = 8192;
 
     public double FillAfter { get; set; }
     public bool AllowPartial { get; set; }
     public double SoftWait { get; set; }
     /// <summary>s without CheckMatching (from any of the unit's cabinets) before a waiting unit is dropped.</summary>
     public double StaleAfter { get; set; } = 20;
+    /// <summary>
+    /// results-hang test 2026-11-13: fill each short side of a short-handed room with a CPU stand-in client
+    /// (pcb_serial PCB00000NPC, property "N", node_id = the human's unused 2nd IssueNodeId id, same group_id),
+    /// i.e. the same entry the game itself builds for a CPU partner ([exe addr]), so every seat has an owner.
+    /// Off by default: in the real game it did not fix the results-screen hang (which also happens without any matchmaker).
+    /// </summary>
+    public bool CpuStandIns { get; set; } = false;
     public Action<string>? Log { get; set; }
     /// <summary>Warnings (address mismatch, missing STUN result). Falls back to <see cref="Log"/>.</summary>
     public Action<string>? Warn { get; set; }
@@ -223,6 +234,18 @@ public sealed class Matchmaker
             Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key} level={t.Level} queue={_queue.Count}");
         }
         return ErrorCode.Success;
+    }
+
+    /// <summary>Remember an IssueNodeId batch so a CPU stand-in can use the cabinet's own 2nd id.</summary>
+    public void RegisterIssued(IReadOnlyList<uint> ids)
+    {
+        if (ids.Count < 2) return;
+        lock (_gate)
+        {
+            _siblings[ids[0]] = ids.Skip(1).ToArray();
+            _siblingOrder.Enqueue(ids[0]);
+            while (_siblingOrder.Count > SiblingsMax) _siblings.Remove(_siblingOrder.Dequeue());
+        }
     }
 
     public (ErrorCode Code, Room? Room, uint ApplyId) Check(uint nodeId, double now)
@@ -417,9 +440,27 @@ public sealed class Matchmaker
     private void MakeRoom((List<Unit> S0, List<Unit> S1) sides, double now)
     {
         var clients = new List<RoomClient>();
-        foreach (var u in sides.S0) clients.AddRange(u.Clients.Select(c => new RoomClient(0, c)));
-        foreach (var u in sides.S1) clients.AddRange(u.Clients.Select(c => new RoomClient(1, c)));
         var all = sides.S0.Concat(sides.S1).ToList();
+        var npcs = new List<string>();
+        void AddSide(List<Unit> side, uint group)
+        {
+            foreach (var u in side) clients.AddRange(u.Clients.Select(c => new RoomClient(group, c)));
+            if (!CpuStandIns) return;
+            var free = TeamSlots - side.Sum(u => u.Slots);
+            foreach (var u in side.Where(u => !u.IsTeam))
+            {
+                if (free <= 0) break;
+                var owner = u.Clients[0];
+                var node = StandInNode(owner.NodeId, all);
+                if (node == 0) { npcs.Add($"g{group} none-for-{owner.NodeId}"); continue; }
+                clients.Insert(clients.FindIndex(x => ReferenceEquals(x.Client, owner)) + 1,
+                    new RoomClient(group, StandIn(owner, node)));
+                npcs.Add($"g{group} {node}(of {owner.NodeId})");
+                free--;
+            }
+        }
+        AddSide(sides.S0, 0);
+        AddSide(sides.S1, 1);
         var room = new Room
         {
             RoomId = _nextRoom++, Clients = clients, At = now, World = all[0].World,
@@ -432,9 +473,34 @@ public sealed class Matchmaker
         }
         string Desc(List<Unit> s) => string.Join("+", s.Select(u => $"{(u.IsTeam ? "T" : "S")}[{string.Join(",", u.NodeIds)}]"));
         Log?.Invoke($"MATCH room={room.RoomId} {all[0].WorldName} {Desc(sides.S0)} vs {Desc(sides.S1)} (humans={room.Humans}/4)");
+        if (npcs.Count > 0) Log?.Invoke($"MATCH room={room.RoomId} cpu-stand-ins: {string.Join(", ", npcs)}");
         var src = new Dictionary<uint, string>();
         foreach (var u in all) foreach (var kv in u.SourceByNode) src[kv.Key] = kv.Value;
         Log?.Invoke(NetDiag.MatchLine(room.RoomId, clients.Select(c => (c.GroupId, c.Client)), src, Realms));
+    }
+
+    /// <summary>The cabinet's own unused 2nd IssueNodeId id; unknown batch (server restarted) -> id + 1 unless that id
+    /// is a human node of a waiting/matched unit. 0 = none usable.</summary>
+    private uint StandInNode(uint humanNode, List<Unit> roomUnits)
+    {
+        bool Taken(uint n) => n == 0 || (_byNode.TryGetValue(n, out var u) && u.NodeIds.Contains(n)) ||
+                              roomUnits.Any(r => r.Clients.Any(c => c.NodeId == n));
+        if (_siblings.TryGetValue(humanNode, out var sib))
+            foreach (var n in sib) if (!Taken(n)) return n;
+        return humanNode == uint.MaxValue || Taken(humanNode + 1) ? 0 : humanNode + 1;
+    }
+
+    /// <summary>Same shape as the game's own CPU partner entry ([exe addr]): no address, am_id 0, own loc/pref.</summary>
+    private static Client StandIn(Client owner, uint node)
+    {
+        var c = new Client
+        {
+            NodeId = node, PcbSerial = NpcSerial, LocId = owner.LocId ?? "", PrefCode = owner.PrefCode,
+            GlobalIpaddress = "0.0.0.0", GlobalPort = 0, LocalIpaddress = "0.0.0.0", LocalPort = 0,
+            NatMappingType = NatMappingType.NmNone, NatFilteringType = NatFilteringType.NfNone,
+        };
+        c.Properties.Add(new Client.Property { PropertyId = 0, PropertyValue = "N" });
+        return c;
     }
 
     /// <summary>Remove a unit. With <paramref name="now"/>, its other human nodes (e.g. the partner of a

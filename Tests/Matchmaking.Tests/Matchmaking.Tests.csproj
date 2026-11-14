@@ -7,7 +7,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\Server-Infinite\Matchmaking\*.cs" Link="Matchmaking\%(Filename)%(Extension)" />
+    <Compile Include="..\..\Server-Infinite\Matchmaking\*.cs" Exclude="..\..\Server-Infinite\Matchmaking\BuiltinStunServer.cs" Link="Matchmaking\%(Filename)%(Extension)" />
     <Compile Include="..\..\Server-Infinite\Proto\Match.cs" Link="Proto\Match.cs" />
   </ItemGroup>
   <ItemGroup>
