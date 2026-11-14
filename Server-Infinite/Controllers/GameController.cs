@@ -17,13 +17,15 @@ public class GameController : BaseController<GameController>
     private readonly IMediator mediator;
     private readonly ServerDbContext context;
     private readonly ServerInfinite.Models.Config.CardServerConfig config;
+    private readonly IServiceScopeFactory scopeFactory;
     
     public GameController(IMediator mediator, ServerDbContext context,
-        IOptions<ServerInfinite.Models.Config.CardServerConfig> options)
+        IOptions<ServerInfinite.Models.Config.CardServerConfig> options, IServiceScopeFactory scopeFactory)
     {
         this.mediator = mediator;
         this.context = context;
         this.config = options.Value;
+        this.scopeFactory = scopeFactory;
     }
     
     [Route("")]
@@ -31,10 +33,38 @@ public class GameController : BaseController<GameController>
     [Produces("application/protobuf")]
     public async Task<IActionResult> Game([FromBody] Request request)
     {
-        Logger.LogInformation("Request is {Request}", request.Stringify());
+        // exvs2-lobbies: MaskCardSecretsInLog (default true) hides card codes in this upstream dump
+        Logger.LogInformation("Request is {Request}",
+            config.MaskCardSecretsInLog ? ServerInfinite.Lobbies.LogMask.Mask(request.Stringify()) : request.Stringify());
         
         var baseAddress = Request.Host.ToString();
-        
+
+        // exvs2-lobbies results-hang draft: PostMatchWatchdogMs (default 0 = off). The handler runs in its own DI scope so
+        // it can finish (and save) after the early reply.
+        if (ServerInfinite.Lobbies.PostMatchWatchdog.Applies(config.PostMatchWatchdogMs, request.Type))
+        {
+            var started = DateTime.UtcNow;
+            var (reply, timedOut) = await ServerInfinite.Lobbies.PostMatchWatchdog.RunAsync(request, config.PostMatchWatchdogMs,
+                async () =>
+                {
+                    using var scope = scopeFactory.CreateScope();
+                    var scoped = scope.ServiceProvider.GetRequiredService<IMediator>();
+                    return await Dispatch(scoped, request, baseAddress);
+                },
+                late => Logger.LogWarning("WATCHDOG {Type} finished {Ms:0} ms after the request ({Outcome})", request.Type,
+                    (DateTime.UtcNow - started).TotalMilliseconds,
+                    late.IsCompletedSuccessfully ? "saved, " + late.Result.Error : "failed: " + late.Exception?.GetBaseException().Message));
+            if (timedOut)
+                Logger.LogWarning("WATCHDOG {Type} not finished after {Ms} ms: replied Success early (empty body)", request.Type,
+                    ServerInfinite.Lobbies.PostMatchWatchdog.Clamp(config.PostMatchWatchdogMs));
+            return Ok(reply);
+        }
+
+        return Ok(await Dispatch(mediator, request, baseAddress));
+    }
+
+    private async Task<Response> Dispatch(IMediator mediator, Request request, string baseAddress)
+    {
         var response = request.Type switch
         {
             MethodType.MthdRegisterPcb => await mediator.Send(new RegisterPcbCommand(request, baseAddress)),
@@ -83,7 +113,7 @@ public class GameController : BaseController<GameController>
             _ => UnhandledResponse(request)
         };
 
-        return Ok(response);
+        return response;
     }
     
     private Response UnhandledResponse(Request request)

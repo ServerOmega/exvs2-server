@@ -178,6 +178,15 @@ exvs2-lobbies `server-sketch/loadtest/hangfix_e2e.py`.
   (reject) + `http://dummy`, so the LM skips its replay upload. Nothing is stored; log lines start with `STUB`.
 * `LogNetworkReport` (true): one `NETREPORT` line per SaveVsmOnResult: input / start delay frames, delay source, pause
   count/frames, and per cabinet `serial@loc:rtt,max,loss`. No card data.
+* `PostMatchWatchdogMs` (0 = off; 500-9000): post-match saves (200/201/203/204/207/220/221/223/224) that are not done
+  by then get an immediate Success with an empty body (SaveResultCapture: no upload URL), so a slow database (e.g. the
+  SQLite file locked by another program) can't hold the game's save task for 5 x 10 s per call. The handler keeps
+  running in its own scope and still saves; log lines start with `WATCHDOG`. Experimental.
+* `MaskCardSecretsInLog` (true): the "Request is" dump and log properties named ChipId / AccessCode / SessionId /
+  Token show `<masked:N>` instead of the value. Logging only.
+* `LoadBlackList` (300 / 1 / 300 / 300 / 5 = upstream's fixed values): the LoadBlackList reply. `ThresholdDelayedRtt`
+  (ms) is the RTT above which hole punching fails with "RTT out of limit"; `ThresholdDelayedFrame` the input-delay
+  frames above which a match counts as delayed. Same values on every server of a group.
 
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.

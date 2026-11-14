@@ -51,6 +51,9 @@ try
     builder.Host.UseSerilog((context, configuration) =>
     {
         configuration.WriteTo.Console().ReadFrom.Configuration(context.Configuration);
+        // exvs2-lobbies: MaskCardSecretsInLog (default true) masks ChipId / AccessCode / SessionId log properties
+        if (context.Configuration.GetValue<bool?>("CardServerConfig:MaskCardSecretsInLog") ?? true)
+            configuration.Enrich.With(new ServerInfinite.Lobbies.Serilog.CardSecretMaskEnricher());
     });
 
     builder.Services.AddMediatR(cfg => {

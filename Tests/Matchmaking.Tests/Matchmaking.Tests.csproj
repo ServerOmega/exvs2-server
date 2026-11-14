@@ -9,6 +9,8 @@
   <ItemGroup>
     <Compile Include="..\..\Server-Infinite\Matchmaking\*.cs" Exclude="..\..\Server-Infinite\Matchmaking\BuiltinStunServer.cs" Link="Matchmaking\%(Filename)%(Extension)" />
     <Compile Include="..\..\Server-Infinite\Proto\Match.cs" Link="Proto\Match.cs" />
+    <Compile Include="..\..\Server-Infinite\Proto\Game.cs" Link="Proto\Game.cs" />
+    <Compile Include="..\..\Server-Infinite\Lobbies\*.cs" Link="Lobbies\%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />

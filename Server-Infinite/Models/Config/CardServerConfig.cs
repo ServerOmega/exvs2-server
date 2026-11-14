@@ -23,6 +23,18 @@ public class CardServerConfig
     /// line per report. Logging only.</summary>
     public bool LogNetworkReport { get; set; } = true;
 
+    /// <summary>exvs2-lobbies results-hang draft (analysis/results-hang-sim.md section 5, EXPERIMENTAL, 0 = off):
+    /// deadline in ms (500-9000) for post-match saves (200/201/203/204/207/220/221/223/224). A save not finished in time
+    /// gets an immediate Success with an empty body; the handler still finishes in the background.</summary>
+    public int PostMatchWatchdogMs { get; set; } = 0;
+
+    /// <summary>exvs2-lobbies: mask AccessCode / ChipId / SessionId / Token values in the "Request is" dump. Logging only.</summary>
+    public bool MaskCardSecretsInLog { get; set; } = true;
+
+    /// <summary>exvs2-lobbies: values of the LoadBlackList reply (the game's online-match quality limits). Defaults are
+    /// upstream's fixed values, so nothing changes unless they are edited.</summary>
+    public LoadBlackListConfigurations LoadBlackList { get; set; } = new();
+
     // exvs2-lobbies: online tag / partner invites (experimental)
     public OnlineTagConfigurations OnlineTag { get; set; } = new();
 
@@ -35,4 +47,16 @@ public class CardServerConfig
         var jsonString = JsonSerializer.Serialize(this, options);
         return jsonString;
     }
+}
+
+/// <summary>exvs2-lobbies: LoadBlackList reply values (upstream defaults). RTT in ms, delay in frames.</summary>
+public class LoadBlackListConfigurations
+{
+    /// <summary>Peers above this RTT fail hole punching with "RTT out of limit" (UDPHP_FAIL_RTT_OUT_OF_LIMIT).</summary>
+    public uint ThresholdDelayedRtt { get; set; } = 300;
+    public uint MaxBlacklistNum { get; set; } = 1;
+    public uint DelayRestrictCondition { get; set; } = 300;
+    public uint DelayPermitCondition { get; set; } = 300;
+    /// <summary>Input-delay frames above which a match counts as delayed.</summary>
+    public uint ThresholdDelayedFrame { get; set; } = 5;
 }

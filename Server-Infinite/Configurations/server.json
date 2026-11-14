@@ -5,6 +5,15 @@
     "MaxReplaySaveSlotPerPlayer": 5,
     "PostMatchStubs": false,
     "LogNetworkReport": true,
+    "PostMatchWatchdogMs": 0,
+    "MaskCardSecretsInLog": true,
+    "LoadBlackList": {
+      "ThresholdDelayedRtt": 300,
+      "MaxBlacklistNum": 1,
+      "DelayRestrictCondition": 300,
+      "DelayPermitCondition": 300,
+      "ThresholdDelayedFrame": 5
+    },
     "GameConfigurations": {
       "TrainingMinutes": 12,
       "FesConfigurations": {
