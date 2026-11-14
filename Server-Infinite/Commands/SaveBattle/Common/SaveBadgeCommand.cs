@@ -49,7 +49,7 @@ public class SaveBadgeCommand
             return;
         }
         int before = playerLevel.BadgeExp;
-        playerLevel.BadgeExp = checked(playerLevel.BadgeExp + obtainedBadgePoint);
+        playerLevel.BadgeExp = Math.Max(0, checked(playerLevel.BadgeExp + obtainedBadgePoint));   // exvs2-lobbies: clamp, losses gave -20
         _logger?.LogInformation("Badge exp CardId={CardId} badge={BadgeId} exp {Before} -> {After} ({Delta:+#;-#;0})",
             cardProfile.Id, playerLevel.BadgeId, before, playerLevel.BadgeExp, obtainedBadgePoint);
     }
