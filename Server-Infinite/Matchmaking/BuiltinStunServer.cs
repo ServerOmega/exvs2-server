@@ -25,10 +25,14 @@ public sealed class BuiltinStunServer : BackgroundService
     int _port0, _port1;
     bool _hasAltIp;
 
-    public BuiltinStunServer(IOptions<CardServerConfig> cfg, ILogger<BuiltinStunServer> log)
+    readonly Matchmaker? _matcher;
+    readonly ConcurrentDictionary<string, DateTime> _postSeen = new();
+
+    public BuiltinStunServer(IOptions<CardServerConfig> cfg, ILogger<BuiltinStunServer> log, Matchmaker? matcher = null)
     {
         _mm = cfg.Value.OnlineMatching;
         _log = log;
+        _matcher = matcher;
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -162,6 +166,16 @@ public sealed class BuiltinStunServer : BackgroundService
 
         var key = $"{fromIp}:{from.Port}";
         var now = DateTime.UtcNow;
+        // exvs2-lobbies post-match trace: STUN from a cabinet that was matched recently (at most every 10 s per sender)
+        if (_mm.LogPostMatchTraffic && _matcher != null &&
+            _matcher.PostMatchContext(0, fromIp.ToString(), ServerInfinite.Handlers.Match.MmsClock.Now) is { } ctx &&
+            (!_postSeen.TryGetValue(key, out var lastPost) || (now - lastPost).TotalSeconds >= 10))
+        {
+            _postSeen[key] = now;
+            if (_postSeen.Count > 4096) _postSeen.Clear();
+            _log.LogInformation("STUN-POST from={From} change={Change} {Context}", key,
+                (changeIp ? "ip" : "") + (changePort ? "port" : "") is var pc && pc.Length > 0 ? pc : "none", ctx);
+        }
         if (_mm.VerboseLog || !_seen.TryGetValue(key, out var last) || (now - last).TotalSeconds > 60)
         {
             _seen[key] = now;

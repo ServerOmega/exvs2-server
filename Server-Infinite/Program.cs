@@ -98,8 +98,14 @@ try
             InStoreScope = mm.InStoreScope,
             ShopKeys = ServerInfinite.Matchmaking.NetDiag.ParseShopKeys(mm.ShopKeys),
             StaleAfter = Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
+            PostMatchWindow = mm.LogPostMatchTraffic ? 1800 : 0,
             FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0
         };
+    });
+    // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic
+    builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.MmsTrace
+    {
+        Enabled = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching.LogPostMatchTraffic
     });
     builder.Services.AddHostedService<ServerInfinite.Matchmaking.BuiltinStunServer>();
     builder.Services.AddHttpContextAccessor();

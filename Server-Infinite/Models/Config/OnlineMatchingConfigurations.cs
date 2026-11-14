@@ -64,6 +64,13 @@ public class OnlineMatchingConfigurations
     /// <summary>Also log every CheckMatching result (one line per poll). Address/NAT lines are always logged once per entry/match.</summary>
     public bool VerboseLog { get; set; } = false;
     /// <summary>
+    /// post-match trace (logging only, default on): log "MMS-POST" / "STUN-POST" lines for matching-server and STUN
+    /// traffic from a cabinet within 30 min of its last match (who called, what, reply, timing), and "MMS-UNHANDLED"
+    /// for unknown MMS methods. Never logs card ids / access codes. Shows whether anything talks to this server
+    /// after a battle.
+    /// </summary>
+    public bool LogPostMatchTraffic { get; set; } = true;
+    /// <summary>
     /// Network realms, "name=cidr,name=cidr". Players whose STUN global IP falls in different realms can't reach each
     /// other and are never matched together; everyone else (any store / LM / home) shares one pool per mode.
     /// "" = defaults (radmin 26/8, hamachi 25/8, cgnat-overlay 100.64/10, lan = private + loopback, rest = internet);

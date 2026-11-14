@@ -177,6 +177,14 @@ public sealed class Matchmaker
     public Action<string>? Warn { get; set; }
     /// <summary>Also log every CheckMatching result (one line per poll; off by default).</summary>
     public bool Verbose { get; set; }
+    /// <summary>
+    /// post-match trace 2026-11-14: seconds after a room was made during which later MMS / STUN traffic from its
+    /// cabinets (by node id, else by HTTP / UDP source IP) is tagged "post-match" in the log. 0 = off.
+    /// </summary>
+    public double PostMatchWindow { get; set; } = 1800;
+    private readonly Dictionary<uint, (uint Room, double At)> _lastRoomByNode = new();
+    private readonly Dictionary<string, (uint Room, double At)> _lastRoomByIp = new();
+    private const int LastRoomMax = 4096;
     private readonly HashSet<(string, string)> _warned = new();
     /// <summary>First node id issued by this process (0 = unknown). An unknown node below it was issued before a
     /// server restart, so its wait was lost: answer MATCH_CANCELED instead of ERR_MATCH_NOENTRY.</summary>
@@ -536,6 +544,7 @@ public sealed class Matchmaker
         {
             _queue.Remove(u);
             u.Room = room;
+            RememberRoom(u, room);
         }
         Log?.Invoke($"MATCH room={room.RoomId} {units[0].WorldName} humans-vs-cpu " +
                     $"[{string.Join(",", humans.Select(c => c.NodeId))}] vs CPU [{string.Join(",", npcs.Select(n => n.Client.NodeId))}] " +
@@ -579,6 +588,7 @@ public sealed class Matchmaker
         {
             _queue.Remove(u);
             u.Room = room;
+            RememberRoom(u, room);
         }
         string Desc(List<Unit> s) => string.Join("+", s.Select(u => $"{(u.IsTeam ? "T" : "S")}[{string.Join(",", u.NodeIds)}]"));
         Log?.Invoke($"MATCH room={room.RoomId} {all[0].WorldName} {Desc(sides.S0)} vs {Desc(sides.S1)} (humans={room.Humans}/4)");
@@ -608,6 +618,7 @@ public sealed class Matchmaker
         {
             _queue.Remove(u);
             u.Room = room;
+            RememberRoom(u, room);
         }
         Log?.Invoke($"MATCH room={room.RoomId} {a.WorldName} pair [{string.Join(",", ordered.Select(u => u.LeaderNode))}] " +
                     $"key={a.Attr2} am=[{string.Join(",", ordered.Select(Am))}] (humans=2/2, both group 0)");
@@ -645,6 +656,39 @@ public sealed class Matchmaker
         };
         c.Properties.Add(new Client.Property { PropertyId = 0, PropertyValue = "N" });
         return c;
+    }
+
+    private void RememberRoom(Unit u, Room room)
+    {
+        if (PostMatchWindow <= 0) return;
+        foreach (var n in u.NodeIds) _lastRoomByNode[n] = (room.RoomId, room.At);
+        foreach (var ip in u.SourceByNode.Values) _lastRoomByIp[ip] = (room.RoomId, room.At);
+        foreach (var c in u.Humans)
+            if (!string.IsNullOrEmpty(c.GlobalIpaddress) && c.GlobalIpaddress != "0.0.0.0")
+                _lastRoomByIp[NetDiag.Norm(c.GlobalIpaddress)] = (room.RoomId, room.At);
+        Trim(_lastRoomByNode); Trim(_lastRoomByIp);
+        static void Trim<TK>(Dictionary<TK, (uint Room, double At)> d) where TK : notnull
+        {
+            if (d.Count <= LastRoomMax) return;
+            foreach (var k in d.OrderBy(kv => kv.Value.At).Take(d.Count - LastRoomMax).Select(kv => kv.Key).ToList()) d.Remove(k);
+        }
+    }
+
+    /// <summary>
+    /// post-match trace: the last room of this node (or, failing that, of this source IP) if it was made less than
+    /// <see cref="PostMatchWindow"/> s ago, e.g. "room=7 +184s by=node". null = no recent match.
+    /// </summary>
+    public string? PostMatchContext(uint nodeId, string? sourceIp, double now)
+    {
+        if (PostMatchWindow <= 0) return null;
+        lock (_gate)
+        {
+            string? by = null; (uint Room, double At) r = default;
+            if (nodeId != 0 && _lastRoomByNode.TryGetValue(nodeId, out r)) by = "node";
+            else if (!string.IsNullOrEmpty(sourceIp) && _lastRoomByIp.TryGetValue(NetDiag.Norm(sourceIp), out r)) by = "ip";
+            if (by == null || now - r.At > PostMatchWindow || now < r.At) return null;
+            return $"room={r.Room} +{now - r.At:0}s by={by}";
+        }
     }
 
     /// <summary>Remove a unit. With <paramref name="now"/>, its other human nodes (e.g. the partner of a
