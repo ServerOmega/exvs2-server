@@ -165,6 +165,13 @@ public sealed class Matchmaker
     /// Off by default: in the real game it did not fix the results-screen hang (which also happens without any matchmaker).
     /// </summary>
     public bool CpuStandIns { get; set; } = false;
+    /// <summary>
+    /// results-hang fix #1 (analysis/results-hang-fixes.md section 4.1), EXPERIMENTAL, off by default: a short-handed
+    /// room with exactly two humans (two solos, or one 2-human team alone) puts both humans on side 0 and fills side 1
+    /// with two CPU stand-ins (the humans' own 2nd IssueNodeId ids), instead of a 1v1 where each human has a CPU partner.
+    /// Whether the game accepts a side with no human is untested.
+    /// </summary>
+    public bool HumansVsCpu { get; set; } = false;
     public Action<string>? Log { get; set; }
     /// <summary>Warnings (address mismatch, missing STUN result). Falls back to <see cref="Log"/>.</summary>
     public Action<string>? Warn { get; set; }
@@ -471,7 +478,19 @@ public sealed class Matchmaker
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     var sides = BestRoom(a, pool, idx, now, false);
                     if (sides == null && AllowPartial && now - a.Created >= FillAfter)
+                    {
                         sides = BestRoom(a, pool, idx, now, true);
+                        // results-hang fix #1: two humans -> teammates vs two CPU stand-ins (3-human short rooms unchanged)
+                        if (HumansVsCpu && (sides == null || Humans(sides.Value) <= 2))
+                        {
+                            var together = HumansTogether(a, pool);
+                            if (together != null && MakeHumansVsCpuRoom(together, now))
+                            {
+                                made = true;
+                                continue;
+                            }
+                        }
+                    }
                     if (sides != null)
                     {
                         MakeRoom(sides.Value, now);
@@ -481,6 +500,50 @@ public sealed class Matchmaker
                 if (made) break;
             }
         } while (made);
+    }
+
+    private static int Humans((List<Unit> S0, List<Unit> S1) sides) => sides.S0.Concat(sides.S1).Sum(u => u.Humans.Count());
+
+    /// <summary>results-hang fix #1: the units that put exactly two humans on one side (2 slots, no CPU partner
+    /// entry): a lone 2-human team, or the anchor solo plus the first compatible solo (FIFO).</summary>
+    private static List<Unit>? HumansTogether(Unit a, List<Unit> pool)
+    {
+        static bool AllHuman(Unit u) => u.Clients.All(Unit.IsHuman);
+        if (!AllHuman(a)) return null;
+        if (a.IsTeam) return a.Slots == TeamSlots ? new List<Unit> { a } : null;
+        var b = pool.FirstOrDefault(u => !u.IsTeam && AllHuman(u));
+        return b == null ? null : new List<Unit> { a, b };
+    }
+
+    /// <summary>results-hang fix #1: both humans in group 0, one CPU stand-in per human in group 1 (on that human's own
+    /// 2nd node id, listed after all humans). False (no room) if a stand-in node id can't be found.</summary>
+    private bool MakeHumansVsCpuRoom(List<Unit> units, double now)
+    {
+        var humans = units.SelectMany(u => u.Clients).ToList();
+        var npcs = new List<RoomClient>();
+        foreach (var h in humans)
+        {
+            var node = StandInNode(h.NodeId, units);
+            if (node == 0 || npcs.Any(n => n.Client.NodeId == node)) return false;
+            npcs.Add(new RoomClient(1, StandIn(h, node)));
+        }
+        var room = new Room
+        {
+            RoomId = _nextRoom++, At = now, World = units[0].World, Humans = humans.Count,
+            Clients = humans.Select(c => new RoomClient(0, c)).Concat(npcs).ToList(),
+        };
+        foreach (var u in units)
+        {
+            _queue.Remove(u);
+            u.Room = room;
+        }
+        Log?.Invoke($"MATCH room={room.RoomId} {units[0].WorldName} humans-vs-cpu " +
+                    $"[{string.Join(",", humans.Select(c => c.NodeId))}] vs CPU [{string.Join(",", npcs.Select(n => n.Client.NodeId))}] " +
+                    $"(humans={humans.Count}/4, HumansVsCpu)");
+        var src = new Dictionary<uint, string>();
+        foreach (var u in units) foreach (var kv in u.SourceByNode) src[kv.Key] = kv.Value;
+        Log?.Invoke(NetDiag.MatchLine(room.RoomId, room.Clients.Select(c => (c.GroupId, c.Client)), src, Realms));
+        return true;
     }
 
     private void MakeRoom((List<Unit> S0, List<Unit> S1) sides, double now)

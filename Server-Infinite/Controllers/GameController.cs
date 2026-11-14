@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Microsoft.OpenApi.Extensions;
 using nue.protocol.exvs;
 using ServerInfinite.Handlers.Game;
@@ -15,11 +16,14 @@ public class GameController : BaseController<GameController>
 {
     private readonly IMediator mediator;
     private readonly ServerDbContext context;
+    private readonly ServerInfinite.Models.Config.CardServerConfig config;
     
-    public GameController(IMediator mediator, ServerDbContext context)
+    public GameController(IMediator mediator, ServerDbContext context,
+        IOptions<ServerInfinite.Models.Config.CardServerConfig> options)
     {
         this.mediator = mediator;
         this.context = context;
+        this.config = options.Value;
     }
     
     [Route("")]
@@ -73,6 +77,9 @@ public class GameController : BaseController<GameController>
             MethodType.MthdCheckTime => await mediator.Send(new CheckTimeQuery(request)),
             MethodType.MthdSaveLog => await mediator.Send(new SaveLogCommand(request)),
             MethodType.MthdCheckResourceData => await mediator.Send(new CheckResourceDataQuery(request)),
+            // exvs2-lobbies results-hang fix #4: store-nothing answers for 205/211/225/306/406/407 (off by default)
+            var t when config.PostMatchStubs && PostMatchStubCommandHandler.Methods.Contains(t)
+                => await mediator.Send(new PostMatchStubCommand(request)),
             _ => UnhandledResponse(request)
         };
 

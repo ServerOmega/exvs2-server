@@ -14,6 +14,15 @@ public class CardServerConfig
     // exvs2-lobbies: online matchmaking (experimental)
     public OnlineMatchingConfigurations OnlineMatching { get; set; } = new();
 
+    /// <summary>exvs2-lobbies results-hang fix #4 (experimental, off by default): answer SaveVsmToResult (205),
+    /// SaveMedal (211), SaveFailedBattleLogOn (225), RegisterOption (306), LoadReplayCard (406) and PreSaveReplay (407)
+    /// with minimal Success replies instead of ErrServer "Unhandled case". Nothing is stored.</summary>
+    public bool PostMatchStubs { get; set; } = false;
+
+    /// <summary>exvs2-lobbies: log SaveVsmOnResult.network_report (per-cabinet RTT / loss, input delay, pauses), one
+    /// line per report. Logging only.</summary>
+    public bool LogNetworkReport { get; set; } = true;
+
     // exvs2-lobbies: online tag / partner invites (experimental)
     public OnlineTagConfigurations OnlineTag { get; set; } = new();
 

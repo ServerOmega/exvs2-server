@@ -33,6 +33,8 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
     public Task<Response> Handle(SaveVsmOnResultCommand request, CancellationToken cancellationToken)
     {
         Request.SaveVsmOnResult save = request.Request.save_vsm_on_result;
+        if (_config.LogNetworkReport && save?.NetworkReport != null)
+            _logger.LogInformation("{Line}", NetworkReportLine(save.PilotId, save.NetworkReport));
         if (save != null && save.Result != null && !string.IsNullOrEmpty(save.SessionId))
         {
             string sessionId = save.SessionId;
@@ -127,4 +129,11 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
             cardProfile.Id, solo ? "solo" : "team", result.RoomId, result.WinFlag, record.ClassId, cmr.GradeId,
             cmr.BeforeRate, record.Rate, cmr.ObtainedRate);
     }
+
+    /// <summary>exvs2-lobbies: one log line per SaveVsmOnResult.network_report (no card data in it).</summary>
+    public static string NetworkReportLine(uint pilotId, NetworkReport n) =>
+        $"NETREPORT pilot={pilotId} input_delay={n.BattlePadInputDelayFrame}f start_delay={n.BattleStartDelayFrame}f " +
+        $"delay_src={n.DelaySrcFlag} paused={n.TotalPosedNum}x/{n.TotalPosedFrame}f pcbs=[" +
+        string.Join(" ", n.PcbDatas.Select(p =>
+            $"{p.PcbSerial}@{p.LocId}:rtt={p.Rtt}ms,max={p.MaxRtt}ms,loss={p.PacketLostRate:0.###}")) + "]";
 }

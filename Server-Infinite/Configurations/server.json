@@ -3,6 +3,8 @@
     "IgnoreUploadSaving": false,
     "NeedToDataPatchOfflineData": true,
     "MaxReplaySaveSlotPerPlayer": 5,
+    "PostMatchStubs": false,
+    "LogNetworkReport": true,
     "GameConfigurations": {
       "TrainingMinutes": 12,
       "FesConfigurations": {
@@ -33,6 +35,7 @@
       "PollingIntervalSeconds": 3,
       "FillAfterSeconds": 15,
       "CpuStandInSeats": false,
+      "HumansTeamVsCpu": false,
       "AllowPartialRooms": true,
       "SoftAttributeWaitSeconds": 15,
       "StaleAfterSeconds": 20,

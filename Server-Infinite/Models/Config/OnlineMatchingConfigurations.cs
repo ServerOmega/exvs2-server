@@ -45,6 +45,12 @@ public class OnlineMatchingConfigurations
     /// group) for every empty seat, so each seat is owned by a cabinet. Experimental, off by default: tested
     /// 2026-11-13, it did not fix the results-screen hang.</summary>
     public bool CpuStandInSeats { get; set; } = false;
+    /// <summary>results-hang fix #1 (analysis/results-hang-fixes.md section 4.1), EXPERIMENTAL, off by default.
+    /// When a short-handed room would have exactly two humans (two solos, or a 2-human team waiting alone), the two
+    /// humans become teammates (group 0) against two CPU stand-ins (group 1, each on one human's 2nd node id) instead
+    /// of opponents with a CPU partner each. Uses FillAfterSeconds + AllowPartialRooms. Untested with the real game:
+    /// whether the game accepts a side with no human is unknown.</summary>
+    public bool HumansTeamVsCpu { get; set; } = false;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>
