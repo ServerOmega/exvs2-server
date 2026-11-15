@@ -48,7 +48,7 @@ public sealed class Matchmaker
         [13] = ("class-solo", Policy.Class), [14] = ("class-team", Policy.Class),
         [15] = ("instore-solo", Policy.Hard), [16] = ("instore-team", Policy.Hard),
         [17] = ("shop-setting", Policy.Hard),
-        [18] = ("free-solo", Policy.Soft), [19] = ("free-team", Policy.Soft), [20] = ("free-solo-b", Policy.Soft),
+        [18] = ("free-solo", Policy.Soft), [19] = ("free-team", Policy.Soft), [20] = ("fes-1on1", Policy.Soft),
         [25] = ("free-mixed", Policy.Soft), [23] = ("mix-match", Policy.Soft),
         [CasualRecruitWorld] = ("recruit-casual", Policy.Pair), [RankedRecruitWorld] = ("recruit-ranked", Policy.Pair),
         [6] = ("tag-solo", Policy.Hard), [7] = ("tag-team", Policy.Hard), [24] = ("tag-mixed", Policy.Hard),
@@ -79,6 +79,8 @@ public sealed class Matchmaker
         public bool Ranked;
         /// <summary>Pair world (5/21/22): two solo cabinets become partners; see <see cref="Matchmaker"/>.</summary>
         public bool Pair;
+        /// <summary>1on1 world (Fes 1on1, code 0x13 -> world 20): one human per side, 2-seat room, no CPU seats.</summary>
+        public bool OneOnOne;
         /// <summary>attr2 as sent (world 5: the pair key; world 22: the team class).</summary>
         public long Attr2;
         public string Key = "";
@@ -178,6 +180,18 @@ public sealed class Matchmaker
     public double InStoreFillAfter { get; set; } = 0;
     /// <summary>In-store worlds only: MaxFillWait override in seconds (0 = use <see cref="MaxFillWait"/>).</summary>
     public double InStoreMaxFillWait { get; set; } = 0;
+    /// <summary>
+    /// no-CPU 1v1 (2026-11-14): worlds whose rule is a real 1on1 (one human per side). Default {20} = Fes 1on1
+    /// (mode code 0x13 "フェス 1on1" -> world 20, analysis/partner-invites.md section 2). Two compatible solo
+    /// searches become a 2-client room at once (group 0 vs group 1), never a 2v2 shuffle, no fill timer, no CPU
+    /// stand-ins. Empty set = treat those worlds like any other 2v2 world (pre-v9 behaviour).
+    /// </summary>
+    public HashSet<uint> OneOnOneWorlds { get; set; } = new() { 20 };
+
+    /// <summary>Parse OnlineMatching.OneOnOneWorlds ("20", "20,30", "" = none).</summary>
+    public static HashSet<uint> ParseWorlds(string? s) =>
+        (s ?? "").Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => uint.TryParse(x, out var v) ? v : 0).Where(v => v != 0).ToHashSet();
     public double SoftWait { get; set; }
     /// <summary>s without CheckMatching (from any of the unit's cabinets) before a waiting unit is dropped.</summary>
     public double StaleAfter { get; set; } = 20;
@@ -269,6 +283,7 @@ public sealed class Matchmaker
     public ErrorCode Entry(Request.EntryMatching e, double now, string? sourceIp = null)
     {
         var t = Unit.From(e, now);
+        t.OneOnOne = !t.Pair && OneOnOneWorlds.Contains(t.World);
         if (Realms != null)
             t.Realms = t.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
         if (InStoreWorlds.Contains(t.World) && !string.Equals(InStoreScope, "ShopCode", StringComparison.OrdinalIgnoreCase))
@@ -285,6 +300,11 @@ public sealed class Matchmaker
             if (t.Pair && t.Slots > 1)
             {
                 Log?.Invoke($"entry {t.WorldName} node={e.Myclient.NodeId} refused: pair worlds take solo entries only (groups={t.Slots - 1})");
+                return ErrorCode.ErrMatchCondition;
+            }
+            if (t.OneOnOne && t.Slots > 1)
+            {
+                Log?.Invoke($"entry {t.WorldName} node={e.Myclient.NodeId} refused: 1on1 worlds take solo entries only (groups={t.Slots - 1})");
                 return ErrorCode.ErrMatchCondition;
             }
             foreach (var c in t.Humans)
@@ -421,6 +441,7 @@ public sealed class Matchmaker
     {
         if (a.Key != b.Key) return false;
         if (a.Pair != b.Pair) return false;
+        if (a.OneOnOne != b.OneOnOne) return false;
         if (a.Pair && a.World == OnlineTagWorld && a.Attr2 == 0) return false;   // no pair key: never pair at random
         if (a.NodeIds.Overlaps(b.NodeIds)) return false;                 // same cabinet(s)
         if (a.Pair && a.Humans.Any(c => b.Humans.Any(c2 => NetDiag.SameCabinet(c, c2)))) return false;   // never with itself
@@ -525,6 +546,19 @@ public sealed class Matchmaker
             foreach (var bucket in _queue.GroupBy(u => u.Key).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
+                if (bucket[0].OneOnOne)
+                {
+                    // 1on1 worlds: first come, first matched; exactly 2 cabinets, one per side; no fill timer / CPU seats
+                    for (var i = 0; i < bucket.Count && !made; i++)
+                    {
+                        var b = bucket.Skip(i + 1).FirstOrDefault(u => Compatible(bucket[i], u, now));
+                        if (b == null) continue;
+                        MakeOneOnOneRoom(bucket[i], b, now);
+                        made = true;
+                    }
+                    if (made) break;
+                    continue;
+                }
                 if (bucket[0].Pair)
                 {
                     // pair worlds: first come, first paired; exactly 2 cabinets; never short rooms / CPU fill
@@ -654,6 +688,28 @@ public sealed class Matchmaker
         var src = new Dictionary<uint, string>();
         foreach (var u in all) foreach (var kv in u.SourceByNode) src[kv.Key] = kv.Value;
         Log?.Invoke(NetDiag.MatchLine(room.RoomId, clients.Select(c => (c.GroupId, c.Client)), src, Realms));
+    }
+
+    /// <summary>1on1 worlds: two clients, the earlier searcher in group 0, the other in group 1 (same order for both).</summary>
+    private void MakeOneOnOneRoom(Unit a, Unit b, double now)
+    {
+        var ordered = new[] { a, b }.OrderBy(u => u.Created).ThenBy(u => u.LeaderNode).ToList();
+        var room = new Room
+        {
+            RoomId = _nextRoom++, At = now, World = a.World, Humans = 2,
+            Clients = new List<RoomClient> { new(0, ordered[0].Clients[0]), new(1, ordered[1].Clients[0]) },
+        };
+        foreach (var u in ordered)
+        {
+            _queue.Remove(u);
+            u.Room = room;
+            RememberRoom(u, room);
+        }
+        Log?.Invoke($"MATCH room={room.RoomId} {a.WorldName} 1on1 S[{ordered[0].LeaderNode}] vs S[{ordered[1].LeaderNode}] " +
+                    "(humans=2/2, no CPU seats)");
+        var src = new Dictionary<uint, string>();
+        foreach (var u in ordered) foreach (var kv in u.SourceByNode) src[kv.Key] = kv.Value;
+        Log?.Invoke(NetDiag.MatchLine(room.RoomId, room.Clients.Select(c => (c.GroupId, c.Client)), src, Realms));
     }
 
     /// <summary>

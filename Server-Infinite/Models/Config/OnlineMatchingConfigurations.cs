@@ -61,6 +61,11 @@ public class OnlineMatchingConfigurations
     public double InStoreFillAfterSeconds { get; set; } = 60;
     /// <summary>In-store match only: MaxFillWaitSeconds override (0 = same as MaxFillWaitSeconds).</summary>
     public double InStoreMaxFillWaitSeconds { get; set; } = 120;
+    /// <summary>
+    /// no-CPU 1v1: comma-separated worlds played as a real 1on1 (2-client room, group 0 vs group 1, matched as soon
+    /// as two compatible solos search, no CPU seats). Default "20" = Fes 1on1. "" = off.
+    /// </summary>
+    public string OneOnOneWorlds { get; set; } = "20";
     /// <summary>Allow short-handed rooms at all (false = only full 4-slot rooms).</summary>
     public bool AllowPartialRooms { get; set; } = true;
     /// <summary>Short-handed rooms: list a CPU stand-in client ("N", PCB00000NPC, the cabinet's 2nd node id, same

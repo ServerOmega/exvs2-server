@@ -47,6 +47,7 @@
       "MaxFillWaitSeconds": 90,
       "InStoreFillAfterSeconds": 60,
       "InStoreMaxFillWaitSeconds": 120,
+      "OneOnOneWorlds": "20",
       "CpuStandInSeats": false,
       "HumansTeamVsCpu": false,
       "AllowPartialRooms": true,
