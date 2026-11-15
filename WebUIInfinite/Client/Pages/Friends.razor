@@ -4,10 +4,14 @@
 @using WebUIInfinite.Shared.Dto.Request
 @using WebUIInfinite.Shared.Dto.Response
 @using WebUIInfinite.Client.Pages.Dialogs
+@using WebUIInfinite.Client.Pages.Components.Teams
+@using WebUIInfinite.Shared.Dto.Common
+@using WebUIInfinite.Shared.Models
 @inject ISnackbar Snackbar
 @inject HttpClient Http
 @inject IDialogService DialogService
 @inject IJSRuntime JS
+@inject NavigationManager Nav
 
 <PageTitle>@localizer["friends_title"]</PageTitle>
 <MudBreadcrumbs Items="_breadcrumbs" Class="px-0"></MudBreadcrumbs>
@@ -36,12 +40,21 @@
 <MudTabs Outlined="true" Rounded="true" Border="true" Class="mt-4" PanelClass="pa-0"
          ActivePanelIndex="_tabIndex" ActivePanelIndexChanged="OnTabChanged">
     <MudTabPanel Text="@($"{localizer["friends_tab_friends"]} ({_page.Counts.Friends})")" />
+    @* exvs2-lobbies 2026-11-15: Teams tab right next to Friends (the card's tag teams; a row opens the team editor) *@
+    <MudTabPanel Text="@(_teamsLoaded ? $"{localizer["friends_tab_teams"]} ({_teams.Count})" : localizer["friends_tab_teams"].Value)" />
     <MudTabPanel Text="@($"{localizer["friends_tab_requests"]} ({_page.Counts.Incoming + _page.Counts.Outgoing})")"
                  BadgeData="@(_page.Counts.Incoming > 0 ? _page.Counts.Incoming : null)" BadgeColor="Color.Error" />
     <MudTabPanel Text="@($"{localizer["friends_tab_blocked"]} ({_page.Counts.Blocked})")" />
 </MudTabs>
 
 <MudPaper Outlined="true" Class="pa-4 mt-n1">
+    @if (_tab == "teams")
+    {
+        <MudText Typo="Typo.body2" Class="mb-2">@localizer["teams_help"]</MudText>
+        <TeamsList @ref="_teamsList" ChipId="@ChipId" AccessCode="@_accessCode" OnLoaded="OnTeamsLoaded" />
+    }
+    else
+    {
     @if (_tab == "requests")
     {
         <MudButtonGroup Variant="Variant.Outlined" Color="Color.Primary" Class="mb-3" aria-label="@localizer["friends_requests_filter"]">
@@ -166,10 +179,28 @@
             @if (_tab == "friends")
             {
                 <MudTd DataLabel="@localizer["friends_col_tagteam"]">
-                    @if (context.HasTagTeam)
+                    @if (_teamsByPartner.TryGetValue(context.PilotId, out var friendTeams) && friendTeams.Count > 0)
                     {
-                        <MudIcon Icon="@Icons.Material.Filled.Groups" Color="Color.Success" Size="Size.Small" Title="@localizer["friends_has_tagteam"]" />
-                        <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">@localizer["friends_has_tagteam"]</span>
+                        @* exvs2-lobbies 2026-11-15: the team(s) with this friend, each linking to its editor *@
+                        <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
+                            @foreach (var team in friendTeams)
+                            {
+                                var teamName = TagTeamLinks.DisplayName(team, string.Format(localizer["teams_unnamed"], team.Id));
+                                <MudLink Href="@TagTeamLinks.EditHref(ChipId, team.Id)" Typo="Typo.body2" Class="d-inline-flex align-center gap-1"
+                                         Style="word-break: break-word" aria-label="@string.Format(localizer["friends_open_team"], teamName)"
+                                         UserAttributes="@(new Dictionary<string, object> { ["data-team-id"] = team.Id })">
+                                    <MudIcon Icon="@Icons.Material.Filled.Groups" Color="Color.Success" Size="Size.Small" />@teamName
+                                </MudLink>
+                            }
+                        </MudStack>
+                    }
+                    else if (context.HasTagTeam)
+                    {
+                        <MudTooltip Text="@localizer["friends_tagteam_pending"]">
+                            <MudLink Href="@TagTeamLinks.ListHref(ChipId)" aria-label="@localizer["friends_has_tagteam"]">
+                                <MudIcon Icon="@Icons.Material.Filled.Groups" Color="Color.Success" Size="Size.Small" Title="@localizer["friends_has_tagteam"]" />
+                            </MudLink>
+                        </MudTooltip>
                     }
                     else
                     {
@@ -220,8 +251,11 @@
                            BoundaryCount="1" MiddleCount="3" Size="Size.Small" Color="Color.Primary" aria-label="@localizer["friends_pages"]" />
         }
     </MudStack>
+    }
 </MudPaper>
 
+@if (_tab != "teams")
+{
 <MudPaper Outlined="true" Class="pa-4 mt-4">
     @if (_tab == "blocked")
     {
@@ -250,6 +284,7 @@
         </MudItem>
     </MudGrid>
 </MudPaper>
+}
 
 @code {
     [Parameter] public string ChipId { get; set; } = string.Empty;
@@ -260,7 +295,7 @@
     private bool _busy;
 
     private int _tabIndex;
-    private string _tab = "friends";            // friends | requests | blocked
+    private string _tab = "friends";            // friends | teams | requests | blocked
     private string _requestsView = "requests";  // requests (all) | incoming | outgoing
     private string? _q;
     private string _sort = "added";
@@ -270,6 +305,11 @@
     private string _addId = "";
 
     private FriendsListResponse _page = new();
+    // exvs2-lobbies 2026-11-15: the card's tag teams (Teams tab + team links in the friends list)
+    private List<Team> _teams = new();
+    private Dictionary<uint, List<Team>> _teamsByPartner = new();
+    private bool _teamsLoaded;
+    private TeamsList? _teamsList;
     private HashSet<FriendItem> _selected = new();
 
     protected override async Task OnInitializedAsync()
@@ -282,7 +322,32 @@
             _errorMessage = localizer["invalid_user_login"];
             return;
         }
-        await Load();
+        // deep link: Cards/Friends/{chip}?tab=teams opens the Teams tab
+        var q = new Uri(Nav.Uri).Query;
+        if (TagTeamLinks.ParseEditQuery(q).TeamsTab)
+        {
+            _tabIndex = 1;
+            _tab = "teams";
+        }
+        await Task.WhenAll(Load(), LoadTeams());
+    }
+
+    private async Task LoadTeams()
+    {
+        try
+        {
+            var r = await Http.GetFromJsonAsync<TeamResponse>($"/ui/team/getTeams/{Uri.EscapeDataString(_accessCode)}/{Uri.EscapeDataString(ChipId)}");
+            OnTeamsLoaded(r?.Teams ?? new List<Team>());
+        }
+        catch (Exception) { /* the friends list still works without team links */ }
+        StateHasChanged();
+    }
+
+    private void OnTeamsLoaded(List<Team> teams)
+    {
+        _teams = teams;
+        _teamsByPartner = TagTeamLinks.ByPartner(teams);
+        _teamsLoaded = true;
     }
 
     private string ApiTab() => _tab == "requests" ? _requestsView : _tab;
@@ -329,7 +394,8 @@
     private Task OnTabChanged(int i)
     {
         _tabIndex = i;
-        _tab = i switch { 1 => "requests", 2 => "blocked", _ => "friends" };
+        _tab = i switch { 1 => "teams", 2 => "requests", 3 => "blocked", _ => "friends" };
+        if (_tab == "teams") return Task.CompletedTask;   // TeamsList loads itself
         if (_tab == "blocked" && _sort == "lastPlayed") _sort = "added";
         _pageNo = 1;
         _addId = "";
@@ -350,6 +416,7 @@
 
     private string TabLabel() => _tab switch
     {
+        "teams" => localizer["friends_tab_teams"],
         "requests" => localizer["friends_tab_requests"],
         "blocked" => localizer["friends_tab_blocked"],
         _ => localizer["friends_tab_friends"],
@@ -501,6 +568,7 @@
         if (r.TagTeamsCreated > 0) Snackbar.Add(localizer["friends_tagteam_created"], Severity.Info);
         if (r.TagTeamsDeleted > 0) Snackbar.Add(string.Format(localizer["friends_tagteams_deleted"], r.TagTeamsDeleted), Severity.Info);
         await Load();
+        if (r.TagTeamsCreated > 0 || r.TagTeamsDeleted > 0 || r.Results.Any(x => x.TagTeamCreated)) await LoadTeams();
         return r.Results.Any(x => x.Ok);
     }
 

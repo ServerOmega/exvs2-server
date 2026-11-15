@@ -30,7 +30,7 @@ else
         </MudStack>
     </MudStack>
     <MudStack Class="mt-2">
-        <MudTabs Outlined="true" Position="Position.Top" Rounded="true" Border="true" ApplyEffectsToContainer="true" Class="mt-8" PanelClass="pa-6">
+        <MudTabs @ref="_tabs" Outlined="true" Position="Position.Top" Rounded="true" Border="true" ApplyEffectsToContainer="true" Class="mt-8" PanelClass="pa-6">
             <MudTabPanel Text="@localizer["generalcardinfo"]">
                 <WebUIInfinite.Client.Pages.Components.Customize.CustomizeGeneralInfo
                     CustomizeCardContext="@_customizeCardContext"
@@ -104,8 +104,9 @@ else
             *@
 
             @* exvs2-lobbies: Teams tab re-enabled - creating a team here is the online-tag invite (partner user id + invitation code) *@
-            <MudTabPanel Text="@localizer["teamtag"]">
+            <MudTabPanel ID="@TeamsPanelId" Text="@localizer["teamtag"]">
                 <WebUIInfinite.Client.Pages.Components.Customize.CustomizeTeamTagsTab
+                    FocusTeamId="@_focusTeamId"
                     CustomizeCardContext="@_customizeCardContext"
                     ProgressContext="@_progressContext"
                     SaveTask="() => _teamSaver.Save(_customizeCardContext, _progressContext, Snackbar, StateHasChanged)"

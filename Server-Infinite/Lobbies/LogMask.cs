@@ -69,6 +69,9 @@ public static class LogMask
     private static readonly Regex QuerySecret = new(
         @"(?i)([?&;](?:access_?code|chip_?id|session_?id|boot_?token|access_?token|partner_?token|upload_?token|token)=)([^&#\s""']+)",
         RegexOptions.Compiled);
+    // 2026-11-15 Teams tab: WebUI page routes carry the chip id (/Cards/Teams/{chipId}, /Cards/Friends/{chipId}, …)
+    private static readonly Regex CardsPage = new(
+        @"(?i)(/Cards/(?:Teams|Friends|Customize|ViewDetail|SingularCardMenu)/)([^/?#\s""']+)", RegexOptions.Compiled);
     // fallback: any URL path segment that looks like a chip id (16+ hex) or an access code (16+ digits)
     private static readonly Regex LongHexSegment = new(@"(?<=/)([0-9A-Fa-f]{16,})(?=$|[/?#\s""'])", RegexOptions.Compiled);
 
@@ -82,6 +85,7 @@ public static class LogMask
         s = UiPair.Replace(s, m => m.Groups[1].Value + M(m.Groups[2].Value) + "/" + M(m.Groups[3].Value));
         s = IdThenToken.Replace(s, m => m.Groups[1].Value + M(m.Groups[2].Value));
         s = QuerySecret.Replace(s, m => m.Groups[1].Value + M(m.Groups[2].Value));
+        s = CardsPage.Replace(s, m => m.Groups[1].Value + M(m.Groups[2].Value));
         return LongHexSegment.Replace(s, m => M(m.Groups[1].Value));
     }
 }

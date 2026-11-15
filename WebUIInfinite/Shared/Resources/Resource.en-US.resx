@@ -1414,4 +1414,67 @@
   <data name="friends_result_Disabled" xml:space="preserve">
     <value>Friends are turned off on this server.</value>
   </data>
+  <data name="teams_title" xml:space="preserve">
+    <value>Teams</value>
+  </data>
+  <data name="teams_help" xml:space="preserve">
+    <value>Your online tag teams. Select a team to rename it, change its look, or delete it.</value>
+  </data>
+  <data name="teams_col_team" xml:space="preserve">
+    <value>Team</value>
+  </data>
+  <data name="teams_col_partner" xml:space="preserve">
+    <value>Partner</value>
+  </data>
+  <data name="teams_col_pilotid" xml:space="preserve">
+    <value>Partner pilot ID</value>
+  </data>
+  <data name="teams_col_kind" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="teams_kind_remote" xml:space="preserve">
+    <value>Other server</value>
+  </data>
+  <data name="teams_kind_local" xml:space="preserve">
+    <value>This server</value>
+  </data>
+  <data name="teams_online_tag" xml:space="preserve">
+    <value>Online tag</value>
+  </data>
+  <data name="teams_unnamed" xml:space="preserve">
+    <value>Team #{0}</value>
+  </data>
+  <data name="teams_unknown_partner" xml:space="preserve">
+    <value>Unknown pilot</value>
+  </data>
+  <data name="teams_empty" xml:space="preserve">
+    <value>No tag teams yet. Become friends with someone, or create a team from the editor.</value>
+  </data>
+  <data name="teams_loading" xml:space="preserve">
+    <value>Loading teams…</value>
+  </data>
+  <data name="teams_unavailable" xml:space="preserve">
+    <value>Could not load your teams. Try again in a moment.</value>
+  </data>
+  <data name="teams_edit" xml:space="preserve">
+    <value>Edit team</value>
+  </data>
+  <data name="teams_open_editor" xml:space="preserve">
+    <value>Create or join a team</value>
+  </data>
+  <data name="teams_count" xml:space="preserve">
+    <value>{0} teams</value>
+  </data>
+  <data name="friends_tab_teams" xml:space="preserve">
+    <value>Teams</value>
+  </data>
+  <data name="friends_open_team" xml:space="preserve">
+    <value>Open team {0}</value>
+  </data>
+  <data name="friends_tagteam_pending" xml:space="preserve">
+    <value>Team is being set up</value>
+  </data>
+  <data name="teams_list" xml:space="preserve">
+    <value>Tag teams</value>
+  </data>
 </root>

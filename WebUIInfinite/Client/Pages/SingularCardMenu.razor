@@ -31,11 +31,19 @@
                     @localizer["cardviewdetail"]
                 </MudButton>
             </MudItem>
-            <MudItem xs="12" Class="align-center">
+            <MudItem xs="12" sm="6" Class="align-center">
                 <MudButton Color="Color.Secondary" FullWidth="true" Variant="Variant.Filled"
                            StartIcon="@Icons.Material.Filled.People"
                            OnClick="() => OnFriendsClicked()">
                     @localizer["friends_title"]
+                </MudButton>
+            </MudItem>
+            @* exvs2-lobbies 2026-11-15: Teams next to Friends *@
+            <MudItem xs="12" sm="6" Class="align-center">
+                <MudButton Color="Color.Secondary" FullWidth="true" Variant="Variant.Filled"
+                           StartIcon="@Icons.Material.Filled.Groups"
+                           OnClick="() => OnTeamsClicked()">
+                    @localizer["teams_title"]
                 </MudButton>
             </MudItem>
         </MudGrid>

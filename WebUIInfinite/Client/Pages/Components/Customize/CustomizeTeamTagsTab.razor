@@ -94,6 +94,8 @@
                                 @foreach (var tagTeam in CustomizeCardContext.TeamResponse.Teams)
                                 {
                                     <MudItem xs="12">
+                                        <div id="@($"teamtag-{tagTeam.Id}")" data-team-id="@tagTeam.Id"
+                                             style="@(FocusTeamId != 0 && tagTeam.Id == FocusTeamId ? "outline: 2px solid var(--mud-palette-primary); outline-offset: 2px; border-radius: 6px; scroll-margin-top: 80px" : "scroll-margin-top: 80px")">
                                         @if (tagTeam.IsRemote)
                                         {
                                             <MudText Typo="Typo.caption">@localizer["teamtag_crossserver_remote"] @(string.IsNullOrEmpty(tagTeam.SharedTagCode) ? "" : $"({tagTeam.SharedTagCode})")</MudText>
@@ -101,6 +103,7 @@
                                         <WebUIInfinite.Client.Pages.Components.Customize.Inner.TeamTag TagTeams="@CustomizeCardContext.TeamResponse.Teams" CurrentTeam="@tagTeam" DeletedTeamIds="@CustomizeCardContext.DeletedTeamIds"
                                                                                                OnDeleted="@(() => StateHasChanged())"
                                                                                                EnableImagePreview="@EnableImagePreview"/>
+                                        </div>
                                     </MudItem>
                                 }
                             </MudGrid>
@@ -118,6 +121,22 @@
     
     [Parameter]
     public bool EnableImagePreview { get; set; } = false;
+
+    /// <summary>exvs2-lobbies 2026-11-15: team opened from the Teams list / Friends list (scrolled to and outlined).</summary>
+    [Parameter]
+    public uint FocusTeamId { get; set; } = 0;
+
+    [Inject] private IJSRuntime JS { get; set; } = null!;
+    private bool _scrolledToFocus;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_scrolledToFocus || FocusTeamId == 0) return;
+        if (!CustomizeCardContext.TeamResponse.Teams.Any(t => t.Id == FocusTeamId)) return;
+        _scrolledToFocus = true;
+        try { await JS.InvokeVoidAsync("exvsUi.scrollToId", $"teamtag-{FocusTeamId}"); }
+        catch (Exception) { }
+    }
 
     private const uint MaxTeamCount = 20;
     private uint FriendUserId { get; set; } = 0;

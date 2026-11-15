@@ -29,6 +29,16 @@
         set: (value) => localStorage['BlazorCulture'] = value
     };
 
+    // exvs2-lobbies 2026-11-15: Teams list / Friends list links open the team editor scrolled to that team
+    window.exvsUi = {
+        scrollToId: (id) => {
+            const el = document.getElementById(id);
+            if (!el) return false;
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            return true;
+        }
+    };
+
     window.blazorDarkTheme = {
         get: () => localStorage['BlazorDarkTheme'],
         set: (value) => localStorage['BlazorDarkTheme'] = value

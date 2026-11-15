@@ -1375,4 +1375,67 @@
   <data name="friends_result_Disabled" xml:space="preserve">
     <value>このサーバーではフレンド機能が無効です。</value>
   </data>
+  <data name="teams_title" xml:space="preserve">
+    <value>タッグチーム</value>
+  </data>
+  <data name="teams_help" xml:space="preserve">
+    <value>オンラインタッグのチーム一覧です。チームを選ぶと名前の変更・見た目の変更・削除ができます。</value>
+  </data>
+  <data name="teams_col_team" xml:space="preserve">
+    <value>チーム</value>
+  </data>
+  <data name="teams_col_partner" xml:space="preserve">
+    <value>パートナー</value>
+  </data>
+  <data name="teams_col_pilotid" xml:space="preserve">
+    <value>パートナーのパイロットID</value>
+  </data>
+  <data name="teams_col_kind" xml:space="preserve">
+    <value>種類</value>
+  </data>
+  <data name="teams_kind_remote" xml:space="preserve">
+    <value>他のサーバー</value>
+  </data>
+  <data name="teams_kind_local" xml:space="preserve">
+    <value>このサーバー</value>
+  </data>
+  <data name="teams_online_tag" xml:space="preserve">
+    <value>オンラインタッグ</value>
+  </data>
+  <data name="teams_unnamed" xml:space="preserve">
+    <value>チーム #{0}</value>
+  </data>
+  <data name="teams_unknown_partner" xml:space="preserve">
+    <value>不明なパイロット</value>
+  </data>
+  <data name="teams_empty" xml:space="preserve">
+    <value>タッグチームはまだありません。フレンドになるか、編集画面でチームを作成してください。</value>
+  </data>
+  <data name="teams_loading" xml:space="preserve">
+    <value>チームを読み込み中…</value>
+  </data>
+  <data name="teams_unavailable" xml:space="preserve">
+    <value>チームを読み込めませんでした。しばらくしてからもう一度お試しください。</value>
+  </data>
+  <data name="teams_edit" xml:space="preserve">
+    <value>チームを編集</value>
+  </data>
+  <data name="teams_open_editor" xml:space="preserve">
+    <value>チームを作成・参加</value>
+  </data>
+  <data name="teams_count" xml:space="preserve">
+    <value>{0} チーム</value>
+  </data>
+  <data name="friends_tab_teams" xml:space="preserve">
+    <value>チーム</value>
+  </data>
+  <data name="friends_open_team" xml:space="preserve">
+    <value>チーム {0} を開く</value>
+  </data>
+  <data name="friends_tagteam_pending" xml:space="preserve">
+    <value>チームを準備中</value>
+  </data>
+  <data name="teams_list" xml:space="preserve">
+    <value>タッグチーム</value>
+  </data>
 </root>

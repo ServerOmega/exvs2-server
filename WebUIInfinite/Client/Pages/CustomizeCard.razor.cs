@@ -65,12 +65,24 @@ public partial class CustomizeCard
     [Inject] private TrainingProfileSaver _TrainingProfileSaver { get; set; } = null!;
     
     private bool _loading = true;
+
+    // exvs2-lobbies 2026-11-15: Cards/Customize/{chip}?tab=teams&team={id} (Teams page / Friends list links) opens the
+    // Teams tab at that team.
+    private const string TeamsPanelId = "teams";
+    [Inject] private NavigationManager Nav { get; set; } = null!;
+    private MudTabs? _tabs;
+    private bool _openTeamsTab;
+    private bool _teamsTabOpened;
+    private uint _focusTeamId;
     
     protected override async Task OnInitializedAsync()
     {
         await base.OnInitializedAsync();
 
         EnableImagePreview = Configuration.GetValue<bool>("EnableImagePreview");
+        var deepLink = WebUIInfinite.Shared.Models.TagTeamLinks.ParseEditQuery(new Uri(Nav.Uri).Query);
+        _openTeamsTab = deepLink.TeamsTab;
+        _focusTeamId = deepLink.TeamId;
         
         _breadcrumbs.Add(new BreadcrumbItem("Menu", href: $"Cards/SingularCardMenu/{ChipId}", disabled: false));
 
@@ -110,6 +122,13 @@ public partial class CustomizeCard
     protected override void OnParametersSet()
     {
         _loading = false;
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!_openTeamsTab || _teamsTabOpened || _loading || _tabs is null || _errorMessage is not null) return;
+        _teamsTabOpened = true;
+        _tabs.ActivatePanel(TeamsPanelId);
     }
     
     private async Task SaveAll()

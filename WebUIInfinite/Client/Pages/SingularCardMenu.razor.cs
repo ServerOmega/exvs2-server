@@ -64,6 +64,11 @@ public partial class SingularCardMenu
         NavManager.NavigateTo($"Cards/Friends/{ChipId}");
     }
 
+    private void OnTeamsClicked()
+    {
+        NavManager.NavigateTo(WebUIInfinite.Shared.Models.TagTeamLinks.ListHref(ChipId));
+    }
+
     private void OnViewCardClicked()
     {
         NavManager.NavigateTo($"Cards/ViewDetail/{ChipId}"); 
