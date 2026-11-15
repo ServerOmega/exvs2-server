@@ -236,3 +236,7 @@ exvs2-lobbies `server-sketch/loadtest/hangfix_e2e.py`.
 * Online tag / recruit: the CheckMatching shape the game expects for worlds 5/21/22 (2 clients, both group 0) is a
   guess; `tag_status` meaning unknown; recruit leader rule unknown; tags only within one card server (ids collide
   across servers). Untested in the real game.
+
+## Hosting the matchmaker on a VPS
+See [tools/vps/README.md](tools/vps/README.md): `tools/vps/deploy.sh` builds a committed ref for linux-x64 and runs it
+as the systemd service `exvs2-mm`; local card servers point `MatchUrl`/`StunHost` at the VPS.
