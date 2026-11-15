@@ -107,8 +107,11 @@ public sealed class Matchmaker
         public Room? Room;
         /// <summary>NoCpuPartner: the "held, no short-handed room" line was logged for this unit.</summary>
         public bool NoCpuHoldLogged;
-        /// <summary>continue-pair fix: a 2-human team whose nodes were teammates in a recent room (auto-continue).</summary>
+        /// <summary>continue-pair fix: a lone 2-human team entry that gets an answer before the cabinet gives up
+        /// (scope AnyDuo: every all-human 2-slot team; scope Teammates: only teammates of a recent room).</summary>
         public bool ContinuePair;
+        /// <summary>Both humans were on the same side of a recent room (log only under scope AnyDuo).</summary>
+        public bool RecentTeammates;
         /// <summary>Online tag: the "waiting for partner … not searching" line was logged for this search.</summary>
         public bool PartnerWaitLogged;
         /// <summary>A 2-slot entry whose partner is the game's CPU stand-in ("N").</summary>
@@ -277,6 +280,17 @@ public sealed class Matchmaker
     /// </summary>
     public ContinuePairPolicy ContinuePairMode { get; set; } = ContinuePairPolicy.Off;
     public double ContinuePairSeconds { get; set; } = 20;
+    /// <summary>
+    /// duo fix 2026-11-15 (retest 14:15 PT on 4d855a6): the duo that went black was two former OPPONENTS who teamed
+    /// up on the results screen (friends / tag team), and the 14:07 duo came right after a matchmaker restart (no room
+    /// history). Every lone 2-human team seen so far gave up by itself after 28-34 s and went black, so AnyDuo (default)
+    /// applies <see cref="ContinuePairMode"/> to every all-human 2-slot team entry; Teammates = only teammates of a
+    /// recent room (4d855a6 behaviour).
+    /// </summary>
+    public ContinuePairScopeKind ContinuePairScope { get; set; } = ContinuePairScopeKind.AnyDuo;
+    public enum ContinuePairScopeKind { AnyDuo, Teammates }
+    public static ContinuePairScopeKind ParseContinuePairScope(string? s) =>
+        (s ?? "").Trim().ToLowerInvariant() is "teammates" or "recent" ? ContinuePairScopeKind.Teammates : ContinuePairScopeKind.AnyDuo;
     /// <summary>A pair counts as "continuing" when both nodes were on the same side of one room made at most this many
     /// seconds before the entry (a match + results is well under 15 min).</summary>
     public double ContinuePairWindow { get; set; } = 900;
@@ -289,6 +303,16 @@ public sealed class Matchmaker
     /// back quickly (it re-enters, usually solo). 0 = off (wait for the cabinet's timeout).
     /// </summary>
     public double CpuPartnerCancelSeconds { get; set; } = 0;
+
+    /// <summary>
+    /// 4-cab retest 14:17-14:21 PT: after the "partner lost" popup a cabinet that answered "No" keeps a CPU wingman for
+    /// the rest of its credit and re-enters as human + CPU partner ("N", 2 slots) after every MATCH_CANCELED (cab 1,
+    /// node 1210, 20+ times), so with three other humans searching no room ever formed. NoCpuPartner exists so the
+    /// server never INVENTS a CPU partner for a solo; this cabinet already has one. When true, such a team entry may
+    /// be placed in a FULL room against two humans (a duo or two solos), or against another CPU-partner team; never
+    /// in a short-handed room. All-human rooms are still preferred. The fast cancel is skipped while this is on.
+    /// </summary>
+    public bool PlaceCpuPartnerTeams { get; set; } = false;
 
     public static ContinuePairPolicy ParseContinuePairMode(string? s) => (s ?? "").Trim().ToLowerInvariant() switch
     {
@@ -457,7 +481,11 @@ public sealed class Matchmaker
     {
         var t = Unit.From(e, now);
         t.OneOnOne = !t.Pair && OneOnOneWorlds.Contains(t.World);
-        lock (_gate) t.ContinuePair = IsContinuePair(t, now);
+        lock (_gate)
+        {
+            t.RecentTeammates = IsContinuePair(t, now);
+            t.ContinuePair = ContinuePairScope == ContinuePairScopeKind.AnyDuo ? IsLoneDuo(t) : t.RecentTeammates;
+        }
         if (Realms != null)
             t.Realms = t.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
         if (InStoreWorlds.Contains(t.World) && !string.Equals(InStoreScope, "ShopCode", StringComparison.OrdinalIgnoreCase))
@@ -533,7 +561,8 @@ public sealed class Matchmaker
             if (NoCpuPartner && !t.OneOnOne && !t.Pair && t.HasCpuPartner)
                 (Warn ?? Log)?.Invoke($"NOCPU-WARN node={e.Myclient.NodeId} {t.WorldName} entry has a CPU partner (\"N\"): " +
                                       "never placed while NoCpuPartner is on (its results screen would hang); " +
-                                      (CpuPartnerCancelSeconds > 0 ? $"MATCH_CANCELED after {CpuPartnerCancelSeconds:0}s" : "it waits for its own timeout"));
+                                      (PlaceCpuPartnerTeams ? "placed only as a team in a full room vs 2 humans" :
+                                       CpuPartnerCancelSeconds > 0 ? $"MATCH_CANCELED after {CpuPartnerCancelSeconds:0}s" : "it waits for its own timeout"));
             TryMatch(now);
             Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key}" +
                         (t.TagCodes.Length > 0 ? $" tag={string.Join(",", t.TagCodes.Select(TagInviteStore.MaskCode))}" : "") +
@@ -582,6 +611,8 @@ public sealed class Matchmaker
             t.LastSeen = now;
             if (t.Room == null) TryMatch(now);           // bands widen / fill timer runs with time
             if (t.Room != null) return (ErrorCode.Success, t.Room, t.ApplyId);
+            if (!_byNode.ContainsKey(nodeId))            // TryMatch dropped it (continue pair, no stand-in id): say so now
+                return (_ended.Remove(nodeId) ? ErrorCode.MatchCanceled : ErrorCode.ErrMatchNoentry, null, 0);
             if (PartnerWaitLogAfter > 0 && !t.PartnerWaitLogged && t.Pair && t.World == OnlineTagWorld &&
                 now - t.Created >= PartnerWaitLogAfter)
             {
@@ -595,7 +626,7 @@ public sealed class Matchmaker
                                      "(the cabinet would cancel itself at ~30s and the pair would wait on each other)");
                 return (ErrorCode.MatchCanceled, null, 0);
             }
-            if (NoCpuPartner && CpuPartnerCancelSeconds > 0 && !t.OneOnOne && !t.Pair && t.HasCpuPartner &&
+            if (NoCpuPartner && !PlaceCpuPartnerTeams && CpuPartnerCancelSeconds > 0 && !t.OneOnOne && !t.Pair && t.HasCpuPartner &&
                 now - t.Created >= CpuPartnerCancelSeconds)
             {
                 Drop(t, now, reason: $"CPU-partner entry: never placed while NoCpuPartner is on, cancelled after " +
@@ -746,10 +777,11 @@ public sealed class Matchmaker
             // most even split by level, then smallest level spread, then FIFO
             double Avg(List<Unit> s) => s.Sum(u => (double)u.Level * u.Slots) / Math.Max(1, s.Sum(u => u.Slots));
             var spread = units.Max(u => u.Level) - units.Min(u => u.Level);
-            return (spread * 1000 + Math.Abs(Avg(sides.S0) - Avg(sides.S1)), order, 0);
+            return (units.Count(u => u.HasCpuPartner) * 1e6 + spread * 1000 + Math.Abs(Avg(sides.S0) - Avg(sides.S1)), order, 0);
         }
         var softs = units.Where(u => u.Soft != null).Select(u => u.Soft).Distinct().Count();
-        return (Math.Max(0, softs - 1) * 100 + order, _rng.NextDouble(), 0);   // random split = shuffle
+        var cpuTeams = units.Count(u => u.HasCpuPartner);                      // PlaceCpuPartnerTeams: all-human first
+        return (cpuTeams * 10000 + Math.Max(0, softs - 1) * 100 + order, _rng.NextDouble(), 0);   // random split = shuffle
     }
 
     private (List<Unit>, List<Unit>)? BestRoom(Unit anchor, List<Unit> pool, Dictionary<Unit, int> idx, double now, bool shortHanded, bool ignoreSoft = false)
@@ -769,8 +801,11 @@ public sealed class Matchmaker
                 }
                 else if (slots != 2 * TeamSlots) continue;
                 // NoCpuPartner: every seat must be a human (a full room's two sides are 2 slots each, so every solo
-                // gets a human partner); a team entry with a CPU partner is never placed
-                if (NoCpuPartner && units.Any(u => u.HasCpuPartner)) continue;
+                // gets a human partner); a team entry that brings its own CPU partner is placed only in a full room
+                // when PlaceCpuPartnerTeams is on (no solo ever gets a CPU partner from the server)
+                if (NoCpuPartner && units.Any(u => u.HasCpuPartner) &&
+                    !(PlaceCpuPartnerTeams && !shortHanded && units.Where(u => u.HasCpuPartner).All(u => u.IsTeam && u.Slots == TeamSlots)))
+                    continue;
 
                 var ok = true;
                 for (var i = 0; i < units.Count && ok; i++)
@@ -864,9 +899,16 @@ public sealed class Matchmaker
                     if (NoCpuPartner && a.ContinuePair && ContinuePairMode == ContinuePairPolicy.VsCpu &&
                         now - a.Created >= ContinuePairSeconds)
                     {
-                        Log?.Invoke($"continue pair: nodes=[{string.Join(",", a.NodeIds)}] alone after {now - a.Created:0}s, " +
-                                    "lone team vs CPU (no human gets a CPU partner)");
-                        MakeLoneTeamRoom(a, now);
+                        // The bare lone-team room (both humans group 0, no other clients) is NOT played by the game:
+                        // 2026-11-15 02:00 PT test, the pair got rooms 1-3 and re-entered ~26 s after each. Two CPU
+                        // stand-in opponents in group 1 (the humans' own 2nd node ids) were played (01:23 PT room 1,
+                        // result saved 01:26). No human gets a CPU partner.
+                        Log?.Invoke($"continue pair: nodes=[{string.Join(",", a.NodeIds)}] " +
+                                    $"({(a.RecentTeammates ? "recent teammates" : "duo")}) alone after {now - a.Created:0}s, " +
+                                    "team vs 2 CPU stand-ins (no human gets a CPU partner)");
+                        if (!MakeHumansVsCpuRoom(new List<Unit> { a }, now))
+                            Drop(a, now, reason: "continue pair: no free 2nd node id for a CPU stand-in, MATCH_CANCELED " +
+                                                 "instead of a room the game would not play");
                         made = true;
                         continue;
                     }
@@ -1101,6 +1143,10 @@ public sealed class Matchmaker
         c.Properties.Add(new Client.Property { PropertyId = 0, PropertyValue = "N" });
         return c;
     }
+
+    /// <summary>duo fix: a 2-slot team entry of two humans (not a pair-world entry, not 1on1).</summary>
+    private bool IsLoneDuo(Unit t) => !t.Pair && !t.OneOnOne && t.Slots == TeamSlots && t.Clients.Count == 2 &&
+                                     t.Clients.All(Unit.IsHuman);
 
     /// <summary>continue-pair fix: both humans of a 2-slot all-human team were on the same side of one recent room.</summary>
     private bool IsContinuePair(Unit t, double now)

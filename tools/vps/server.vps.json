@@ -53,8 +53,10 @@
             "LoneTeamVsCpu":  false,
             "NoCpuPartner":  true,
             "ContinuePairMode":  "VsCpu",
-            "ContinuePairSeconds":  18,
-            "CpuPartnerCancelSeconds":  5
+            "ContinuePairSeconds":  12,
+            "ContinuePairScope":  "AnyDuo",
+            "CpuPartnerCancelSeconds":  5,
+            "PlaceCpuPartnerTeams":  true
         },
         "OnlineTag":  {
             "OpenCodeExpiryDays":  7,

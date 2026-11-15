@@ -91,13 +91,22 @@ public class OnlineMatchingConfigurations
     /// <summary>continue-pair fix 2026-11-15: what happens to two teammates the game auto-continues as a pair after the
     /// results screen when no 4-human room can form (with NoCpuPartner they used to wait, the cabinet cancelled itself
     /// at ~30 s and both cabinets went black). "Cancel" = MATCH_CANCELED after ContinuePairSeconds;
-    /// "VsCpu" (default) = the pair plays a lone-team-vs-CPU room; "Off" = old behaviour.</summary>
+    /// "VsCpu" (default) = the pair plays a room against two CPU stand-ins; "Off" = old behaviour.</summary>
     public string ContinuePairMode { get; set; } = "VsCpu";
     /// <summary>Seconds a continuing pair waits for a 4-human room first (keep below the cabinet's ~30 s give-up).</summary>
-    public double ContinuePairSeconds { get; set; } = 18;
+    public double ContinuePairSeconds { get; set; } = 12;
+    /// <summary>"AnyDuo" (default) = every lone all-human 2-slot team entry (results-screen team-ups of former
+    /// opponents, friends, duos picked on TEAM SELECT); "Teammates" = only teammates of a recent room. Keep
+    /// ContinuePairSeconds at or below ~12: a pair leader polls ~3 s after entry and then every ~15 s, and the cabinet
+    /// gave up after 28-34 s, so the answer must be ready by the second poll.</summary>
+    public string ContinuePairScope { get; set; } = "AnyDuo";
     /// <summary>With NoCpuPartner: seconds before a 2v2 entry with a CPU partner ("N"), which is never placed, gets
     /// MATCH_CANCELED instead of waiting for the cabinet's own 150 s timeout. 0 = off.</summary>
     public double CpuPartnerCancelSeconds { get; set; } = 5;
+    /// <summary>With NoCpuPartner: a team entry that already has a CPU partner (the game's own choice, e.g. "No" on
+    /// the partner-lost popup) may be placed in a full room against two humans. true (default) also turns the fast
+    /// cancel off; false = never placed (4d855a6 behaviour).</summary>
+    public bool PlaceCpuPartnerTeams { get; set; } = true;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>

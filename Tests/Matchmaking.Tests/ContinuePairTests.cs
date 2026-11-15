@@ -38,11 +38,13 @@ public class ContinuePairTests
         return e;
     }
 
-    private static Matchmaker New(Matchmaker.ContinuePairPolicy mode, List<string>? log = null, double postMatch = 1800) =>
+    private static Matchmaker New(Matchmaker.ContinuePairPolicy mode, List<string>? log = null, double postMatch = 1800,
+        Matchmaker.ContinuePairScopeKind scope = Matchmaker.ContinuePairScopeKind.Teammates) =>
         new(fillAfter: 3, allowPartial: true, softWait: 15, seed: 1)
         {
             StaleAfter = 1e6, MaxFillWait = 3, InStoreFillAfter = 3, InStoreMaxFillWait = 3,
             NoCpuPartner = true, ContinuePairMode = mode, ContinuePairSeconds = 20, PostMatchWindow = postMatch,
+            ContinuePairScope = scope,
             Log = log == null ? null : log.Add,
         };
 
@@ -78,7 +80,7 @@ public class ContinuePairTests
     }
 
     [Fact]
-    public void VsCpu_mode_gives_the_continuing_pair_a_lone_team_room()
+    public void VsCpu_mode_gives_the_continuing_pair_a_room_against_two_cpu_stand_ins()
     {
         var mm = New(Matchmaker.ContinuePairPolicy.VsCpu);
         var (mates, _) = PlayOneRoom(mm);
@@ -86,9 +88,27 @@ public class ContinuePairTests
         Assert.Null(mm.Check(mates.Item1, 440).Room);
         var room = mm.Check(mates.Item1, 451).Room;
         Assert.NotNull(room);
-        Assert.Equal(2, room!.Clients.Count);
-        Assert.All(room.Clients, c => Assert.Equal(0u, c.GroupId));                // both humans one side, CPUs opposite
-        Assert.Equal(new[] { mates.Item1, mates.Item2 }.OrderBy(x => x), room.Clients.Select(c => c.Client.NodeId).OrderBy(x => x));
+        AssertTeamVsTwoStandIns(room!, mates.Item1, mates.Item2);
+    }
+
+    /// <summary>The shape the game played at 01:23 PT: both humans group 0, two CPU stand-ins (PCB00000NPC, "N", the
+    /// humans' 2nd node ids, no address) group 1. Not the bare 2-client lone-team room the game re-entered from.</summary>
+    private static void AssertTeamVsTwoStandIns(Matchmaker.Room room, uint h1, uint h2)
+    {
+        Assert.Equal(4, room.Clients.Count);
+        Assert.Equal(2, room.Humans);
+        var g0 = room.Clients.Where(c => c.GroupId == 0).ToList();
+        var g1 = room.Clients.Where(c => c.GroupId == 1).ToList();
+        Assert.Equal(new[] { h1, h2 }.OrderBy(x => x), g0.Select(c => c.Client.NodeId).OrderBy(x => x));
+        Assert.All(g0, c => Assert.True(Matchmaker.Unit.IsHuman(c.Client)));
+        Assert.Equal(2, g1.Count);
+        Assert.All(g1, c =>
+        {
+            Assert.False(Matchmaker.Unit.IsHuman(c.Client));
+            Assert.Equal(Matchmaker.NpcSerial, c.Client.PcbSerial);
+            Assert.Equal("0.0.0.0", c.Client.GlobalIpaddress);
+        });
+        Assert.Equal(new[] { h1 + 1, h2 + 1 }.OrderBy(x => x), g1.Select(c => c.Client.NodeId).OrderBy(x => x));
     }
 
     [Fact]
@@ -259,6 +279,212 @@ public class ContinuePairTests
         Assert.NotNull(room);
         Assert.Equal(2, room!.Humans);
     }
+
+    // ---- duo fix (retest 14:15 PT on 4d855a6): scope AnyDuo, 12 s ----
+
+    private Matchmaker NewAnyDuo(List<string>? log = null)
+    {
+        var mm = New(Matchmaker.ContinuePairPolicy.VsCpu, log, scope: Matchmaker.ContinuePairScopeKind.AnyDuo);
+        mm.ContinuePairSeconds = 12;
+        return mm;
+    }
+
+    [Fact]
+    public void AnyDuo_former_opponents_who_team_up_on_results_get_a_cpu_room_by_the_second_poll()
+    {
+        // 14:11:41 room 1: cab 4 + cab 1 (g0) vs cab 2 + cab 3 (g1); 14:15:12 cab 1 + cab 2 entered as a team, the
+        // leader polled at +3, +18, +33 s and cancelled itself at +34 s (popup, black screen).
+        var log = new List<string>();
+        var mm = NewAnyDuo(log);
+        var (m0, m1) = PlayOneRoom(mm);
+        uint lead = m0.Item2, member = m1.Item1;                 // opponents in the last room
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(lead, member, apply: 19), 211));
+        Assert.Null(mm.Check(lead, 214).Room);                    // +3 s: still waiting for 4 humans
+        var room = mm.Check(lead, 229).Room;                      // +18 s: second poll gets the CPU room
+        Assert.NotNull(room);
+        AssertTeamVsTwoStandIns(room!, lead, member);
+        Assert.Equal(room!.RoomId, mm.Check(member, 230).Room!.RoomId);   // the member's poll sees the same room
+        Assert.Contains(log, l => l.Contains("continue pair") && l.Contains("(duo)") && l.Contains("CPU stand-ins"));
+    }
+
+    [Fact]
+    public void AnyDuo_works_with_no_room_history_after_a_matchmaker_restart()
+    {
+        // 14:07:43: cab 2 + cab 3 entered as a team 3 min after the VPS restart (no _lastSideByNode)
+        var mm = NewAnyDuo();
+        uint a = _node += 2, b = _node += 2;
+        mm.Entry(Entry(a, b, apply: 3), 100);
+        Assert.Null(mm.Check(a, 103).Room);
+        var room = mm.Check(a, 118).Room;
+        Assert.NotNull(room);
+        AssertTeamVsTwoStandIns(room!, a, b);
+    }
+
+    [Fact]
+    public void AnyDuo_still_prefers_four_humans_within_the_wait()
+    {
+        var mm = NewAnyDuo();
+        uint a = _node += 2, b = _node += 2, s1 = _node += 2, s2 = _node += 2;
+        mm.Entry(Entry(a, b), 100);
+        mm.Entry(Entry(s1), 105);
+        mm.Entry(Entry(s2), 108);
+        var room = mm.Check(a, 109).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        Assert.All(room.Clients, c => Assert.True(Matchmaker.Unit.IsHuman(c.Client)));
+    }
+
+    [Fact]
+    public void AnyDuo_two_duos_make_a_four_human_room()
+    {
+        var mm = NewAnyDuo();
+        uint a = _node += 2, b = _node += 2, c = _node += 2, d = _node += 2;
+        mm.Entry(Entry(a, b), 100);
+        mm.Entry(Entry(c, d), 104);
+        var room = mm.Check(a, 105).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+    }
+
+    [Fact]
+    public void AnyDuo_does_not_touch_solos_or_cpu_partner_entries()
+    {
+        var mm = NewAnyDuo();
+        uint s = _node += 2, c = _node += 2;
+        mm.Entry(Entry(s), 100);
+        mm.Entry(CpuPartnerEntry(c), 100);
+        Assert.Null(mm.Check(s, 130).Room);                       // a solo keeps waiting for 4 humans
+        Assert.Null(mm.Check(c, 130).Room);                       // CPU-partner entry is never placed (fast cancel off here)
+    }
+
+    [Fact]
+    public void AnyDuo_cancels_instead_of_a_bare_lone_team_room_when_no_stand_in_node_is_free()
+    {
+        var log = new List<string>();
+        var mm = NewAnyDuo(log);
+        uint a = _node += 2;
+        uint b = a + 1;                                           // b is a's 2nd node id: one stand-in id is taken
+        uint s = b + 1;                                           // and b's 2nd id is a waiting solo
+        mm.Entry(Entry(s), 100);
+        mm.Entry(Entry(a, b), 100);
+        _node = s + 2;
+        Assert.Null(mm.Check(a, 103).Room);
+        var r = mm.Check(a, 113);
+        Assert.Null(r.Room);
+        Assert.Equal(ErrorCode.MatchCanceled, r.Code);
+        Assert.True(log.Any(l => l.Contains("no free 2nd node id")), string.Join("\n", log));
+        Assert.DoesNotContain(log, l => l.Contains("lone-team-vs-cpu"));
+    }
+
+    [Fact]
+    public void AnyDuo_cancel_mode_cancels_any_duo_at_the_threshold()
+    {
+        var mm = New(Matchmaker.ContinuePairPolicy.Cancel, scope: Matchmaker.ContinuePairScopeKind.AnyDuo);
+        mm.ContinuePairSeconds = 12;
+        uint a = _node += 2, b = _node += 2;
+        mm.Entry(Entry(a, b), 100);
+        Assert.Equal(ErrorCode.Success, mm.Check(a, 103).Code);
+        Assert.Equal(ErrorCode.MatchCanceled, mm.Check(a, 118).Code);
+    }
+
+    // ---- PlaceCpuPartnerTeams (retest 14:17-14:21 PT: cab 1 re-entered with its CPU wingman 20+ times) ----
+
+    private Matchmaker NewPlace()
+    {
+        var mm = NewAnyDuo();
+        mm.CpuPartnerCancelSeconds = 5;
+        mm.PlaceCpuPartnerTeams = true;
+        return mm;
+    }
+
+    [Fact]
+    public void A_cpu_partner_team_plus_two_solos_make_a_full_room_with_the_solos_together()
+    {
+        // 22:21: queue = 1210 (+N), 1208, 1212 (+1216 on and off) -> before: NOCPU hold forever
+        var mm = NewPlace();
+        uint c = _node += 2, s1 = _node += 2, s2 = _node += 2;
+        mm.Entry(CpuPartnerEntry(c), 100);
+        mm.Entry(Entry(s1), 101);
+        mm.Entry(Entry(s2), 102);
+        var room = mm.Check(s1, 103).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Clients.Count);
+        Assert.Equal(3, room.Humans);
+        var cg = room.Clients.First(x => x.Client.NodeId == c).GroupId;
+        var cpu = room.Clients.Single(x => !Matchmaker.Unit.IsHuman(x.Client));
+        Assert.Equal(cg, cpu.GroupId);                                            // its own CPU wingman, same side
+        Assert.All(room.Clients.Where(x => x.Client.NodeId == s1 || x.Client.NodeId == s2), x => Assert.NotEqual(cg, x.GroupId));
+        Assert.Equal(room.RoomId, mm.Check(c, 104).Room!.RoomId);
+    }
+
+    [Fact]
+    public void A_cpu_partner_team_is_not_fast_cancelled_while_placement_is_on()
+    {
+        var mm = NewPlace();
+        uint c = _node += 2;
+        mm.Entry(CpuPartnerEntry(c), 100);
+        Assert.Equal(ErrorCode.Success, mm.Check(c, 110).Code);
+    }
+
+    [Fact]
+    public void A_cpu_partner_team_vs_a_duo_makes_a_full_room()
+    {
+        var mm = NewPlace();
+        uint c = _node += 2, a = _node += 2, b = _node += 2;
+        mm.Entry(CpuPartnerEntry(c), 100);
+        mm.Entry(Entry(a, b), 101);
+        var room = mm.Check(a, 102).Room;                                         // before the duo's 12 s CPU-room timer
+        Assert.NotNull(room);
+        Assert.Equal(3, room!.Humans);
+        Assert.Equal(1, room.Clients.Count(x => !Matchmaker.Unit.IsHuman(x.Client)));
+    }
+
+    [Fact]
+    public void A_cpu_partner_team_never_gets_a_short_handed_room()
+    {
+        var mm = NewPlace();
+        uint c = _node += 2, s1 = _node += 2;
+        mm.Entry(CpuPartnerEntry(c), 100);
+        mm.Entry(Entry(s1), 100);
+        Assert.Null(mm.Check(c, 140).Room);                                       // a solo would need a CPU partner
+        Assert.Null(mm.Check(s1, 140).Room);
+    }
+
+    [Fact]
+    public void Four_humans_are_preferred_over_a_cpu_partner_team()
+    {
+        // a CPU-partner team never takes a seat four humans already filled (Score also ranks all-human rooms first)
+        var mm = NewPlace();
+        uint c = _node += 2, s1 = _node += 2, s2 = _node += 2, s3 = _node += 2, s4 = _node += 2;
+        mm.Entry(Entry(s1), 100);
+        mm.Entry(Entry(s2), 100);
+        mm.Entry(Entry(s3), 100);
+        mm.Entry(Entry(s4), 100);
+        mm.Entry(CpuPartnerEntry(c), 100);
+        var room = mm.Check(s1, 101).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        Assert.Null(mm.Check(c, 101).Room);
+        Assert.Equal(ErrorCode.Success, mm.Check(c, 101).Code);                   // still waiting, not cancelled
+    }
+
+    [Fact]
+    public void Placement_off_keeps_the_old_refusal()
+    {
+        var mm = NewAnyDuo();
+        uint c = _node += 2, s1 = _node += 2, s2 = _node += 2;
+        mm.Entry(CpuPartnerEntry(c), 100);
+        mm.Entry(Entry(s1), 101);
+        mm.Entry(Entry(s2), 102);
+        Assert.Null(mm.Check(s1, 103).Room);
+    }
+
+    [Theory]
+    [InlineData("AnyDuo", Matchmaker.ContinuePairScopeKind.AnyDuo)]
+    [InlineData("", Matchmaker.ContinuePairScopeKind.AnyDuo)]
+    [InlineData(null, Matchmaker.ContinuePairScopeKind.AnyDuo)]
+    [InlineData(" teammates ", Matchmaker.ContinuePairScopeKind.Teammates)]
+    public void ParseScope(string? s, Matchmaker.ContinuePairScopeKind want) => Assert.Equal(want, Matchmaker.ParseContinuePairScope(s));
 
     [Theory]
     [InlineData("Cancel", Matchmaker.ContinuePairPolicy.Cancel)]
