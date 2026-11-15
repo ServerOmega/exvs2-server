@@ -34,7 +34,7 @@ public class SaveVscResultCommandHandler : IRequestHandler<SaveVscResultCommand,
         var cardId = request.Request.save_vsc_result.PilotId;
 
         var cardProfile = _context.CardProfiles
-            .FirstOrDefault(x => x.SessionId == sessionId && x.Id == cardId);
+            .FirstOrDefault(x => x.SessionId == sessionId && x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(cardId));
 
         if (cardProfile == null)
         {

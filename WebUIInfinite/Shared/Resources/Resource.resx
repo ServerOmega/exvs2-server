@@ -108,4 +108,40 @@
   <data name="bgm_safe_mode_hint" xml:space="preserve">
     <value>Tips: Enabling Game Commentary Mode will disable BGM play settings.</value>
   </data>
-</root>
+  <data name="teamtag_crossserver" xml:space="preserve">
+    <value>Partner on another card server</value>
+  </data>
+    <data name="teamtag_crossserver_help" xml:space="preserve">
+    <value>Use this when each of you keeps your own cards on a different card server, and both servers point at the same matchmaker. One partner taps Create a code and sends that code to the other. The other partner types it under Join a partner's code and taps Join. Then open this tab again (or reload) so the team appears on both sides. Same-server friends should still use Friend's User ID and Invitation Code below.</value>
+  </data>
+    <data name="teamtag_crossserver_create" xml:space="preserve">
+    <value>Create a code</value>
+  </data>
+    <data name="teamtag_crossserver_yourcode" xml:space="preserve">
+    <value>Your partner code (the other person enters this under Join)</value>
+  </data>
+    <data name="teamtag_crossserver_joinlabel" xml:space="preserve">
+    <value>Partner's code</value>
+  </data>
+    <data name="teamtag_crossserver_join" xml:space="preserve">
+    <value>Join</value>
+  </data>
+    <data name="teamtag_crossserver_remote" xml:space="preserve">
+    <value>On another card server</value>
+  </data>
+    <data name="teamtag_crossserver_failed" xml:space="preserve">
+    <value>Could not create or join that partner code. Check that both card servers use the same matchmaker.</value>
+  </data>
+    <data name="teamtag_crossserver_created" xml:space="preserve">
+    <value>Send this code to your partner. They enter it under Partner's code and tap Join.</value>
+  </data>
+    <data name="teamtag_crossserver_joined" xml:space="preserve">
+    <value>You joined the team. Ask your partner to reopen the Teams tab so the team appears on their side too.</value>
+  </data>
+    <data name="teamtag_crossserver_blank" xml:space="preserve">
+    <value>Enter the partner code your teammate created.</value>
+  </data>
+  <data name="teamtag_yourpilotid" xml:space="preserve">
+    <value>Your Online Tag ID (set automatically; shown for reference)</value>
+  </data>
+  </root>

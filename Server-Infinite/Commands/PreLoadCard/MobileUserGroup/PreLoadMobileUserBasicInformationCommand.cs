@@ -15,7 +15,7 @@ public class PreLoadMobileUserBasicInformationCommand : IPreLoadMobileUserGroupC
 
     public void Fill(CardProfile cardProfile, Response.PreLoadCard.MobileUserGroup mobileUserGroup)
     {
-        mobileUserGroup.UserId = (uint)cardProfile.Id;
+        mobileUserGroup.UserId = ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id);
         mobileUserGroup.PlayerName = cardProfile.UserName;
         mobileUserGroup.KeyconfigNumber = 1;
         mobileUserGroup.Gp = cardProfile.Gp;

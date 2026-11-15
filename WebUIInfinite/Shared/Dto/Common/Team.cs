@@ -14,4 +14,13 @@ public class Team
     public uint BgmId { get; set; } = 0;
     public uint NameColorId { get; set; } = 0;
     public bool OnlineTag { get; set; } = false;
+
+    /// <summary>True when the partner is on another card server (no local card row).</summary>
+    public bool IsRemote { get; set; } = false;
+
+    /// <summary>Partner's globally unique wire pilot id (same-server: ServerId * 1_000_000 + local id).</summary>
+    public uint PartnerPilotId { get; set; } = 0;
+
+    /// <summary>Shared cross-server partner code; empty for same-server teams.</summary>
+    public string SharedTagCode { get; set; } = string.Empty;
 }

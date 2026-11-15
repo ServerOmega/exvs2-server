@@ -1087,4 +1087,40 @@
   <data name="main_title" xml:space="preserve"><value>メイン称号</value></data>
   <data name="sub_title_1" xml:space="preserve"><value>サブ称号1</value></data>
   <data name="sub_title_2" xml:space="preserve"><value>サブ称号2</value></data>
+  <data name="teamtag_yourpilotid" xml:space="preserve">
+    <value>オンラインタグID（自動設定、参考表示）</value>
+  </data>
+  <data name="teamtag_crossserver" xml:space="preserve">
+    <value>別のカードサーバーのパートナー</value>
+  </data>
+  <data name="teamtag_crossserver_help" xml:space="preserve">
+    <value>各自が別のカードサーバーで自分のカードを使い、両方のサーバーが同じマッチメーカーを指しているときに使います。どちらかが「コードを作成」を押し、そのコードを相手に伝えます。相手は「相手のパートナーコード」に入力して「参加」を押します。その後、このタブを開き直す（または再読み込みする）と、両方にチームが表示されます。同じカードサーバーの友人は、下の「フレンドのユーザーID」と「招待コード」を使ってください。</value>
+  </data>
+  <data name="teamtag_crossserver_create" xml:space="preserve">
+    <value>コードを作成</value>
+  </data>
+  <data name="teamtag_crossserver_yourcode" xml:space="preserve">
+    <value>あなたのパートナーコード（相手が「参加」欄に入力）</value>
+  </data>
+  <data name="teamtag_crossserver_joinlabel" xml:space="preserve">
+    <value>相手のパートナーコード</value>
+  </data>
+  <data name="teamtag_crossserver_join" xml:space="preserve">
+    <value>参加</value>
+  </data>
+  <data name="teamtag_crossserver_remote" xml:space="preserve">
+    <value>別のカードサーバー</value>
+  </data>
+  <data name="teamtag_crossserver_failed" xml:space="preserve">
+    <value>パートナーコードの作成または参加に失敗しました。両方のカードサーバーが同じマッチメーカーを使っているか確認してください。</value>
+  </data>
+  <data name="teamtag_crossserver_created" xml:space="preserve">
+    <value>このコードを相手に伝えてください。相手は「相手のパートナーコード」に入力して「参加」を押します。</value>
+  </data>
+  <data name="teamtag_crossserver_joined" xml:space="preserve">
+    <value>チームに参加しました。相手にもチームズタブを開き直してもらうと、相手側にも表示されます。</value>
+  </data>
+  <data name="teamtag_crossserver_blank" xml:space="preserve">
+    <value>相手が作成したパートナーコードを入力してください。</value>
+  </data>
 </root>

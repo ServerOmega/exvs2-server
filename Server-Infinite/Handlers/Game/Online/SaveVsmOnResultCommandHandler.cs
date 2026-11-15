@@ -39,7 +39,7 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
         {
             string sessionId = save.SessionId;
             long pilotId = save.PilotId;
-            var cardProfile = _context.CardProfiles.FirstOrDefault(x => x.SessionId == sessionId && (long)x.Id == pilotId);
+            var cardProfile = _context.CardProfiles.FirstOrDefault(x => x.SessionId == sessionId && x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(pilotId));
             if (cardProfile != null)
             {
                 _logger.LogInformation("SaveVsmOnResult CardId={CardId} badge_id={BadgeId} badge_point={Point}", cardProfile.Id, save.Result.BadgeId, save.Result.ObtainedBadgePoint);

@@ -85,7 +85,12 @@ public sealed class Matchmaker
         public bool OneOnOne;
         /// <summary>attr2 as sent (world 5: the pair key; world 22: the team class).</summary>
         public long Attr2;
+        /// <summary>Key without attr2 (game|version|world|attr1). World 5 buckets use this so a shared
+        /// tag code can still pair when the two cabinets' attr2 values disagree.</summary>
+        public string BaseKey = "";
         public string Key = "";
+        /// <summary>Shared cross-server tag codes registered for this cabinet's am_id; empty for same-server / legacy.</summary>
+        public string[] TagCodes = Array.Empty<string>();
         public long? Soft;
         public long Level;
         public uint SeqNum, CreateRoom;
@@ -130,8 +135,9 @@ public sealed class Matchmaker
             u.Pair = policy == Policy.Pair;
             u.Attr2 = attrs.GetValueOrDefault(AExtra);
             if (u.Pair && e.MatchingTimeout == 0) u.Timeout = u.World == OnlineTagWorld ? OnlineTagTimeout : RecruitTimeout;
-            u.Key = $"{e.World?.MuchaGameId}|{e.World?.Version}|{u.World}|{attrs.GetValueOrDefault(AGroup)}";
-            // world 5: only identical pair keys meet; world 22: same team class; world 21: one first-come pool
+            u.BaseKey = $"{e.World?.MuchaGameId}|{e.World?.Version}|{u.World}|{attrs.GetValueOrDefault(AGroup)}";
+            u.Key = u.BaseKey;
+            // world 5: only identical pair keys meet (unless a shared tag code is registered); world 22: same team class; world 21: one first-come pool
             if (policy is Policy.Class or Policy.Hard || (u.Pair && u.World != CasualRecruitWorld))
                 u.Key += $"|{attrs.GetValueOrDefault(AExtra)}";
             u.Soft = policy == Policy.Soft ? attrs.GetValueOrDefault(AExtra) : null;
@@ -156,6 +162,9 @@ public sealed class Matchmaker
     private readonly object _gate = new();
     private readonly Dictionary<uint, Unit> _byNode = new();
     private readonly List<Unit> _queue = new();
+    private readonly Dictionary<uint, string[]> _tagByAm = new();
+    /// <summary>Optional persisted invite / am_id→code store (the shared matchmaker). When null, <see cref="RegisterTagSearch"/> uses an in-memory map.</summary>
+    public TagInviteStore? Invites { get; init; }
     private readonly Dictionary<uint, double> _ended = new();   // node -> when its unit was dropped by the server
     private readonly Random _rng;
     private uint _nextRoom = 1;
@@ -270,6 +279,46 @@ public sealed class Matchmaker
         _rng = seed == 0 ? new Random() : new Random(seed);
     }
 
+    /// <summary>
+    /// Bind the shared tag codes this am_id will search with on world 5. Called by the card server
+    /// (LoadCard / /tag/register) before the cabinet's EntryMatching arrives. Empty codes clear the binding.
+    /// </summary>
+    public void RegisterTagSearch(uint amId, IEnumerable<string> codes)
+    {
+        if (amId == 0) return;
+        if (Invites != null)
+        {
+            Invites.RegisterSearch(amId, codes);
+            return;
+        }
+        var list = (codes ?? Array.Empty<string>())
+            .Select(TagInviteStore.Normalize)
+            .Where(c => c.Length == TagInviteStore.CodeLength)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        lock (_gate)
+        {
+            if (list.Length == 0) _tagByAm.Remove(amId);
+            else _tagByAm[amId] = list;
+        }
+    }
+
+    private string[] LookupTagCodes(uint amId)
+    {
+        if (amId == 0) return Array.Empty<string>();
+        if (Invites != null) return Invites.CodesForAm(amId).ToArray();
+        // Entry already holds _gate; RegisterTagSearch also takes _gate when Invites is null.
+        return _tagByAm.TryGetValue(amId, out var list) ? list : Array.Empty<string>();
+    }
+
+    private static bool TagCodeOverlap(Unit a, Unit b)
+    {
+        foreach (var c in a.TagCodes)
+            if (b.TagCodes.Any(o => string.Equals(c, o, StringComparison.OrdinalIgnoreCase)))
+                return true;
+        return false;
+    }
+
     /// <summary>Parse OnlineMatching.FillTimerMode. Unrecognized or empty values become Rolling.</summary>
     public static FillTimerMode ParseFillTimerMode(string? s)
     {
@@ -374,14 +423,20 @@ public sealed class Matchmaker
                 Drop(old, now, reason: "same cabinet entered again");
             foreach (var n in t.NodeIds) _byNode[n] = t;
             _queue.Add(t);
+            if (t.Pair && t.World == OnlineTagWorld)
+            {
+                var am = t.Players.Count > 0 ? t.Players[0].BanapassportAmId : 0;
+                t.TagCodes = LookupTagCodes(am);   // holds _gate; LookupTagCodes must not lock it
+            }
             NetEntry(e.Myclient, sourceIp, "entry");
             if (NoCpuPartner && !t.OneOnOne && !t.Pair && t.HasCpuPartner)
                 (Warn ?? Log)?.Invoke($"NOCPU-WARN node={e.Myclient.NodeId} {t.WorldName} entry has a CPU partner (\"N\"): " +
                                       "never placed while NoCpuPartner is on (its results screen would hang); it waits for its own timeout");
             TryMatch(now);
             Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key}" +
+                        (t.TagCodes.Length > 0 ? $" tag={string.Join(",", t.TagCodes)}" : "") +
                         (t.Soft != null ? $" soft={t.Soft}" : "") + $" level={t.Level} queue={_queue.Count}");
-            if (t.World == OnlineTagWorld && t.Attr2 == 0 && t.Room == null)
+            if (t.World == OnlineTagWorld && t.Attr2 == 0 && t.TagCodes.Length == 0 && t.Room == null)
                 (Warn ?? Log)?.Invoke($"TAG-WARN node={e.Myclient.NodeId} online-tag entry with pair key 0 (no partner id from the card server?) - it will never pair");
         }
         return ErrorCode.Success;
@@ -472,10 +527,27 @@ public sealed class Matchmaker
     /// </param>
     private bool Compatible(Unit a, Unit b, double now, bool ignoreSoft = false)
     {
-        if (a.Key != b.Key) return false;
+        if (a.World == OnlineTagWorld && b.World == OnlineTagWorld)
+        {
+            var aHas = a.TagCodes.Length > 0;
+            var bHas = b.TagCodes.Length > 0;
+            if (aHas || bHas)
+            {
+                // A registered code is the pair key: partners with the same code pair even if attr2
+                // differs; an unrelated searcher (different or missing code) never joins, even if attr2 matches.
+                if (!TagCodeOverlap(a, b)) return false;
+                if (a.BaseKey != b.BaseKey) return false;
+            }
+            else
+            {
+                // Legacy / same-server path (neither side registered a code): attr2 must agree.
+                if (a.Key != b.Key) return false;
+            }
+        }
+        else if (a.Key != b.Key) return false;
         if (a.Pair != b.Pair) return false;
         if (a.OneOnOne != b.OneOnOne) return false;
-        if (a.Pair && a.World == OnlineTagWorld && a.Attr2 == 0) return false;   // no pair key: never pair at random
+        if (a.Pair && a.World == OnlineTagWorld && a.Attr2 == 0 && a.TagCodes.Length == 0) return false;   // no pair key: never pair at random
         if (a.NodeIds.Overlaps(b.NodeIds)) return false;                 // same cabinet(s)
         if (a.Pair && a.Humans.Any(c => b.Humans.Any(c2 => NetDiag.SameCabinet(c, c2)))) return false;   // never with itself
         if (a.AmIds.Overlaps(b.AmIds)) return false;                     // same card twice
@@ -583,7 +655,7 @@ public sealed class Matchmaker
         do
         {
             made = false;
-            foreach (var bucket in _queue.GroupBy(u => u.Key).Select(g => g.ToList()))
+            foreach (var bucket in _queue.GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
                 if (bucket[0].OneOnOne)

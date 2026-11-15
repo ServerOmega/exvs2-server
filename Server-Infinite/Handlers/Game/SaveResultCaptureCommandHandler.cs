@@ -21,7 +21,7 @@ public class SaveResultCaptureCommandHandler : IRequestHandler<SaveResultCapture
         var userId = saveRequest.PilotId;
         
         var cardProfile = _context.CardProfiles
-            .FirstOrDefault(x => x.SessionId == saveRequest.SessionId && x.Id == userId);
+            .FirstOrDefault(x => x.SessionId == saveRequest.SessionId && x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(userId));
         
         if (cardProfile == null)
         {

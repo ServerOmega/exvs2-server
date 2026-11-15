@@ -2,9 +2,11 @@ namespace ServerInfinite.Models.Config;
 
 /// <summary>
 /// [exvs2-lobbies / EXPERIMENTAL, untested with the real game] Online tag (play with a specific partner from another
-/// shop), analysis/partner-invites.md. A tag team is created in the WebUI (partner's user id + invitation code); the
-/// card server then lists it in LoadCard.MobileUserGroup.tag_teams (36), the cabinet offers it under online tag and
-/// both cabinets search MMS world 5 with pair key = min(own pilot id, partner_id).
+/// shop), analysis/partner-invites.md. A tag team is created in the WebUI: same-server partners use user id + invitation
+/// code; cross-server partners (each on their own card server, same matchmaker) exchange a short partner code.
+/// The card server lists the team in LoadCard.MobileUserGroup.tag_teams (36). Cabinets search MMS world 5 with
+/// pair key = min(own wire pilot id, partner id). Wire ids are ServerId * 1_000_000 + local card id so they do not
+/// collide across card servers.
 /// </summary>
 public class OnlineTagConfigurations
 {
@@ -25,4 +27,25 @@ public class OnlineTagConfigurations
     /// (shown in their WebUI). false = upstream behaviour (the code never changes).
     /// </summary>
     public bool OneTimeInviteCode { get; set; } = true;
+
+    /// <summary>
+    /// This card server's id in 1..4000, used to make wire pilot / am ids unique:
+    /// Wire = ServerId * 1_000_000 + local card id. 0 = load or generate a persisted id
+    /// (see <see cref="ServerIdFile"/>). Set this to a fixed value when you run more than
+    /// one card server so they never pick the same random id.
+    /// </summary>
+    public int ServerId { get; set; } = 0;
+
+    /// <summary>Where a generated ServerId is saved. Default is tag_server_id.txt in the process working directory.</summary>
+    public string ServerIdFile { get; set; } = "tag_server_id.txt";
+
+    /// <summary>
+    /// URL of the shared matchmaker's /tag API (for example http://matchmaker-host:28090/tag).
+    /// Empty: if OnlineMatching.MatchUrl ends with /match, that is rewritten to /tag; otherwise
+    /// this process's in-memory invite store is used (all-in-one / the VPS itself).
+    /// </summary>
+    public string InviteUrl { get; set; } = "";
+
+    /// <summary>JSON file for persisted invites and am_id registrations, used by the process that owns /tag.</summary>
+    public string InviteStateFile { get; set; } = "tag_invites.json";
 }

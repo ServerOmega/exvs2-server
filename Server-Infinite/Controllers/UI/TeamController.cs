@@ -48,4 +48,18 @@ public class TeamController : BaseController<TeamController>
         var response = await _mediator.Send(new UpsertCustomizeTeamCommand(request));
         return response;
     }
+
+    [HttpPost("crossServerInvite")]
+    [Produces("application/json")]
+    public async Task<ActionResult<CrossServerInviteResponse>> CreateCrossServerInvite([FromBody] BasicCardRequest request)
+    {
+        return await _mediator.Send(new CreateCrossServerInviteCommand(request.AccessCode, request.ChipId));
+    }
+
+    [HttpPost("joinCrossServer")]
+    [Produces("application/json")]
+    public async Task<ActionResult<CrossServerInviteResponse>> JoinCrossServer([FromBody] JoinCrossServerTeamRequest request)
+    {
+        return await _mediator.Send(new JoinCrossServerInviteCommand(request));
+    }
 }

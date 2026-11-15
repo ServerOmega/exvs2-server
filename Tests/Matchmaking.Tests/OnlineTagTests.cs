@@ -270,4 +270,94 @@ public class OnlineTagTests
         Assert.Equal(G(b1), G(b2));
         Assert.NotEqual(G(a1), G(b1));
     }
+
+    [Fact]
+    public void SameTagCodePairsEvenWhenAttr2Differs()
+    {
+        var mm = New();
+        // Cross-server: both local id 1, but one side sent a mismatched attr2. The shared code is the pair key.
+        mm.RegisterTagSearch(1_000_001, new[] { "ABCD2345" });
+        mm.RegisterTagSearch(2_000_001, new[] { "ABCD2345" });
+        var a = Tag(1_000_001, 1);          // attr2 = 1
+        var b = Tag(2_000_001, 2_000_001);  // attr2 = 2_000_001
+        Assert.NotEqual(Math.Min(1_000_001u, 1u), Math.Min(2_000_001u, 2_000_001u));
+        Assert.Equal(ErrorCode.Success, mm.Entry(a, 0));
+        Assert.Equal(ErrorCode.Success, mm.Entry(b, 1));
+        var room = mm.Check(Node(a), 2).Room;
+        Assert.NotNull(room);
+        Assert.Equal(2, room!.Clients.Count);
+        Assert.All(room.Clients, c => Assert.Equal(0u, c.GroupId));
+        Assert.Same(room, mm.Check(Node(b), 2).Room);
+    }
+
+    [Fact]
+    public void DifferentTagCodesDoNotPairEvenWhenAttr2Matches()
+    {
+        var mm = New();
+        mm.RegisterTagSearch(1_000_001, new[] { "AAAA2222" });
+        mm.RegisterTagSearch(2_000_001, new[] { "BBBB3333" });
+        var a = Solo(Matchmaker.OnlineTagWorld, 1, 1_000_001);
+        var b = Solo(Matchmaker.OnlineTagWorld, 1, 2_000_001);
+        mm.Entry(a, 0); mm.Entry(b, 0);
+        Assert.Null(mm.Check(Node(a), 1).Room);
+        Assert.Null(mm.Check(Node(b), 1).Room);
+    }
+
+    [Fact]
+    public void UnrelatedPlayerWithNoCodeDoesNotJoinACodedPair()
+    {
+        var mm = New();
+        mm.RegisterTagSearch(1_000_001, new[] { "ABCD2345" });
+        mm.RegisterTagSearch(2_000_001, new[] { "ABCD2345" });
+        var a = Tag(1_000_001, 2_000_001);
+        var b = Tag(2_000_001, 1_000_001);
+        var x = Tag(3_000_001, 1_000_001); // same attr2 as a/b (min is 1_000_001), no matching code
+        mm.Entry(a, 0); mm.Entry(b, 1); mm.Entry(x, 2);
+        var room = mm.Check(Node(a), 3).Room!;
+        Assert.Equal(2, room.Clients.Count);
+        var nodes = room.Clients.Select(c => c.Client.NodeId).ToHashSet();
+        Assert.Contains(Node(a), nodes);
+        Assert.Contains(Node(b), nodes);
+        Assert.DoesNotContain(Node(x), nodes);
+        Assert.Null(mm.Check(Node(x), 3).Room);
+    }
+
+    [Fact]
+    public void LegacyAttr2PathStillPairsWhenNeitherSideRegisteredACode()
+    {
+        var mm = New();
+        var a = Tag(1_000_001, 2_000_001);
+        var b = Tag(2_000_001, 1_000_001);
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        Assert.NotNull(mm.Check(Node(a), 2).Room);
+    }
+
+    [Fact]
+    public void OnlineTagStillRespectsNetworkRealms()
+    {
+        var mm = New();
+        mm.Realms = NetDiag.ParseRealms("radmin=10.0.0.0/8,internet=0.0.0.0/0");
+        mm.RegisterTagSearch(1_000_001, new[] { "ABCD2345" });
+        mm.RegisterTagSearch(2_000_001, new[] { "ABCD2345" });
+        var a = Tag(1_000_001, 2_000_001, serial: "A");
+        a.Myclient.GlobalIpaddress = "10.1.2.3";
+        var b = Tag(2_000_001, 1_000_001, serial: "B");
+        b.Myclient.GlobalIpaddress = "8.8.8.8";
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        Assert.Null(mm.Check(Node(a), 2).Room);
+    }
+
+    [Fact]
+    public void SharedCodesDoNotBreakFes1on1OrNoCpuPartner()
+    {
+        var mm = New();
+        mm.NoCpuPartner = true;
+        mm.RegisterTagSearch(10, new[] { "ABCD2345" });
+        var a = Solo(20, 0, 10); // Fes 1on1
+        var b = Solo(20, 0, 20);
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        var room = mm.Check(Node(a), 2).Room!;
+        Assert.Equal(2, room.Clients.Count);
+        Assert.Equal(new[] { 0u, 1u }, room.Clients.Select(c => c.GroupId).OrderBy(x => x));
+    }
 }

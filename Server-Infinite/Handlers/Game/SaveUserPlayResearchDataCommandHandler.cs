@@ -37,7 +37,7 @@ public class SaveUserPlayResearchDataCommandHandler : IRequestHandler<SaveUserPl
         {
             string sessionId = data.SessionId;
             long pilotId = data.PilotId;
-                var cardProfile = _context.CardProfiles.FirstOrDefault(x => x.SessionId == sessionId && (long)x.Id == pilotId);
+                var cardProfile = _context.CardProfiles.FirstOrDefault(x => x.SessionId == sessionId && x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(pilotId));
             if (cardProfile != null)
             {
                 _logger.LogInformation("SaveUserPlayResearchData CardId={CardId} mode={Mode} player_level={Level} badge_id={BadgeId}", cardProfile.Id, data.Mode, data.PlayerLevelId, data.BadgeId);

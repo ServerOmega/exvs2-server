@@ -45,7 +45,7 @@ public class PreSaveReplayCommandHandler : IRequestHandler<PreSaveReplayCommand,
         {
             var cardProfile = _context.CardProfiles
                 .Include(x => x.SharedUploadReplays)
-                .FirstOrDefault(x => x.Id == pilot.PilotId && x.UserName.ToLower().Contains(pilot.PlayerName.ToLower()));
+                .FirstOrDefault(x => x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(pilot.PilotId) && x.UserName.ToLower().Contains(pilot.PlayerName.ToLower()));
 
             if (cardProfile is null)
             {
@@ -91,7 +91,7 @@ public class PreSaveReplayCommandHandler : IRequestHandler<PreSaveReplayCommand,
     {
         var cardProfile = _context.CardProfiles
             .Include(x => x.UploadReplays)
-            .FirstOrDefault(x => x.Id == preSaveRequest.MobileUserId);
+            .FirstOrDefault(x => x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(preSaveRequest.MobileUserId));
 
         if (cardProfile is null)
         {

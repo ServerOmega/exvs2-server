@@ -150,12 +150,42 @@ Config (`CardServerConfig.OnlineTag`):
   "SendTagTeams": true,       // fill LoadCard tag_teams (36)
   "TagStatus": 0,             // TagTeamGroup.tag_status (meaning unknown): try 0, then 1 if the online-tag list stays empty
   "MaxTeams": 20,
-  "OneTimeInviteCode": true   // the partner's invitation code changes after a team is created with it
+  "OneTimeInviteCode": true,  // the partner's same-server invitation code changes after a team is created with it
+  "ServerId": 0,              // 1..4000; 0 = load or generate a persisted id (ServerIdFile)
+  "ServerIdFile": "tag_server_id.txt",
+  "InviteUrl": "",            // empty: rewrite MatchUrl /match → /tag, or use this process's in-memory store
+  "InviteStateFile": "tag_invites.json"
 }
 ```
-Tests: `Tests/Matchmaking.Tests/OnlineTagTests.cs` (15) and `server-sketch/loadtest/online_tag_e2e.py` (card + WebUI
-API + MMS end to end, 28 checks). **Cross-card-server tags are not supported yet:** pilot ids are each server's DB row
-ids, so two servers' ids collide (partner-invites.md §6 Step C). Both partners must use the **same card server**.
+Tests: `Tests/Matchmaking.Tests/OnlineTagTests.cs`, `PilotIdTests.cs`, `TagInviteStoreTests.cs`, plus
+`server-sketch/loadtest/online_tag_e2e.py` (same-server) and `cross_server_tag_e2e.py` (two card servers, colliding
+local ids, one matchmaker).
+
+### Cross-server online tag (Step C)
+Each card server numbers its cards from 1, so a raw card id cannot be the pair key across servers. This patch gives
+every card a **wire pilot / am id** of `ServerId * 1_000_000 + local card id`, and the two partners share a short
+**partner code** on the matchmaker. World 5 still uses `attr2 = min(own wire id, partner wire id)` when both sides
+are updated; the matchmaker also keys on the shared code so a mismatched attr2 does not join the wrong people, and
+two players with different codes never pair even if their attr2 values collide. Same-server User ID + Invitation Code
+still works. Cabinets and un-updated card servers keep working on the attr2 path (un-updated servers still send local
+ids; they cannot form a reliable cross-server tag). Realms, NoCpuPartner, 1on1 worlds, and rolling fill are unchanged.
+No game-exe patch is required. **Both card servers and the shared matchmaker (VPS) must be updated.**
+
+How each partner sets it up:
+1. Point both card servers at the same matchmaker (`OnlineMatching.MatchUrl` = `http://<matchmaker-host>:<port>/match`).
+   Leave `OnlineTag.InviteUrl` empty (it is derived as `/tag` on that host) or set it explicitly to that `/tag` URL.
+   Give each card server a distinct `OnlineTag.ServerId` (or let each one generate and keep its own `tag_server_id.txt`).
+2. Each player opens their **own** card server's WebUI → Customize → **Teams**.
+3. One partner taps **Create a code** and sends the 8-character code to the other (chat, voice, etc.).
+4. The other partner types that code under **Partner's code** and taps **Join**.
+5. The creator reopens the Teams tab (or reloads) so the team appears on their side too.
+6. Both insert their cards, pick the team under online tag, and search at about the same time. After the duo forms,
+   a 2v2 still needs two more human players (NoCpuPartner).
+7. Team name, BGM, effect, background, emblem, and name color are shared through the matchmaker `/tag` store.
+   Saving on either card server's Teams tab pushes the latest values (last write wins). Reload the other side's
+   Teams tab, or reinsert the card, to pick them up.
+
+Same-server friends should keep using **Friend's User ID** and **Invitation Code** on the same page.
 
 ## Real-game results (2026-11-13, times PT)
 Setup: two IB cabinets (POC) on one Windows 11 PC, each with its own IP and its own card server; cab1's card

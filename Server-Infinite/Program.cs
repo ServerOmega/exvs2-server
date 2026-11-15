@@ -83,12 +83,34 @@ try
     });
     builder.Services.AddSingleton(sp =>
     {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var path = string.IsNullOrWhiteSpace(cfg.OnlineTag.InviteStateFile)
+            ? "tag_invites.json"
+            : cfg.OnlineTag.InviteStateFile;
+        return new ServerInfinite.Matchmaking.TagInviteStore(path);
+    });
+    builder.Services.AddHttpClient("tag-invites");
+    builder.Services.AddSingleton<ServerInfinite.Common.TagInvites.ITagInviteClient>(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var url = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(cfg.OnlineTag.InviteUrl, cfg.OnlineMatching.MatchUrl);
+        if (string.IsNullOrEmpty(url))
+            return new ServerInfinite.Common.TagInvites.InProcessTagInviteClient(
+                sp.GetRequiredService<ServerInfinite.Matchmaking.TagInviteStore>(),
+                sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>());
+        var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("tag-invites");
+        return new ServerInfinite.Common.TagInvites.HttpTagInviteClient(http, url);
+    });
+    builder.Services.AddSingleton(sp =>
+    {
         var mm = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching;
         var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Matchmaker");
         var alloc = sp.GetRequiredService<ServerInfinite.Matchmaking.INodeIdAllocator>();
+        var invites = sp.GetRequiredService<ServerInfinite.Matchmaking.TagInviteStore>();
         return new ServerInfinite.Matchmaking.Matchmaker(mm.FillAfterSeconds, mm.AllowPartialRooms,
             mm.SoftAttributeWaitSeconds, mm.ShuffleSeed)
         {
+            Invites = invites,
             Log = message => logger.LogInformation("{Message}", message),
             Warn = message => logger.LogWarning("{Message}", message),
             Verbose = mm.VerboseLog,
@@ -125,6 +147,12 @@ try
                     "LoneTeamVsCpu={LoneTeam} HumansTeamVsCpu={HumansVsCpu} CpuStandInSeats={StandIns}",
         config.OnlineMatching.NoCpuPartner, config.OnlineMatching.AllowPartialRooms, config.OnlineMatching.OneOnOneWorlds,
         config.OnlineMatching.LoneTeamVsCpu, config.OnlineMatching.HumansTeamVsCpu, config.OnlineMatching.CpuStandInSeats);
+    var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
+    ServerInfinite.Matchmaking.PilotId.Initialize(config.OnlineTag.ServerId, serverIdFile, s => Log.Information("{Message}", s));
+    var inviteUrl = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(config.OnlineTag.InviteUrl, config.OnlineMatching.MatchUrl);
+    Log.Information("OnlineTag ServerId={ServerId} InviteMode={Mode}",
+        ServerInfinite.Matchmaking.PilotId.ServerId,
+        string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http");
     
     app.UseSerilogRequestLogging(options =>
     {

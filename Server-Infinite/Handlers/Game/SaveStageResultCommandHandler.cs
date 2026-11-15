@@ -43,7 +43,7 @@ public class SaveStageResultCommandHandler : IRequestHandler<SaveStageResultComm
         }
         string sessionId = saveRequest.SessionId;
         long pilotId = saveRequest.PilotId;
-        var cardProfile = _context.CardProfiles.FirstOrDefault(x => x.SessionId == sessionId && (long)x.Id == pilotId);
+        var cardProfile = _context.CardProfiles.FirstOrDefault(x => x.SessionId == sessionId && x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(pilotId));
         Request.SaveStageResult.PlayResultGroup result = saveRequest.Result;
         if (cardProfile == null || result == null)
         {

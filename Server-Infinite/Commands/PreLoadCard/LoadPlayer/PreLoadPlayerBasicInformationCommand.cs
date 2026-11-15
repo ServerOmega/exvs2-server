@@ -18,7 +18,7 @@ public class PreLoadPlayerBasicInformationCommand : IPreLoadPlayerCommand
         var playerProfile = _context.PlayerProfileDbSet
             .First(x => x.CardProfile == cardProfile);
         
-        loadPlayer.PilotId = (uint)cardProfile.Id;
+        loadPlayer.PilotId = ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id);
         loadPlayer.LastPlayedAt = cardProfile.LastPlayedAt;
 
         // Stub: client PreLoadCard.LoadPlayer tags 13–14 (vsm_after_class_change_*). Not computed yet.

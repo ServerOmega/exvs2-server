@@ -54,7 +54,7 @@ public class SaveBattleLogCommandHandler : IRequestHandler<SaveBattleLogCommand,
         }
 
         var ownPlayer = saveBattleLogRequest.BattleLog.Pilots
-            .FirstOrDefault(x => x.IsHuman && x.PilotId == cardProfile.Id);
+            .FirstOrDefault(x => x.IsHuman && ServerInfinite.Matchmaking.PilotId.IsThisCard(cardProfile.Id, x.PilotId));
 
         if (ownPlayer is null)
         {

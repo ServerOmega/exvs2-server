@@ -1131,4 +1131,40 @@
   <data name="main_title" xml:space="preserve"><value>主稱號</value></data>
   <data name="sub_title_1" xml:space="preserve"><value>副稱號1</value></data>
   <data name="sub_title_2" xml:space="preserve"><value>副稱號2</value></data>
+  <data name="teamtag_yourpilotid" xml:space="preserve">
+    <value>你的線上Tag ID（自動設定，僅供參考）</value>
+  </data>
+  <data name="teamtag_crossserver" xml:space="preserve">
+    <value>另一台卡片伺服器上的搭檔</value>
+  </data>
+  <data name="teamtag_crossserver_help" xml:space="preserve">
+    <value>當你們各自把卡片留在不同的卡片伺服器、且兩台伺服器都指向同一個配對伺服器時使用。一方點「建立代碼」並把代碼傳給對方；另一方在「加入搭檔的代碼」中輸入後點「加入」。然後重新開啟本頁（或重新整理），兩邊都會看到隊伍。同一台卡片伺服器上的朋友請繼續使用下方的「好友使用者 ID」和「邀請碼」。</value>
+  </data>
+  <data name="teamtag_crossserver_create" xml:space="preserve">
+    <value>建立代碼</value>
+  </data>
+  <data name="teamtag_crossserver_yourcode" xml:space="preserve">
+    <value>你的搭檔代碼（對方在「加入」欄輸入）</value>
+  </data>
+  <data name="teamtag_crossserver_joinlabel" xml:space="preserve">
+    <value>對方的搭檔代碼</value>
+  </data>
+  <data name="teamtag_crossserver_join" xml:space="preserve">
+    <value>加入</value>
+  </data>
+  <data name="teamtag_crossserver_remote" xml:space="preserve">
+    <value>在另一台卡片伺服器</value>
+  </data>
+  <data name="teamtag_crossserver_failed" xml:space="preserve">
+    <value>無法建立或加入該搭檔代碼。請確認兩台卡片伺服器指向同一個配對伺服器。</value>
+  </data>
+  <data name="teamtag_crossserver_created" xml:space="preserve">
+    <value>把這個代碼傳給你的搭檔。對方在「對方的搭檔代碼」中輸入後點「加入」。</value>
+  </data>
+  <data name="teamtag_crossserver_joined" xml:space="preserve">
+    <value>你已加入隊伍。請讓對方重新開啟「隊伍」頁，兩邊都會看到。</value>
+  </data>
+  <data name="teamtag_crossserver_blank" xml:space="preserve">
+    <value>請輸入搭檔建立的代碼。</value>
+  </data>
 </root>

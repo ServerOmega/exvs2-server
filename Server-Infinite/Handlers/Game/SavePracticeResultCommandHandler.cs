@@ -23,7 +23,7 @@ public class SavePracticeResultCommandHandler : IRequestHandler<SavePracticeResu
     {
         var saveRequest = request.Request.save_practice_result;
         var cardProfile = _context.CardProfiles
-            .FirstOrDefault(x => x.SessionId == saveRequest.SessionId && x.Id == saveRequest.PilotId);
+            .FirstOrDefault(x => x.SessionId == saveRequest.SessionId && x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(saveRequest.PilotId));
 
         if (cardProfile == null)
         {

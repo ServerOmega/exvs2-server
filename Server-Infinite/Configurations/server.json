@@ -63,7 +63,11 @@
       "SendTagTeams": true,
       "TagStatus": 0,
       "MaxTeams": 20,
-      "OneTimeInviteCode": true
+      "OneTimeInviteCode": true,
+      "ServerId": 0,
+      "ServerIdFile": "tag_server_id.txt",
+      "InviteUrl": "",
+      "InviteStateFile": "tag_invites.json"
     }
   }
 }

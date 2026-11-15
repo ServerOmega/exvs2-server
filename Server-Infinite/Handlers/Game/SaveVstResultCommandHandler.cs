@@ -24,7 +24,7 @@ public class SaveVstResultCommandHandler : IRequestHandler<SaveVstResultCommand,
         var cardId = request.Request.save_vst_result.PilotId;
 
         var cardProfile = _context.CardProfiles
-            .FirstOrDefault(x => x.SessionId == sessionId && x.Id == cardId);
+            .FirstOrDefault(x => x.SessionId == sessionId && x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(cardId));
 
         if (cardProfile == null)
         {

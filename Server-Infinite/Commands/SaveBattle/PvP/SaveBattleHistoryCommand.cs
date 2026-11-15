@@ -134,7 +134,7 @@ public class SaveBattleHistoryCommand : ISaveBattleDataCommand
     BattleAlly ConstructAllyWithActionLogAppend(BattleHistory battleHistory, AdversaryManGroup adversaryMan, uint playerCount)
     {
         var player = _context.CardProfiles
-            .FirstOrDefault(x => x.Id == adversaryMan.PilotId);
+            .FirstOrDefault(x => x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(adversaryMan.PilotId));
         
         var playerName = player is not null ? player.UserName : ("Player " + playerCount);
         
@@ -160,7 +160,7 @@ public class SaveBattleHistoryCommand : ISaveBattleDataCommand
     BattleTarget ConstructTargetWithActionLogAppend(BattleHistory battleHistory, AdversaryManGroup adversaryMan, uint playerCount)
     {
         var player = _context.CardProfiles
-            .FirstOrDefault(x => x.Id == adversaryMan.PilotId);
+            .FirstOrDefault(x => x.Id == ServerInfinite.Matchmaking.PilotId.ToLocalOrUnmatched(adversaryMan.PilotId));
         
         var playerName = player is not null ? player.UserName : ("Player " + playerCount);
         

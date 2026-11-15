@@ -2268,6 +2268,20 @@ namespace ServerInfinite.Migrations
                     b.Property<int>("OnlineRankPoint")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("RemotePartnerName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("RemotePartnerPilotId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("SettingsUpdatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SharedTagCode")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<uint>("SkillPoint")
                         .HasColumnType("INTEGER");
 
