@@ -45,6 +45,8 @@
       "FillAfterSeconds": 15,
       "FillTimerMode": "Rolling",
       "MaxFillWaitSeconds": 90,
+      "InStoreFillAfterSeconds": 60,
+      "InStoreMaxFillWaitSeconds": 120,
       "CpuStandInSeats": false,
       "HumansTeamVsCpu": false,
       "AllowPartialRooms": true,

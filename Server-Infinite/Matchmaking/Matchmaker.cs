@@ -169,6 +169,15 @@ public sealed class Matchmaker
     /// short-handed room may start even if the rolling timer keeps resetting. 0 = no cap.
     /// </summary>
     public double MaxFillWait { get; set; } = 90;
+    /// <summary>
+    /// In-store worlds (15/16) only: FillAfter override in seconds (0 = use <see cref="FillAfter"/>).
+    /// In-store cabinets are all in one shop and usually set up one after another by the same people,
+    /// so a longer wait for a full 2v2 costs little (2026-11-14 23:00: second pair joined 40-43s after
+    /// the first, missing a 30s rolling window, and the two 1v1s both hung on results).
+    /// </summary>
+    public double InStoreFillAfter { get; set; } = 0;
+    /// <summary>In-store worlds only: MaxFillWait override in seconds (0 = use <see cref="MaxFillWait"/>).</summary>
+    public double InStoreMaxFillWait { get; set; } = 0;
     public double SoftWait { get; set; }
     /// <summary>s without CheckMatching (from any of the unit's cabinets) before a waiting unit is dropped.</summary>
     public double StaleAfter { get; set; } = 20;
@@ -246,10 +255,13 @@ public sealed class Matchmaker
             if (u.Created < first) first = u.Created;
             if (u.Created > last) last = u.Created;
         }
-        if (MaxFillWait > 0 && now - first >= MaxFillWait) return true;
+        var inStore = InStoreWorlds.Contains(a.World);
+        var fillAfter = inStore && InStoreFillAfter > 0 ? InStoreFillAfter : FillAfter;
+        var maxFillWait = inStore && InStoreMaxFillWait > 0 ? InStoreMaxFillWait : MaxFillWait;
+        if (maxFillWait > 0 && now - first >= maxFillWait) return true;
         if (FillTimerMode == FillTimerMode.FromFirst)
-            return now - a.Created >= FillAfter;
-        return now - last >= FillAfter;
+            return now - a.Created >= fillAfter;
+        return now - last >= fillAfter;
     }
 
     public int QueueLength { get { lock (_gate) return _queue.Count; } }

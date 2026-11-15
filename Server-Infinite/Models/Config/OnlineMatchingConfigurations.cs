@@ -54,6 +54,13 @@ public class OnlineMatchingConfigurations
     /// short-handed room may start even if joiners keep resetting the rolling timer. 0 = no cap.
     /// </summary>
     public double MaxFillWaitSeconds { get; set; } = 90;
+    /// <summary>
+    /// In-store match (worlds 15/16) only: FillAfterSeconds override (0 = same as FillAfterSeconds).
+    /// Cabinets in one shop are usually carded in one after another, so wait longer for a full 2v2.
+    /// </summary>
+    public double InStoreFillAfterSeconds { get; set; } = 60;
+    /// <summary>In-store match only: MaxFillWaitSeconds override (0 = same as MaxFillWaitSeconds).</summary>
+    public double InStoreMaxFillWaitSeconds { get; set; } = 120;
     /// <summary>Allow short-handed rooms at all (false = only full 4-slot rooms).</summary>
     public bool AllowPartialRooms { get; set; } = true;
     /// <summary>Short-handed rooms: list a CPU stand-in client ("N", PCB00000NPC, the cabinet's 2nd node id, same
