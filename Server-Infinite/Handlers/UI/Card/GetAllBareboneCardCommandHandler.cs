@@ -31,10 +31,13 @@ public class GetAllBareboneCardCommandHandler : IRequestHandler<GetAllBareboneCa
 
         if (!string.IsNullOrEmpty(searchKeyword))
         {
+            // security hardening 2026-11-15: chip ids are matched only in full (no substring oracle that would let
+            // anyone on the network reconstruct them); player names still match partially.
+            var keyword = searchKeyword.Trim().ToLower();
             cardProfileQuery = cardProfileQuery
                 .Where(
-                    x => x.ChipId.ToLower().Contains(searchKeyword.ToLower()) ||
-                         x.UserName.ToLower().Contains(searchKeyword.ToLower()));
+                    x => x.ChipId.ToLower() == keyword ||
+                         x.UserName.ToLower().Contains(keyword));
         }
 
         var cardProfiles = await cardProfileQuery.ToPaginatedListAsync(
@@ -54,12 +57,22 @@ public class GetAllBareboneCardCommandHandler : IRequestHandler<GetAllBareboneCa
             getAllRequest.PageSize);
     }
 
+    public static string MaskChipId(string? chipId)
+    {
+        var c = chipId ?? "";
+        if (c.Length <= 4) return new string('*', c.Length);
+        return new string('*', c.Length - 4) + c[^4..];
+    }
+
     private Func<CardProfile, BareboneCardProfile> ToBareboneCardProfile()
     {
         return cardProfile => new BareboneCardProfile
         {
             CardId = cardProfile.Id,
-            ChipId = cardProfile.ChipId,
+            // security hardening 2026-11-15: the list never carries the chip id (half of the WebUI credential and
+            // the card's identity on a cabinet); the dialog gets it from /ui/card/authorize after the access code.
+            ChipId = string.Empty,
+            ChipIdHint = MaskChipId(cardProfile.ChipId),
             UserName = cardProfile.UserName
         };
     }

@@ -259,6 +259,14 @@ public sealed class Matchmaker
     /// <summary>First node id issued by this process (0 = unknown). An unknown node below it was issued before a
     /// server restart, so its wait was lost: answer MATCH_CANCELED instead of ERR_MATCH_NOENTRY.</summary>
     public uint FirstNodeThisRun { get; set; }
+    /// <summary>
+    /// security hardening 2026-11-15 (Security.BindMatchNodesToSourceIp): CheckMatching / CancelMatching for a node
+    /// whose EntryMatching came from a recorded source IP are refused from any other source (ERR_MATCH_NOENTRY /
+    /// ignored), so node ids (sequential, guessable) cannot be used to read another cabinet's room roster or
+    /// cancel its search. Off by default here; the config default is on.
+    /// </summary>
+    public bool BindNodesToSource { get; set; } = false;
+    private readonly HashSet<(uint, string)> _sourceWarned = new();
     /// <summary>Network realms (NetDiag.DefaultRealms by default). null = realm matching off: one pool per mode.</summary>
     public IReadOnlyList<(string Name, string Cidr)>? Realms { get; set; } = NetDiag.DefaultRealms;
     /// <summary>In-store worlds: only cabinets of one shop may meet (shop code + <see cref="NetDiag.ShopSite"/>).</summary>
@@ -434,7 +442,7 @@ public sealed class Matchmaker
                                       "never placed while NoCpuPartner is on (its results screen would hang); it waits for its own timeout");
             TryMatch(now);
             Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key}" +
-                        (t.TagCodes.Length > 0 ? $" tag={string.Join(",", t.TagCodes)}" : "") +
+                        (t.TagCodes.Length > 0 ? $" tag={string.Join(",", t.TagCodes.Select(TagInviteStore.MaskCode))}" : "") +
                         (t.Soft != null ? $" soft={t.Soft}" : "") + $" level={t.Level} queue={_queue.Count}");
             if (t.World == OnlineTagWorld && t.Attr2 == 0 && t.TagCodes.Length == 0 && t.Room == null)
                 (Warn ?? Log)?.Invoke($"TAG-WARN node={e.Myclient.NodeId} online-tag entry with pair key 0 (no partner id from the card server?) - it will never pair");
@@ -454,8 +462,9 @@ public sealed class Matchmaker
         }
     }
 
-    public (ErrorCode Code, Room? Room, uint ApplyId) Check(uint nodeId, double now)
+    public (ErrorCode Code, Room? Room, uint ApplyId) Check(uint nodeId, double now, string? sourceIp = null)
     {
+        if (ForeignSource(nodeId, sourceIp, "check")) return (ErrorCode.ErrMatchNoentry, null, 0);
         var r = CheckCore(nodeId, now);
         if (Verbose) Log?.Invoke($"check node={nodeId} -> {r.Code} room={r.Room?.RoomId.ToString() ?? "-"}");
         return r;
@@ -490,8 +499,9 @@ public sealed class Matchmaker
         }
     }
 
-    public void Cancel(uint nodeId, double now = 0, uint applyId = 0)
+    public void Cancel(uint nodeId, double now = 0, uint applyId = 0, string? sourceIp = null)
     {
+        if (ForeignSource(nodeId, sourceIp, "cancel")) return;
         lock (_gate)
         {
             if (!_byNode.TryGetValue(nodeId, out var t) || t.Room != null) return;
@@ -500,6 +510,25 @@ public sealed class Matchmaker
             // counter, so only the leader's apply_id is checked.
             if (applyId != 0 && nodeId == t.LeaderNode && applyId != t.ApplyId) return;
             Drop(t, now, except: nodeId, reason: $"cancelled by node {nodeId}");
+        }
+    }
+
+    /// <summary>
+    /// True when <see cref="BindNodesToSource"/> is on and this node's entry was recorded from a different source IP.
+    /// Nodes with no recorded source (e.g. a team partner that has not sent its own entry yet) are not refused.
+    /// </summary>
+    private bool ForeignSource(uint nodeId, string? sourceIp, string what)
+    {
+        if (!BindNodesToSource || string.IsNullOrEmpty(sourceIp) || nodeId == 0) return false;
+        var src = NetDiag.Norm(sourceIp);
+        lock (_gate)
+        {
+            if (!_byNode.TryGetValue(nodeId, out var t)) return false;
+            if (!t.SourceByNode.TryGetValue(nodeId, out var owner) || string.IsNullOrEmpty(owner) || owner == src) return false;
+            if (_sourceWarned.Count > 4096) _sourceWarned.Clear();
+            if (_sourceWarned.Add((nodeId, src)))
+                (Warn ?? Log)?.Invoke($"SRC-WARN {what} for node={nodeId} from a different source than its entry: refused");
+            return true;
         }
     }
 

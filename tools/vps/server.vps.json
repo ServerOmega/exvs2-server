@@ -52,6 +52,19 @@
             "HumansTeamVsCpu":  false,
             "LoneTeamVsCpu":  false,
             "NoCpuPartner":  true
+        },
+        "OnlineTag":  {
+            "OpenCodeExpiryDays":  7,
+            "JoinedCodeExpiryDays":  90
+        },
+        "Security":  {
+            "AccessMode":  "PublicMatchmaker",
+            "MatchRequestsPerMinute":  1200,
+            "MatchBurst":  300,
+            "TagRequestsPerMinute":  240,
+            "TagBurst":  60,
+            "BindMatchNodesToSourceIp":  true,
+            "MaskNetworkInLog":  true
         }
     }
 }

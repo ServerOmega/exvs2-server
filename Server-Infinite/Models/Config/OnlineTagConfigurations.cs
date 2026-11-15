@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ServerInfinite.Models.Config;
 
 /// <summary>
@@ -50,4 +52,21 @@ public class OnlineTagConfigurations
 
     /// <summary>JSON file for persisted invites and am_id registrations, used by the process that owns /tag.</summary>
     public string InviteStateFile { get; set; } = "tag_invites.json";
+
+    /// <summary>
+    /// Shared secret between card servers and the matchmaker's /tag API (security hardening 2026-11-15).
+    /// The process that owns /tag rejects every /tag request without header <c>X-Tag-Secret</c> = this value (401).
+    /// Card servers send it on every /tag call. Empty on the /tag owner: /tag answers loopback / LAN sources only.
+    /// Keep it out of git; set it in the local server.json (restricted file permissions) or the environment variable
+    /// CardServerConfig__OnlineTag__TagSecret. Never logged (the startup config dump omits it).
+    /// </summary>
+    [JsonIgnore]
+    public string TagSecret { get; set; } = "";
+
+    /// <summary>An unjoined partner code expires this many days after it was created or last shown (0 = never).</summary>
+    public double OpenCodeExpiryDays { get; set; } = 7;
+
+    /// <summary>A joined (team) code expires after this many days with no use: no LoadCard registration, Teams tab
+    /// refresh or settings save from either partner (0 = never).</summary>
+    public double JoinedCodeExpiryDays { get; set; } = 90;
 }

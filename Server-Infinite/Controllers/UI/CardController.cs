@@ -36,7 +36,7 @@ public class CardController : BaseController<CardController>
 
     [HttpPost("authorize")]
     [Produces("application/json")]
-    public async Task<ActionResult<BasicResponse>> Authorize([FromBody] CardAuthorizationRequest request)
+    public async Task<ActionResult<CardAuthorizationResponse>> Authorize([FromBody] CardAuthorizationRequest request)
     {
         var response = await _mediator.Send(new PostCardAuthorizationCommand(request));
         return response;

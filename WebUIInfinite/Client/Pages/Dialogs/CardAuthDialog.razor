@@ -15,7 +15,7 @@
     </TitleContent>
     <DialogContent>
         <MudStack>
-            <MudTextField Value="@Data.ChipId" Label="@localizer["cardid"]" Variant="Variant.Outlined" ReadOnly="true" />
+            <MudTextField Value="@Data.ChipIdHint" Label="@localizer["cardid"]" Variant="Variant.Outlined" ReadOnly="true" />
             <MudTextField @ref="mudTextField" @bind-Value="AccessCode" Label="@localizer["accesscode"]"
                           Immediate="true"
                           Counter="ACCESS_CODE_MAX_LENGTH"
@@ -63,15 +63,15 @@
         var authRequest = new CardAuthorizationRequest
         {
             CardId = Data.CardId,
-            ChipId = Data.ChipId, 
+            ChipId = Data.ChipId,   // empty from the card list: the server returns it after the access code matched
             AccessCode = AccessCode
         };
         
         var response = await Http.PostAsJsonAsync<CardAuthorizationRequest>($"ui/card/authorize", authRequest);
-        var result = await response.Content.ReadFromJsonAsync<BasicResponse>();
+        var result = await response.Content.ReadFromJsonAsync<CardAuthorizationResponse>();
         result.ThrowIfNull();
 
-        if (!result.Success)
+        if (!result.Success || string.IsNullOrEmpty(result.ChipId))
         {
             Snackbar.Add("Authorization failed. Invalid access code!", Severity.Error);
         }
@@ -81,11 +81,11 @@
 
             if (Mode == "EditCard")
             {
-                NavManager.NavigateTo($"Cards/Customize/{Data.ChipId}");
+                NavManager.NavigateTo($"Cards/Customize/{result.ChipId}");
                 return;
             }
 
-            NavManager.NavigateTo($"Cards/ViewDetail/{Data.ChipId}"); 
+            NavManager.NavigateTo($"Cards/ViewDetail/{result.ChipId}"); 
         }
     }
 

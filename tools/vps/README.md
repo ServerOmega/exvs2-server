@@ -21,6 +21,17 @@ Never copy a PC database (card ChipId/AccessCode) or the game to the VPS.
     tools/vps/deploy.sh --ref <commit>       # update
     ssh -i ~/.ssh/exvs2_vps root@<VPS_IP> journalctl -u exvs2-mm -f
 
+## Security (2026-11-15)
+- ufw allows only SSH (22/tcp), 28090/tcp and 3478-3479/udp. On 28090, the server's own filter
+  (`Security.AccessMode=PublicMatchmaker`) serves only `/match`, `/mms` and `/tag` to the internet. Everything else
+  (WebUI, `/ui`, `/sys`, `/game`) gets 403 unless it comes from loopback:
+  `ssh -L 28090:127.0.0.1:28090 root@<VPS_IP>` and open http://127.0.0.1:28090/.
+- `/tag` needs the shared secret (`OnlineTag.TagSecret`, header `X-Tag-Secret`). It lives only in the VPS
+  `Configurations/server.json` (0640 root:exvs2mm) and in each card server's `server.json`. Set or rotate it with
+  `deploy.sh --tag-secret-file FILE`, then put the same value in every card server and restart them.
+- `deploy.sh` never deletes `tag_invites.json` and `tag_server_id.txt`, and copies `tag_invites.json` to
+  `tag_invites.json.bak-<UTC timestamp>` before each upload.
+
 ## Pointing a local card server at it
 In that card server's `Configurations/server.json` -> `CardServerConfig.OnlineMatching`:
 
@@ -30,6 +41,7 @@ In that card server's `Configurations/server.json` -> `CardServerConfig.OnlineMa
     "StunPort": 3478,
     "BuiltinStun": false
 
-then restart that card server. The cabinet's `config.ini` `Server=` keeps pointing at its local card server.
+and in `CardServerConfig.OnlineTag` add `"TagSecret": "<the matchmaker's secret>"`. Keep `Security.AccessMode` set
+to `LanOnly` (the default) on a card server. Then restart that card server. The cabinet's `config.ini` `Server=` keeps pointing at its local card server.
 (Pointing `Server=` straight at `<VPS_IP>:28090` also matches, but then the cabinet's cards are created on the
 VPS instead of the PC.)

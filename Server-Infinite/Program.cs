@@ -54,6 +54,9 @@ try
         // exvs2-lobbies: MaskCardSecretsInLog (default true) masks ChipId / AccessCode / SessionId log properties
         if (context.Configuration.GetValue<bool?>("CardServerConfig:MaskCardSecretsInLog") ?? true)
             configuration.Enrich.With(new ServerInfinite.Lobbies.Serilog.CardSecretMaskEnricher());
+        // exvs2-lobbies security hardening: Security.MaskNetworkInLog (default true) masks public IPs and partner codes
+        if (context.Configuration.GetValue<bool?>("CardServerConfig:Security:MaskNetworkInLog") ?? true)
+            configuration.Enrich.With(new ServerInfinite.Lobbies.Serilog.NetworkMaskEnricher());
     });
 
     builder.Services.AddMediatR(cfg => {
@@ -87,7 +90,12 @@ try
         var path = string.IsNullOrWhiteSpace(cfg.OnlineTag.InviteStateFile)
             ? "tag_invites.json"
             : cfg.OnlineTag.InviteStateFile;
-        return new ServerInfinite.Matchmaking.TagInviteStore(path);
+        static TimeSpan? Days(double d) => d > 0 ? TimeSpan.FromDays(d) : null;
+        return new ServerInfinite.Matchmaking.TagInviteStore(path)
+        {
+            OpenCodeTtl = Days(cfg.OnlineTag.OpenCodeExpiryDays),
+            JoinedCodeTtl = Days(cfg.OnlineTag.JoinedCodeExpiryDays),
+        };
     });
     builder.Services.AddHttpClient("tag-invites");
     builder.Services.AddSingleton<ServerInfinite.Common.TagInvites.ITagInviteClient>(sp =>
@@ -99,7 +107,7 @@ try
                 sp.GetRequiredService<ServerInfinite.Matchmaking.TagInviteStore>(),
                 sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>());
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("tag-invites");
-        return new ServerInfinite.Common.TagInvites.HttpTagInviteClient(http, url);
+        return new ServerInfinite.Common.TagInvites.HttpTagInviteClient(http, url, cfg.OnlineTag.TagSecret);
     });
     builder.Services.AddSingleton(sp =>
     {
@@ -128,7 +136,8 @@ try
             OneOnOneWorlds = ServerInfinite.Matchmaking.Matchmaker.ParseWorlds(mm.OneOnOneWorlds),
             StaleAfter = Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
             PostMatchWindow = mm.LogPostMatchTraffic ? 1800 : 0,
-            FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0
+            FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0,
+            BindNodesToSource = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Security.BindMatchNodesToSourceIp
         };
     });
     // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic
@@ -150,9 +159,19 @@ try
     var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
     ServerInfinite.Matchmaking.PilotId.Initialize(config.OnlineTag.ServerId, serverIdFile, s => Log.Information("{Message}", s));
     var inviteUrl = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(config.OnlineTag.InviteUrl, config.OnlineMatching.MatchUrl);
-    Log.Information("OnlineTag ServerId={ServerId} InviteMode={Mode}",
+    Log.Information("OnlineTag ServerId={ServerId} InviteMode={Mode} TagSecret={SecretState}",
         ServerInfinite.Matchmaking.PilotId.ServerId,
-        string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http");
+        string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http",
+        string.IsNullOrEmpty(config.OnlineTag.TagSecret) ? "not set (/tag answers LAN only)" : "set");
+    Log.Information("Security: AccessMode={Mode} ExtraAllowedCidrs={Extra} rate /match={MatchRate}/min burst {MatchBurst}, " +
+                    "/tag={TagRate}/min burst {TagBurst}, BindMatchNodesToSourceIp={Bind}, MaskNetworkInLog={Mask}, " +
+                    "partner codes expire open {OpenDays}d / joined idle {JoinedDays}d",
+        ServerInfinite.Lobbies.NetworkAccess.ParseMode(config.Security.AccessMode),
+        string.IsNullOrWhiteSpace(config.Security.ExtraAllowedCidrs) ? "-" : config.Security.ExtraAllowedCidrs,
+        config.Security.MatchRequestsPerMinute, config.Security.MatchBurst,
+        config.Security.TagRequestsPerMinute, config.Security.TagBurst,
+        config.Security.BindMatchNodesToSourceIp, config.Security.MaskNetworkInLog,
+        config.OnlineTag.OpenCodeExpiryDays, config.OnlineTag.JoinedCodeExpiryDays);
     
     app.UseSerilogRequestLogging(options =>
     {
@@ -163,6 +182,10 @@ try
             diagnosticContext.Set("RequestHost", httpContext.Request.Host.Value);
         };
     });
+
+    // exvs2-lobbies security hardening: source filter, /tag shared secret and rate limits run before the WebUI,
+    // static files and every controller (Middlewares/SecurityGuardMiddleware.cs).
+    app.UseSecurityGuard();
 
     // Configure the HTTP request pipeline.
     if (app.Environment.IsDevelopment())

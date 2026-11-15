@@ -18,6 +18,9 @@ public sealed class TagInvite
     public DateTime CreatedUtc { get; set; }
     public DateTime? JoinedUtc { get; set; }
 
+    /// <summary>Last create / join / registration / settings save (security hardening: drives code expiry).</summary>
+    public DateTime? LastUsedUtc { get; set; }
+
     [JsonIgnore]
     public bool Joined => PartnerPilotId != 0;
 
@@ -67,6 +70,17 @@ public sealed class TagInviteStore
     private readonly Dictionary<string, TagInvite> _invites = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<uint, string[]> _codesByAm = new();
 
+    /// <summary>Clock (UTC). Tests replace it to check expiry.</summary>
+    public Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
+
+    /// <summary>Unjoined codes expire this long after they were created or last re-shown. Null / zero = never.</summary>
+    public TimeSpan? OpenCodeTtl { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>Joined (team) codes expire after this long with no use by either partner. Null / zero = never.</summary>
+    public TimeSpan? JoinedCodeTtl { get; set; } = TimeSpan.FromDays(90);
+
+    public int Count { get { lock (_gate) { PruneExpired(); return _invites.Count; } } }
+
     public TagInviteStore(string? statePath = null)
     {
         _path = string.IsNullOrWhiteSpace(statePath) ? null : statePath;
@@ -103,12 +117,17 @@ public sealed class TagInviteStore
         var name = creatorName?.Trim() ?? "";
         lock (_gate)
         {
+            PruneExpired();
             // Reuse an open invite from the same creator so they can refresh the page
             // and still see the same code.
             foreach (var existing in _invites.Values)
             {
                 if (existing.CreatorPilotId == creatorPilotId && !existing.Joined)
+                {
+                    existing.LastUsedUtc = UtcNow();
+                    Persist();
                     return existing.Code;
+                }
             }
 
             string code;
@@ -118,7 +137,8 @@ public sealed class TagInviteStore
                 Code = code,
                 CreatorPilotId = creatorPilotId,
                 CreatorName = name,
-                CreatedUtc = DateTime.UtcNow,
+                CreatedUtc = UtcNow(),
+                LastUsedUtc = UtcNow(),
             };
             Persist();
             return code;
@@ -132,6 +152,7 @@ public sealed class TagInviteStore
         if (key.Length != CodeLength) throw new InvalidOperationException("Invalid tag code.");
         lock (_gate)
         {
+            PruneExpired();
             if (!_invites.TryGetValue(key, out var inv))
                 throw new InvalidOperationException("Tag code not found. Check that you typed it correctly and that the matchmaker is the same one your partner is using.");
             if (inv.CreatorPilotId == partnerPilotId)
@@ -141,7 +162,8 @@ public sealed class TagInviteStore
             // Idempotent re-join by the same partner (page refresh).
             inv.PartnerPilotId = partnerPilotId;
             inv.PartnerName = partnerName?.Trim() ?? inv.PartnerName;
-            inv.JoinedUtc ??= DateTime.UtcNow;
+            inv.JoinedUtc ??= UtcNow();
+            inv.LastUsedUtc = UtcNow();
             Persist();
             return Clone(inv);
         }
@@ -152,6 +174,7 @@ public sealed class TagInviteStore
         var key = Normalize(code);
         lock (_gate)
         {
+            PruneExpired();
             return _invites.TryGetValue(key, out var inv) ? Clone(inv) : null;
         }
     }
@@ -162,11 +185,17 @@ public sealed class TagInviteStore
         if (wirePilotId == 0) return Array.Empty<TagInvite>();
         lock (_gate)
         {
-            return _invites.Values
+            PruneExpired();
+            var mine = _invites.Values
                 .Where(i => i.CreatorPilotId == wirePilotId || i.PartnerPilotId == wirePilotId)
                 .OrderByDescending(i => i.CreatedUtc)
-                .Select(Clone)
                 .ToList();
+            // A LoadCard / Teams tab refresh keeps a team alive; an unjoined code is NOT refreshed by this
+            // (only by its creator pressing "Create a code" again), so a forgotten open code still expires.
+            var touched = false;
+            foreach (var i in mine.Where(i => i.Joined)) { i.LastUsedUtc = UtcNow(); touched = true; }
+            if (touched) Persist();
+            return mine.Select(Clone).ToList();
         }
     }
 
@@ -182,6 +211,7 @@ public sealed class TagInviteStore
         if (key.Length != CodeLength) throw new InvalidOperationException("Invalid tag code.");
         lock (_gate)
         {
+            PruneExpired();
             if (!_invites.TryGetValue(key, out var inv))
                 throw new InvalidOperationException("Tag code not found.");
             if (inv.CreatorPilotId != byPilotId && inv.PartnerPilotId != byPilotId)
@@ -197,28 +227,40 @@ public sealed class TagInviteStore
                 EmblemId = settings.EmblemId,
                 BgmId = settings.BgmId,
                 NameColorId = settings.NameColorId,
-                UpdatedUtc = DateTime.UtcNow,
+                UpdatedUtc = UtcNow(),
                 UpdatedByPilotId = byPilotId,
             };
+            inv.LastUsedUtc = UtcNow();
             Persist();
             return Clone(inv);
         }
     }
 
-    /// <summary>Bind the codes this am_id will search with on world 5.</summary>
-    public void RegisterSearch(uint amId, IEnumerable<string> codes)
+    /// <summary>
+    /// Bind the codes this am_id will search with on world 5. Security hardening: only codes that exist and that
+    /// this am_id (= wire pilot id) created or joined are kept, so a leaked code cannot be used to search as
+    /// somebody's partner. Returns the codes that were accepted.
+    /// </summary>
+    public IReadOnlyList<string> RegisterSearch(uint amId, IEnumerable<string> codes)
     {
-        if (amId == 0) return;
-        var list = (codes ?? Array.Empty<string>())
+        if (amId == 0) return Array.Empty<string>();
+        var requested = (codes ?? Array.Empty<string>())
             .Select(Normalize)
             .Where(c => c.Length == CodeLength)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         lock (_gate)
         {
+            PruneExpired();
+            var list = requested
+                .Where(c => _invites.TryGetValue(c, out var inv) &&
+                            (inv.CreatorPilotId == amId || inv.PartnerPilotId == amId))
+                .ToArray();
+            foreach (var c in list) _invites[c].LastUsedUtc = UtcNow();
             if (list.Length == 0) _codesByAm.Remove(amId);
             else _codesByAm[amId] = list;
             Persist();
+            return list;
         }
     }
 
@@ -226,18 +268,53 @@ public sealed class TagInviteStore
     {
         lock (_gate)
         {
+            PruneExpired();
             return _codesByAm.TryGetValue(amId, out var list) ? list.ToArray() : Array.Empty<string>();
         }
+    }
+
+    /// <summary>"ABCD2345" -> "AB******" for logs.</summary>
+    public static string MaskCode(string? code)
+    {
+        var c = (code ?? "").Trim();
+        return c.Length <= 2 ? new string('*', c.Length) : c[..2] + new string('*', c.Length - 2);
     }
 
     public static string Normalize(string? code) =>
         (code ?? "").Trim().ToUpperInvariant();
 
-    private string NewCode()
+    /// <summary>Remove expired codes (and their am_id registrations). Lock held. Returns how many were removed.</summary>
+    private int PruneExpired()
+    {
+        var now = UtcNow();
+        var dead = _invites.Values.Where(i => IsExpired(i, now)).Select(i => Normalize(i.Code)).ToList();
+        if (dead.Count == 0) return 0;
+        foreach (var c in dead) _invites.Remove(c);
+        foreach (var am in _codesByAm.Keys.ToList())
+        {
+            var left = _codesByAm[am].Where(c => _invites.ContainsKey(c)).ToArray();
+            if (left.Length == 0) _codesByAm.Remove(am);
+            else _codesByAm[am] = left;
+        }
+        Persist();
+        return dead.Count;
+    }
+
+    private bool IsExpired(TagInvite i, DateTime now)
+    {
+        var ttl = i.Joined ? JoinedCodeTtl : OpenCodeTtl;
+        if (ttl is null || ttl.Value <= TimeSpan.Zero) return false;
+        var last = i.LastUsedUtc ?? i.JoinedUtc ?? i.CreatedUtc;
+        if (i.JoinedUtc > last) last = i.JoinedUtc.Value;
+        return now - last > ttl.Value;
+    }
+
+    /// <summary>Codes come from a CSPRNG (an attacker who saw some codes must not predict the next one).</summary>
+    private static string NewCode()
     {
         Span<char> chars = stackalloc char[CodeLength];
         for (var i = 0; i < CodeLength; i++)
-            chars[i] = Alphabet[Random.Shared.Next(Alphabet.Length)];
+            chars[i] = Alphabet[System.Security.Cryptography.RandomNumberGenerator.GetInt32(Alphabet.Length)];
         return new string(chars);
     }
 
@@ -265,6 +342,7 @@ public sealed class TagInviteStore
         PartnerName = i.PartnerName,
         CreatedUtc = i.CreatedUtc,
         JoinedUtc = i.JoinedUtc,
+        LastUsedUtc = i.LastUsedUtc,
         Settings = CloneSettings(i.Settings),
     };
 

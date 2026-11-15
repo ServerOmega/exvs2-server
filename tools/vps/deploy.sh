@@ -3,6 +3,7 @@
 # as the systemd service exvs2-mm (universal matchmaker: OnlineMatching + built-in STUN).
 #
 #   tools/vps/deploy.sh [--host IP] [--key FILE] [--ref GITREF] [--bootstrap] [--force-config] [--no-build DIR]
+#                       [--tag-secret-file FILE]
 #
 #   --host          VPS public IPv4 (required; not stored in this repo). Also written into server.json as MatchUrl/StunHost.
 #   --key           SSH private key (default ~/.ssh/exvs2_vps); logs in as root.
@@ -10,17 +11,24 @@
 #   --bootstrap     first-time host setup: apt upgrade, unattended-upgrades, user exvs2mm, ufw, key-only SSH.
 #   --force-config  overwrite /opt/exvs2-mm/Configurations/{server,log,kestrel}.json (default: only if missing).
 #   --no-build DIR  skip the build and upload an existing publish folder.
+#   --tag-secret-file FILE  set OnlineTag.TagSecret (the /tag shared secret, also in every card server's server.json)
+#                   from FILE (first line). Sent over ssh stdin, never on a command line, never printed.
 #
-# Never uploaded: ServerInfinite.db* (card data/secrets), mms_nodeids.json, Logs/ - they live only on the VPS.
+# Never uploaded or deleted: ServerInfinite.db* (card data/secrets), mms_nodeids.json, tag_invites.json (partner
+# codes), tag_server_id.txt, Logs/ - they live only on the VPS. tag_invites.json is also copied to
+# tag_invites.json.bak-<timestamp> before every upload.
+# Security (2026-11-15): server.json gets Security.AccessMode=PublicMatchmaker if it has no AccessMode (internet may
+# reach only /match, /mms, /tag; the WebUI and card APIs answer loopback only) and is chmod 0640 root:exvs2mm.
 set -euo pipefail
 
-HOST=""; KEY="$HOME/.ssh/exvs2_vps"; REF=HEAD; BOOTSTRAP=0; FORCE_CONFIG=0; PUBDIR=""
+HOST=""; KEY="$HOME/.ssh/exvs2_vps"; REF=HEAD; BOOTSTRAP=0; FORCE_CONFIG=0; PUBDIR=""; SECRET_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) HOST=$2; shift 2;;  --key) KEY=$2; shift 2;;  --ref) REF=$2; shift 2;;
     --bootstrap) BOOTSTRAP=1; shift;;  --force-config) FORCE_CONFIG=1; shift;;
     --no-build) PUBDIR=$2; shift 2;;
-    -h|--help) sed -n 2,16p "$0"; exit 0;;
+    --tag-secret-file) SECRET_FILE=$2; shift 2;;
+    -h|--help) sed -n 2,24p "$0"; exit 0;;
     *) echo "unknown arg $1" >&2; exit 2;;
   esac
 done
@@ -44,7 +52,8 @@ if [ -z "$PUBDIR" ]; then
     -p:LinuxHost=true -p:SelfContained=true -o "$PUBDIR" -nologo -v:q
   echo "$SHA" > "$PUBDIR/BUILD_COMMIT"
 fi
-rm -f "$PUBDIR"/ServerInfinite.db* "$PUBDIR"/mms_nodeids.json
+if [ -n "$SECRET_FILE" ] && [ ! -s "$SECRET_FILE" ]; then echo "error: --tag-secret-file $SECRET_FILE is missing or empty" >&2; exit 2; fi
+rm -f "$PUBDIR"/ServerInfinite.db* "$PUBDIR"/mms_nodeids.json "$PUBDIR"/tag_invites.json* "$PUBDIR"/tag_server_id.txt
 
 if [ "$BOOTSTRAP" = 1 ]; then
   echo "== bootstrap $HOST"
@@ -72,8 +81,12 @@ fi
 
 echo "== upload to $HOST:/opt/exvs2-mm"
 "${SSH[@]}" 'systemctl stop exvs2-mm 2>/dev/null || true
-  cd /opt/exvs2-mm && find . -mindepth 1 -maxdepth 1 ! -name "ServerInfinite.db*" ! -name mms_nodeids.json ! -name Logs ! -name Configurations -exec rm -rf {} +'
+  cd /opt/exvs2-mm && ts=$(date -u +%Y%m%d-%H%M%S)
+  [ -f tag_invites.json ] && cp -p tag_invites.json "tag_invites.json.bak-$ts" && echo "   backed up tag_invites.json -> tag_invites.json.bak-$ts"
+  find . -mindepth 1 -maxdepth 1 ! -name "ServerInfinite.db*" ! -name mms_nodeids.json ! -name "tag_invites.json*" \
+    ! -name tag_server_id.txt ! -name Logs ! -name Configurations -exec rm -rf {} +'
 tar -C "$PUBDIR" --exclude=./Configurations --exclude='./ServerInfinite.db*' --exclude=./mms_nodeids.json --exclude=./Logs \
+  --exclude='./tag_invites.json*' --exclude=./tag_server_id.txt \
   -czf - . | "${SSH[@]}" 'tar -C /opt/exvs2-mm --no-same-owner -xzf -'
 "${SSH[@]}" "install -d -o root -g root -m 0755 /opt/exvs2-mm/Configurations"
 for f in kestrel server log; do
@@ -85,17 +98,25 @@ for f in kestrel server log; do
   else echo "   kept existing $f.json (use --force-config to replace)"; fi
   rm -f "$tmp"
 done
+# security defaults for an existing server.json (kept configs predate them) + optional shared /tag secret via stdin
+scp -q -i "$KEY" -o BatchMode=yes "$HERE/apply-security-config.py" "root@$HOST:/root/exvs2-apply-security-config.py"
+{ if [ -n "$SECRET_FILE" ]; then head -n1 "$SECRET_FILE" | tr -d '\r\n'; fi; } | \
+  "${SSH[@]}" python3 /root/exvs2-apply-security-config.py /opt/exvs2-mm/Configurations/server.json
 scp -q -i "$KEY" -o BatchMode=yes "$HERE/exvs2-mm.service" "root@$HOST:/etc/systemd/system/exvs2-mm.service"
 "${SSH[@]}" bash -s <<'REMOTE'
 set -e
 cd /opt/exvs2-mm
 chown -R root:root . ; chown exvs2mm:exvs2mm . ; chmod 0755 Server-Infinite
-for f in ServerInfinite.db ServerInfinite.db-shm ServerInfinite.db-wal mms_nodeids.json Logs; do [ -e "$f" ] && chown -R exvs2mm:exvs2mm "$f"; done
-chmod 0644 Configurations/*.json
+for f in ServerInfinite.db ServerInfinite.db-shm ServerInfinite.db-wal mms_nodeids.json tag_invites.json tag_server_id.txt Logs; do [ -e "$f" ] && chown -R exvs2mm:exvs2mm "$f"; done
+chmod 0644 Configurations/kestrel.json Configurations/log.json
+chown root:exvs2mm Configurations/server.json; chmod 0640 Configurations/server.json   # holds the /tag shared secret
 systemctl daemon-reload; systemctl enable --now exvs2-mm; systemctl restart exvs2-mm
 sleep 8
 systemctl --no-pager --lines=0 status exvs2-mm | head -5
 ss -tulpn | grep -E ':(28090|3478|3479)\b' || true
 journalctl -u exvs2-mm --no-pager -n 200 | grep -E 'Matchmaker policy|STUN built-in|Now listening|NET-WARN|rror' | tail -8
 REMOTE
-echo "== http check"; curl -s -o /dev/null -w 'HTTP %{http_code}\n' --max-time 5 "http://$HOST:28090/" || true
+echo "== http check (from here: / and /ui must be 403, /tag without the secret 401)"
+for p in / /ui/card/getAll /tag/invites/for/1; do
+  printf '   %-22s ' "$p"; curl -s -o /dev/null -w 'HTTP %{http_code}\n' --max-time 5 "http://$HOST:28090$p" || echo "no answer"
+done

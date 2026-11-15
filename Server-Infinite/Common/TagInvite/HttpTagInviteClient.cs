@@ -10,17 +10,20 @@ public sealed class HttpTagInviteClient : ITagInviteClient
     private readonly HttpClient _http;
     private readonly string _base;
 
-    public HttpTagInviteClient(HttpClient http, string inviteBaseUrl)
+    public HttpTagInviteClient(HttpClient http, string inviteBaseUrl, string? sharedSecret = null)
     {
         _http = http;
         _base = inviteBaseUrl.TrimEnd('/');
         _http.Timeout = TimeSpan.FromSeconds(8);
+        // security hardening 2026-11-15: the matchmaker's /tag API requires OnlineTag.TagSecret in this header.
+        if (!string.IsNullOrEmpty(sharedSecret))
+            _http.DefaultRequestHeaders.TryAddWithoutValidation(ServerInfinite.Lobbies.NetworkAccess.TagSecretHeader, sharedSecret);
     }
 
     public async Task<string> CreateAsync(uint creatorPilotId, string creatorName, CancellationToken ct = default)
     {
         var r = await _http.PostAsJsonAsync($"{_base}/invites", new { pilotId = creatorPilotId, name = creatorName }, ct);
-        r.EnsureSuccessStatusCode();
+        await EnsureOk(r, ct);
         var body = await r.Content.ReadFromJsonAsync<CreateBody>(Json, ct)
                    ?? throw new InvalidOperationException("Empty create-invite response.");
         if (string.IsNullOrWhiteSpace(body.Code))
@@ -34,6 +37,7 @@ public sealed class HttpTagInviteClient : ITagInviteClient
             new { code, pilotId = partnerPilotId, name = partnerName }, ct);
         if (!r.IsSuccessStatusCode)
         {
+            await EnsureAuthorized(r);
             var err = await ReadError(r, ct);
             throw new InvalidOperationException(err ?? $"Join failed ({(int)r.StatusCode}).");
         }
@@ -46,14 +50,14 @@ public sealed class HttpTagInviteClient : ITagInviteClient
     {
         var r = await _http.GetAsync($"{_base}/invites/{Uri.EscapeDataString(TagInviteStore.Normalize(code))}", ct);
         if (r.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
-        r.EnsureSuccessStatusCode();
+        await EnsureOk(r, ct);
         return await r.Content.ReadFromJsonAsync<TagInvite>(Json, ct);
     }
 
     public async Task<IReadOnlyList<TagInvite>> ForPilotAsync(uint wirePilotId, CancellationToken ct = default)
     {
         var r = await _http.GetAsync($"{_base}/invites/for/{wirePilotId}", ct);
-        r.EnsureSuccessStatusCode();
+        await EnsureOk(r, ct);
         var list = await r.Content.ReadFromJsonAsync<List<TagInvite>>(Json, ct);
         return list ?? (IReadOnlyList<TagInvite>)Array.Empty<TagInvite>();
     }
@@ -61,7 +65,7 @@ public sealed class HttpTagInviteClient : ITagInviteClient
     public async Task RegisterSearchAsync(uint amId, IEnumerable<string> codes, CancellationToken ct = default)
     {
         var r = await _http.PostAsJsonAsync($"{_base}/register", new { amId, codes = codes.ToArray() }, ct);
-        r.EnsureSuccessStatusCode();
+        await EnsureOk(r, ct);
     }
 
     public async Task<TagInvite> UpdateSettingsAsync(string code, uint byPilotId, TagTeamSettings settings, CancellationToken ct = default)
@@ -80,11 +84,35 @@ public sealed class HttpTagInviteClient : ITagInviteClient
             }, ct);
         if (!r.IsSuccessStatusCode)
         {
+            await EnsureAuthorized(r);
             var err = await ReadError(r, ct);
             throw new InvalidOperationException(err ?? $"Update settings failed ({(int)r.StatusCode}).");
         }
         return await r.Content.ReadFromJsonAsync<TagInvite>(Json, ct)
                ?? throw new InvalidOperationException("Empty settings response.");
+    }
+
+    /// <summary>401 / 403 / 429 from the matchmaker's security guard become a readable message (no secret in it).</summary>
+    private static Task EnsureAuthorized(HttpResponseMessage r)
+    {
+        switch ((int)r.StatusCode)
+        {
+            case 401:
+                throw new InvalidOperationException(
+                    "The matchmaker refused this card server: OnlineTag.TagSecret in server.json is missing or does not match the matchmaker's.");
+            case 403:
+                throw new InvalidOperationException("The matchmaker refused this card server's network address (Security.AccessMode).");
+            case 429:
+                throw new InvalidOperationException("The matchmaker is rate limiting this card server; try again in a few seconds.");
+        }
+        return Task.CompletedTask;
+    }
+
+    private static async Task EnsureOk(HttpResponseMessage r, CancellationToken ct)
+    {
+        if (r.IsSuccessStatusCode) return;
+        await EnsureAuthorized(r);
+        r.EnsureSuccessStatusCode();
     }
 
     private static async Task<string?> ReadError(HttpResponseMessage r, CancellationToken ct)

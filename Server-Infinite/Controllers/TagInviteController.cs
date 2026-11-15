@@ -6,6 +6,9 @@ namespace ServerInfinite.Controllers;
 /// <summary>
 /// Shared matchmaker API for cross-server online-tag invites. No card secrets are accepted or logged.
 /// Card servers (and the WebUI through them) call these endpoints; cabinets do not.
+/// Security hardening 2026-11-15: every /tag request must carry OnlineTag.TagSecret in X-Tag-Secret (checked by
+/// Middlewares/SecurityGuardMiddleware before this controller runs; LAN-only when no secret is configured), is rate
+/// limited per source IP, and partner codes are logged masked (AB******).
 /// </summary>
 [ApiController]
 [Route("tag")]
@@ -76,7 +79,7 @@ public class TagInviteController : ControllerBase
         try
         {
             var inv = _store.Join(body.Code, body.PilotId, body.Name ?? "");
-            _log.LogInformation("tag invite {Code} joined by pilot {PilotId}", inv.Code, body.PilotId);
+            _log.LogInformation("tag invite {Code} joined by pilot {PilotId}", TagInviteStore.MaskCode(inv.Code), body.PilotId);
             return Ok(inv);
         }
         catch (Exception ex)
@@ -111,7 +114,7 @@ public class TagInviteController : ControllerBase
                 BgmId = body.BgmId,
                 NameColorId = body.NameColorId,
             });
-            _log.LogInformation("tag invite {Code} settings updated by pilot {PilotId}", inv.Code, body.PilotId);
+            _log.LogInformation("tag invite {Code} settings updated by pilot {PilotId}", TagInviteStore.MaskCode(inv.Code), body.PilotId);
             return Ok(inv);
         }
         catch (Exception ex)
@@ -125,6 +128,7 @@ public class TagInviteController : ControllerBase
     {
         if (body.AmId == 0) return BadRequest(new { error = "amId is required." });
         _mm.RegisterTagSearch(body.AmId, body.Codes ?? Array.Empty<string>());
-        return Ok(new { ok = true });
+        // only codes that exist and that this am_id created or joined are kept (TagInviteStore.RegisterSearch)
+        return Ok(new { ok = true, accepted = _store.CodesForAm(body.AmId).Count });
     }
 }

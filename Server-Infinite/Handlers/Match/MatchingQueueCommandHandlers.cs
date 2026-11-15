@@ -17,6 +17,14 @@ internal static class MmsClock
 {
     // Monotonic seconds: matchmaking only uses differences, and a wall-clock step (NTP, VM resume) must not
     // expire or extend every waiting cabinet at once (seen in the 2026-11-13 load test on the box).
+    /// <summary>The HTTP source IP (IPv4-mapped addresses unmapped). No proxy headers are trusted.</summary>
+    public static string? Source(IHttpContextAccessor? http)
+    {
+        var src = http?.HttpContext?.Connection.RemoteIpAddress;
+        if (src is { IsIPv4MappedToIPv6: true }) src = src.MapToIPv4();
+        return src?.ToString();
+    }
+
     public static double Now => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
 }
 
@@ -60,13 +68,18 @@ public class EntryMatchingCommandHandler : IRequestHandler<EntryMatchingCommand,
 public class CheckMatchingCommandHandler : IRequestHandler<CheckMatchingCommand, Response>
 {
     private readonly Matchmaker _mm;
+    private readonly IHttpContextAccessor? _http;
 
-    public CheckMatchingCommandHandler(Matchmaker mm) => _mm = mm;
+    public CheckMatchingCommandHandler(Matchmaker mm, IHttpContextAccessor? http = null)
+    {
+        _mm = mm;
+        _http = http;
+    }
 
     public Task<Response> Handle(CheckMatchingCommand request, CancellationToken cancellationToken)
     {
         var req = request.Request;
-        var (code, room, applyId) = _mm.Check(req.check_matching?.NodeId ?? 0, MmsClock.Now);
+        var (code, room, applyId) = _mm.Check(req.check_matching?.NodeId ?? 0, MmsClock.Now, MmsClock.Source(_http));
         var body = new Response.CheckMatching();
         if (room != null)
         {
@@ -93,13 +106,18 @@ public class CheckMatchingCommandHandler : IRequestHandler<CheckMatchingCommand,
 public class CancelMatchingCommandHandler : IRequestHandler<CancelMatchingCommand, Response>
 {
     private readonly Matchmaker _mm;
+    private readonly IHttpContextAccessor? _http;
 
-    public CancelMatchingCommandHandler(Matchmaker mm) => _mm = mm;
+    public CancelMatchingCommandHandler(Matchmaker mm, IHttpContextAccessor? http = null)
+    {
+        _mm = mm;
+        _http = http;
+    }
 
     public Task<Response> Handle(CancelMatchingCommand request, CancellationToken cancellationToken)
     {
         var req = request.Request;
-        _mm.Cancel(req.cancel_matching?.NodeId ?? 0, MmsClock.Now, req.cancel_matching?.ApplyId ?? 0);   // the game ignores this reply
+        _mm.Cancel(req.cancel_matching?.NodeId ?? 0, MmsClock.Now, req.cancel_matching?.ApplyId ?? 0, MmsClock.Source(_http));   // the game ignores this reply
         return Task.FromResult(new Response
         {
             Type = req.Type,

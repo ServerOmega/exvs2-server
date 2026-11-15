@@ -28,6 +28,8 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
+# files the server writes (tag_invites.json = partner codes, the database, logs) are readable by this user only
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

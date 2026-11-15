@@ -67,7 +67,21 @@
       "ServerId": 0,
       "ServerIdFile": "tag_server_id.txt",
       "InviteUrl": "",
-      "InviteStateFile": "tag_invites.json"
+      "InviteStateFile": "tag_invites.json",
+      "TagSecret": "",
+      "OpenCodeExpiryDays": 7,
+      "JoinedCodeExpiryDays": 90
+    },
+    "Security": {
+      "AccessMode": "LanOnly",
+      "ExtraAllowedCidrs": "",
+      "MatchRequestsPerMinute": 1200,
+      "MatchBurst": 300,
+      "TagRequestsPerMinute": 240,
+      "TagBurst": 60,
+      "ExemptLoopbackFromRateLimit": true,
+      "BindMatchNodesToSourceIp": true,
+      "MaskNetworkInLog": true
     }
   }
 }
