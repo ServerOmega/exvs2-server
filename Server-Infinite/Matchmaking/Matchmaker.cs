@@ -338,6 +338,30 @@ public sealed class Matchmaker
     /// </summary>
     public double SoloPairReturnWaitSeconds { get; set; } = 0;
 
+    /// <summary>
+    /// Class match test 2026-11-15 15:34-15:41 PT: solo entries use world 13 (class-solo) but the winners continue as a
+    /// team entry in world 14 (class-team), so the duo's CPU room and the losers' solo queue were in different worlds:
+    /// the SoloPairReturnWait check never saw it and the two can never share a bucket. Solo/team world pairs.
+    /// </summary>
+    private static readonly Dictionary<uint, uint> LinkedWorlds = new()
+    {
+        [13] = 14, [14] = 13, [18] = 19, [19] = 18, [15] = 16, [16] = 15, [6] = 7, [7] = 6, [26] = 27, [27] = 26,
+    };
+    /// <summary>Linked worlds where a cross-world room may be formed (no shop keys involved): class and free.</summary>
+    private static readonly HashSet<uint> CrossWorldOk = new() { 13, 14, 18, 19 };
+
+    private static bool SameOrLinkedWorld(uint a, uint b) => a == b || (LinkedWorlds.TryGetValue(a, out var l) && l == b);
+
+    /// <summary>
+    /// EXPERIMENTAL (untested with the game), off by default: with NoCpuPartner, a 2-human team entry in a team world
+    /// (class-team 14 / free-team 19) that has no same-world opponents, and exactly two all-human solos waiting in the
+    /// linked solo world (13 / 18) and nobody else there, get one 4-human room: the team on group 0, the two solos on
+    /// group 1. This is how a winning duo that continued into class-team meets the two losers who came back via a new
+    /// card read into class-solo. The CheckMatching reply carries no world id, but each cabinet still runs its own
+    /// mode's rules, and whether the game accepts such a room is unknown.
+    /// </summary>
+    public bool CrossWorldTeamRooms { get; set; } = false;
+
     private readonly List<Room> _cpuRooms = new();             // recent humans-vs-CPU rooms (SoloPairReturnWait)
 
     public static ContinuePairPolicy ParseContinuePairMode(string? s) => (s ?? "").Trim().ToLowerInvariant() switch
@@ -859,6 +883,11 @@ public sealed class Matchmaker
         do
         {
             made = false;
+            if (NoCpuPartner && CrossWorldTeamRooms && TryCrossWorldRoom(now))
+            {
+                made = true;
+                continue;
+            }
             foreach (var bucket in _queue.GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
@@ -1002,7 +1031,7 @@ public sealed class Matchmaker
         {
             _cpuRooms.RemoveAll(r => now - r.At >= SoloPairReturnWaitSeconds);
             var mine = a.NodeIds.Concat(b.NodeIds).ToHashSet();
-            var busy = _cpuRooms.FirstOrDefault(r => r.World == a.World &&
+            var busy = _cpuRooms.FirstOrDefault(r => SameOrLinkedWorld(a.World, r.World) &&
                                                      !r.Clients.Any(c => mine.Contains(c.Client.NodeId)));
             if (busy != null)
             {
@@ -1020,6 +1049,28 @@ public sealed class Matchmaker
         Log?.Invoke($"solo pair: nodes=[{first.Clients[0].NodeId},{second.Clients[0].NodeId}] the only 2 humans after " +
                     $"{now - second.Created:0}s/{now - first.Created:0}s, teammates vs 2 CPU stand-ins (no human gets a CPU partner)");
         return MakeHumansVsCpuRoom(new List<Unit> { first, second }, now);
+    }
+
+    /// <summary>CrossWorldTeamRooms: a lone all-human duo in a team world + exactly two all-human solos (and nobody else)
+    /// in the linked solo world -> one 4-human room.</summary>
+    private bool TryCrossWorldRoom(double now)
+    {
+        static bool AllHuman(Unit u) => u.Clients.All(Unit.IsHuman) && !u.Pair && !u.OneOnOne;
+        static string Game(Unit u) { var p = u.BaseKey.Split('|'); return p.Length >= 4 ? $"{p[0]}|{p[1]}|{p[3]}" : u.BaseKey; }
+        foreach (var d in _queue.Where(u => u.Room == null && u.IsTeam && u.Slots == TeamSlots && AllHuman(u)).ToList())
+        {
+            if (!CrossWorldOk.Contains(d.World) || !LinkedWorlds.TryGetValue(d.World, out var soloWorld) || !CrossWorldOk.Contains(soloWorld))
+                continue;
+            if (d.World < soloWorld) continue;                       // 14 -> 13, 19 -> 18: d must be the team world
+            if (_queue.Any(u => !ReferenceEquals(u, d) && u.Room == null && u.World == d.World && Game(u) == Game(d))) continue;
+            var solos = _queue.Where(u => u.Room == null && u.World == soloWorld && Game(u) == Game(d)).OrderBy(u => u.Created).ToList();
+            if (solos.Count != 2 || !solos.All(u => !u.IsTeam && AllHuman(u))) continue;
+            Log?.Invoke($"cross-world room: team nodes=[{string.Join(",", d.NodeIds)}] ({d.WorldName}) + solos " +
+                        $"[{solos[0].Clients[0].NodeId},{solos[1].Clients[0].NodeId}] ({solos[0].WorldName}), EXPERIMENTAL");
+            MakeRoom((new List<Unit> { d }, solos), now);
+            return true;
+        }
+        return false;
     }
 
     private static int Humans((List<Unit> S0, List<Unit> S1) sides) => sides.S0.Concat(sides.S1).Sum(u => u.Humans.Count());

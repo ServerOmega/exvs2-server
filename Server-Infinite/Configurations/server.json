@@ -58,6 +58,7 @@
       "PlaceCpuPartnerTeams": true,
       "SoloPairVsCpuSeconds": 12,
       "SoloPairReturnWaitSeconds": 270,
+      "CrossWorldTeamRooms": false,
       "AllowPartialRooms": true,
       "SoftAttributeWaitSeconds": 15,
       "StaleAfterSeconds": 20,

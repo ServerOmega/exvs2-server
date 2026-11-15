@@ -58,7 +58,8 @@
             "CpuPartnerCancelSeconds":  5,
             "PlaceCpuPartnerTeams":  true,
             "SoloPairVsCpuSeconds":  12,
-            "SoloPairReturnWaitSeconds":  270
+            "SoloPairReturnWaitSeconds":  270,
+            "CrossWorldTeamRooms":  false
         },
         "OnlineTag":  {
             "OpenCodeExpiryDays":  7,

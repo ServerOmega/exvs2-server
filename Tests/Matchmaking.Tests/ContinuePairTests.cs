@@ -685,6 +685,139 @@ public class ContinuePairTests
         AssertTeamVsTwoStandIns(room!, a, b);
     }
 
+    // ---- class match (15:34-15:41 PT): solos in world 13, the winners' continued duo in world 14 ----
+
+    private static Request.EntryMatching EntryW(uint world, uint leader, uint? member = null, uint apply = 1)
+    {
+        var e = Entry(leader, member, apply);
+        e.World.WorldId = world;
+        return e;
+    }
+
+    private Matchmaker NewClass(List<string> log, bool cross)
+    {
+        var mm = NewSoloPair(log);
+        mm.SoloPairReturnWaitSeconds = 270;
+        mm.CrossWorldTeamRooms = cross;
+        return mm;
+    }
+
+    /// <summary>15:34:58 room 1 (class-solo, 4 solos) -> winners continue as a class-team duo 15:38:27, CPU room at
+    /// +12 s (15:38:39); returns (winners, losers, cpu room id).</summary>
+    private ((uint, uint) win, (uint, uint) lose, uint cpuRoom) ClassCycle(Matchmaker mm)
+    {
+        var ids = Enumerable.Range(0, 4).Select(_ => _node += 2).ToList();
+        foreach (var id in ids) mm.Entry(EntryW(13, id), 0);
+        var room1 = mm.Check(ids[0], 1).Room!;
+        Assert.Equal(4, room1.Humans);
+        var g0 = room1.Clients.Where(c => c.GroupId == 0).Select(c => c.Client.NodeId).ToList();
+        var g1 = room1.Clients.Where(c => c.GroupId == 1).Select(c => c.Client.NodeId).ToList();
+        mm.Entry(EntryW(14, g0[0], g0[1], apply: 2), 200);
+        var cpu = mm.Check(g0[0], 212).Room!;
+        AssertTeamVsTwoStandIns(cpu, g0[0], g0[1]);
+        return ((g0[0], g0[1]), (g1[0], g1[1]), cpu.RoomId);
+    }
+
+    [Fact]
+    public void Class_losers_back_in_class_solo_wait_for_the_class_team_cpu_room()
+    {
+        // before: 15:39:15/16 solos 1226+1232 got their own CPU room at 15:39:28 (the CPU room was in world 14)
+        var log = new List<string>();
+        var mm = NewClass(log, cross: false);
+        var (_, lose, cpu) = ClassCycle(mm);
+        mm.Entry(EntryW(13, lose.Item1, apply: 2), 248);
+        mm.Entry(EntryW(13, lose.Item2, apply: 2), 249);
+        Assert.Null(mm.Check(lose.Item1, 262).Room);
+        Assert.Null(mm.Check(lose.Item2, 262).Room);
+        Assert.Contains(log, l => l.Contains($"waiting for the players of CPU room {cpu}"));
+        Assert.DoesNotContain(log, l => l.StartsWith("solo pair: nodes=") && l.Contains("teammates vs 2 CPU"));
+    }
+
+    [Fact]
+    public void Class_cpu_room_losers_coming_back_as_class_solos_make_four()
+    {
+        // 15:40:11 the duo lost to the CPUs (badge_point -20), save_charge 15:40:36 -> they come back as class solos
+        var log = new List<string>();
+        var mm = NewClass(log, cross: false);
+        var (win, lose, _) = ClassCycle(mm);
+        mm.Entry(EntryW(13, lose.Item1, apply: 2), 248);
+        mm.Entry(EntryW(13, lose.Item2, apply: 2), 249);
+        mm.Entry(EntryW(13, win.Item1, apply: 3), 360);
+        mm.Entry(EntryW(13, win.Item2, apply: 3), 362);
+        var room = mm.Check(win.Item2, 362).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+    }
+
+    [Fact]
+    public void Class_cross_world_on_a_winning_duo_back_in_class_team_meets_the_waiting_solos()
+    {
+        var log = new List<string>();
+        var mm = NewClass(log, cross: true);
+        var (win, lose, _) = ClassCycle(mm);
+        mm.Entry(EntryW(13, lose.Item1, apply: 2), 248);
+        mm.Entry(EntryW(13, lose.Item2, apply: 2), 249);
+        Assert.Null(mm.Check(lose.Item1, 262).Room);                                // waiting (CPU room 212)
+        mm.Entry(EntryW(14, win.Item1, win.Item2, apply: 3), 340);                 // the duo won and continued
+        var room = mm.Check(win.Item1, 340).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        Assert.All(room.Clients.Where(c => c.Client.NodeId == win.Item1 || c.Client.NodeId == win.Item2), c => Assert.Equal(0u, c.GroupId));
+        Assert.All(room.Clients.Where(c => c.Client.NodeId == lose.Item1 || c.Client.NodeId == lose.Item2), c => Assert.Equal(1u, c.GroupId));
+        Assert.Equal(room.RoomId, mm.Check(lose.Item2, 341).Room!.RoomId);
+        Assert.Contains(log, l => l.StartsWith("cross-world room: team nodes="));
+    }
+
+    [Fact]
+    public void Class_cross_world_off_the_duo_still_gets_its_cpu_room_and_the_solos_keep_waiting()
+    {
+        var log = new List<string>();
+        var mm = NewClass(log, cross: false);
+        var (win, lose, _) = ClassCycle(mm);
+        mm.Entry(EntryW(13, lose.Item1, apply: 2), 248);
+        mm.Entry(EntryW(13, lose.Item2, apply: 2), 249);
+        mm.Entry(EntryW(14, win.Item1, win.Item2, apply: 3), 340);
+        var duo = mm.Check(win.Item1, 352).Room;
+        Assert.NotNull(duo);
+        AssertTeamVsTwoStandIns(duo!, win.Item1, win.Item2);
+        Assert.Null(mm.Check(lose.Item1, 353).Room);
+    }
+
+    [Fact]
+    public void Class_cross_world_not_with_three_solos_and_a_same_world_duo_room_wins()
+    {
+        var mm = NewClass(new List<string>(), cross: true);
+        uint s1 = _node += 2, s2 = _node += 2, s3 = _node += 2, d1 = _node += 2, d2 = _node += 2;
+        mm.Entry(EntryW(13, s1), 100);
+        mm.Entry(EntryW(13, s2), 100);
+        mm.Entry(EntryW(13, s3), 100);
+        mm.Entry(EntryW(14, d1, d2), 101);
+        Assert.Null(mm.Check(d1, 102).Room);                                        // 3 class solos: no cross room
+        Assert.Null(mm.Check(s1, 102).Room);
+        // a class-team opponent duo arriving makes the same-world 2-duo room, the solos stay out of it
+        uint e1 = _node += 2, e2 = _node += 2;
+        mm.Entry(EntryW(14, e1, e2), 103);
+        var room = mm.Check(e1, 103).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        Assert.DoesNotContain(room.Clients, c => c.Client.NodeId == s1 || c.Client.NodeId == s2 || c.Client.NodeId == s3);
+    }
+
+    [Fact]
+    public void Class_solos_do_not_wait_for_a_cpu_room_in_an_unrelated_world()
+    {
+        var log = new List<string>();
+        var mm = NewClass(log, cross: false);
+        uint d1 = _node += 2, d2 = _node += 2, a = _node += 2, b = _node += 2;
+        mm.Entry(Entry(d1, d2), 100);                                               // mix-match (23) duo
+        Assert.NotNull(mm.Check(d1, 112).Room);                                     // its CPU room
+        mm.Entry(EntryW(13, a), 120);
+        mm.Entry(EntryW(13, b), 120);
+        var room = mm.Check(a, 132).Room;
+        Assert.NotNull(room);
+        AssertTeamVsTwoStandIns(room!, a, b);
+    }
+
     [Theory]
     [InlineData("AnyDuo", Matchmaker.ContinuePairScopeKind.AnyDuo)]
     [InlineData("", Matchmaker.ContinuePairScopeKind.AnyDuo)]

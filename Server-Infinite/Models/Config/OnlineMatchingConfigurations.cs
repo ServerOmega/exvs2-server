@@ -116,6 +116,10 @@ public class OnlineMatchingConfigurations
     /// as a duo ~130 s after its start, losers come back as solos after an automatic card re-read ~235-250 s after it (22:36:08 -> 22:40:02 /
     /// 22:40:14Z), hence 270. The solos' own 150 s timeout just re-enters them. 0 = never wait.</summary>
     public double SoloPairReturnWaitSeconds { get; set; } = 270;
+    /// <summary>EXPERIMENTAL, untested with the game: a lone 2-human team in class-team (14) / free-team (19) and exactly
+    /// two human solos waiting in class-solo (13) / free-solo (18) get one 4-human room (team vs the two solos), so a
+    /// winning duo that continued as a team can meet the two losers who came back solo. false = never.</summary>
+    public bool CrossWorldTeamRooms { get; set; } = false;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>
