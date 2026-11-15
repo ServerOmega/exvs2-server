@@ -3,9 +3,9 @@ using WebUIInfinite.Shared.Dto.Common;
 namespace WebUIInfinite.Shared.Models;
 
 /// <summary>
-/// [exvs2-lobbies 2026-11-15] Teams tab / Friends list helpers: which of the card's tag teams belongs to a friend
-/// (matched by the friend's wire pilot id), and the WebUI routes for the Teams list and a team's edit page
-/// (the Teams tab of the Customize page, opened at that team). Pure functions so they are unit tested.
+/// [exvs2-lobbies 2026-11-15] Teams list / Friends list helpers: which of the card's tag teams belongs to a friend
+/// (matched by the friend's wire pilot id), WebUI routes for the Teams list and the dedicated Edit Team page,
+/// and labels used in the Teams table. Pure functions so they are unit tested.
 /// </summary>
 public static class TagTeamLinks
 {
@@ -14,9 +14,24 @@ public static class TagTeamLinks
     /// <summary>Standalone Teams list for a card.</summary>
     public static string ListHref(string chipId) => $"Cards/Teams/{Uri.EscapeDataString(chipId ?? "")}";
 
-    /// <summary>The existing team editor (Customize page, Teams tab), scrolled to one team.</summary>
+    /// <summary>Dedicated Edit Team page for one team. A team id of 0 falls back to the list.</summary>
     public static string EditHref(string chipId, uint teamId) =>
+        teamId == 0 ? ListHref(chipId) : $"Cards/Teams/{Uri.EscapeDataString(chipId ?? "")}/{teamId}";
+
+    /// <summary>Previous Customize Teams-tab URL; bookmarks and old links are redirected from this.</summary>
+    public static string LegacyCustomizeHref(string chipId, uint teamId) =>
         $"Cards/Customize/{Uri.EscapeDataString(chipId ?? "")}?tab={TeamsTab}" + (teamId != 0 ? $"&team={teamId}" : "");
+
+    /// <summary>
+    /// If <paramref name="query"/> is a Customize Teams-tab deep link (<c>?tab=teams</c> or <c>?team=</c>),
+    /// the current Teams list or Edit Team path; otherwise null.
+    /// </summary>
+    public static string? RedirectFromCustomize(string chipId, string? query)
+    {
+        var (tab, team) = ParseEditQuery(query);
+        if (!tab) return null;
+        return team != 0 ? EditHref(chipId, team) : ListHref(chipId);
+    }
 
     /// <summary>Teams whose partner is <paramref name="pilotId"/> (wire pilot id), named first, then by id.</summary>
     public static List<Team> ForPartner(IEnumerable<Team>? teams, uint pilotId) =>
@@ -47,6 +62,19 @@ public static class TagTeamLinks
     /// <summary>Team name for lists; <paramref name="fallback"/> (e.g. "Team #3") when the team has no name yet.</summary>
     public static string DisplayName(Team t, string fallback) =>
         string.IsNullOrWhiteSpace(t?.Name) ? fallback : t!.Name.Trim();
+
+    /// <summary>
+    /// Mastery label for the Teams list (e.g. "5" or "MASTER"). Uses the same thresholds as the team editor.
+    /// </summary>
+    public static string LevelLabel(IEnumerable<TagTeamMastery>? mastery, uint skillPoint)
+    {
+        var current = (mastery ?? Enumerable.Empty<TagTeamMastery>())
+            .Where(m => m != null)
+            .OrderByDescending(m => m.MinimumPoint)
+            .FirstOrDefault(m => skillPoint >= m.MinimumPoint);
+        if (current is null) return "";
+        return current.ToNextLevel is null ? "MASTER" : (string.IsNullOrWhiteSpace(current.Level) ? "" : current.Level);
+    }
 
     /// <summary>Parses "?tab=teams&amp;team=12" (any order, case-insensitive keys). TeamId 0 = none / invalid.</summary>
     public static (bool TeamsTab, uint TeamId) ParseEditQuery(string? query)

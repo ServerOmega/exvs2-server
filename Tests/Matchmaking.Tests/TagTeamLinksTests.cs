@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Matchmaking.Tests;
 
-/// <summary>exvs2-lobbies 2026-11-15: Teams tab next to Friends; friends list links each friend to its tag team.</summary>
+/// <summary>exvs2-lobbies 2026-11-15: Teams list next to Friends; friends list links each friend to its Edit Team page.</summary>
 public class TagTeamLinksTests
 {
     private static Team T(uint id, uint partnerPilot, string name = "", bool remote = false) =>
@@ -40,14 +40,29 @@ public class TagTeamLinksTests
     }
 
     [Fact]
-    public void Edit_link_opens_the_existing_team_editor_at_the_team()
+    public void Edit_link_opens_the_dedicated_edit_team_page()
     {
-        Assert.Equal("Cards/Customize/ABC123?tab=teams&team=7", TagTeamLinks.EditHref("ABC123", 7));
-        Assert.Equal("Cards/Customize/ABC123?tab=teams", TagTeamLinks.EditHref("ABC123", 0));
+        Assert.Equal("Cards/Teams/ABC123/7", TagTeamLinks.EditHref("ABC123", 7));
+        Assert.Equal("Cards/Teams/ABC123", TagTeamLinks.EditHref("ABC123", 0));
         Assert.Equal("Cards/Teams/ABC123", TagTeamLinks.ListHref("ABC123"));
         // chip ids are escaped, never break the route
         Assert.Equal("Cards/Teams/a%2Fb", TagTeamLinks.ListHref("a/b"));
-        Assert.StartsWith("Cards/Customize/a%20b?", TagTeamLinks.EditHref("a b", 1));
+        Assert.Equal("Cards/Teams/a%20b/1", TagTeamLinks.EditHref("a b", 1));
+        Assert.Equal("Cards/Customize/ABC123?tab=teams&team=7", TagTeamLinks.LegacyCustomizeHref("ABC123", 7));
+        Assert.Equal("Cards/Customize/ABC123?tab=teams", TagTeamLinks.LegacyCustomizeHref("ABC123", 0));
+    }
+
+    [Fact]
+    public void Old_customize_deep_links_redirect_to_the_new_pages()
+    {
+        Assert.Equal("Cards/Teams/CHIP/42", TagTeamLinks.RedirectFromCustomize("CHIP", "?tab=teams&team=42"));
+        Assert.Equal("Cards/Teams/CHIP/42", TagTeamLinks.RedirectFromCustomize("CHIP", "?team=42"));
+        Assert.Equal("Cards/Teams/CHIP", TagTeamLinks.RedirectFromCustomize("CHIP", "?tab=teams"));
+        Assert.Null(TagTeamLinks.RedirectFromCustomize("CHIP", "?tab=friends"));
+        Assert.Null(TagTeamLinks.RedirectFromCustomize("CHIP", ""));
+        Assert.Null(TagTeamLinks.RedirectFromCustomize("CHIP", null));
+        // escaped chip ids stay escaped in the redirect
+        Assert.Equal("Cards/Teams/a%2Fb/3", TagTeamLinks.RedirectFromCustomize("a/b", "?team=3"));
     }
 
     [Theory]
@@ -68,12 +83,11 @@ public class TagTeamLinksTests
     }
 
     [Fact]
-    public void Round_trip_edit_link_query()
+    public void Round_trip_legacy_customize_query_to_edit_page()
     {
-        var href = TagTeamLinks.EditHref("CHIP", 42);
-        var r = TagTeamLinks.ParseEditQuery(href[href.IndexOf('?')..]);
-        Assert.True(r.TeamsTab);
-        Assert.Equal(42u, r.TeamId);
+        var href = TagTeamLinks.LegacyCustomizeHref("CHIP", 42);
+        var redirected = TagTeamLinks.RedirectFromCustomize("CHIP", href[href.IndexOf('?')..]);
+        Assert.Equal(TagTeamLinks.EditHref("CHIP", 42), redirected);
     }
 
     [Fact]
@@ -82,13 +96,32 @@ public class TagTeamLinksTests
         Assert.Equal("Team #3", TagTeamLinks.DisplayName(T(3, 1, "  "), "Team #3"));
         Assert.Equal("Gundam Bros", TagTeamLinks.DisplayName(T(3, 1, " Gundam Bros "), "Team #3"));
     }
+
+    [Fact]
+    public void LevelLabel_uses_mastery_thresholds_and_MASTER_at_the_cap()
+    {
+        var mastery = new[]
+        {
+            new TagTeamMastery { Id = 1, Level = "1", MinimumPoint = 0, ToNextLevel = 20 },
+            new TagTeamMastery { Id = 2, Level = "2", MinimumPoint = 20, ToNextLevel = 20 },
+            new TagTeamMastery { Id = 3, Level = "MASTER", MinimumPoint = 40, ToNextLevel = null },
+        };
+        Assert.Equal("1", TagTeamLinks.LevelLabel(mastery, 0));
+        Assert.Equal("1", TagTeamLinks.LevelLabel(mastery, 19));
+        Assert.Equal("2", TagTeamLinks.LevelLabel(mastery, 20));
+        Assert.Equal("MASTER", TagTeamLinks.LevelLabel(mastery, 40));
+        Assert.Equal("MASTER", TagTeamLinks.LevelLabel(mastery, 9999));
+        Assert.Equal("", TagTeamLinks.LevelLabel(null, 10));
+        Assert.Equal("", TagTeamLinks.LevelLabel(Array.Empty<TagTeamMastery>(), 10));
+    }
 }
 
-/// <summary>Teams tab 2026-11-15: WebUI page routes with a (non-hex) chip id are masked in request logs too.</summary>
+/// <summary>Teams pages 2026-11-15: WebUI page routes with a (non-hex) chip id are masked in request logs too.</summary>
 public class CardsPageRouteMaskTests
 {
     [Theory]
     [InlineData("HTTP GET /Cards/Teams/TESTXSTCHIP00010001 responded 200")]
+    [InlineData("HTTP GET /Cards/Teams/TESTXSTCHIP00010001/7 responded 200")]
     [InlineData("HTTP GET /Cards/Friends/TESTXSTCHIP00010001?tab=teams responded 200")]
     [InlineData("HTTP GET /Cards/Customize/TESTXSTCHIP00010001?tab=teams&team=3 responded 200")]
     [InlineData("/cards/viewdetail/TESTXSTCHIP00010001")]

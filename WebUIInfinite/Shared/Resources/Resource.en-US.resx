@@ -1283,7 +1283,7 @@
     <value>Last played</value>
   </data>
   <data name="friends_col_tagteam" xml:space="preserve">
-    <value>Online tag</value>
+    <value>Team</value>
   </data>
   <data name="friends_col_actions" xml:space="preserve">
     <value>Actions</value>
@@ -1476,5 +1476,32 @@
   </data>
   <data name="teams_list" xml:space="preserve">
     <value>Tag teams</value>
+  </data>
+  <data name="teams_col_level" xml:space="preserve">
+    <value>Level</value>
+  </data>
+  <data name="teams_col_online" xml:space="preserve">
+    <value>Online / Local</value>
+  </data>
+  <data name="teams_col_server" xml:space="preserve">
+    <value>Card server</value>
+  </data>
+  <data name="teams_kind_offline" xml:space="preserve">
+    <value>Local</value>
+  </data>
+  <data name="teams_back" xml:space="preserve">
+    <value>Back to Teams</value>
+  </data>
+  <data name="teams_save" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="teams_not_found" xml:space="preserve">
+    <value>That team could not be found. It may have been removed.</value>
+  </data>
+  <data name="teams_moved_help" xml:space="preserve">
+    <value>Teams now have their own page, like Friends. Open a team from the list to rename it, change its look, or delete it.</value>
+  </data>
+  <data name="teams_open_page" xml:space="preserve">
+    <value>Open Teams page</value>
   </data>
 </root>

@@ -16,6 +16,7 @@
     <Compile Include="..\..\Server-Infinite\Lobbies\Serilog\*.cs" Link="Lobbies\Serilog\%(Filename)%(Extension)" />
     <!-- exvs2-lobbies 2026-11-15: WebUI Teams tab helpers (pure, no Blazor) -->
     <Compile Include="..\..\WebUIInfinite\Shared\Dto\Common\Team.cs" Link="WebUI\Team.cs" />
+    <Compile Include="..\..\WebUIInfinite\Shared\Dto\Common\TagTeamMastery.cs" Link="WebUI\TagTeamMastery.cs" />
     <Compile Include="..\..\WebUIInfinite\Shared\Models\TagTeamLinks.cs" Link="WebUI\TagTeamLinks.cs" />
   </ItemGroup>
   <ItemGroup>
