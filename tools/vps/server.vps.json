@@ -56,7 +56,9 @@
             "ContinuePairSeconds":  12,
             "ContinuePairScope":  "AnyDuo",
             "CpuPartnerCancelSeconds":  5,
-            "PlaceCpuPartnerTeams":  true
+            "PlaceCpuPartnerTeams":  true,
+            "SoloPairVsCpuSeconds":  12,
+            "SoloPairReturnWaitSeconds":  270
         },
         "OnlineTag":  {
             "OpenCodeExpiryDays":  7,

@@ -479,6 +479,212 @@ public class ContinuePairTests
         Assert.Null(mm.Check(s1, 103).Room);
     }
 
+    // ---- SoloPairVsCpu (retest 22:32-22:47Z: the losers came back as two solos and sat in a NOCPU hold) ----
+
+    private Matchmaker NewSoloPair(List<string>? log = null)
+    {
+        var mm = NewAnyDuo(log);
+        mm.PlaceCpuPartnerTeams = true;
+        mm.SoloPairVsCpuSeconds = 12;
+        return mm;
+    }
+
+    [Fact]
+    public void SoloPair_the_retest_cycle_duo_gets_cpu_then_the_returning_losers_get_cpu_too()
+    {
+        // 22:40:36 room 3, winners 1226+1228 continue as a duo at 22:43:25 (CPU room 22:43:38), losers 1222/1224
+        // (a loss ends the play even on free play) re-enter as solos after an automatic card re-read at 22:43:58 (+33 s) -> before: NOCPU hold until the 150 s timeout
+        var log = new List<string>();
+        var mm = NewSoloPair(log);
+        var (win, lose) = PlayOneRoom(mm);
+        mm.Entry(Entry(win.Item1, win.Item2, apply: 2), 200);
+        var duo = mm.Check(win.Item1, 212).Room;
+        Assert.NotNull(duo);
+        AssertTeamVsTwoStandIns(duo!, win.Item1, win.Item2);
+        mm.Entry(Entry(lose.Item1, apply: 2), 233);
+        mm.Entry(Entry(lose.Item2, apply: 2), 233);
+        Assert.Null(mm.Check(lose.Item1, 236).Room);                                // NOCPU hold first
+        Assert.Null(mm.Check(lose.Item1, 244.9).Room);
+        var room = mm.Check(lose.Item1, 245).Room;                                  // both waited 12 s
+        Assert.NotNull(room);
+        AssertTeamVsTwoStandIns(room!, lose.Item1, lose.Item2);
+        Assert.Equal(room.RoomId, mm.Check(lose.Item2, 246).Room!.RoomId);
+        Assert.Contains(log, l => l.StartsWith("solo pair: nodes=") && l.Contains("teammates vs 2 CPU stand-ins"));
+    }
+
+    [Fact]
+    public void SoloPair_waits_until_the_later_solo_has_waited_too()
+    {
+        var mm = NewSoloPair();
+        uint a = _node += 2, b = _node += 2;
+        mm.Entry(Entry(a), 100);
+        mm.Entry(Entry(b), 120);                                                    // a has waited 20 s already
+        Assert.Null(mm.Check(a, 125).Room);
+        Assert.Null(mm.Check(b, 131.9).Room);
+        var room = mm.Check(b, 132).Room;
+        Assert.NotNull(room);
+        AssertTeamVsTwoStandIns(room!, a, b);
+    }
+
+    [Fact]
+    public void SoloPair_a_returning_duo_and_the_two_solos_overlapping_make_a_4_human_room()
+    {
+        // option (d): the duo from the CPU room and the solo pair re-enter at about the same time
+        var mm = NewSoloPair();
+        uint a = _node += 2, b = _node += 2, d1 = _node += 2, d2 = _node += 2;
+        mm.Entry(Entry(a), 100);
+        mm.Entry(Entry(b), 101);
+        mm.Entry(Entry(d1, d2, apply: 2), 110);                                    // before the solos' 12 s
+        var room = mm.Check(d1, 110).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        Assert.Equal(room.RoomId, mm.Check(a, 111).Room!.RoomId);
+        var dg = room.Clients.Where(c => c.Client.NodeId == d1 || c.Client.NodeId == d2).Select(c => c.GroupId).Distinct().ToList();
+        Assert.Single(dg);                                                           // the duo stays together
+    }
+
+    [Fact]
+    public void SoloPair_a_duo_arriving_after_the_solos_were_teamed_gets_its_own_cpu_room()
+    {
+        var mm = NewSoloPair();
+        uint a = _node += 2, b = _node += 2, d1 = _node += 2, d2 = _node += 2;
+        mm.Entry(Entry(a), 100);
+        mm.Entry(Entry(b), 100);
+        Assert.NotNull(mm.Check(a, 112).Room);
+        mm.Entry(Entry(d1, d2, apply: 2), 115);
+        var duo = mm.Check(d1, 127).Room;
+        Assert.NotNull(duo);
+        AssertTeamVsTwoStandIns(duo!, d1, d2);
+    }
+
+    [Fact]
+    public void SoloPair_not_with_three_solos_waiting_for_a_fourth()
+    {
+        var log = new List<string>();
+        var mm = NewSoloPair(log);
+        uint a = _node += 2, b = _node += 2, c = _node += 2;
+        mm.Entry(Entry(a), 100);
+        mm.Entry(Entry(b), 100);
+        mm.Entry(Entry(c), 100);
+        Assert.Null(mm.Check(a, 140).Room);
+        Assert.DoesNotContain(log, l => l.StartsWith("solo pair"));
+        uint d = _node += 2;
+        mm.Entry(Entry(d), 141);
+        Assert.Equal(4, mm.Check(a, 141).Room!.Humans);
+    }
+
+    [Fact]
+    public void SoloPair_a_cpu_partner_team_plus_two_solos_still_gets_the_full_room()
+    {
+        var mm = NewSoloPair();
+        uint c = _node += 2, a = _node += 2, b = _node += 2;
+        mm.Entry(Entry(a), 100);
+        mm.Entry(Entry(b), 100);
+        mm.Entry(CpuPartnerEntry(c), 105);
+        var room = mm.Check(a, 106).Room;
+        Assert.NotNull(room);
+        Assert.Equal(3, room!.Humans);
+    }
+
+    [Fact]
+    public void SoloPair_off_keeps_the_NOCPU_hold()
+    {
+        var mm = NewAnyDuo();
+        uint a = _node += 2, b = _node += 2;
+        mm.Entry(Entry(a), 100);
+        mm.Entry(Entry(b), 100);
+        Assert.Null(mm.Check(a, 140).Room);
+        Assert.Equal(ErrorCode.Success, mm.Check(a, 140).Code);
+    }
+
+    [Fact]
+    public void SoloPair_cancelled_solo_is_not_paired()
+    {
+        var mm = NewSoloPair();
+        uint a = _node += 2, b = _node += 2;
+        mm.Entry(Entry(a), 100);
+        mm.Entry(Entry(b), 100);
+        mm.Cancel(b, 105, 1);
+        Assert.Null(mm.Check(a, 120).Room);
+    }
+
+    // ---- SoloPairReturnWait (option d) ----
+
+    private (Matchmaker mm, (uint, uint) win, (uint, uint) lose, uint cpuRoom) CycleUntilSolosWait(List<string> log)
+    {
+        var mm = NewSoloPair(log);
+        mm.SoloPairReturnWaitSeconds = 270;
+        var (win, lose) = PlayOneRoom(mm);
+        mm.Entry(Entry(win.Item1, win.Item2, apply: 2), 200);
+        var duo = mm.Check(win.Item1, 212).Room!;                                   // CPU room at 212
+        mm.Entry(Entry(lose.Item1, apply: 2), 233);
+        mm.Entry(Entry(lose.Item2, apply: 2), 233);
+        Assert.Null(mm.Check(lose.Item1, 250).Room);                                // no solo-pair CPU room: waiting
+        Assert.Contains(log, l => l.Contains($"waiting for the players of CPU room {duo.RoomId}"));
+        return (mm, win, lose, duo.RoomId);
+    }
+
+    [Fact]
+    public void SoloPairReturnWait_winners_continuing_as_a_duo_join_the_waiting_solos()
+    {
+        var log = new List<string>();
+        var (mm, win, lose, _) = CycleUntilSolosWait(log);
+        mm.Entry(Entry(win.Item1, win.Item2, apply: 3), 340);                       // CPU room won, duo continues
+        var room = mm.Check(win.Item1, 340).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        Assert.Equal(room.RoomId, mm.Check(lose.Item1, 341).Room!.RoomId);
+    }
+
+    [Fact]
+    public void SoloPairReturnWait_losers_of_the_cpu_room_re_carding_as_solos_make_four()
+    {
+        // 22:36:08 CPU room; its players lost; after an automatic card re-read they re-entered as solos at 22:40:02 / 22:40:14 (+234/+246 s)
+        var log = new List<string>();
+        var (mm, win, lose, _) = CycleUntilSolosWait(log);
+        Assert.Equal(ErrorCode.MatchCanceled, mm.Check(lose.Item1, 384).Code);      // the cabinets' own 150 s timeout
+        Assert.Equal(ErrorCode.MatchCanceled, mm.Check(lose.Item2, 384).Code);
+        mm.Entry(Entry(lose.Item1, apply: 3), 385);                                 // re-entered within ~1 s
+        mm.Entry(Entry(lose.Item2, apply: 3), 385);
+        Assert.Null(mm.Check(lose.Item1, 400).Room);                                // still waiting (212 + 270)
+        mm.Entry(Entry(win.Item1, apply: 3), 446);
+        mm.Entry(Entry(win.Item2, apply: 3), 458);
+        var room = mm.Check(win.Item2, 458).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+    }
+
+    [Fact]
+    public void SoloPairReturnWait_ends_when_the_window_ends_and_nobody_came_back()
+    {
+        var log = new List<string>();
+        var (mm, _, lose, _) = CycleUntilSolosWait(log);
+        Assert.Equal(ErrorCode.MatchCanceled, mm.Check(lose.Item1, 384).Code);
+        Assert.Equal(ErrorCode.MatchCanceled, mm.Check(lose.Item2, 384).Code);
+        mm.Entry(Entry(lose.Item1, apply: 3), 385);
+        mm.Entry(Entry(lose.Item2, apply: 3), 385);
+        Assert.Null(mm.Check(lose.Item1, 481).Room);
+        var room = mm.Check(lose.Item1, 482).Room;                                  // 212 + 270
+        Assert.NotNull(room);
+        AssertTeamVsTwoStandIns(room!, lose.Item1, lose.Item2);
+    }
+
+    [Fact]
+    public void SoloPairReturnWait_a_solo_pair_does_not_wait_for_its_own_last_cpu_room()
+    {
+        var mm = NewSoloPair();
+        mm.SoloPairReturnWaitSeconds = 270;
+        uint a = _node += 2, b = _node += 2;
+        mm.Entry(Entry(a), 100);
+        mm.Entry(Entry(b), 100);
+        Assert.NotNull(mm.Check(a, 112).Room);                                      // their CPU room
+        mm.Entry(Entry(a, apply: 2), 260);
+        mm.Entry(Entry(b, apply: 2), 260);
+        var room = mm.Check(a, 272).Room;
+        Assert.NotNull(room);
+        AssertTeamVsTwoStandIns(room!, a, b);
+    }
+
     [Theory]
     [InlineData("AnyDuo", Matchmaker.ContinuePairScopeKind.AnyDuo)]
     [InlineData("", Matchmaker.ContinuePairScopeKind.AnyDuo)]

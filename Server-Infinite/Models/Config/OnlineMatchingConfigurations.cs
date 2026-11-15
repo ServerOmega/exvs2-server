@@ -107,6 +107,15 @@ public class OnlineMatchingConfigurations
     /// the partner-lost popup) may be placed in a full room against two humans. true (default) also turns the fast
     /// cancel off; false = never placed (4d855a6 behaviour).</summary>
     public bool PlaceCpuPartnerTeams { get; set; } = true;
+    /// <summary>With NoCpuPartner: when the only two humans searching are two solos and both have waited this many
+    /// seconds, team them against two CPU stand-ins (the shape the game played 2026-11-15 01:23 PT) instead of holding
+    /// them until the 150 s timeout. A 4-human room always wins. 0 = off.</summary>
+    public double SoloPairVsCpuSeconds { get; set; } = 12;
+    /// <summary>SoloPairVsCpu: while a humans-vs-CPU room of the same world started less than this many seconds ago, the
+    /// two solos wait for its players instead, so all four get a 4-human room. 22:3x retest: winners of a CPU room come back
+    /// as a duo ~130 s after its start, losers come back as solos after an automatic card re-read ~235-250 s after it (22:36:08 -> 22:40:02 /
+    /// 22:40:14Z), hence 270. The solos' own 150 s timeout just re-enters them. 0 = never wait.</summary>
+    public double SoloPairReturnWaitSeconds { get; set; } = 270;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>

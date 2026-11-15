@@ -56,6 +56,8 @@
       "ContinuePairScope": "AnyDuo",
       "CpuPartnerCancelSeconds": 5,
       "PlaceCpuPartnerTeams": true,
+      "SoloPairVsCpuSeconds": 12,
+      "SoloPairReturnWaitSeconds": 270,
       "AllowPartialRooms": true,
       "SoftAttributeWaitSeconds": 15,
       "StaleAfterSeconds": 20,

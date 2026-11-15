@@ -107,6 +107,7 @@ public sealed class Matchmaker
         public Room? Room;
         /// <summary>NoCpuPartner: the "held, no short-handed room" line was logged for this unit.</summary>
         public bool NoCpuHoldLogged;
+        public bool SoloPairWaitLogged;
         /// <summary>continue-pair fix: a lone 2-human team entry that gets an answer before the cabinet gives up
         /// (scope AnyDuo: every all-human 2-slot team; scope Teammates: only teammates of a recent room).</summary>
         public bool ContinuePair;
@@ -313,6 +314,31 @@ public sealed class Matchmaker
     /// in a short-handed room. All-human rooms are still preferred. The fast cancel is skipped while this is on.
     /// </summary>
     public bool PlaceCpuPartnerTeams { get; set; } = false;
+
+    /// <summary>
+    /// 4-cab retest 22:32-22:47Z (1f4de54): after each 4-human room the winners continue as a duo (~28-33 s after the
+    /// results) and get the ContinuePair CPU room, while for the losers a loss ends the play even on free play
+    /// (save_charge ConsectiveWin=0); they re-enter after an automatic card re-read (about +60 s after the results), as
+    /// two solos 33-67 s after the duo, find only each
+    /// other and sit in a NOCPU hold until the cabinet's 150 s timeout, repeatedly. With NoCpuPartner on, when the
+    /// queue (this world, ignoring soft flags) holds exactly two all-human solos and nothing else, and BOTH have waited
+    /// this many seconds, they are teamed (group 0) against two CPU stand-ins on their own 2nd node ids: the room shape
+    /// the game played on 2026-11-15 01:23 PT (two solos 1350+1348, result saved 01:26). No human gets a CPU partner.
+    /// A full 4-human room (e.g. a returning duo + the two solos) is always formed first. 0 = off.
+    /// </summary>
+    public double SoloPairVsCpuSeconds { get; set; } = 0;
+
+    /// <summary>
+    /// SoloPairVsCpu, option (d): while a humans-vs-CPU room of the same world (a continued duo, or another solo pair)
+    /// started less than this many seconds ago, the two solos keep waiting instead of taking their own CPU room: those
+    /// players come back (CPU battle ~100 s + ~28 s results; winners continue as a duo ~130 s after the room, losers
+    /// re-enter as solos after an automatic card re-read ~235-250 s after it, 22:36:08 -> 22:40:02/22:40:14Z) and all four get a 4-human room. Waiting is cheap for solos (no partner timer; at the cabinet's
+    /// 150 s matching timeout it re-enters within ~1 s, 22:39:33 -> 22:39:34Z), unlike a duo (~30 s). Rooms that
+    /// contain one of the two solos do not count. 0 = never wait.
+    /// </summary>
+    public double SoloPairReturnWaitSeconds { get; set; } = 0;
+
+    private readonly List<Room> _cpuRooms = new();             // recent humans-vs-CPU rooms (SoloPairReturnWait)
 
     public static ContinuePairPolicy ParseContinuePairMode(string? s) => (s ?? "").Trim().ToLowerInvariant() switch
     {
@@ -912,6 +938,11 @@ public sealed class Matchmaker
                         made = true;
                         continue;
                     }
+                    if (NoCpuPartner && SoloPairVsCpuSeconds > 0 && TrySoloPairVsCpu(a, bucket, now))
+                    {
+                        made = true;
+                        continue;
+                    }
                     if (NoCpuPartner)
                     {
                         // never a short-handed room: some solo would get a CPU partner (results hang). Keep waiting.
@@ -958,6 +989,39 @@ public sealed class Matchmaker
         } while (made);
     }
 
+    /// <summary>SoloPairVsCpu: exactly two all-human solos in the world's queue, both waiting long enough -> teammates
+    /// vs two CPU stand-ins. False (keep waiting) otherwise, or when no stand-in node id is free.</summary>
+    private bool TrySoloPairVsCpu(Unit a, List<Unit> bucket, double now)
+    {
+        static bool HumanSolo(Unit u) => !u.IsTeam && !u.Pair && !u.OneOnOne && u.Clients.All(Unit.IsHuman);
+        if (!HumanSolo(a) || now - a.Created < SoloPairVsCpuSeconds) return false;
+        var others = bucket.Where(u => !ReferenceEquals(u, a) && u.Room == null && Compatible(a, u, now, ignoreSoft: true)).ToList();
+        if (others.Count != 1 || !HumanSolo(others[0]) || now - others[0].Created < SoloPairVsCpuSeconds) return false;
+        var b = others[0];
+        if (SoloPairReturnWaitSeconds > 0)
+        {
+            _cpuRooms.RemoveAll(r => now - r.At >= SoloPairReturnWaitSeconds);
+            var mine = a.NodeIds.Concat(b.NodeIds).ToHashSet();
+            var busy = _cpuRooms.FirstOrDefault(r => r.World == a.World &&
+                                                     !r.Clients.Any(c => mine.Contains(c.Client.NodeId)));
+            if (busy != null)
+            {
+                if (!a.SoloPairWaitLogged)
+                {
+                    a.SoloPairWaitLogged = true;
+                    Log?.Invoke($"solo pair: nodes=[{string.Join(",", mine)}] waiting for the players of CPU room {busy.RoomId} " +
+                                $"(started {now - busy.At:0}s ago, up to {SoloPairReturnWaitSeconds:0}s) to make a 4-human room");
+                }
+                return false;
+            }
+        }
+        var first = a.Created <= b.Created ? a : b;
+        var second = ReferenceEquals(first, a) ? b : a;
+        Log?.Invoke($"solo pair: nodes=[{first.Clients[0].NodeId},{second.Clients[0].NodeId}] the only 2 humans after " +
+                    $"{now - second.Created:0}s/{now - first.Created:0}s, teammates vs 2 CPU stand-ins (no human gets a CPU partner)");
+        return MakeHumansVsCpuRoom(new List<Unit> { first, second }, now);
+    }
+
     private static int Humans((List<Unit> S0, List<Unit> S1) sides) => sides.S0.Concat(sides.S1).Sum(u => u.Humans.Count());
 
     /// <summary>results-hang fix #1: the units that put exactly two humans on one side (2 slots, no CPU partner
@@ -994,6 +1058,7 @@ public sealed class Matchmaker
             u.Room = room;
             RememberRoom(u, room);
         }
+        _cpuRooms.Add(room);
         Log?.Invoke($"MATCH room={room.RoomId} {units[0].WorldName} humans-vs-cpu " +
                     $"[{string.Join(",", humans.Select(c => c.NodeId))}] vs CPU [{string.Join(",", npcs.Select(n => n.Client.NodeId))}] " +
                     $"(humans={humans.Count}/4, HumansVsCpu)");
