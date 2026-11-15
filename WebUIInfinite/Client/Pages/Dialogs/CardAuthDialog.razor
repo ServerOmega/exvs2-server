@@ -73,11 +73,12 @@
 
         if (!result.Success || string.IsNullOrEmpty(result.ChipId))
         {
+            await _jsRuntime.InvokeVoidAsync("accessCode.clear");
             Snackbar.Add("Authorization failed. Invalid access code!", Severity.Error);
         }
         else
         {
-            await _jsRuntime.InvokeVoidAsync("accessCode.set", AccessCode);
+            await _jsRuntime.InvokeVoidAsync("accessCode.set", result.ChipId, AccessCode);   // replaces any other card's login
 
             if (Mode == "EditCard")
             {

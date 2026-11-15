@@ -107,6 +107,8 @@ public sealed class Matchmaker
         public Room? Room;
         /// <summary>NoCpuPartner: the "held, no short-handed room" line was logged for this unit.</summary>
         public bool NoCpuHoldLogged;
+        /// <summary>Online tag: the "waiting for partner … not searching" line was logged for this search.</summary>
+        public bool PartnerWaitLogged;
         /// <summary>A 2-slot entry whose partner is the game's CPU stand-in ("N").</summary>
         public bool HasCpuPartner => Clients.Any(c => !IsHuman(c));
 
@@ -210,6 +212,12 @@ public sealed class Matchmaker
     public double SoftWait { get; set; }
     /// <summary>s without CheckMatching (from any of the unit's cabinets) before a waiting unit is dropped.</summary>
     public double StaleAfter { get; set; } = 20;
+    /// <summary>
+    /// Online tag diagnostics (2026-11-15): after this many seconds without a partner, a world-5 search logs once
+    /// "TAG-WAIT … waiting for partner &lt;wire id&gt;: partner not searching" (or why a searching partner does not fit).
+    /// 0 = off. Logging only; matching is unchanged.
+    /// </summary>
+    public double PartnerWaitLogAfter { get; set; } = 20;
     /// <summary>
     /// results-hang test 2026-11-13: fill each short side of a short-handed room with a CPU stand-in client
     /// (pcb_serial PCB00000NPC, property "N", node_id = the human's unused 2nd IssueNodeId id, same group_id),
@@ -317,6 +325,51 @@ public sealed class Matchmaker
         if (Invites != null) return Invites.CodesForAm(amId).ToArray();
         // Entry already holds _gate; RegisterTagSearch also takes _gate when Invites is null.
         return _tagByAm.TryGetValue(amId, out var list) ? list : Array.Empty<string>();
+    }
+
+    /// <summary>Wire pilot ids this online-tag search is waiting for (from its codes, else from the pair key).</summary>
+    private List<uint> ExpectedPartners(Unit t, out bool openCode)
+    {
+        openCode = false;
+        var own = t.Players.Count > 0 ? t.Players[0].BanapassportAmId : 0;
+        var partners = new List<uint>();
+        foreach (var code in t.TagCodes)
+        {
+            var inv = Invites?.Get(code);
+            if (inv == null) continue;
+            if (!inv.Joined) { openCode = true; continue; }
+            var other = inv.CreatorPilotId == own ? inv.PartnerPilotId : inv.CreatorPilotId;
+            if (other != 0 && other != own && !partners.Contains(other)) partners.Add(other);
+        }
+        // same-server / legacy search: attr2 = min(own, partner), so it names the partner only when the partner is lower
+        if (t.TagCodes.Length == 0 && t.Attr2 > 0 && t.Attr2 != own && t.Attr2 <= uint.MaxValue)
+            partners.Add((uint)t.Attr2);
+        return partners;
+    }
+
+    /// <summary>One diagnostics line for a world-5 search that has waited <see cref="PartnerWaitLogAfter"/> s (holds _gate).</summary>
+    private void LogPartnerWait(Unit t, double now)
+    {
+        var waited = $"{now - t.Created:0}s";
+        var tag = t.TagCodes.Length > 0 ? $" tag={string.Join(",", t.TagCodes.Select(TagInviteStore.MaskCode))}" : $" key={t.Attr2}";
+        var partners = ExpectedPartners(t, out var openCode);
+        var line = $"TAG-WAIT node={t.LeaderNode} am={string.Join(",", t.AmIds)}";
+        if (partners.Count == 0)
+        {
+            Log?.Invoke($"{line} waiting for partner (unknown{(openCode ? ": code not joined yet" : "")}): no partner searching after {waited}{tag}");
+            return;
+        }
+        foreach (var p in partners)
+        {
+            var other = _queue.FirstOrDefault(u => !ReferenceEquals(u, t) && u.Room == null && u.AmIds.Contains(p));
+            if (other == null)
+                Log?.Invoke($"{line} waiting for partner {p}: partner not searching ({waited}{tag})");
+            else
+                Log?.Invoke($"{line} waiting for partner {p}: partner is in the queue as node={other.LeaderNode} " +
+                            $"{other.WorldName} key={other.Key}" +
+                            (other.TagCodes.Length > 0 ? $" tag={string.Join(",", other.TagCodes.Select(TagInviteStore.MaskCode))}" : "") +
+                            $" but cannot pair ({waited}{tag})");
+        }
     }
 
     private static bool TagCodeOverlap(Unit a, Unit b)
@@ -488,6 +541,12 @@ public sealed class Matchmaker
             t.LastSeen = now;
             if (t.Room == null) TryMatch(now);           // bands widen / fill timer runs with time
             if (t.Room != null) return (ErrorCode.Success, t.Room, t.ApplyId);
+            if (PartnerWaitLogAfter > 0 && !t.PartnerWaitLogged && t.Pair && t.World == OnlineTagWorld &&
+                now - t.Created >= PartnerWaitLogAfter)
+            {
+                t.PartnerWaitLogged = true;
+                LogPartnerWait(t, now);
+            }
             if (now - t.Created > t.Timeout)
             {
                 // disconnect test 2026-11-13: tombstone the polling node too, so a retried poll (response lost)

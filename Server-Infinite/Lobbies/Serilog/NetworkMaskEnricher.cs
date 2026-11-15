@@ -15,7 +15,13 @@ public sealed class NetworkMaskEnricher : ILogEventEnricher
         List<LogEventProperty>? changed = null;
         foreach (var kv in logEvent.Properties)
         {
-            if (kv.Value is not ScalarValue { Value: string s } || s.Length < 7) continue;
+            var s = kv.Value switch
+            {
+                ScalarValue { Value: string str } => str,
+                ScalarValue { Value: Uri uri } => uri.OriginalString,
+                _ => null
+            };
+            if (s == null || s.Length < 7) continue;
             var masked = LogMask.MaskNetwork(s);
             if (!ReferenceEquals(masked, s) && masked != s)
                 (changed ??= new()).Add(new LogEventProperty(kv.Key, new ScalarValue(masked)));

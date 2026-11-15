@@ -32,7 +32,7 @@ public partial class SingularCardMenu
         await base.OnInitializedAsync();
         errorMessage = null;
 
-        AccessCode = await _jsRuntime.InvokeAsync<string>("accessCode.get");
+        AccessCode = await _jsRuntime.InvokeAsync<string>("accessCode.get", ChipId);
         
         if (string.IsNullOrEmpty(AccessCode))
         {
@@ -46,8 +46,9 @@ public partial class SingularCardMenu
 
         _cardProfile = cardProfileResponse;
 
-        if (_cardProfile.CardId == 0)
+        if (_cardProfile.CardId == 0 || _cardProfile.ChipId != ChipId)
         {
+            await _jsRuntime.InvokeVoidAsync("accessCode.clear");   // saved code belongs to another card
             Snackbar.Add(localizer["invalid_user_login"], Severity.Error);
             errorMessage = localizer["invalid_user_login"];
         }

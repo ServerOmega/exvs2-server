@@ -1,3 +1,4 @@
+using WebUIInfinite.Client.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 using MudBlazor;
@@ -9,6 +10,8 @@ namespace WebUIInfinite.Client.Pages;
 
 public partial class CustomizeCard
 {
+    [Inject] private HttpClient CardLoginHttp { get; set; } = null!;   // fix2: saved-login check
+
     [Parameter]
     public string ChipId { get; set; } = string.Empty;
     [Parameter]
@@ -71,7 +74,13 @@ public partial class CustomizeCard
         
         _breadcrumbs.Add(new BreadcrumbItem("Menu", href: $"Cards/SingularCardMenu/{ChipId}", disabled: false));
 
-        AccessCode = await JsRuntime.InvokeAsync<string>("accessCode.get");
+        AccessCode = await JsRuntime.InvokeAsync<string>("accessCode.get", ChipId);
+        // fix2 2026-11-15: never send an access code with a chip id it does not belong to (500 "Card Profile is invalid")
+        if (!string.IsNullOrEmpty(AccessCode) && !await CardLogin.Verify(CardLoginHttp, ChipId, AccessCode))
+        {
+            await JsRuntime.InvokeVoidAsync("accessCode.clear");
+            AccessCode = string.Empty;
+        }
 
         if (string.IsNullOrEmpty(AccessCode))
         {

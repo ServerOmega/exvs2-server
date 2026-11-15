@@ -55,7 +55,7 @@
             ChipId = "",
             UserName = ""
         };
-        await _jsRuntime.InvokeVoidAsync("accessCode.set", AccessCode);
+        await _jsRuntime.InvokeVoidAsync("accessCode.clear");
     }
 
     private async Task Login()
@@ -94,7 +94,7 @@
             return;
         }
         
-        await _jsRuntime.InvokeVoidAsync("accessCode.set", AccessCode);
+        await _jsRuntime.InvokeVoidAsync("accessCode.set", _cardProfile.ChipId, AccessCode);
         
         NavManager.NavigateTo($"Cards/SingularCardMenu/{_cardProfile.ChipId}"); 
     }
