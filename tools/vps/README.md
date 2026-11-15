@@ -3,7 +3,7 @@
 Runs Server-Infinite on a VPS as the internet matchmaker (`/match` on TCP 28090, built-in STUN on UDP 3478/3479).
 Cabinets keep using their own local card server; only matching and STUN move to the VPS.
 
-Current host: Vultr Los Angeles, `198.51.100.11`, service `exvs2-mm`, install dir `/opt/exvs2-mm`, user `exvs2mm`.
+Current host: Vultr Los Angeles, `<VPS_IP>`, service `exvs2-mm`, install dir `/opt/exvs2-mm`, user `exvs2mm`.
 
 ## Files
 - `deploy.sh` - builds a **committed** ref for linux-x64 (self-contained, in a throwaway worktree, so uncommitted
@@ -19,17 +19,17 @@ Never copy a PC database (card ChipId/AccessCode) or the game to the VPS.
 ## Use
     tools/vps/deploy.sh --bootstrap          # first time
     tools/vps/deploy.sh --ref <commit>       # update
-    ssh -i ~/.ssh/exvs2_vps root@198.51.100.11 journalctl -u exvs2-mm -f
+    ssh -i ~/.ssh/exvs2_vps root@<VPS_IP> journalctl -u exvs2-mm -f
 
 ## Pointing a local card server at it
 In that card server's `Configurations/server.json` -> `CardServerConfig.OnlineMatching`:
 
     "Enabled": true,
-    "MatchUrl": "http://198.51.100.11:28090/match",
-    "StunHost": "198.51.100.11",
+    "MatchUrl": "http://<VPS_IP>:28090/match",
+    "StunHost": "<VPS_IP>",
     "StunPort": 3478,
     "BuiltinStun": false
 
 then restart that card server. The cabinet's `config.ini` `Server=` keeps pointing at its local card server.
-(Pointing `Server=` straight at `198.51.100.11:28090` also matches, but then the cabinet's cards are created on the
+(Pointing `Server=` straight at `<VPS_IP>:28090` also matches, but then the cabinet's cards are created on the
 VPS instead of the PC.)

@@ -4,7 +4,7 @@
 #
 #   tools/vps/deploy.sh [--host IP] [--key FILE] [--ref GITREF] [--bootstrap] [--force-config] [--no-build DIR]
 #
-#   --host          VPS public IPv4 (default 198.51.100.11). Also written into server.json as MatchUrl/StunHost.
+#   --host          VPS public IPv4 (required; not stored in this repo). Also written into server.json as MatchUrl/StunHost.
 #   --key           SSH private key (default ~/.ssh/exvs2_vps); logs in as root.
 #   --ref           git ref to build (default HEAD). Built in a throwaway worktree, so uncommitted edits never ship.
 #   --bootstrap     first-time host setup: apt upgrade, unattended-upgrades, user exvs2mm, ufw, key-only SSH.
@@ -14,7 +14,7 @@
 # Never uploaded: ServerInfinite.db* (card data/secrets), mms_nodeids.json, Logs/ - they live only on the VPS.
 set -euo pipefail
 
-HOST=198.51.100.11; KEY="$HOME/.ssh/exvs2_vps"; REF=HEAD; BOOTSTRAP=0; FORCE_CONFIG=0; PUBDIR=""
+HOST=""; KEY="$HOME/.ssh/exvs2_vps"; REF=HEAD; BOOTSTRAP=0; FORCE_CONFIG=0; PUBDIR=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) HOST=$2; shift 2;;  --key) KEY=$2; shift 2;;  --ref) REF=$2; shift 2;;
@@ -24,6 +24,10 @@ while [ $# -gt 0 ]; do
     *) echo "unknown arg $1" >&2; exit 2;;
   esac
 done
+if [ -z "$HOST" ]; then
+  echo "error: --host <VPS_IP> is required (the public IPv4 is not stored in this repo)" >&2
+  exit 2
+fi
 
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(git -C "$HERE" rev-parse --show-toplevel)
 SSH=(ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o BatchMode=yes "root@$HOST")
