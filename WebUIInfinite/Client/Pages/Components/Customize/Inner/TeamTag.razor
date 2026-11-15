@@ -218,6 +218,9 @@
     
     [Parameter]
     public EventCallback OnDeleted { get; set; }
+
+    [Parameter]
+    public List<uint>? DeletedTeamIds { get; set; }
     
     [Parameter]
     public bool EnableImagePreview { get; set; } = true;
@@ -243,6 +246,7 @@
         parameters.Add(x => x.CallBackAfterDelete, OnDeleted);
         parameters.Add(x => x.TagTeams, TagTeams);
         parameters.Add(x => x.CurrentTeam, CurrentTeam);
+        parameters.Add(x => x.DeletedTeamIds, DeletedTeamIds);
 
         var options = new DialogOptions() { CloseButton = true, MaxWidth = MaxWidth.ExtraSmall };
 

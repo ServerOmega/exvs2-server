@@ -15,4 +15,10 @@ public interface ITagInviteClient
     Task<IReadOnlyList<TagInvite>> ForPilotAsync(uint wirePilotId, CancellationToken ct = default);
     Task RegisterSearchAsync(uint amId, IEnumerable<string> codes, CancellationToken ct = default);
     Task<TagInvite> UpdateSettingsAsync(string code, uint byPilotId, TagTeamSettings settings, CancellationToken ct = default);
+
+    /// <summary>Report this pilot's current player name; the matchmaker updates it in every invite of the pilot.</summary>
+    Task UpdateNameAsync(uint wirePilotId, string name, CancellationToken ct = default);
+
+    /// <summary>Delete a shared code (either partner). False when the matchmaker no longer has it.</summary>
+    Task<bool> DeleteAsync(string code, uint byPilotId, CancellationToken ct = default);
 }

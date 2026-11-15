@@ -92,6 +92,32 @@ public sealed class HttpTagInviteClient : ITagInviteClient
                ?? throw new InvalidOperationException("Empty settings response.");
     }
 
+    public async Task UpdateNameAsync(uint wirePilotId, string name, CancellationToken ct = default)
+    {
+        var clean = TagInviteStore.CleanName(name);
+        if (wirePilotId == 0 || clean.Length == 0) return;
+        var r = await _http.PostAsJsonAsync($"{_base}/names", new { pilotId = wirePilotId, name = clean }, ct);
+        await EnsureOk(r, ct);
+    }
+
+    public async Task<bool> DeleteAsync(string code, uint byPilotId, CancellationToken ct = default)
+    {
+        var r = await _http.PostAsJsonAsync(
+            $"{_base}/invites/{Uri.EscapeDataString(TagInviteStore.Normalize(code))}/delete",
+            new { pilotId = byPilotId }, ct);
+        if (!r.IsSuccessStatusCode)
+        {
+            await EnsureAuthorized(r);
+            if ((int)r.StatusCode is 404 or 405)
+                throw new InvalidOperationException(
+                    "The matchmaker does not support deleting cross-server teams yet (it needs the 2026-11-15 team-delete update).");
+            var err = await ReadError(r, ct);
+            throw new InvalidOperationException(err ?? $"Delete failed ({(int)r.StatusCode}).");
+        }
+        var body = await r.Content.ReadFromJsonAsync<DeleteBody>(Json, ct);
+        return body?.Deleted ?? false;
+    }
+
     /// <summary>401 / 403 / 429 from the matchmaker's security guard become a readable message (no secret in it).</summary>
     private static Task EnsureAuthorized(HttpResponseMessage r)
     {
@@ -126,6 +152,11 @@ public sealed class HttpTagInviteClient : ITagInviteClient
         {
             return null;
         }
+    }
+
+    private sealed class DeleteBody
+    {
+        public bool Deleted { get; set; }
     }
 
     private sealed class CreateBody

@@ -45,10 +45,7 @@ public class GetCustomizeTeamCommandHandler : IRequestHandler<GetCustomizeTeamCo
         {
             try
             {
-                var list = await _invites.ForPilotAsync(PilotId.Wire(cardProfile.Id), cancellationToken);
-                foreach (var inv in list.Where(i => i.Joined))
-                    CrossServerTeamSupport.Upsert(_context, cardProfile, inv, _cfg.MaxTeams);
-                _context.SaveChanges();
+                await CrossServerTeamSupport.SyncAsync(_context, cardProfile, _invites, _cfg.MaxTeams, _log, cancellationToken);
             }
             catch (Exception ex)
             {

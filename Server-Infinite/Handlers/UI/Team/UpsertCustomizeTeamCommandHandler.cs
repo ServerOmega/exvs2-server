@@ -40,25 +40,43 @@ public class UpsertCustomizeTeamCommandHandler : IRequestHandler<UpsertCustomize
             throw new InvalidCardDataException("Card Profile is invalid");
         }
 
-        if (updateRequest.Teams.Count == 0)
+        var deletedIds = (updateRequest.DeletedTeamIds ?? new List<uint>()).Where(id => id != 0).ToHashSet();
+        var requestedTeams = updateRequest.Teams ?? new List<WebUIInfinite.Shared.Dto.Common.Team>();
+
+        var currentTeams = _context.TagTeamDataDbSet
+            .Where(tagTeam => tagTeam.CardId == cardProfile.Id || tagTeam.TeammateCardId == cardProfile.Id)
+            .ToList();
+
+        if (requestedTeams.Count == 0)
         {
+            // An empty list without explicit deletes = the Teams tab never loaded (or the card has no teams): keep
+            // everything. With DeletedTeamIds the user removed the card's last team(s): delete exactly those.
+            if (deletedIds.Count == 0)
+            {
+                return new BasicResponse
+                {
+                    Success = true
+                };
+            }
+
+            var lastTeams = currentTeams.Where(team => deletedIds.Contains((uint)team.Id)).ToList();
+            var lastOk = await DeleteTeams(cardProfile, lastTeams, cancellationToken);
+            var lastRemovedIds = lastTeams.Select(t => t.Id).ToHashSet();
+            foreach (var pair in cardProfile.OnlinePairs.Where(p => lastRemovedIds.Contains(p.TeamId)).ToList())
+                cardProfile.OnlinePairs.Remove(pair);
+            _context.SaveChanges();
             return new BasicResponse
             {
-                Success = true
+                Success = lastOk
             };
         }
 
         cardProfile.OnlinePairs.Clear();
         _context.SaveChanges();
 
-        var requestedTeams = updateRequest.Teams;
-        var updatedTeamIds = updateRequest.Teams
+        var updatedTeamIds = requestedTeams
             .Where(team => team.Id != 0)
             .Select(team => team.Id)
-            .ToList();
-
-        var currentTeams = _context.TagTeamDataDbSet
-            .Where(tagTeam => tagTeam.CardId == cardProfile.Id || tagTeam.TeammateCardId == cardProfile.Id)
             .ToList();
 
         // Delete Logic
@@ -66,8 +84,7 @@ public class UpsertCustomizeTeamCommandHandler : IRequestHandler<UpsertCustomize
             .Where(team => !updatedTeamIds.Contains((uint)team.Id))
             .ToList();
         currentTeams.RemoveAll(team => !updatedTeamIds.Contains((uint) team.Id));
-        _context.TagTeamDataDbSet.RemoveRange(removedTeams);
-        _context.SaveChanges();
+        var deletesOk = await DeleteTeams(cardProfile, removedTeams, cancellationToken);
 
         // Update Logic
         requestedTeams.ForEach(team =>
@@ -131,7 +148,42 @@ public class UpsertCustomizeTeamCommandHandler : IRequestHandler<UpsertCustomize
 
         return new BasicResponse
         {
-            Success = true
+            Success = deletesOk
         };
+    }
+
+    /// <summary>
+    /// Remove teams locally. A cross-server team (shared code) is deleted on the matchmaker first, so the next
+    /// LoadCard / Teams sync cannot re-create it; when the matchmaker refuses or is unreachable the team is kept
+    /// (and false is returned) instead of silently coming back later. "Code not found" counts as deleted.
+    /// </summary>
+    private async Task<bool> DeleteTeams(Models.Cards.CardProfile cardProfile, List<TagTeamData> teams, CancellationToken ct)
+    {
+        var ok = true;
+        var self = PilotId.Wire(cardProfile.Id);
+        var remove = new List<TagTeamData>();
+        foreach (var team in teams)
+        {
+            if (!string.IsNullOrEmpty(team.SharedTagCode) && _invites != null)
+            {
+                try
+                {
+                    var deleted = await _invites.DeleteAsync(team.SharedTagCode, self, ct);
+                    _log.LogInformation("UpsertTeams: card {CardId} deleted cross-server team {TeamId} ({Code}) on the matchmaker: {Result}",
+                        cardProfile.Id, team.Id, TagInviteStore.MaskCode(team.SharedTagCode), deleted ? "deleted" : "already gone");
+                }
+                catch (Exception ex)
+                {
+                    ok = false;
+                    _log.LogWarning("UpsertTeams: card {CardId} could not delete cross-server team {TeamId} ({Code}) on the matchmaker, keeping it: {Error}",
+                        cardProfile.Id, team.Id, TagInviteStore.MaskCode(team.SharedTagCode), ex.Message);
+                    continue;
+                }
+            }
+            remove.Add(team);
+        }
+        _context.TagTeamDataDbSet.RemoveRange(remove);
+        _context.SaveChanges();
+        return ok;
     }
 }

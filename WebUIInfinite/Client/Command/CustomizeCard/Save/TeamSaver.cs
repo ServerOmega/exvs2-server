@@ -63,12 +63,14 @@ public class TeamSaver : ICustomizeCardContentSaver
         {
             AccessCode = customizeCardContext.AccessCode,
             ChipId = customizeCardContext.ChipId,
-            Teams = customizeCardContext.TeamResponse.Teams
+            Teams = customizeCardContext.TeamResponse.Teams,
+            DeletedTeamIds = customizeCardContext.DeletedTeamIds.ToList()
         };
         
         var response = await _httpClient.PostAsJsonAsync("/ui/team/upsertTeams", dto);
         var result = await response.Content.ReadFromJsonAsync<BasicResponse>();
         result.ThrowIfNull();
+        if (result.Success) customizeCardContext.DeletedTeamIds.Clear();
         
         _responseSnackService.ShowBasicResponseSnack(snackbar, result, _localizer["save_hint_team"]);
 

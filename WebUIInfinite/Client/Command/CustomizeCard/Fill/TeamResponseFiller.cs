@@ -20,5 +20,6 @@ public class TeamResponseFiller : ICustomizeCardContextFiller
         teamResponse.ThrowIfNull();
 
         customizeCardContext.TeamResponse = teamResponse;
+        customizeCardContext.DeletedTeamIds.Clear();
     }
 }

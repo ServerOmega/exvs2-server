@@ -44,6 +44,17 @@ public class TagInviteController : ControllerBase
         public string[] Codes { get; set; } = Array.Empty<string>();
     }
 
+    public sealed class NameRequest
+    {
+        public uint PilotId { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    public sealed class DeleteRequest
+    {
+        public uint PilotId { get; set; }
+    }
+
     public sealed class SettingsRequest
     {
         public uint PilotId { get; set; }
@@ -116,6 +127,44 @@ public class TagInviteController : ControllerBase
             });
             _log.LogInformation("tag invite {Code} settings updated by pilot {PilotId}", TagInviteStore.MaskCode(inv.Code), body.PilotId);
             return Ok(inv);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Rename fix: a card server reports a card's current player name on every tag-team sync; the store updates
+    /// creatorName / partnerName in every invite of that pilot. Names are trimmed, control characters dropped and
+    /// cut to <see cref="TagInviteStore.MaxNameLength"/>; a name longer than 64 characters is refused.
+    /// </summary>
+    [HttpPost("names")]
+    public IActionResult Name([FromBody] NameRequest body)
+    {
+        if (body.PilotId == 0) return BadRequest(new { error = "pilotId is required." });
+        if (string.IsNullOrWhiteSpace(body.Name)) return BadRequest(new { error = "name is required." });
+        if (body.Name.Length > 2 * TagInviteStore.MaxNameLength) return BadRequest(new { error = "name is too long." });
+        var changed = _store.UpdateName(body.PilotId, body.Name);
+        if (changed > 0) _log.LogInformation("tag invites: name updated for pilot {PilotId} in {Count} invite(s)", body.PilotId, changed);
+        return Ok(new { ok = true, updated = changed });
+    }
+
+    /// <summary>
+    /// Team delete: either partner removes the code (invite + am_id registrations). Unknown / already deleted
+    /// codes answer 200 with deleted=false so a retry is harmless; a non-partner gets 400.
+    /// </summary>
+    [HttpPost("invites/{code}/delete")]
+    public IActionResult Delete(string code, [FromBody] DeleteRequest body)
+    {
+        if (body.PilotId == 0 || string.IsNullOrWhiteSpace(code))
+            return BadRequest(new { error = "code and pilotId are required." });
+        try
+        {
+            var deleted = _store.Delete(code, body.PilotId);
+            _log.LogInformation("tag invite {Code} delete by pilot {PilotId}: {Result}", TagInviteStore.MaskCode(code),
+                body.PilotId, deleted ? "deleted" : "not found");
+            return Ok(new { ok = true, deleted });
         }
         catch (Exception ex)
         {

@@ -35,4 +35,13 @@ public sealed class InProcessTagInviteClient : ITagInviteClient
 
     public Task<TagInvite> UpdateSettingsAsync(string code, uint byPilotId, TagTeamSettings settings, CancellationToken ct = default) =>
         Task.FromResult(_store.UpdateSettings(code, byPilotId, settings));
+
+    public Task UpdateNameAsync(uint wirePilotId, string name, CancellationToken ct = default)
+    {
+        _store.UpdateName(wirePilotId, name);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> DeleteAsync(string code, uint byPilotId, CancellationToken ct = default) =>
+        Task.FromResult(_store.Delete(code, byPilotId));
 }

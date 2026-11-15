@@ -114,7 +114,7 @@ public sealed class TagInviteStore
     public string Create(uint creatorPilotId, string creatorName)
     {
         if (creatorPilotId == 0) throw new ArgumentOutOfRangeException(nameof(creatorPilotId));
-        var name = creatorName?.Trim() ?? "";
+        var name = CleanName(creatorName);
         lock (_gate)
         {
             PruneExpired();
@@ -161,7 +161,8 @@ public sealed class TagInviteStore
                 throw new InvalidOperationException("That tag code is already in use by another player.");
             // Idempotent re-join by the same partner (page refresh).
             inv.PartnerPilotId = partnerPilotId;
-            inv.PartnerName = partnerName?.Trim() ?? inv.PartnerName;
+            var cleaned = CleanName(partnerName);
+            if (cleaned.Length > 0) inv.PartnerName = cleaned;
             inv.JoinedUtc ??= UtcNow();
             inv.LastUsedUtc = UtcNow();
             Persist();
@@ -233,6 +234,83 @@ public sealed class TagInviteStore
             inv.LastUsedUtc = UtcNow();
             Persist();
             return Clone(inv);
+        }
+    }
+
+    /// <summary>Longest player name the store keeps (the game's own limit is shorter; this only bounds abuse).</summary>
+    public const int MaxNameLength = 32;
+
+    /// <summary>
+    /// Trim a player name, drop control / format characters and cut it to <see cref="MaxNameLength"/>.
+    /// Returns "" for null / blank input.
+    /// </summary>
+    public static string CleanName(string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return "";
+        var sb = new System.Text.StringBuilder(Math.Min(name.Length, MaxNameLength));
+        foreach (var c in name)
+        {
+            var cat = char.GetUnicodeCategory(c);
+            if (cat is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format
+                or System.Globalization.UnicodeCategory.Surrogate or System.Globalization.UnicodeCategory.LineSeparator
+                or System.Globalization.UnicodeCategory.ParagraphSeparator or System.Globalization.UnicodeCategory.OtherNotAssigned)
+                continue;
+            sb.Append(c);
+        }
+        var s = sb.ToString().Trim();
+        return s.Length > MaxNameLength ? s[..MaxNameLength].TrimEnd() : s;
+    }
+
+    /// <summary>
+    /// Rename fix 2026-11-15: store this pilot's current player name in every invite it created or joined
+    /// (creatorName / partnerName). Card servers call this on each tag-team sync (card insert, Teams tab), so a
+    /// rename after joining reaches the partner's server. Blank names are ignored. Returns how many invites changed.
+    /// </summary>
+    public int UpdateName(uint wirePilotId, string? name)
+    {
+        if (wirePilotId == 0) return 0;
+        var clean = CleanName(name);
+        if (clean.Length == 0) return 0;
+        lock (_gate)
+        {
+            PruneExpired();
+            var changed = 0;
+            foreach (var inv in _invites.Values)
+            {
+                if (inv.CreatorPilotId == wirePilotId && inv.CreatorName != clean) { inv.CreatorName = clean; changed++; }
+                if (inv.PartnerPilotId == wirePilotId && inv.PartnerName != clean) { inv.PartnerName = clean; changed++; }
+            }
+            if (changed > 0) Persist();
+            return changed;
+        }
+    }
+
+    /// <summary>
+    /// Team delete 2026-11-15: either partner (creator or joined partner, by wire pilot id) removes a code. The
+    /// invite and every am_id registration of the code are dropped, so the next sync cannot re-create the team.
+    /// Returns false when the code does not exist (already deleted / expired: callers treat that as done).
+    /// Throws when the caller is not one of the two partners.
+    /// </summary>
+    public bool Delete(string code, uint byPilotId)
+    {
+        if (byPilotId == 0) throw new ArgumentOutOfRangeException(nameof(byPilotId));
+        var key = Normalize(code);
+        if (key.Length != CodeLength) throw new InvalidOperationException("Invalid tag code.");
+        lock (_gate)
+        {
+            PruneExpired();
+            if (!_invites.TryGetValue(key, out var inv)) return false;
+            if (inv.CreatorPilotId != byPilotId && inv.PartnerPilotId != byPilotId)
+                throw new InvalidOperationException("Only the two partners can delete this team.");
+            _invites.Remove(key);
+            foreach (var am in _codesByAm.Keys.ToList())
+            {
+                var left = _codesByAm[am].Where(c => !string.Equals(Normalize(c), key, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (left.Length == 0) _codesByAm.Remove(am);
+                else if (left.Length != _codesByAm[am].Length) _codesByAm[am] = left;
+            }
+            Persist();
+            return true;
         }
     }
 

@@ -1,3 +1,4 @@
+using ServerInfinite.Common.TagInvites;
 using ServerInfinite.Matchmaking;
 using ServerInfinite.Models.Cards;
 using ServerInfinite.Models.Cards.Team;
@@ -15,6 +16,30 @@ internal static class CrossServerTeamSupport
 
     public static string PartnerName(TagInvite inv, uint selfWire) =>
         inv.CreatorPilotId == selfWire ? inv.PartnerName : inv.CreatorName;
+
+    /// <summary>
+    /// One tag-team sync with the shared matchmaker (card insert / LoadCard and the WebUI Teams tab): report the
+    /// card's current player name first (rename fix 2026-11-15; failures are logged and do not stop the sync),
+    /// then pull this pilot's joined invites and create / refresh the local rows. Saves the context.
+    /// </summary>
+    public static async Task SyncAsync(ServerDbContext context, CardProfile card, ITagInviteClient invites, int maxTeams,
+        ILogger? log, CancellationToken ct = default)
+    {
+        var self = PilotId.Wire(card.Id);
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(card.UserName))
+                await invites.UpdateNameAsync(self, card.UserName, ct);
+        }
+        catch (Exception ex)
+        {
+            log?.LogWarning("Online tag: could not report the current player name for wire {Wire}: {Error}", self, ex.Message);
+        }
+        var list = await invites.ForPilotAsync(self, ct);
+        foreach (var inv in list.Where(i => i.Joined))
+            Upsert(context, card, inv, maxTeams);
+        context.SaveChanges();
+    }
 
     public static TagTeamData? Upsert(ServerDbContext context, CardProfile card, TagInvite inv, int maxTeams)
     {

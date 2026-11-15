@@ -30,6 +30,8 @@ public class CustomizeCardContext
     public uint SelectedStickerMs { get; set; } = 1;
     public CpuTriadPartner CpuTriadPartner { get; set; } = new ();
     public TeamResponse TeamResponse { get; set; } = new ();
+    /// <summary>Team ids deleted in the Teams tab since the last save (sent as UpsertTeamsRequest.DeletedTeamIds).</summary>
+    public List<uint> DeletedTeamIds { get; set; } = new ();
     public GamepadConfig GamepadConfig { get; set; } = new ();
     public TrainingProfile TrainingProfile { get; set; } = new ();
 }

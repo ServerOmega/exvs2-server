@@ -20,11 +20,17 @@
 
     [Parameter]
     public Team CurrentTeam { get; set; } = new();
+
+    /// <summary>Collects deleted ids so the save can delete the card's last team (an empty list alone is ignored).</summary>
+    [Parameter]
+    public List<uint>? DeletedTeamIds { get; set; }
     
     void Cancel() => MudDialog.Cancel();
     
     private async void RemoveTeam()
     {
+        if (CurrentTeam.Id != 0 && DeletedTeamIds != null && !DeletedTeamIds.Contains(CurrentTeam.Id))
+            DeletedTeamIds.Add(CurrentTeam.Id);
         TagTeams.RemoveAll(x => x.Id == CurrentTeam.Id);
         await CallBackAfterDelete.InvokeAsync();
         MudDialog.Close(DialogResult.Ok(true));

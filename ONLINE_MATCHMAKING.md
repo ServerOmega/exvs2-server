@@ -184,6 +184,14 @@ How each partner sets it up:
 7. Team name, BGM, effect, background, emblem, and name color are shared through the matchmaker `/tag` store.
    Saving on either card server's Teams tab pushes the latest values (last write wins). Reload the other side's
    Teams tab, or reinsert the card, to pick them up.
+8. **Renames** (2026-11-15): every card insert (LoadCard) and Teams tab load reports the card's current player name to
+   the matchmaker (`POST /tag/names`), which updates it in every invite of that pilot; the partner sees it on their
+   next card insert / Teams reload. Before this, the name was stored only when the team was formed.
+9. **Deleting a team** (2026-11-15): deleting a cross-server team in the WebUI and saving deletes the code on the
+   matchmaker first (`POST /tag/invites/{code}/delete`, either partner), then locally, so it is not re-created on the
+   next sync. If the matchmaker is unreachable or too old, the team is kept and the save reports a failure. The
+   partner's copy stays until the partner deletes it too (the matchmaker answers "already gone"). Deleting a card's
+   last team now works (`UpsertTeamsRequest.DeletedTeamIds`). **Update the matchmaker before the card servers.**
 
 Same-server friends should keep using **Friend's User ID** and **Invitation Code** on the same page.
 

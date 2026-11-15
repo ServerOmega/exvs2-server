@@ -38,10 +38,7 @@ public class OnlineTagTeamsCommand : ILoadCardMobileUserCommand
         {
             try
             {
-                var list = _invites.ForPilotAsync(own).GetAwaiter().GetResult();
-                foreach (var inv in list.Where(i => i.Joined))
-                    CrossServerTeamSupport.Upsert(_context, cardProfile, inv, _cfg.MaxTeams);
-                _context.SaveChanges();
+                CrossServerTeamSupport.SyncAsync(_context, cardProfile, _invites, _cfg.MaxTeams, _logger).GetAwaiter().GetResult();
             }
             catch (Exception ex)
             {

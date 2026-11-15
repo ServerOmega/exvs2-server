@@ -98,7 +98,7 @@
                                         {
                                             <MudText Typo="Typo.caption">@localizer["teamtag_crossserver_remote"] @(string.IsNullOrEmpty(tagTeam.SharedTagCode) ? "" : $"({tagTeam.SharedTagCode})")</MudText>
                                         }
-                                        <WebUIInfinite.Client.Pages.Components.Customize.Inner.TeamTag TagTeams="@CustomizeCardContext.TeamResponse.Teams" CurrentTeam="@tagTeam"
+                                        <WebUIInfinite.Client.Pages.Components.Customize.Inner.TeamTag TagTeams="@CustomizeCardContext.TeamResponse.Teams" CurrentTeam="@tagTeam" DeletedTeamIds="@CustomizeCardContext.DeletedTeamIds"
                                                                                                OnDeleted="@(() => StateHasChanged())"
                                                                                                EnableImagePreview="@EnableImagePreview"/>
                                     </MudItem>
@@ -130,6 +130,7 @@
         var teams = await Http.GetFromJsonAsync<TeamResponse>($"/ui/team/getTeams/{CustomizeCardContext.AccessCode}/{CustomizeCardContext.ChipId}");
         if (teams is not null)
             CustomizeCardContext.TeamResponse = teams;
+            CustomizeCardContext.DeletedTeamIds.Clear();
     }
 
     private async void CreatePartnerCode()
