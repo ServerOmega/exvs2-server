@@ -22,7 +22,7 @@ public class NoCpuPartnerTests
         return c;
     }
 
-    private Request.EntryMatching Entry(uint world = 23, bool team = false, bool cpuPartner = false)
+    private Request.EntryMatching Entry(uint world = 23, bool team = false, bool cpuPartner = false, long attr2 = 0)
     {
         var me = _node += 2;
         var e = new Request.EntryMatching
@@ -32,6 +32,7 @@ public class NoCpuPartnerTests
             World = new World { MuchaGameId = "GIB1", Version = 1, WorldId = world }
         };
         e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 1, parameter = 0 });
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 2, parameter = attr2 });
         if (team || cpuPartner)
             e.Groups.Add(new Request.EntryMatching.Group
             {
@@ -197,6 +198,54 @@ public class NoCpuPartnerTests
         Assert.DoesNotContain(log, l => l.StartsWith("NOCPU hold"));
         RoomAt(mm, a, 31); RoomAt(mm, a, 60); RoomAt(mm, b, 60);
         Assert.Equal(2, log.Count(l => l.StartsWith("NOCPU hold")));   // once per waiting unit
+    }
+
+    [Fact]
+    // 2026-11-15 03:13: Teamplay duo + 2 solos, same mix-match key, different veteran flags (attr2).
+    // SoftWait used to keep them apart for 15s even though a complete 4-human room was already waiting.
+    public void DuoPlusTwoSolosWithDifferentVeteranFlagsMatchAtOnce()
+    {
+        var mm = New();
+        var duo = Entry(team: true, attr2: 1);
+        var s1 = Entry(attr2: 0);
+        var s2 = Entry(attr2: 0);
+        mm.Entry(duo, 0);
+        mm.Entry(s1, 1);
+        mm.Entry(s2, 2);
+        var r = RoomAt(mm, s2, 2)!;   // well before SoftWait=15
+        AssertFourHumans(r);
+        Assert.All(new[] { duo, s1, s2 }, e => Assert.Same(r, RoomAt(mm, e, 2)));
+        var duoGroup = r.Clients.Single(c => c.Client.NodeId == duo.Myclient.NodeId).GroupId;
+        Assert.All(r.Clients.Where(c => c.Client.NodeId == s1.Myclient.NodeId || c.Client.NodeId == s2.Myclient.NodeId),
+            c => Assert.NotEqual(duoGroup, c.GroupId));
+    }
+
+    [Fact]
+    public void FourSameVeteranFlagSolosLeaveALaterDifferentFlagWaiting()
+    {
+        var mm = New();
+        var same = Enumerable.Range(0, 4).Select(_ => Entry(attr2: 0)).ToList();
+        foreach (var e in same) mm.Entry(e, 0);
+        var r = RoomAt(mm, same[0], 0)!;
+        AssertFourHumans(r);
+        var leftover = Entry(attr2: 1);
+        mm.Entry(leftover, 1);
+        Assert.Equal(same.Select(e => e.Myclient.NodeId).ToHashSet(),
+            r.Clients.Select(c => c.Client.NodeId).ToHashSet());
+        Assert.Null(RoomAt(mm, leftover, 1));
+        Assert.Null(RoomAt(mm, leftover, 14));
+    }
+
+    [Fact]
+    public void ThreeSamePlusOneDifferentVeteranFormAMixedRoomAtOnce()
+    {
+        var mm = New();
+        var same = Enumerable.Range(0, 3).Select(_ => Entry(attr2: 0)).ToList();
+        var other = Entry(attr2: 1);
+        foreach (var e in same) mm.Entry(e, 0);
+        mm.Entry(other, 1);
+        var r = RoomAt(mm, other, 1)!;
+        AssertFourHumans(r);
     }
 
     [Fact]

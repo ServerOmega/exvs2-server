@@ -195,6 +195,9 @@ With `OnlineMatching.NoCpuPartner` (true by default in the config; the `Matchmak
   `NOCPU-WARN` line) and waits for its own timeout.
 * `false` = pre-v11 behaviour. Tests: `Tests/Matchmaking.Tests/NoCpuPartnerTests.cs`.
 
+## SoftWait and full 4-human rooms (v12, 2026-11-15)
+`SoftAttributeWaitSeconds` (default 15) still keeps different Mix veteran flags / free-battle win-rate buckets apart at first, so a same-flag 4-human room can still form if more players arrive. A complete 4-human room no longer waits for SoftWait: if a same-flag 4 is not already waiting, a mixed 4 (for example a Teamplay duo + 2 solos with different veteran flags) starts immediately. SoftWait still applies to short-handed rooms (when `NoCpuPartner` is off). Tested 2026-11-15 03:13 PT: a duo + 2 solos used to wait ~14–16 s; they now match at once. 5 new tests (150 total).
+
 ## Results-hang fixes (2026-11-14, exvs2-lobbies `analysis/results-hang-fixes.md` section 4) — fake cabinets only
 All off by default except the log line. Tests: `Tests/Matchmaking.Tests/HangFixTests.cs`,
 exvs2-lobbies `server-sketch/loadtest/hangfix_e2e.py`.

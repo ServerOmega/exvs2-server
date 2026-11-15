@@ -121,6 +121,33 @@ public class MatchmakerTests
     }
 
     [Fact]
+    public void FullMixedSoftRoomDoesNotWaitSoftWait()
+    {
+        // 4 solos, two veteran flags: a complete room starts at once; SoftWait only delayed this before.
+        var mm = New();
+        var es = new[] { Entry(23, attr2: 1), Entry(23, attr2: 0), Entry(23, attr2: 1), Entry(23, attr2: 0) };
+        foreach (var e in es) mm.Entry(e, 0);
+        var r = mm.Check(es[0].Myclient.NodeId, 0).Room;
+        Assert.NotNull(r);
+        Assert.Equal(4, r!.Humans);
+    }
+
+    [Fact]
+    public void SoftWaitStillKeepsDifferentFlagsApartInAShortRoom()
+    {
+        // two solos, different mix veteran flags: still not a short room until SoftWait AND FillAfter
+        var mm = New();
+        var a = Entry(23, attr2: 0);
+        var b = Entry(23, attr2: 1);
+        mm.Entry(a, 0); mm.Entry(b, 0);
+        Assert.Null(mm.Check(a.Myclient.NodeId, 14).Room);   // SoftWait not elapsed
+        Assert.Null(mm.Check(a.Myclient.NodeId, 16).Room);   // SoftWait ok, FillAfter 30 not yet
+        var r = mm.Check(a.Myclient.NodeId, 31).Room;
+        Assert.NotNull(r);
+        Assert.Equal(2, r!.Humans);
+    }
+
+    [Fact]
     public void ShortHandedRoomOnlyAfterFillTimer()
     {
         var mm = New();

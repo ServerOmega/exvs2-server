@@ -10,7 +10,9 @@ namespace ServerInfinite.Matchmaking;
 ///   team sortie (partner cabinet "Y" or CPU stand-in "N" in groups[0], 2 slots, never split).
 /// * Buckets: (mucha_game_id, version, world_id, attr1 [, attr2 for "hard"/ranked worlds]).
 /// * Rooms are 2 sides x 2 slots: 4 solos -> random shuffle (ranked: closest levels / even split),
-///   team + 2 solos, team + team. After FillAfter seconds a short-handed room (>= 2 humans) may form
+///   team + 2 solos, team + team. Same-flag (veteran / win-rate) 4-human rooms are preferred; if none
+///   is possible, a mixed 4-human room starts at once (SoftWait does not delay a complete room).
+///   After FillAfter seconds a short-handed room (>= 2 humans) may form
 ///   (FillTimerMode=Rolling, default: the wait restarts on each new compatible joiner; FromFirst: wait
 ///   is measured from the oldest searcher). MaxFillWait (default 90s, 0 = no cap) is a hard cap from the
 ///   first searcher after which a partial room may start even if joiners keep arriving.
@@ -377,7 +379,8 @@ public sealed class Matchmaker
                 (Warn ?? Log)?.Invoke($"NOCPU-WARN node={e.Myclient.NodeId} {t.WorldName} entry has a CPU partner (\"N\"): " +
                                       "never placed while NoCpuPartner is on (its results screen would hang); it waits for its own timeout");
             TryMatch(now);
-            Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key} level={t.Level} queue={_queue.Count}");
+            Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key}" +
+                        (t.Soft != null ? $" soft={t.Soft}" : "") + $" level={t.Level} queue={_queue.Count}");
             if (t.World == OnlineTagWorld && t.Attr2 == 0 && t.Room == null)
                 (Warn ?? Log)?.Invoke($"TAG-WARN node={e.Myclient.NodeId} online-tag entry with pair key 0 (no partner id from the card server?) - it will never pair");
         }
@@ -462,7 +465,12 @@ public sealed class Matchmaker
 
     // ---- internals (lock held) ----
 
-    private bool Compatible(Unit a, Unit b, double now)
+    /// <param name="ignoreSoft">
+    /// True: skip the SoftWait veteran / win-rate gate (used when filling a complete 4-human room).
+    /// SoftWait still keeps different flags apart for short-handed rooms, and same-flag full rooms are
+    /// tried first in <see cref="TryMatch"/>.
+    /// </param>
+    private bool Compatible(Unit a, Unit b, double now, bool ignoreSoft = false)
     {
         if (a.Key != b.Key) return false;
         if (a.Pair != b.Pair) return false;
@@ -475,7 +483,11 @@ public sealed class Matchmaker
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
         var waited = now - Math.Min(a.Created, b.Created);              // the longer waiter widens the search
-        if (a.Soft != null && b.Soft != null && a.Soft != b.Soft && waited < SoftWait) return false;
+        // SoftWait (default 15s): different mix veteran flags / free-battle win-rate buckets stay apart at first
+        // so a same-flag 4-human room can still form if more players arrive. A complete 4-human room may ignore
+        // this (2026-11-15 03:13: Teamplay duo + 2 solos, same mix-match key, waited 14s after the 4th joined
+        // because SoftWait treated different veteran flags as incompatible; the room was already complete).
+        if (!ignoreSoft && a.Soft != null && b.Soft != null && a.Soft != b.Soft && waited < SoftWait) return false;
         if (a.Ranked)
         {
             var maxDiff = 0;
@@ -525,7 +537,7 @@ public sealed class Matchmaker
         return (Math.Max(0, softs - 1) * 100 + order, _rng.NextDouble(), 0);   // random split = shuffle
     }
 
-    private (List<Unit>, List<Unit>)? BestRoom(Unit anchor, List<Unit> pool, Dictionary<Unit, int> idx, double now, bool shortHanded)
+    private (List<Unit>, List<Unit>)? BestRoom(Unit anchor, List<Unit> pool, Dictionary<Unit, int> idx, double now, bool shortHanded, bool ignoreSoft = false)
     {
         (double, (double, double, double))? bestScore = null;
         (List<Unit>, List<Unit>)? best = null;
@@ -548,7 +560,7 @@ public sealed class Matchmaker
                 var ok = true;
                 for (var i = 0; i < units.Count && ok; i++)
                     for (var j = i + 1; j < units.Count && ok; j++)
-                        ok = Compatible(units[i], units[j], now);
+                        ok = Compatible(units[i], units[j], now, ignoreSoft);
                 if (!ok) continue;
 
                 foreach (var sides in SideSplits(units))
@@ -600,27 +612,57 @@ public sealed class Matchmaker
                     if (made) break;
                     continue;
                 }
+                // Pass 1: a complete 4-human room of the same soft flag (veteran / win-rate bucket).
                 for (var i = 0; i < bucket.Count && !made; i++)
                 {
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     var sides = BestRoom(a, pool, idx, now, false);
-                    if (sides == null && NoCpuPartner)
+                    if (sides != null)
+                    {
+                        MakeRoom(sides.Value, now);
+                        made = true;
+                    }
+                }
+                // Pass 2: if no same-flag 4 exists, start a mixed 4-human room immediately (do not wait SoftWait).
+                // Same-flag rooms are still preferred: a leftover different-flag searcher must not steal a
+                // same-flag 4 that is already waiting later in the queue.
+                if (!made)
+                {
+                    for (var i = 0; i < bucket.Count && !made; i++)
+                    {
+                        var a = bucket[i];
+                        var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
+                        var sides = BestRoom(a, pool, idx, now, false, ignoreSoft: true);
+                        if (sides != null)
+                        {
+                            MakeRoom(sides.Value, now);
+                            made = true;
+                        }
+                    }
+                }
+                for (var i = 0; i < bucket.Count && !made; i++)
+                {
+                    var a = bucket[i];
+                    var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
+                    var fullPool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
+                    if (NoCpuPartner)
                     {
                         // never a short-handed room: some solo would get a CPU partner (results hang). Keep waiting.
                         if (!a.NoCpuHoldLogged && ReadyForPartial(a, pool, now))
                         {
                             a.NoCpuHoldLogged = true;
-                            var humans = a.Humans.Count() + pool.Sum(u => u.Humans.Count());
+                            // count everyone who could join a full room, including different soft flags
+                            var humans = a.Humans.Count() + fullPool.Sum(u => u.Humans.Count());
                             Log?.Invoke($"NOCPU hold {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] slots={a.Slots} " +
                                         $"compatible-humans={humans}/4: no short-handed room (a solo would get a CPU partner); " +
                                         $"waiting for 4 humans or the cabinet's own timeout ({a.Timeout:0}s)");
                         }
                         continue;
                     }
-                    if (sides == null && ReadyForPartial(a, pool, now))
+                    if (ReadyForPartial(a, pool, now))
                     {
-                        sides = BestRoom(a, pool, idx, now, true);
+                        var sides = BestRoom(a, pool, idx, now, true);
                         // results-hang fix #1: two humans -> teammates vs two CPU stand-ins (3-human short rooms unchanged)
                         if (HumansVsCpu && (sides == null || Humans(sides.Value) <= 2))
                         {
@@ -631,17 +673,17 @@ public sealed class Matchmaker
                                 continue;
                             }
                         }
+                        if (sides != null)
+                        {
+                            MakeRoom(sides.Value, now);
+                            made = true;
+                            continue;
+                        }
                     }
-                    if (sides == null && LoneTeamVsCpu && a.IsTeam && a.Slots == TeamSlots
+                    if (LoneTeamVsCpu && a.IsTeam && a.Slots == TeamSlots
                         && a.Clients.All(Unit.IsHuman) && ReadyForPartial(a, pool, now))
                     {
                         MakeLoneTeamRoom(a, now);
-                        made = true;
-                        continue;
-                    }
-                    if (sides != null)
-                    {
-                        MakeRoom(sides.Value, now);
                         made = true;
                     }
                 }
