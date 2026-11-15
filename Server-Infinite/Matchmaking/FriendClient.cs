@@ -14,6 +14,8 @@ public interface IFriendClient
     Task<IReadOnlyList<FriendOutcome>> UnblockAsync(uint by, IReadOnlyList<uint> targets, CancellationToken ct = default);
     Task<FriendPage> ListAsync(uint pilot, FriendQuery query, CancellationToken ct = default);
     Task<IReadOnlyList<uint>> BlockedIdsAsync(uint pilot, int max, CancellationToken ct = default);
+    /// <summary>A saved versus result: stamp last played between <paramref name="self"/> and the other humans.</summary>
+    Task<IReadOnlyList<uint>> PlayedAsync(uint self, IReadOnlyList<uint> others, CancellationToken ct = default);
 }
 
 /// <summary>Most ids one bulk call may carry (the page's bulk select is at most one page of 100).</summary>
@@ -53,6 +55,9 @@ public sealed class InProcessFriendClient : IFriendClient
 
     public Task<IReadOnlyList<uint>> BlockedIdsAsync(uint pilot, int max, CancellationToken ct = default) =>
         Task.FromResult(_store.BlockedIds(pilot, max));
+
+    public Task<IReadOnlyList<uint>> PlayedAsync(uint self, IReadOnlyList<uint> others, CancellationToken ct = default) =>
+        Task.FromResult(_store.RecordPlayed(self, others));
 
     private static Task<IReadOnlyList<FriendOutcome>> Many(IReadOnlyList<uint> ids, Func<uint, FriendOutcome> f) =>
         Task.FromResult<IReadOnlyList<FriendOutcome>>(FriendLimits.CleanIds(ids).Select(f).ToList());

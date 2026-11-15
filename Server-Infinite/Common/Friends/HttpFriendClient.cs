@@ -72,6 +72,17 @@ public sealed class HttpFriendClient : IFriendClient
         return await r.Content.ReadFromJsonAsync<List<uint>>(Json, ct) ?? new List<uint>();
     }
 
+    public async Task<IReadOnlyList<uint>> PlayedAsync(uint self, IReadOnlyList<uint> others, CancellationToken ct = default)
+    {
+        var r = await _http.PostAsJsonAsync($"{_base}/played",
+            new { pilotId = self, others = others.Where(o => o != 0).Distinct().Take(FriendStore.MaxPlayedOthers).ToArray() }, Json, ct);
+        await EnsureOk(r, ct);
+        var b = await r.Content.ReadFromJsonAsync<PlayedBody>(Json, ct);
+        return b?.Updated ?? new List<uint>();
+    }
+
+    private sealed class PlayedBody { public List<uint> Updated { get; set; } = new(); }
+
     private async Task<IReadOnlyList<FriendOutcome>> Bulk(string path, object body, CancellationToken ct)
     {
         var r = await _http.PostAsJsonAsync($"{_base}/{path}", body, Json, ct);

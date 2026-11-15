@@ -25,6 +25,7 @@ public class FriendOutboxTests
         public Task<IReadOnlyList<FriendOutcome>> UnblockAsync(uint b, IReadOnlyList<uint> t, CancellationToken ct = default) { Gate(); return Inner.UnblockAsync(b, t, ct); }
         public Task<FriendPage> ListAsync(uint p, FriendQuery q, CancellationToken ct = default) { Gate(); return Inner.ListAsync(p, q, ct); }
         public Task<IReadOnlyList<uint>> BlockedIdsAsync(uint p, int m, CancellationToken ct = default) { Gate(); return Inner.BlockedIdsAsync(p, m, ct); }
+        public Task<IReadOnlyList<uint>> PlayedAsync(uint s, IReadOnlyList<uint> o, CancellationToken ct = default) { Gate(); return Inner.PlayedAsync(s, o, ct); }
     }
 
     private static Func<int, string?> Cards(params (int Id, string Name)[] cards) =>

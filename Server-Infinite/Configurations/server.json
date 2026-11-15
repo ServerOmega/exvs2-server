@@ -84,7 +84,8 @@
       "MaxOutgoingRequests": 100,
       "MaxIncomingRequests": 200,
       "PendingExpiryDays": 30,
-      "LoadCardTimeoutMs": 2500
+      "LoadCardTimeoutMs": 2500,
+      "TrackLastPlayed": true
     },
     "Security": {
       "AccessMode": "LanOnly",

@@ -334,6 +334,13 @@ the next RegisterOption / card insert (dropped after 7 days). Senders that are n
   on this card server. (The partner's card server keeps a stale row until it is deleted there; it can no longer match.)
 * Limits per player: 500 friends, 500 blocks, 100 sent / 200 received requests; unanswered requests expire after 30 days.
 * Names come from the sender and from every `/tag/names` report (card insert / Teams tab).
+* **Last played** follows real matches: when a card server saves a versus result (`SaveVsmOnResult` online,
+  `SaveVsmResult` in-store / LAN) it sends the result's partner + foes pilot ids (CPU slots skipped) to
+  `POST /tag/friends/played` in the background; the matchmaker stamps every friendship (or pending request) between
+  that player and them, teammates and opponents alike, across card servers. Either side's updated card server is
+  enough. Never moves backwards; best effort (one try, failure only logged). `Friends.TrackLastPlayed` (default true).
+  A results-screen friend request also stamps it. The matchmaker's own room list is not used: it only knows a room
+  was formed, not that the battle finished.
 
 **LoadCard.** `MobileUserGroup.partner_recruit_am_id_nglist` (25) = the card's block list (newest first, max
 `Friends.MaxNgListEntries` = 100; `Friends.SendNgList`). The cabinet copies it into
@@ -346,17 +353,24 @@ SaveUserPlayResearchData), so friendships are shown on the web page and as onlin
 `POST /tag/friends/{accept|decline|remove|block|unblock} {pilotId, name, others[≤100], deleteTagTeams, source}`;
 `GET /tag/friends/{pilotId}?tab=friends|incoming|outgoing|requests|blocked&q=&sort=name|added|lastPlayed&dir=asc|desc&page=1&pageSize=25`
 (page size ≤ 100; search = name, case / width / kana insensitive, or pilot-id digits);
-`GET /tag/friends/{pilotId}/blocked?max=100`.
+`GET /tag/friends/{pilotId}/blocked?max=100`;
+`POST /tag/friends/played {pilotId, others[≤8]}` → `{ok, updated[]}`.
 Card-server WebUI: `POST /ui/friends/{list|request|blockId|accept|decline|remove|block|unblock}` with the card's
 access code + chip id in the body (never in the URL). Page: card menu → **Friends** (`/Cards/Friends/{chipId}`):
 tabs Friends / Requests (all, received, sent) / Blocked with counts, search, sort, server-side paging (10/25/50/100),
 per-page bulk select, confirm dialogs, add by pilot id. Works at phone widths (rows stack).
 
 **Tests.** `Tests/Matchmaking.Tests`: FriendStoreTests, FriendOutboxTests (RegisterOption logic + outbox),
-TagPairTests. `server-sketch/loadtest/cross_server_tag_e2e.py` section 4b (41 checks): A-server card requests a
+TagPairTests, FriendPlayedTests. `server-sketch/loadtest/cross_server_tag_e2e.py` section 4b (50 checks): A-server card requests a
 B-server card from the results screen → pending → accepted on the web → both friends + one joined online tag team in
 the Teams tab and LoadCard; mutual game requests; block / NG / unblock with LoadCard field 25; remove with team
-delete; bulk 30 + paging / search / page-size cap; `/tag/friends` behind the secret.
+delete; last played from an online result on B (opponent on A) and an in-store result on A (teammate on B), CPU
+slots ignored, sort by last played; bulk 30 + paging / search / page-size cap; `/tag/friends` behind the secret.
+
+**WebUI startup.** The browser occasionally drops the first data fetch of a cold page load (`data/Bgms.json`,
+net::ERR_ABORTED before it reaches the server; seen on the stock build too, about 1 load in 3–8 in headless Chrome),
+which left any page on "Loading..." with "An unhandled error has occurred". The WebUI HttpClient now retries a
+GET / HEAD that failed without a response (200 / 600 / 1500 ms; never POSTs).
 
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.

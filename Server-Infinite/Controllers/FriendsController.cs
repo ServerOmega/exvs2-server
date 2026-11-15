@@ -65,6 +65,25 @@ public class FriendsController : ControllerBase
     [HttpPost("unblock")]
     public IActionResult Unblock([FromBody] BulkBody b) => Bulk(b, o => _store.Unblock(b.PilotId, o));
 
+    public sealed class PlayedRequest
+    {
+        public uint PilotId { get; set; }
+        public uint[] Others { get; set; } = Array.Empty<uint>();
+    }
+
+    /// <summary>
+    /// A card server saved a versus result (SaveVsmOnResult / SaveVsmResult) for <c>pilotId</c>; <c>others</c> are the
+    /// partner and foes from that result (humans only). Stamps last played on their friendships.
+    /// </summary>
+    [HttpPost("played")]
+    public IActionResult Played([FromBody] PlayedRequest body)
+    {
+        if (!_cfg.Enabled) return NotFound();
+        if (body.PilotId == 0) return BadRequest(new { error = "pilotId is required." });
+        if ((body.Others?.Length ?? 0) > FriendStore.MaxPlayedOthers) return BadRequest(new { error = $"at most {FriendStore.MaxPlayedOthers} ids per result." });
+        return Ok(new { ok = true, updated = _store.RecordPlayed(body.PilotId, body.Others) });
+    }
+
     /// <summary>GET /tag/friends/{pilotId}?tab=friends|incoming|outgoing|requests|blocked&amp;q=&amp;sort=name|added|lastPlayed&amp;dir=asc|desc&amp;page=1&amp;pageSize=25</summary>
     [HttpGet("{pilotId}")]
     public IActionResult List(uint pilotId, [FromQuery] string? tab, [FromQuery] string? q, [FromQuery] string? sort,

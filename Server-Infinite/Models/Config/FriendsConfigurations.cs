@@ -43,4 +43,8 @@ public class FriendsConfigurations
 
     /// <summary>LoadCard waits at most this long for the block list before using the cached copy.</summary>
     public int LoadCardTimeoutMs { get; set; } = 2500;
+
+    /// <summary>Card server: after a saved versus result, send the partner / foes ids to the matchmaker so friends'
+    /// "last played" follows real matches (POST /tag/friends/played, background, best effort).</summary>
+    public bool TrackLastPlayed { get; set; } = true;
 }

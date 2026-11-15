@@ -143,6 +143,15 @@ try
         var f = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Friends;
         return new ServerInfinite.Lobbies.FriendOutbox(string.IsNullOrWhiteSpace(f.OutboxFile) ? "friends_outbox.json" : f.OutboxFile);
     });
+    // last played from saved versus results (SaveVsmOnResult / SaveVsmResult partner + foes) -> /tag/friends/played
+    builder.Services.AddSingleton(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Friends;
+        var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Friends");
+        return new ServerInfinite.Lobbies.FriendPlayedReporter(
+            cfg.Enabled && cfg.TrackLastPlayed ? sp.GetRequiredService<ServerInfinite.Matchmaking.IFriendClient>() : null,
+            m => logger.LogInformation("{Message}", m));
+    });
     builder.Services.AddSingleton(sp =>
     {
         var mm = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching;

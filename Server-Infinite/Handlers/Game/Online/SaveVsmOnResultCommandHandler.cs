@@ -23,11 +23,15 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
 
     private readonly CardServerConfig _config;
 
-    public SaveVsmOnResultCommandHandler(ILogger<SaveVsmOnResultCommandHandler> logger, ServerDbContext context, IOptions<CardServerConfig> options)
+    private readonly ServerInfinite.Lobbies.FriendPlayedReporter? _played;
+
+    public SaveVsmOnResultCommandHandler(ILogger<SaveVsmOnResultCommandHandler> logger, ServerDbContext context, IOptions<CardServerConfig> options,
+        ServerInfinite.Lobbies.FriendPlayedReporter? played = null)
     {
         _logger = logger;
         _context = context;
         _config = options.Value;
+        _played = played;
     }
 
     public Task<Response> Handle(SaveVsmOnResultCommand request, CancellationToken cancellationToken)
@@ -52,6 +56,8 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
                     SaveClassMatchResult(cardProfile, save);
                 }
                 _context.SaveChanges();
+                // exvs2-lobbies 2026-11-15: friends' last played (partner + foes; background, after this reply)
+                _played?.Report(ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id), save.Result.Partner, save.Result.Foes, "SaveVsmOnResult");
             }
         }
         return Task.FromResult(new Response

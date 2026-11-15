@@ -33,7 +33,9 @@ var builder = WebAssemblyHostBuilder.CreateDefault(args);
 builder.RootComponents.Add<App>("#app");
 builder.RootComponents.Add<HeadOutlet>("head::after");
 
-builder.Services.AddSingleton(sp => new HttpClient { BaseAddress = new Uri(builder.HostEnvironment.BaseAddress) });
+// RetryGetHandler: a fetch the browser drops on a cold page load no longer kills startup (see the class).
+builder.Services.AddSingleton(sp => new HttpClient(new RetryGetHandler(new HttpClientHandler()))
+    { BaseAddress = new Uri(builder.HostEnvironment.BaseAddress) });
 builder.Services.AddMudServices();
 
 builder.Services

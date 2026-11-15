@@ -16,11 +16,14 @@ public class SaveVsmResultCommandHandler : IRequestHandler<SaveVsmResultCommand,
 {
     private readonly ILogger<SaveVsmResultCommandHandler> _logger;
     private readonly ServerDbContext _context;
+    private readonly ServerInfinite.Lobbies.FriendPlayedReporter? _played;
 
-    public SaveVsmResultCommandHandler(ILogger<SaveVsmResultCommandHandler> logger, ServerDbContext context)
+    public SaveVsmResultCommandHandler(ILogger<SaveVsmResultCommandHandler> logger, ServerDbContext context,
+        ServerInfinite.Lobbies.FriendPlayedReporter? played = null)
     {
         _logger = logger;
         _context = context;
+        _played = played;
     }
     
     public Task<Response> Handle(SaveVsmResultCommand request, CancellationToken cancellationToken)
@@ -44,6 +47,8 @@ public class SaveVsmResultCommandHandler : IRequestHandler<SaveVsmResultCommand,
 
         var isShuffle = request.Request.save_vsm_result.ShuffleFlag;
         var playResultGroup = request.Request.save_vsm_result.Result;
+        // exvs2-lobbies 2026-11-15: friends' last played (background, after this reply)
+        _played?.Report(ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id), playResultGroup?.Partner, playResultGroup?.Foes, "SaveVsmResult");
         var battleResultContext = playResultGroup.ToBattleResultContext();
 
         battleResultContext.CommonDomain.BattleMode = isShuffle ? BattleModeConstant.OfflineSolo : BattleModeConstant.OfflineTeam;
