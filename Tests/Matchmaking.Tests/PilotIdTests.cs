@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Matchmaking.Tests;
 
+[Collection("PilotId")]   // shares the static PilotId.ServerId with FriendOutboxTests
 public class PilotIdTests : IDisposable
 {
     public PilotIdTests() => PilotId.SetServerId(0);

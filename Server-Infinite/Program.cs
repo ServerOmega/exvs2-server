@@ -109,6 +109,40 @@ try
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("tag-invites");
         return new ServerInfinite.Common.TagInvites.HttpTagInviteClient(http, url, cfg.OnlineTag.TagSecret);
     });
+    // exvs2-lobbies 2026-11-15: friend requests / block lists (store lives with /tag; card servers use /tag/friends)
+    builder.Services.AddSingleton(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var f = cfg.Friends;
+        var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Friends");
+        return new ServerInfinite.Matchmaking.FriendStore(string.IsNullOrWhiteSpace(f.StateFile) ? "friends.json" : f.StateFile)
+        {
+            Tags = sp.GetRequiredService<ServerInfinite.Matchmaking.TagInviteStore>(),
+            AutoTagTeam = f.AutoCreateTagTeam,
+            MaxFriends = Math.Max(1, f.MaxFriends),
+            MaxBlocked = Math.Max(1, f.MaxBlocked),
+            MaxOutgoing = Math.Max(1, f.MaxOutgoingRequests),
+            MaxIncoming = Math.Max(1, f.MaxIncomingRequests),
+            PendingTtl = f.PendingExpiryDays > 0 ? TimeSpan.FromDays(f.PendingExpiryDays) : null,
+            Log = m => logger.LogInformation("{Message}", m),
+        };
+    });
+    builder.Services.AddHttpClient("friends");
+    builder.Services.AddScoped<ServerInfinite.Handlers.UI.Friends.FriendsUiService>();
+    builder.Services.AddSingleton<ServerInfinite.Matchmaking.IFriendClient>(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var url = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(cfg.OnlineTag.InviteUrl, cfg.OnlineMatching.MatchUrl);
+        if (string.IsNullOrEmpty(url))
+            return new ServerInfinite.Matchmaking.InProcessFriendClient(sp.GetRequiredService<ServerInfinite.Matchmaking.FriendStore>());
+        var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("friends");
+        return new ServerInfinite.Common.Friends.HttpFriendClient(http, url, cfg.OnlineTag.TagSecret);
+    });
+    builder.Services.AddSingleton(sp =>
+    {
+        var f = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Friends;
+        return new ServerInfinite.Lobbies.FriendOutbox(string.IsNullOrWhiteSpace(f.OutboxFile) ? "friends_outbox.json" : f.OutboxFile);
+    });
     builder.Services.AddSingleton(sp =>
     {
         var mm = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching;
@@ -163,6 +197,9 @@ try
         ServerInfinite.Matchmaking.PilotId.ServerId,
         string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http",
         string.IsNullOrEmpty(config.OnlineTag.TagSecret) ? "not set (/tag answers LAN only)" : "set");
+    Log.Information("Friends: Enabled={Enabled} Mode={Mode} AutoCreateTagTeam={Auto} SendNgList={Ng} (max {NgMax})",
+        config.Friends.Enabled, string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http /tag/friends",
+        config.Friends.AutoCreateTagTeam, config.Friends.SendNgList, config.Friends.MaxNgListEntries);
     Log.Information("Security: AccessMode={Mode} ExtraAllowedCidrs={Extra} rate /match={MatchRate}/min burst {MatchBurst}, " +
                     "/tag={TagRate}/min burst {TagBurst}, BindMatchNodesToSourceIp={Bind}, MaskNetworkInLog={Mask}, " +
                     "partner codes expire open {OpenDays}d / joined idle {JoinedDays}d",

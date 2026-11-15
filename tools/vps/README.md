@@ -29,8 +29,10 @@ Never copy a PC database (card ChipId/AccessCode) or the game to the VPS.
 - `/tag` needs the shared secret (`OnlineTag.TagSecret`, header `X-Tag-Secret`). It lives only in the VPS
   `Configurations/server.json` (0640 root:exvs2mm) and in each card server's `server.json`. Set or rotate it with
   `deploy.sh --tag-secret-file FILE`, then put the same value in every card server and restart them.
-- `deploy.sh` never deletes `tag_invites.json` and `tag_server_id.txt`, and copies `tag_invites.json` to
-  `tag_invites.json.bak-<UTC timestamp>` before each upload.
+- `deploy.sh` never deletes `tag_invites.json`, `friends.json` and `tag_server_id.txt`, and copies
+  `tag_invites.json` / `friends.json` to `<name>.bak-<UTC timestamp>` before each upload.
+- Friends (2026-11-15) use `/tag/friends/...` on the same port, secret and rate limit as `/tag`; no firewall or
+  config change is needed. `CardServerConfig.Friends` defaults are fine (Enabled, AutoCreateTagTeam, SendNgList).
 
 ## Pointing a local card server at it
 In that card server's `Configurations/server.json` -> `CardServerConfig.OnlineMatching`:

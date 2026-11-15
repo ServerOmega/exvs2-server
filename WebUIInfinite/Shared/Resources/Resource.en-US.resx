@@ -1162,4 +1162,256 @@
   <data name="teamtag_crossserver_blank" xml:space="preserve">
     <value>Enter the partner code your teammate created.</value>
   </data>
+  <data name="friends_title" xml:space="preserve">
+    <value>Friends</value>
+  </data>
+  <data name="friends_your_id" xml:space="preserve">
+    <value>Your pilot ID</value>
+  </data>
+  <data name="friends_copy_id" xml:space="preserve">
+    <value>Copy your pilot ID</value>
+  </data>
+  <data name="friends_copied" xml:space="preserve">
+    <value>Pilot ID copied.</value>
+  </data>
+  <data name="friends_help" xml:space="preserve">
+    <value>Friend requests you send from the results screen (hold Start → Friend Request) show up here. When both players ask, or one accepts here, you become friends and an online tag team is made for you. Players you block cannot send you requests and are kept out of your partner-recruit matches.</value>
+  </data>
+  <data name="friends_tab_friends" xml:space="preserve">
+    <value>Friends</value>
+  </data>
+  <data name="friends_tab_requests" xml:space="preserve">
+    <value>Requests</value>
+  </data>
+  <data name="friends_tab_blocked" xml:space="preserve">
+    <value>Blocked</value>
+  </data>
+  <data name="friends_requests_filter" xml:space="preserve">
+    <value>Show requests</value>
+  </data>
+  <data name="friends_requests_all" xml:space="preserve">
+    <value>All</value>
+  </data>
+  <data name="friends_requests_incoming" xml:space="preserve">
+    <value>Received</value>
+  </data>
+  <data name="friends_requests_outgoing" xml:space="preserve">
+    <value>Sent</value>
+  </data>
+  <data name="friends_search" xml:space="preserve">
+    <value>Search</value>
+  </data>
+  <data name="friends_search_hint" xml:space="preserve">
+    <value>Name or pilot ID</value>
+  </data>
+  <data name="friends_sort" xml:space="preserve">
+    <value>Sort by</value>
+  </data>
+  <data name="friends_sort_added" xml:space="preserve">
+    <value>Date added</value>
+  </data>
+  <data name="friends_sort_name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="friends_sort_lastplayed" xml:space="preserve">
+    <value>Last played</value>
+  </data>
+  <data name="friends_sort_asc" xml:space="preserve">
+    <value>Ascending (click for descending)</value>
+  </data>
+  <data name="friends_sort_desc" xml:space="preserve">
+    <value>Descending (click for ascending)</value>
+  </data>
+  <data name="friends_per_page" xml:space="preserve">
+    <value>Per page</value>
+  </data>
+  <data name="friends_bulk_actions" xml:space="preserve">
+    <value>Actions for the selected players</value>
+  </data>
+  <data name="friends_selected" xml:space="preserve">
+    <value>{0} selected</value>
+  </data>
+  <data name="friends_clear_selection" xml:space="preserve">
+    <value>Clear selection</value>
+  </data>
+  <data name="friends_remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="friends_block" xml:space="preserve">
+    <value>Block</value>
+  </data>
+  <data name="friends_unblock" xml:space="preserve">
+    <value>Unblock</value>
+  </data>
+  <data name="friends_accept" xml:space="preserve">
+    <value>Accept</value>
+  </data>
+  <data name="friends_decline" xml:space="preserve">
+    <value>Decline</value>
+  </data>
+  <data name="friends_cancel_request" xml:space="preserve">
+    <value>Cancel request</value>
+  </data>
+  <data name="friends_decline_cancel" xml:space="preserve">
+    <value>Decline / cancel</value>
+  </data>
+  <data name="friends_send_request" xml:space="preserve">
+    <value>Send request</value>
+  </data>
+  <data name="friends_cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="friends_col_name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="friends_col_pilotid" xml:space="preserve">
+    <value>Pilot ID</value>
+  </data>
+  <data name="friends_col_direction" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="friends_col_since" xml:space="preserve">
+    <value>Friends since</value>
+  </data>
+  <data name="friends_col_sent" xml:space="preserve">
+    <value>Sent</value>
+  </data>
+  <data name="friends_col_blocked_on" xml:space="preserve">
+    <value>Blocked on</value>
+  </data>
+  <data name="friends_col_lastplayed" xml:space="preserve">
+    <value>Last played</value>
+  </data>
+  <data name="friends_col_tagteam" xml:space="preserve">
+    <value>Online tag</value>
+  </data>
+  <data name="friends_col_actions" xml:space="preserve">
+    <value>Actions</value>
+  </data>
+  <data name="friends_has_tagteam" xml:space="preserve">
+    <value>You have an online tag team together</value>
+  </data>
+  <data name="friends_unknown_name" xml:space="preserve">
+    <value>(name not known yet)</value>
+  </data>
+  <data name="friends_empty_friends" xml:space="preserve">
+    <value>No friends yet. Send a request from the results screen after playing as partners, or add a pilot ID below.</value>
+  </data>
+  <data name="friends_empty_requests" xml:space="preserve">
+    <value>No pending requests.</value>
+  </data>
+  <data name="friends_empty_blocked" xml:space="preserve">
+    <value>You haven't blocked anyone.</value>
+  </data>
+  <data name="friends_no_match" xml:space="preserve">
+    <value>Nobody matches "{0}".</value>
+  </data>
+  <data name="friends_loading" xml:space="preserve">
+    <value>Loading…</value>
+  </data>
+  <data name="friends_showing" xml:space="preserve">
+    <value>Showing {0}–{1} of {2}</value>
+  </data>
+  <data name="friends_pages" xml:space="preserve">
+    <value>Pages</value>
+  </data>
+  <data name="friends_add_title" xml:space="preserve">
+    <value>Send a friend request</value>
+  </data>
+  <data name="friends_add_help" xml:space="preserve">
+    <value>Ask your friend for the pilot ID shown at the top of their Friends page. It works across card servers that share a matchmaker.</value>
+  </data>
+  <data name="friends_add_block_title" xml:space="preserve">
+    <value>Block a player</value>
+  </data>
+  <data name="friends_add_block_help" xml:space="preserve">
+    <value>Enter the pilot ID of the player you want to block.</value>
+  </data>
+  <data name="friends_add_label" xml:space="preserve">
+    <value>Pilot ID</value>
+  </data>
+  <data name="friends_add_invalid" xml:space="preserve">
+    <value>Enter a pilot ID (numbers only).</value>
+  </data>
+  <data name="friends_unavailable" xml:space="preserve">
+    <value>The friend list is not available right now.</value>
+  </data>
+  <data name="friends_confirm_title" xml:space="preserve">
+    <value>Are you sure?</value>
+  </data>
+  <data name="friends_confirm_remove" xml:space="preserve">
+    <value>Remove {0} friend(s)?</value>
+  </data>
+  <data name="friends_confirm_block" xml:space="preserve">
+    <value>Block {0} player(s)? This also removes any friendship or request with them.</value>
+  </data>
+  <data name="friends_confirm_decline" xml:space="preserve">
+    <value>Decline or cancel {0} request(s)?</value>
+  </data>
+  <data name="friends_confirm_unblock" xml:space="preserve">
+    <value>Unblock {0} player(s)?</value>
+  </data>
+  <data name="friends_confirm_delete_tagteams" xml:space="preserve">
+    <value>Also delete our online tag teams</value>
+  </data>
+  <data name="friends_confirm_delete_tagteams_help" xml:space="preserve">
+    <value>Leave this unticked to keep playing online tag together.</value>
+  </data>
+  <data name="friends_bulk_done" xml:space="preserve">
+    <value>Done for {0} of {1}.</value>
+  </data>
+  <data name="friends_tagteam_created" xml:space="preserve">
+    <value>An online tag team was created. It shows up in the game on your next card insert.</value>
+  </data>
+  <data name="friends_tagteams_deleted" xml:space="preserve">
+    <value>Deleted {0} online tag team(s).</value>
+  </data>
+  <data name="friends_result_Sent" xml:space="preserve">
+    <value>Friend request sent.</value>
+  </data>
+  <data name="friends_result_AlreadyPending" xml:space="preserve">
+    <value>You already sent this player a request.</value>
+  </data>
+  <data name="friends_result_BecameFriends" xml:space="preserve">
+    <value>They had already asked you, so you are now friends.</value>
+  </data>
+  <data name="friends_result_AlreadyFriends" xml:space="preserve">
+    <value>You are already friends.</value>
+  </data>
+  <data name="friends_result_Accepted" xml:space="preserve">
+    <value>Request accepted. You are now friends.</value>
+  </data>
+  <data name="friends_result_Removed" xml:space="preserve">
+    <value>Done.</value>
+  </data>
+  <data name="friends_result_NotFound" xml:space="preserve">
+    <value>Nothing to change (it may have been updated already).</value>
+  </data>
+  <data name="friends_result_Blocked" xml:space="preserve">
+    <value>Player blocked.</value>
+  </data>
+  <data name="friends_result_AlreadyBlocked" xml:space="preserve">
+    <value>That player is already blocked.</value>
+  </data>
+  <data name="friends_result_Unblocked" xml:space="preserve">
+    <value>Player unblocked.</value>
+  </data>
+  <data name="friends_result_RefusedBlocked" xml:space="preserve">
+    <value>This player isn't accepting requests from you.</value>
+  </data>
+  <data name="friends_result_RefusedYouBlocked" xml:space="preserve">
+    <value>You blocked this player. Unblock them first.</value>
+  </data>
+  <data name="friends_result_RefusedSelf" xml:space="preserve">
+    <value>That is your own pilot ID.</value>
+  </data>
+  <data name="friends_result_RefusedInvalid" xml:space="preserve">
+    <value>That pilot ID is not valid.</value>
+  </data>
+  <data name="friends_result_RefusedLimit" xml:space="preserve">
+    <value>A friend, request or block list limit was reached.</value>
+  </data>
+  <data name="friends_result_Disabled" xml:space="preserve">
+    <value>Friends are turned off on this server.</value>
+  </data>
 </root>

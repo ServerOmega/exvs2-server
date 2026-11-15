@@ -59,6 +59,11 @@ public partial class SingularCardMenu
         NavManager.NavigateTo($"Cards/Customize/{ChipId}"); 
     }
     
+    private void OnFriendsClicked()
+    {
+        NavManager.NavigateTo($"Cards/Friends/{ChipId}");
+    }
+
     private void OnViewCardClicked()
     {
         NavManager.NavigateTo($"Cards/ViewDetail/{ChipId}"); 

@@ -114,6 +114,8 @@ public class GameController : BaseController<GameController>
             MethodType.MthdCheckTime => await mediator.Send(new CheckTimeQuery(request)),
             MethodType.MthdSaveLog => await mediator.Send(new SaveLogCommand(request)),
             MethodType.MthdCheckResourceData => await mediator.Send(new CheckResourceDataQuery(request)),
+            // exvs2-lobbies 2026-11-15: results-screen friend request / NG (306), forwarded to the matchmaker
+            MethodType.MthdRegisterOption when config.Friends.Enabled => await mediator.Send(new RegisterOptionCommand(request)),
             // exvs2-lobbies results-hang fix #4: store-nothing answers for 205/211/225/306/406/407 (off by default)
             var t when config.PostMatchStubs && PostMatchStubCommandHandler.Methods.Contains(t)
                 => await mediator.Send(new PostMatchStubCommand(request)),

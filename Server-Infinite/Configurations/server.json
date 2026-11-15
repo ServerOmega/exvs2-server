@@ -72,6 +72,20 @@
       "OpenCodeExpiryDays": 7,
       "JoinedCodeExpiryDays": 90
     },
+    "Friends": {
+      "Enabled": true,
+      "AutoCreateTagTeam": true,
+      "SendNgList": true,
+      "MaxNgListEntries": 100,
+      "StateFile": "friends.json",
+      "OutboxFile": "friends_outbox.json",
+      "MaxFriends": 500,
+      "MaxBlocked": 500,
+      "MaxOutgoingRequests": 100,
+      "MaxIncomingRequests": 200,
+      "PendingExpiryDays": 30,
+      "LoadCardTimeoutMs": 2500
+    },
     "Security": {
       "AccessMode": "LanOnly",
       "ExtraAllowedCidrs": "",

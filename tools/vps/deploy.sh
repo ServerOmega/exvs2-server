@@ -15,8 +15,8 @@
 #                   from FILE (first line). Sent over ssh stdin, never on a command line, never printed.
 #
 # Never uploaded or deleted: ServerInfinite.db* (card data/secrets), mms_nodeids.json, tag_invites.json (partner
-# codes), tag_server_id.txt, Logs/ - they live only on the VPS. tag_invites.json is also copied to
-# tag_invites.json.bak-<timestamp> before every upload.
+# codes), friends.json (friendships / blocks), friends_outbox.json, tag_server_id.txt, Logs/ - they live only on the
+# VPS. tag_invites.json and friends.json are also copied to <name>.bak-<timestamp> before every upload.
 # Security (2026-11-15): server.json gets Security.AccessMode=PublicMatchmaker if it has no AccessMode (internet may
 # reach only /match, /mms, /tag; the WebUI and card APIs answer loopback only) and is chmod 0640 root:exvs2mm.
 set -euo pipefail
@@ -53,7 +53,8 @@ if [ -z "$PUBDIR" ]; then
   echo "$SHA" > "$PUBDIR/BUILD_COMMIT"
 fi
 if [ -n "$SECRET_FILE" ] && [ ! -s "$SECRET_FILE" ]; then echo "error: --tag-secret-file $SECRET_FILE is missing or empty" >&2; exit 2; fi
-rm -f "$PUBDIR"/ServerInfinite.db* "$PUBDIR"/mms_nodeids.json "$PUBDIR"/tag_invites.json* "$PUBDIR"/tag_server_id.txt
+rm -f "$PUBDIR"/ServerInfinite.db* "$PUBDIR"/mms_nodeids.json "$PUBDIR"/tag_invites.json* "$PUBDIR"/tag_server_id.txt \
+  "$PUBDIR"/friends.json* "$PUBDIR"/friends_outbox.json*
 
 if [ "$BOOTSTRAP" = 1 ]; then
   echo "== bootstrap $HOST"
@@ -83,10 +84,11 @@ echo "== upload to $HOST:/opt/exvs2-mm"
 "${SSH[@]}" 'systemctl stop exvs2-mm 2>/dev/null || true
   cd /opt/exvs2-mm && ts=$(date -u +%Y%m%d-%H%M%S)
   [ -f tag_invites.json ] && cp -p tag_invites.json "tag_invites.json.bak-$ts" && echo "   backed up tag_invites.json -> tag_invites.json.bak-$ts"
+  [ -f friends.json ] && cp -p friends.json "friends.json.bak-$ts" && echo "   backed up friends.json -> friends.json.bak-$ts"
   find . -mindepth 1 -maxdepth 1 ! -name "ServerInfinite.db*" ! -name mms_nodeids.json ! -name "tag_invites.json*" \
-    ! -name tag_server_id.txt ! -name Logs ! -name Configurations -exec rm -rf {} +'
+    ! -name "friends.json*" ! -name "friends_outbox.json*" ! -name tag_server_id.txt ! -name Logs ! -name Configurations -exec rm -rf {} +'
 tar -C "$PUBDIR" --exclude=./Configurations --exclude='./ServerInfinite.db*' --exclude=./mms_nodeids.json --exclude=./Logs \
-  --exclude='./tag_invites.json*' --exclude=./tag_server_id.txt \
+  --exclude='./tag_invites.json*' --exclude='./friends.json*' --exclude='./friends_outbox.json*' --exclude=./tag_server_id.txt \
   -czf - . | "${SSH[@]}" 'tar -C /opt/exvs2-mm --no-same-owner -xzf -'
 "${SSH[@]}" "install -d -o root -g root -m 0755 /opt/exvs2-mm/Configurations"
 for f in kestrel server log; do
@@ -107,7 +109,7 @@ scp -q -i "$KEY" -o BatchMode=yes "$HERE/exvs2-mm.service" "root@$HOST:/etc/syst
 set -e
 cd /opt/exvs2-mm
 chown -R root:root . ; chown exvs2mm:exvs2mm . ; chmod 0755 Server-Infinite
-for f in ServerInfinite.db ServerInfinite.db-shm ServerInfinite.db-wal mms_nodeids.json tag_invites.json tag_server_id.txt Logs; do [ -e "$f" ] && chown -R exvs2mm:exvs2mm "$f"; done
+for f in ServerInfinite.db ServerInfinite.db-shm ServerInfinite.db-wal mms_nodeids.json tag_invites.json friends.json friends_outbox.json tag_server_id.txt Logs; do [ -e "$f" ] && chown -R exvs2mm:exvs2mm "$f"; done
 chmod 0644 Configurations/kestrel.json Configurations/log.json
 chown root:exvs2mm Configurations/server.json; chmod 0640 Configurations/server.json   # holds the /tag shared secret
 systemctl daemon-reload; systemctl enable --now exvs2-mm; systemctl restart exvs2-mm

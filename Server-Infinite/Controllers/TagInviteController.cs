@@ -17,12 +17,14 @@ public class TagInviteController : ControllerBase
     private readonly TagInviteStore _store;
     private readonly Matchmaker _mm;
     private readonly ILogger<TagInviteController> _log;
+    private readonly FriendStore? _friends;
 
-    public TagInviteController(TagInviteStore store, Matchmaker mm, ILogger<TagInviteController> log)
+    public TagInviteController(TagInviteStore store, Matchmaker mm, ILogger<TagInviteController> log, FriendStore? friends = null)
     {
         _store = store;
         _mm = mm;
         _log = log;
+        _friends = friends;
     }
 
     public sealed class CreateRequest
@@ -146,6 +148,7 @@ public class TagInviteController : ControllerBase
         if (string.IsNullOrWhiteSpace(body.Name)) return BadRequest(new { error = "name is required." });
         if (body.Name.Length > 2 * TagInviteStore.MaxNameLength) return BadRequest(new { error = "name is too long." });
         var changed = _store.UpdateName(body.PilotId, body.Name);
+        _friends?.UpdateName(body.PilotId, body.Name);   // friends 2026-11-15: the Friends page shows current names too
         if (changed > 0) _log.LogInformation("tag invites: name updated for pilot {PilotId} in {Count} invite(s)", body.PilotId, changed);
         return Ok(new { ok = true, updated = changed });
     }

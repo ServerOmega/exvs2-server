@@ -1123,4 +1123,256 @@
   <data name="teamtag_crossserver_blank" xml:space="preserve">
     <value>相手が作成したパートナーコードを入力してください。</value>
   </data>
+  <data name="friends_title" xml:space="preserve">
+    <value>フレンド</value>
+  </data>
+  <data name="friends_your_id" xml:space="preserve">
+    <value>あなたのパイロットID</value>
+  </data>
+  <data name="friends_copy_id" xml:space="preserve">
+    <value>パイロットIDをコピー</value>
+  </data>
+  <data name="friends_copied" xml:space="preserve">
+    <value>パイロットIDをコピーしました。</value>
+  </data>
+  <data name="friends_help" xml:space="preserve">
+    <value>リザルト画面（スタートボタン長押し → フレンド申請）で送った申請がここに表示されます。お互いに申請するか、ここで承認するとフレンドになり、オンラインタッグのチームが作成されます。ブロックしたプレイヤーからは申請が届かず、パートナー急募のマッチングからも外れます。</value>
+  </data>
+  <data name="friends_tab_friends" xml:space="preserve">
+    <value>フレンド</value>
+  </data>
+  <data name="friends_tab_requests" xml:space="preserve">
+    <value>申請</value>
+  </data>
+  <data name="friends_tab_blocked" xml:space="preserve">
+    <value>ブロック</value>
+  </data>
+  <data name="friends_requests_filter" xml:space="preserve">
+    <value>申請の表示</value>
+  </data>
+  <data name="friends_requests_all" xml:space="preserve">
+    <value>すべて</value>
+  </data>
+  <data name="friends_requests_incoming" xml:space="preserve">
+    <value>受信</value>
+  </data>
+  <data name="friends_requests_outgoing" xml:space="preserve">
+    <value>送信</value>
+  </data>
+  <data name="friends_search" xml:space="preserve">
+    <value>検索</value>
+  </data>
+  <data name="friends_search_hint" xml:space="preserve">
+    <value>名前またはパイロットID</value>
+  </data>
+  <data name="friends_sort" xml:space="preserve">
+    <value>並び順</value>
+  </data>
+  <data name="friends_sort_added" xml:space="preserve">
+    <value>追加日</value>
+  </data>
+  <data name="friends_sort_name" xml:space="preserve">
+    <value>名前</value>
+  </data>
+  <data name="friends_sort_lastplayed" xml:space="preserve">
+    <value>最終対戦</value>
+  </data>
+  <data name="friends_sort_asc" xml:space="preserve">
+    <value>昇順（クリックで降順）</value>
+  </data>
+  <data name="friends_sort_desc" xml:space="preserve">
+    <value>降順（クリックで昇順）</value>
+  </data>
+  <data name="friends_per_page" xml:space="preserve">
+    <value>表示件数</value>
+  </data>
+  <data name="friends_bulk_actions" xml:space="preserve">
+    <value>選択したプレイヤーへの操作</value>
+  </data>
+  <data name="friends_selected" xml:space="preserve">
+    <value>{0}件選択中</value>
+  </data>
+  <data name="friends_clear_selection" xml:space="preserve">
+    <value>選択解除</value>
+  </data>
+  <data name="friends_remove" xml:space="preserve">
+    <value>フレンド解除</value>
+  </data>
+  <data name="friends_block" xml:space="preserve">
+    <value>ブロック</value>
+  </data>
+  <data name="friends_unblock" xml:space="preserve">
+    <value>ブロック解除</value>
+  </data>
+  <data name="friends_accept" xml:space="preserve">
+    <value>承認</value>
+  </data>
+  <data name="friends_decline" xml:space="preserve">
+    <value>拒否</value>
+  </data>
+  <data name="friends_cancel_request" xml:space="preserve">
+    <value>申請を取り消す</value>
+  </data>
+  <data name="friends_decline_cancel" xml:space="preserve">
+    <value>拒否／取り消し</value>
+  </data>
+  <data name="friends_send_request" xml:space="preserve">
+    <value>申請を送る</value>
+  </data>
+  <data name="friends_cancel" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="friends_col_name" xml:space="preserve">
+    <value>名前</value>
+  </data>
+  <data name="friends_col_pilotid" xml:space="preserve">
+    <value>パイロットID</value>
+  </data>
+  <data name="friends_col_direction" xml:space="preserve">
+    <value>種類</value>
+  </data>
+  <data name="friends_col_since" xml:space="preserve">
+    <value>フレンド登録日</value>
+  </data>
+  <data name="friends_col_sent" xml:space="preserve">
+    <value>申請日</value>
+  </data>
+  <data name="friends_col_blocked_on" xml:space="preserve">
+    <value>ブロック日</value>
+  </data>
+  <data name="friends_col_lastplayed" xml:space="preserve">
+    <value>最終対戦</value>
+  </data>
+  <data name="friends_col_tagteam" xml:space="preserve">
+    <value>オンラインタッグ</value>
+  </data>
+  <data name="friends_col_actions" xml:space="preserve">
+    <value>操作</value>
+  </data>
+  <data name="friends_has_tagteam" xml:space="preserve">
+    <value>オンラインタッグのチームがあります</value>
+  </data>
+  <data name="friends_unknown_name" xml:space="preserve">
+    <value>（名前未取得）</value>
+  </data>
+  <data name="friends_empty_friends" xml:space="preserve">
+    <value>フレンドはまだいません。パートナーとして対戦した後にリザルト画面から申請するか、下でパイロットIDを入力してください。</value>
+  </data>
+  <data name="friends_empty_requests" xml:space="preserve">
+    <value>保留中の申請はありません。</value>
+  </data>
+  <data name="friends_empty_blocked" xml:space="preserve">
+    <value>ブロックしているプレイヤーはいません。</value>
+  </data>
+  <data name="friends_no_match" xml:space="preserve">
+    <value>「{0}」に一致するプレイヤーはいません。</value>
+  </data>
+  <data name="friends_loading" xml:space="preserve">
+    <value>読み込み中…</value>
+  </data>
+  <data name="friends_showing" xml:space="preserve">
+    <value>{2}件中 {0}～{1}件を表示</value>
+  </data>
+  <data name="friends_pages" xml:space="preserve">
+    <value>ページ</value>
+  </data>
+  <data name="friends_add_title" xml:space="preserve">
+    <value>フレンド申請を送る</value>
+  </data>
+  <data name="friends_add_help" xml:space="preserve">
+    <value>相手のフレンドページ上部に表示されているパイロットIDを教えてもらってください。同じマッチングサーバーを使うカードサーバー間で使えます。</value>
+  </data>
+  <data name="friends_add_block_title" xml:space="preserve">
+    <value>プレイヤーをブロック</value>
+  </data>
+  <data name="friends_add_block_help" xml:space="preserve">
+    <value>ブロックしたいプレイヤーのパイロットIDを入力してください。</value>
+  </data>
+  <data name="friends_add_label" xml:space="preserve">
+    <value>パイロットID</value>
+  </data>
+  <data name="friends_add_invalid" xml:space="preserve">
+    <value>パイロットIDを数字で入力してください。</value>
+  </data>
+  <data name="friends_unavailable" xml:space="preserve">
+    <value>現在フレンドリストを利用できません。</value>
+  </data>
+  <data name="friends_confirm_title" xml:space="preserve">
+    <value>よろしいですか？</value>
+  </data>
+  <data name="friends_confirm_remove" xml:space="preserve">
+    <value>{0}人のフレンドを解除しますか？</value>
+  </data>
+  <data name="friends_confirm_block" xml:space="preserve">
+    <value>{0}人のプレイヤーをブロックしますか？フレンドや申請も解除されます。</value>
+  </data>
+  <data name="friends_confirm_decline" xml:space="preserve">
+    <value>{0}件の申請を拒否／取り消ししますか？</value>
+  </data>
+  <data name="friends_confirm_unblock" xml:space="preserve">
+    <value>{0}人のブロックを解除しますか？</value>
+  </data>
+  <data name="friends_confirm_delete_tagteams" xml:space="preserve">
+    <value>オンラインタッグのチームも削除する</value>
+  </data>
+  <data name="friends_confirm_delete_tagteams_help" xml:space="preserve">
+    <value>チェックしなければ、オンラインタッグは引き続き一緒に遊べます。</value>
+  </data>
+  <data name="friends_bulk_done" xml:space="preserve">
+    <value>{1}件中{0}件を処理しました。</value>
+  </data>
+  <data name="friends_tagteam_created" xml:space="preserve">
+    <value>オンラインタッグのチームを作成しました。次にカードを読み込んだときにゲームに表示されます。</value>
+  </data>
+  <data name="friends_tagteams_deleted" xml:space="preserve">
+    <value>オンラインタッグのチームを{0}件削除しました。</value>
+  </data>
+  <data name="friends_result_Sent" xml:space="preserve">
+    <value>フレンド申請を送りました。</value>
+  </data>
+  <data name="friends_result_AlreadyPending" xml:space="preserve">
+    <value>このプレイヤーには申請済みです。</value>
+  </data>
+  <data name="friends_result_BecameFriends" xml:space="preserve">
+    <value>相手からも申請が届いていたため、フレンドになりました。</value>
+  </data>
+  <data name="friends_result_AlreadyFriends" xml:space="preserve">
+    <value>すでにフレンドです。</value>
+  </data>
+  <data name="friends_result_Accepted" xml:space="preserve">
+    <value>申請を承認しました。フレンドになりました。</value>
+  </data>
+  <data name="friends_result_Removed" xml:space="preserve">
+    <value>完了しました。</value>
+  </data>
+  <data name="friends_result_NotFound" xml:space="preserve">
+    <value>変更はありません（すでに更新されている可能性があります）。</value>
+  </data>
+  <data name="friends_result_Blocked" xml:space="preserve">
+    <value>ブロックしました。</value>
+  </data>
+  <data name="friends_result_AlreadyBlocked" xml:space="preserve">
+    <value>すでにブロックしています。</value>
+  </data>
+  <data name="friends_result_Unblocked" xml:space="preserve">
+    <value>ブロックを解除しました。</value>
+  </data>
+  <data name="friends_result_RefusedBlocked" xml:space="preserve">
+    <value>このプレイヤーには申請できません。</value>
+  </data>
+  <data name="friends_result_RefusedYouBlocked" xml:space="preserve">
+    <value>このプレイヤーをブロック中です。先にブロックを解除してください。</value>
+  </data>
+  <data name="friends_result_RefusedSelf" xml:space="preserve">
+    <value>自分のパイロットIDです。</value>
+  </data>
+  <data name="friends_result_RefusedInvalid" xml:space="preserve">
+    <value>パイロットIDが正しくありません。</value>
+  </data>
+  <data name="friends_result_RefusedLimit" xml:space="preserve">
+    <value>フレンド・申請・ブロックの上限に達しました。</value>
+  </data>
+  <data name="friends_result_Disabled" xml:space="preserve">
+    <value>このサーバーではフレンド機能が無効です。</value>
+  </data>
 </root>

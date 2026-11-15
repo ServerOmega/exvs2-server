@@ -24,10 +24,17 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
     private readonly ITrackerCatalog _trackerCatalog;
     private readonly OnlineTagConfigurations _onlineTag;
     private readonly ITagInviteClient? _invites;
+    private readonly FriendsConfigurations _friendsCfg;
+    private readonly ServerInfinite.Matchmaking.IFriendClient? _friends;
+    private readonly ServerInfinite.Lobbies.FriendOutbox? _friendOutbox;
 
     public LoadCardQueryHandler(ILogger<LoadCardQueryHandler> logger, ServerDbContext context, ITrackerCatalog? trackerCatalog = null,
-        IOptions<CardServerConfig>? options = null, ITagInviteClient? invites = null)
+        IOptions<CardServerConfig>? options = null, ITagInviteClient? invites = null,
+        ServerInfinite.Matchmaking.IFriendClient? friends = null, ServerInfinite.Lobbies.FriendOutbox? friendOutbox = null)
     {
+        _friendsCfg = options?.Value.Friends ?? new FriendsConfigurations();
+        _friends = friends;
+        _friendOutbox = friendOutbox;
         _logger = logger;
         _context = context;
         _trackerCatalog = trackerCatalog ?? TrackerCatalog.FromOutput();
@@ -125,6 +132,7 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
             new MobileSuitStickerCommand(_context, trackers),
             new QuickTagCommand(_context),
             new OnlineTagTeamsCommand(_context, _onlineTag, _logger, _invites),   // exvs2-lobbies: online tag list (36)
+            new FriendNgListCommand(_friendsCfg, _friends, _friendOutbox, _logger),   // exvs2-lobbies: block (NG) list (25)
             new LoadQuickStartInfoCommand(_context),
             new LoadStageSaveDataCommand(_context)
         };
