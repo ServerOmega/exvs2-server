@@ -95,6 +95,7 @@ try
             CpuStandIns = mm.CpuStandInSeats,
             HumansVsCpu = mm.HumansTeamVsCpu,
             LoneTeamVsCpu = mm.LoneTeamVsCpu,
+            NoCpuPartner = mm.NoCpuPartner,
             Realms = ServerInfinite.Matchmaking.NetDiag.ParseRealms(mm.NetworkRealms),
             InStoreScope = mm.InStoreScope,
             ShopKeys = ServerInfinite.Matchmaking.NetDiag.ParseShopKeys(mm.ShopKeys),
@@ -120,6 +121,10 @@ try
     
     var config = app.Services.GetRequiredService<IOptions<CardServerConfig>>().Value;
     Log.Information("Card server config: {@Config}", config.ToString());
+    Log.Information("Matchmaker policy: NoCpuPartner={NoCpuPartner} AllowPartialRooms={AllowPartial} OneOnOneWorlds={OneOnOne} " +
+                    "LoneTeamVsCpu={LoneTeam} HumansTeamVsCpu={HumansVsCpu} CpuStandInSeats={StandIns}",
+        config.OnlineMatching.NoCpuPartner, config.OnlineMatching.AllowPartialRooms, config.OnlineMatching.OneOnOneWorlds,
+        config.OnlineMatching.LoneTeamVsCpu, config.OnlineMatching.HumansTeamVsCpu, config.OnlineMatching.CpuStandInSeats);
     
     app.UseSerilogRequestLogging(options =>
     {

@@ -82,6 +82,12 @@ public class OnlineMatchingConfigurations
     /// capped by MaxFillWaitSeconds) gets a room by itself (both clients group 0); the game adds CPU opponents.
     /// Needs AllowPartialRooms. Off by default.</summary>
     public bool LoneTeamVsCpu { get; set; } = false;
+    /// <summary>2026-11-15 results-hang fix, default ON: a cabinet whose partner is a CPU hangs on the results screen,
+    /// so 2v2-rule worlds only ever form full 4-human rooms (4 solos, duo + 2 solos, duo + duo). No 1v1 / 2v1 / duo-vs-solo
+    /// rooms after the fill timer; those players keep waiting until 4 humans gather or their own matching timeout.
+    /// Overrides AllowPartialRooms, CpuStandInSeats, HumansTeamVsCpu and LoneTeamVsCpu for those worlds. Fes 1on1
+    /// (OneOnOneWorlds) and pair worlds are unchanged. false = pre-v11 behaviour.</summary>
+    public bool NoCpuPartner { get; set; } = true;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>

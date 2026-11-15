@@ -50,6 +50,7 @@
       "OneOnOneWorlds": "20",
       "CpuStandInSeats": false,
       "HumansTeamVsCpu": false,
+      "NoCpuPartner": true,
       "AllowPartialRooms": true,
       "SoftAttributeWaitSeconds": 15,
       "StaleAfterSeconds": 20,

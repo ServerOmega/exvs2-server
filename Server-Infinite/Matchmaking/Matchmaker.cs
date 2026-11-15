@@ -98,6 +98,10 @@ public sealed class Matchmaker
         public HashSet<string> Realms = new();
         public uint LeaderNode => Clients[0].NodeId;
         public Room? Room;
+        /// <summary>NoCpuPartner: the "held, no short-handed room" line was logged for this unit.</summary>
+        public bool NoCpuHoldLogged;
+        /// <summary>A 2-slot entry whose partner is the game's CPU stand-in ("N").</summary>
+        public bool HasCpuPartner => Clients.Any(c => !IsHuman(c));
 
         public static Unit From(Request.EntryMatching e, double now)
         {
@@ -215,6 +219,18 @@ public sealed class Matchmaker
     /// game fills the opposing side with CPUs. Off by default. Requires AllowPartial.
     /// </summary>
     public bool LoneTeamVsCpu { get; set; } = false;
+    /// <summary>
+    /// results-hang fix 2026-11-15 (NoCpuPartner): the results screen hangs on every cabinet whose partner is a CPU
+    /// (3-cab test 02:18: Teamplay duo cleared results, the solo with a game-made CPU partner hung; Fes 1on1 and
+    /// 4-human rooms clear). The game seats a CPU partner for any solo that has no human teammate, so in 2v2-rule
+    /// worlds (everything except the 1on1 and pair worlds) only full 4-human rooms are formed: 4 solos, a duo + 2 solos
+    /// or 2 duos. Short-handed rooms (1v1, 2v1, duo vs solo) are never made, whatever the fill timer says, and the
+    /// experimental HumansVsCpu / LoneTeamVsCpu / CpuStandIns room shapes are off. A team entry whose partner is the
+    /// game's CPU stand-in ("N") already has a CPU partner and is never placed. Waiting units keep waiting until 4
+    /// humans gather or the cabinet's own matching timeout (MATCH_CANCELED). 1on1 worlds (OneOnOneWorlds) and pair
+    /// worlds are unchanged. Off by default here; OnlineMatching.NoCpuPartner (config) defaults to true.
+    /// </summary>
+    public bool NoCpuPartner { get; set; } = false;
     public Action<string>? Log { get; set; }
     /// <summary>Warnings (address mismatch, missing STUN result). Falls back to <see cref="Log"/>.</summary>
     public Action<string>? Warn { get; set; }
@@ -357,6 +373,9 @@ public sealed class Matchmaker
             foreach (var n in t.NodeIds) _byNode[n] = t;
             _queue.Add(t);
             NetEntry(e.Myclient, sourceIp, "entry");
+            if (NoCpuPartner && !t.OneOnOne && !t.Pair && t.HasCpuPartner)
+                (Warn ?? Log)?.Invoke($"NOCPU-WARN node={e.Myclient.NodeId} {t.WorldName} entry has a CPU partner (\"N\"): " +
+                                      "never placed while NoCpuPartner is on (its results screen would hang); it waits for its own timeout");
             TryMatch(now);
             Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key} level={t.Level} queue={_queue.Count}");
             if (t.World == OnlineTagWorld && t.Attr2 == 0 && t.Room == null)
@@ -522,6 +541,9 @@ public sealed class Matchmaker
                     if (slots >= 2 * TeamSlots || units.Sum(u => u.Humans.Count()) < 2) continue;
                 }
                 else if (slots != 2 * TeamSlots) continue;
+                // NoCpuPartner: every seat must be a human (a full room's two sides are 2 slots each, so every solo
+                // gets a human partner); a team entry with a CPU partner is never placed
+                if (NoCpuPartner && units.Any(u => u.HasCpuPartner)) continue;
 
                 var ok = true;
                 for (var i = 0; i < units.Count && ok; i++)
@@ -583,6 +605,19 @@ public sealed class Matchmaker
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     var sides = BestRoom(a, pool, idx, now, false);
+                    if (sides == null && NoCpuPartner)
+                    {
+                        // never a short-handed room: some solo would get a CPU partner (results hang). Keep waiting.
+                        if (!a.NoCpuHoldLogged && ReadyForPartial(a, pool, now))
+                        {
+                            a.NoCpuHoldLogged = true;
+                            var humans = a.Humans.Count() + pool.Sum(u => u.Humans.Count());
+                            Log?.Invoke($"NOCPU hold {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] slots={a.Slots} " +
+                                        $"compatible-humans={humans}/4: no short-handed room (a solo would get a CPU partner); " +
+                                        $"waiting for 4 humans or the cabinet's own timeout ({a.Timeout:0}s)");
+                        }
+                        continue;
+                    }
                     if (sides == null && ReadyForPartial(a, pool, now))
                     {
                         sides = BestRoom(a, pool, idx, now, true);
