@@ -45,7 +45,9 @@
                                // instead of coturn; StunHost must be this host's IP as cabinets reach it
   "BuiltinStunPort": 0, "BuiltinStunAltPort": 0, "BuiltinStunAltIp": "",   // 0 = StunPort / port+1; "" = single-IP
   "PollingIntervalSeconds": 3,
-  "FillAfterSeconds": 15,      // short-handed room (>= 2 humans) after this wait; 3 works on a LAN, 10-15 public
+  "FillAfterSeconds": 15,      // short-handed room (>= 2 humans) after this wait; Rolling restarts on each new joiner
+  "FillTimerMode": "Rolling",  // Rolling (default) or FromFirst (pre-v8: timer from the oldest waiter)
+  "MaxFillWaitSeconds": 90,    // hard cap from the first searcher; 0 = no cap
   "AllowPartialRooms": true,
   "CpuStandInSeats": false,    // experimental: list a CPU client for each empty seat (did not fix the results hang)
   "HumansTeamVsCpu": false,    // experimental: 2 humans -> teammates vs 2 CPU stand-ins (results-hang fix #1)

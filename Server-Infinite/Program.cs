@@ -97,6 +97,8 @@ try
             Realms = ServerInfinite.Matchmaking.NetDiag.ParseRealms(mm.NetworkRealms),
             InStoreScope = mm.InStoreScope,
             ShopKeys = ServerInfinite.Matchmaking.NetDiag.ParseShopKeys(mm.ShopKeys),
+            FillTimerMode = ServerInfinite.Matchmaking.Matchmaker.ParseFillTimerMode(mm.FillTimerMode),
+            MaxFillWait = mm.MaxFillWaitSeconds,
             StaleAfter = Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
             PostMatchWindow = mm.LogPostMatchTraffic ? 1800 : 0,
             FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0

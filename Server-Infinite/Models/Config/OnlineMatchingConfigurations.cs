@@ -37,8 +37,23 @@ public class OnlineMatchingConfigurations
 
     /// <summary>Seconds between CheckMatching polls (EntryMatching.poling_interval).</summary>
     public uint PollingIntervalSeconds { get; set; } = 3;
-    /// <summary>Seconds the oldest waiter waits for a full 2v2 before a short-handed (1v1 / 2v1) room may form.</summary>
+    /// <summary>
+    /// Seconds to wait for a full 2v2 before a short-handed (1v1 / 2v1) room may form.
+    /// Rolling (default, see FillTimerMode): measured from the most recent compatible joiner.
+    /// FromFirst: measured from the oldest waiter (pre-v8 behaviour).
+    /// </summary>
     public double FillAfterSeconds { get; set; } = 15;
+    /// <summary>
+    /// "Rolling" (default): the FillAfterSeconds timer restarts each time a new compatible searcher
+    /// joins the queue, so late cabinets can still land in the same room. "FromFirst": the timer is
+    /// measured from the oldest waiter (pre-v8 behaviour).
+    /// </summary>
+    public string FillTimerMode { get; set; } = "Rolling";
+    /// <summary>
+    /// Hard cap, in seconds, measured from the first searcher in the compatible pool, after which a
+    /// short-handed room may start even if joiners keep resetting the rolling timer. 0 = no cap.
+    /// </summary>
+    public double MaxFillWaitSeconds { get; set; } = 90;
     /// <summary>Allow short-handed rooms at all (false = only full 4-slot rooms).</summary>
     public bool AllowPartialRooms { get; set; } = true;
     /// <summary>Short-handed rooms: list a CPU stand-in client ("N", PCB00000NPC, the cabinet's 2nd node id, same

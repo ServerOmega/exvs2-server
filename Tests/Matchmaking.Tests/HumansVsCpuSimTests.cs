@@ -65,7 +65,10 @@ public class HumansVsCpuSimTests
 
     private static Outcome Run(List<Cab> cabs, bool flag)
     {
-        var mm = new Matchmaker(fillAfter: 30, allowPartial: true, softWait: 15, seed: 7)
+        // This sim compares HumansVsCpu packing, not the fill timer; pin FromFirst so a change
+        // in the default mode does not shift when short rooms form.
+        var mm = new Matchmaker(fillAfter: 30, allowPartial: true, softWait: 15, seed: 7,
+            fillTimerMode: FillTimerMode.FromFirst)
         { StaleAfter = 1e6, HumansVsCpu = flag, Realms = null };
         foreach (var c in cabs)
         {

@@ -10,7 +10,10 @@ namespace ServerInfinite.Matchmaking;
 ///   team sortie (partner cabinet "Y" or CPU stand-in "N" in groups[0], 2 slots, never split).
 /// * Buckets: (mucha_game_id, version, world_id, attr1 [, attr2 for "hard"/ranked worlds]).
 /// * Rooms are 2 sides x 2 slots: 4 solos -> random shuffle (ranked: closest levels / even split),
-///   team + 2 solos, team + team. After FillAfter seconds a short-handed room (>= 2 humans) may form.
+///   team + 2 solos, team + team. After FillAfter seconds a short-handed room (>= 2 humans) may form
+///   (FillTimerMode=Rolling, default: the wait restarts on each new compatible joiner; FromFirst: wait
+///   is measured from the oldest searcher). MaxFillWait (default 90s, 0 = no cap) is a hard cap from the
+///   first searcher after which a partial room may start even if joiners keep arriving.
 /// * Ranked (Class Match G) = worlds 13 (solo) / 14 (team); attr2 = class (hard key), attr4 = level,
 ///   level band widens with waiting time.
 /// * group_id (team) is decided here; the cabinet only derives "same team as the first listed client".
@@ -155,6 +158,17 @@ public sealed class Matchmaker
 
     public double FillAfter { get; set; }
     public bool AllowPartial { get; set; }
+    /// <summary>
+    /// Rolling (default): FillAfter is measured from the most recent compatible joiner, so a late
+    /// searcher can still land in the same room. FromFirst: existing behaviour — FillAfter is
+    /// measured from the oldest waiter (anchor).
+    /// </summary>
+    public FillTimerMode FillTimerMode { get; set; } = FillTimerMode.Rolling;
+    /// <summary>
+    /// Hard cap, in seconds, from the first searcher in the compatible pool after which a
+    /// short-handed room may start even if the rolling timer keeps resetting. 0 = no cap.
+    /// </summary>
+    public double MaxFillWait { get; set; } = 90;
     public double SoftWait { get; set; }
     /// <summary>s without CheckMatching (from any of the unit's cabinets) before a waiting unit is dropped.</summary>
     public double StaleAfter { get; set; } = 20;
@@ -198,12 +212,44 @@ public sealed class Matchmaker
     /// <summary>Shop overrides: a shop on several public IPs / a range (see OnlineMatching.ShopKeys).</summary>
     public IReadOnlyList<(string Name, System.Net.IPNetwork Net)> ShopKeys { get; set; } = Array.Empty<(string, System.Net.IPNetwork)>();
 
-    public Matchmaker(double fillAfter = 30, bool allowPartial = true, double softWait = 15, int seed = 0)
+    public Matchmaker(double fillAfter = 30, bool allowPartial = true, double softWait = 15, int seed = 0,
+        FillTimerMode fillTimerMode = FillTimerMode.Rolling, double maxFillWait = 90)
     {
         FillAfter = fillAfter;
         AllowPartial = allowPartial;
         SoftWait = softWait;
+        FillTimerMode = fillTimerMode;
+        MaxFillWait = maxFillWait;
         _rng = seed == 0 ? new Random() : new Random(seed);
+    }
+
+    /// <summary>Parse OnlineMatching.FillTimerMode. Unrecognized or empty values become Rolling.</summary>
+    public static FillTimerMode ParseFillTimerMode(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return FillTimerMode.Rolling;
+        if (s.Equals("FromFirst", StringComparison.OrdinalIgnoreCase)) return FillTimerMode.FromFirst;
+        return FillTimerMode.Rolling;
+    }
+
+    /// <summary>
+    /// Whether a short-handed room may form for this compatible set ({<paramref name="a"/>} + <paramref name="pool"/>).
+    /// Rolling: FillAfter since the most recent join, or MaxFillWait since the first join (if MaxFillWait &gt; 0).
+    /// FromFirst: FillAfter since the anchor <paramref name="a"/>, or the same MaxFillWait cap.
+    /// </summary>
+    private bool ReadyForPartial(Unit a, List<Unit> pool, double now)
+    {
+        if (!AllowPartial) return false;
+        var first = a.Created;
+        var last = a.Created;
+        foreach (var u in pool)
+        {
+            if (u.Created < first) first = u.Created;
+            if (u.Created > last) last = u.Created;
+        }
+        if (MaxFillWait > 0 && now - first >= MaxFillWait) return true;
+        if (FillTimerMode == FillTimerMode.FromFirst)
+            return now - a.Created >= FillAfter;
+        return now - last >= FillAfter;
     }
 
     public int QueueLength { get { lock (_gate) return _queue.Count; } }
@@ -485,7 +531,7 @@ public sealed class Matchmaker
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     var sides = BestRoom(a, pool, idx, now, false);
-                    if (sides == null && AllowPartial && now - a.Created >= FillAfter)
+                    if (sides == null && ReadyForPartial(a, pool, now))
                     {
                         sides = BestRoom(a, pool, idx, now, true);
                         // results-hang fix #1: two humans -> teammates vs two CPU stand-ins (3-human short rooms unchanged)

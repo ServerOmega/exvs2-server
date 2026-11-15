@@ -43,6 +43,8 @@
       "StunPass": "",
       "PollingIntervalSeconds": 3,
       "FillAfterSeconds": 15,
+      "FillTimerMode": "Rolling",
+      "MaxFillWaitSeconds": 90,
       "CpuStandInSeats": false,
       "HumansTeamVsCpu": false,
       "AllowPartialRooms": true,
