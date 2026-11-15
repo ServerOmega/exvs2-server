@@ -78,6 +78,10 @@ public class OnlineMatchingConfigurations
     /// of opponents with a CPU partner each. Uses FillAfterSeconds + AllowPartialRooms. Untested with the real game:
     /// whether the game accepts a side with no human is unknown.</summary>
     public bool HumansTeamVsCpu { get; set; } = false;
+    /// <summary>2026-11-15: a 2-human Teamplay entry still alone after the fill timer (FillAfterSeconds rolling,
+    /// capped by MaxFillWaitSeconds) gets a room by itself (both clients group 0); the game adds CPU opponents.
+    /// Needs AllowPartialRooms. Off by default.</summary>
+    public bool LoneTeamVsCpu { get; set; } = false;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>

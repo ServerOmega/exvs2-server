@@ -209,6 +209,12 @@ public sealed class Matchmaker
     /// Whether the game accepts a side with no human is untested.
     /// </summary>
     public bool HumansVsCpu { get; set; } = false;
+    /// <summary>
+    /// 2026-11-15: a 2-human team (Teamplay entry) that is still alone after the fill timer (FillAfter rolling,
+    /// capped by MaxFillWait) gets a room by itself: CheckMatching lists just its two clients, both group 0, and the
+    /// game fills the opposing side with CPUs. Off by default. Requires AllowPartial.
+    /// </summary>
+    public bool LoneTeamVsCpu { get; set; } = false;
     public Action<string>? Log { get; set; }
     /// <summary>Warnings (address mismatch, missing STUN result). Falls back to <see cref="Log"/>.</summary>
     public Action<string>? Warn { get; set; }
@@ -591,6 +597,13 @@ public sealed class Matchmaker
                             }
                         }
                     }
+                    if (sides == null && LoneTeamVsCpu && a.IsTeam && a.Slots == TeamSlots
+                        && a.Clients.All(Unit.IsHuman) && ReadyForPartial(a, pool, now))
+                    {
+                        MakeLoneTeamRoom(a, now);
+                        made = true;
+                        continue;
+                    }
                     if (sides != null)
                     {
                         MakeRoom(sides.Value, now);
@@ -645,6 +658,22 @@ public sealed class Matchmaker
         foreach (var u in units) foreach (var kv in u.SourceByNode) src[kv.Key] = kv.Value;
         Log?.Invoke(NetDiag.MatchLine(room.RoomId, room.Clients.Select(c => (c.GroupId, c.Client)), src, Realms));
         return true;
+    }
+
+    /// <summary>LoneTeamVsCpu: the team's two human clients, both group 0, no other clients (game adds CPU opponents).</summary>
+    private void MakeLoneTeamRoom(Unit team, double now)
+    {
+        var room = new Room
+        {
+            RoomId = _nextRoom++, At = now, World = team.World, Humans = team.Clients.Count,
+            Clients = team.Clients.Select(c => new RoomClient(0, c)).ToList(),
+        };
+        _queue.Remove(team);
+        team.Room = room;
+        RememberRoom(team, room);
+        Log?.Invoke($"MATCH room={room.RoomId} {team.WorldName} lone-team-vs-cpu T[{string.Join(",", team.NodeIds)}] " +
+                    $"vs CPU (humans={room.Humans}/4, LoneTeamVsCpu)");
+        Log?.Invoke(NetDiag.MatchLine(room.RoomId, room.Clients.Select(c => (c.GroupId, c.Client)), team.SourceByNode, Realms));
     }
 
     private void MakeRoom((List<Unit> S0, List<Unit> S1) sides, double now)

@@ -94,6 +94,7 @@ try
             Verbose = mm.VerboseLog,
             CpuStandIns = mm.CpuStandInSeats,
             HumansVsCpu = mm.HumansTeamVsCpu,
+            LoneTeamVsCpu = mm.LoneTeamVsCpu,
             Realms = ServerInfinite.Matchmaking.NetDiag.ParseRealms(mm.NetworkRealms),
             InStoreScope = mm.InStoreScope,
             ShopKeys = ServerInfinite.Matchmaking.NetDiag.ParseShopKeys(mm.ShopKeys),
