@@ -61,7 +61,7 @@
     },
     "OnlineTag": {
       "SendTagTeams": true,
-      "TagStatus": 0,
+      "TagStatus": 1,
       "MaxTeams": 20,
       "OneTimeInviteCode": true,
       "ServerId": 0,

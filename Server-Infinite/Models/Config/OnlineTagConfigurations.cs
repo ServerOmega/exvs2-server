@@ -14,10 +14,12 @@ public class OnlineTagConfigurations
     public bool SendTagTeams { get; set; } = true;
 
     /// <summary>
-    /// TagTeamGroup.tag_status (required field, meaning unknown). 0 first (static analysis, partner-invites.md 6 Step A);
-    /// if the online-tag list stays empty in the game, try 1.
+    /// TagTeamGroup.tag_status (required field). Live test 2026-11-15: with 0, LoadCard sent tag_teams=1
+    /// but the in-game オンラインタッグ list stayed empty and the panel was unselectable on both cabs.
+    /// Default is therefore 1 (partner-invites.md 6 Step A: try 0, then 1 if the list stays empty).
+    /// Still configurable if a later trace shows a different value.
     /// </summary>
-    public uint TagStatus { get; set; } = 0;
+    public uint TagStatus { get; set; } = 1;
 
     /// <summary>Max teams per card in the list (the WebUI allows 20 per leader).</summary>
     public int MaxTeams { get; set; } = 20;

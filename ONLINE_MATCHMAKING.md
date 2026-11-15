@@ -138,7 +138,7 @@ Class 14), which matches like any other team.
 | Piece | What this patch does |
 |---|---|
 | Invite (WebUI **Teams** tab, re-enabled) | Player A enters partner B's **User ID** + B's **Invitation Code** → a tag team A+B on the server. The server now checks the code itself (upstream trusted the WebUI), refuses a team with yourself / a duplicate / more than 20 per card, and (default) B gets a new code after it was used (`OneTimeInviteCode`). A new team no longer crashes the tab (BGM 0). |
-| `LoadCard.MobileUserGroup.tag_teams` (36) | Filled for both partners: `id` = team id (same on both cards), `partner_id` = the partner's **pilot id** (= card id, the value the partner's cabinet uses as its own pilot id), `tag_status` = `OnlineTag.TagStatus` (default 0), partner name/level/class, `group_tag_point`. Log: `LoadCard online tag: CardId=… tag_teams=N … key K` |
+| `LoadCard.MobileUserGroup.tag_teams` (36) | Filled for both partners: `id` = team id (same on both cards), `partner_id` = the partner's **pilot id** (= card id, the value the partner's cabinet uses as its own pilot id), `tag_status` = `OnlineTag.TagStatus` (default 1), partner name/level/class, `group_tag_point`. Log: `LoadCard online tag: CardId=… tag_teams=N … key K` |
 | Matchmaker world 5 (online tag) | **Pair** rule: exactly two solo cabinets with the same `(game, version, attr1, pair key)` → one room with both clients, **both group 0**, leader (lower am_id) first, the same list for both. Never short rooms, never CPU stand-ins; pair key 0 never pairs; NG lists (`bl_banapassport_am_ids`, `bl_loc_ids`), same card, same cabinet and network realms respected; the cabinet's timeout (90 s; 90 if it sends 0) then `MATCH_CANCELED`; cancel works as usual. Log: `MATCH room=… online-tag pair [n1,n2] key=K am=[a,b]`; `TAG-WARN` if the key is 0 or ≠ the lower am_id |
 | Worlds 21 / 22 (partner recruit 急募) | Same pair rule: 21 casual = one first-come pool, 22 ranked = keyed by team class (attr2). Lower node id first (the game's recruit leader rule is unknown). No widening across classes yet |
 | Team entries in worlds 5/21/22 | Refused (`ERR_MATCH_CONDITION`): those codes never send groups |
@@ -148,7 +148,7 @@ Config (`CardServerConfig.OnlineTag`):
 ```json
 "OnlineTag": {
   "SendTagTeams": true,       // fill LoadCard tag_teams (36)
-  "TagStatus": 0,             // TagTeamGroup.tag_status (meaning unknown): try 0, then 1 if the online-tag list stays empty
+  "TagStatus": 1,             // TagTeamGroup.tag_status: 0 left the in-game list empty (2026-11-15 live); 1 is the default
   "MaxTeams": 20,
   "OneTimeInviteCode": true,  // the partner's same-server invitation code changes after a team is created with it
   "ServerId": 0,              // 1..4000; 0 = load or generate a persisted id (ServerIdFile)
