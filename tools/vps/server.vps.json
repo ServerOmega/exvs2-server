@@ -51,7 +51,10 @@
             "OneOnOneWorlds":  "20",
             "HumansTeamVsCpu":  false,
             "LoneTeamVsCpu":  false,
-            "NoCpuPartner":  true
+            "NoCpuPartner":  true,
+            "ContinuePairMode":  "VsCpu",
+            "ContinuePairSeconds":  18,
+            "CpuPartnerCancelSeconds":  5
         },
         "OnlineTag":  {
             "OpenCodeExpiryDays":  7,

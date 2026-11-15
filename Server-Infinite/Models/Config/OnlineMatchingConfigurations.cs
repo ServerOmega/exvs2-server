@@ -88,6 +88,16 @@ public class OnlineMatchingConfigurations
     /// Overrides AllowPartialRooms, CpuStandInSeats, HumansTeamVsCpu and LoneTeamVsCpu for those worlds. Fes 1on1
     /// (OneOnOneWorlds) and pair worlds are unchanged. false = pre-v11 behaviour.</summary>
     public bool NoCpuPartner { get; set; } = true;
+    /// <summary>continue-pair fix 2026-11-15: what happens to two teammates the game auto-continues as a pair after the
+    /// results screen when no 4-human room can form (with NoCpuPartner they used to wait, the cabinet cancelled itself
+    /// at ~30 s and both cabinets went black). "Cancel" = MATCH_CANCELED after ContinuePairSeconds;
+    /// "VsCpu" (default) = the pair plays a lone-team-vs-CPU room; "Off" = old behaviour.</summary>
+    public string ContinuePairMode { get; set; } = "VsCpu";
+    /// <summary>Seconds a continuing pair waits for a 4-human room first (keep below the cabinet's ~30 s give-up).</summary>
+    public double ContinuePairSeconds { get; set; } = 18;
+    /// <summary>With NoCpuPartner: seconds before a 2v2 entry with a CPU partner ("N"), which is never placed, gets
+    /// MATCH_CANCELED instead of waiting for the cabinet's own 150 s timeout. 0 = off.</summary>
+    public double CpuPartnerCancelSeconds { get; set; } = 5;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>

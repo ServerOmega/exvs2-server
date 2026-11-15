@@ -107,6 +107,8 @@ public sealed class Matchmaker
         public Room? Room;
         /// <summary>NoCpuPartner: the "held, no short-handed room" line was logged for this unit.</summary>
         public bool NoCpuHoldLogged;
+        /// <summary>continue-pair fix: a 2-human team whose nodes were teammates in a recent room (auto-continue).</summary>
+        public bool ContinuePair;
         /// <summary>Online tag: the "waiting for partner … not searching" line was logged for this search.</summary>
         public bool PartnerWaitLogged;
         /// <summary>A 2-slot entry whose partner is the game's CPU stand-in ("N").</summary>
@@ -260,6 +262,43 @@ public sealed class Matchmaker
     /// cabinets (by node id, else by HTTP / UDP source IP) is tagged "post-match" in the log. 0 = off.
     /// </summary>
     public double PostMatchWindow { get; set; } = 1800;
+
+    /// <summary>
+    /// continue-pair fix 2026-11-15 (4-cab tests 12:45 / 13:19 PT): after a 4-human 2v2, two teammates that stay on the
+    /// results screen (nobody presses anything) are auto-continued by the game as a pair (leader + member, the
+    /// "temporary team" of the last room) and enter matching alone. Under <see cref="NoCpuPartner"/> a lone pair never
+    /// gets a room; the leader's cabinet gives up after ~30 s (CancelMatching, CheckCommunication found_player=false,
+    /// UDPHP_FAIL_CANCELED_MYSELF) and both cabinets then wait on each other forever on a black screen (until one
+    /// cabinet leaves the pair, e.g. test menu, when the other re-enters solo with a CPU partner).
+    /// <see cref="ContinuePairMode"/> answers such a "continue pair" before the cabinet gives up:
+    /// Cancel = MATCH_CANCELED after <see cref="ContinuePairSeconds"/> (the server-timeout path, which pairs handle by
+    /// re-entering); VsCpu = a lone-team-vs-CPU room (both humans group 0, the game adds CPU opponents; no human gets a
+    /// CPU partner); Off = old behaviour (hold). A 4-human room still wins whenever one is possible.
+    /// </summary>
+    public ContinuePairPolicy ContinuePairMode { get; set; } = ContinuePairPolicy.Off;
+    public double ContinuePairSeconds { get; set; } = 20;
+    /// <summary>A pair counts as "continuing" when both nodes were on the same side of one room made at most this many
+    /// seconds before the entry (a match + results is well under 15 min).</summary>
+    public double ContinuePairWindow { get; set; } = 900;
+    public enum ContinuePairPolicy { Off, Cancel, VsCpu }
+
+    /// <summary>
+    /// 4-cab test 13:40-13:46 PT: with <see cref="NoCpuPartner"/> a 2v2 entry whose partner is the game's CPU
+    /// stand-in ("N") is never placed, so it sat in the queue until the cabinet's own 150 s timeout (and kept the other
+    /// humans from a room). When &gt; 0, such an entry gets MATCH_CANCELED after this many seconds so the cabinet falls
+    /// back quickly (it re-enters, usually solo). 0 = off (wait for the cabinet's timeout).
+    /// </summary>
+    public double CpuPartnerCancelSeconds { get; set; } = 0;
+
+    public static ContinuePairPolicy ParseContinuePairMode(string? s) => (s ?? "").Trim().ToLowerInvariant() switch
+    {
+        "cancel" => ContinuePairPolicy.Cancel,
+        "vscpu" or "vs-cpu" or "cpu" => ContinuePairPolicy.VsCpu,
+        _ => ContinuePairPolicy.Off,
+    };
+
+    /// <summary>Last room side of each node (room id, group id, made at), kept even when PostMatchWindow is 0.</summary>
+    private readonly Dictionary<uint, (uint Room, uint Group, double At)> _lastSideByNode = new();
     private readonly Dictionary<uint, (uint Room, double At)> _lastRoomByNode = new();
     private readonly Dictionary<string, (uint Room, double At)> _lastRoomByIp = new();
     private const int LastRoomMax = 4096;
@@ -418,6 +457,7 @@ public sealed class Matchmaker
     {
         var t = Unit.From(e, now);
         t.OneOnOne = !t.Pair && OneOnOneWorlds.Contains(t.World);
+        lock (_gate) t.ContinuePair = IsContinuePair(t, now);
         if (Realms != null)
             t.Realms = t.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
         if (InStoreWorlds.Contains(t.World) && !string.Equals(InStoreScope, "ShopCode", StringComparison.OrdinalIgnoreCase))
@@ -492,7 +532,8 @@ public sealed class Matchmaker
             NetEntry(e.Myclient, sourceIp, "entry");
             if (NoCpuPartner && !t.OneOnOne && !t.Pair && t.HasCpuPartner)
                 (Warn ?? Log)?.Invoke($"NOCPU-WARN node={e.Myclient.NodeId} {t.WorldName} entry has a CPU partner (\"N\"): " +
-                                      "never placed while NoCpuPartner is on (its results screen would hang); it waits for its own timeout");
+                                      "never placed while NoCpuPartner is on (its results screen would hang); " +
+                                      (CpuPartnerCancelSeconds > 0 ? $"MATCH_CANCELED after {CpuPartnerCancelSeconds:0}s" : "it waits for its own timeout"));
             TryMatch(now);
             Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key}" +
                         (t.TagCodes.Length > 0 ? $" tag={string.Join(",", t.TagCodes.Select(TagInviteStore.MaskCode))}" : "") +
@@ -546,6 +587,20 @@ public sealed class Matchmaker
             {
                 t.PartnerWaitLogged = true;
                 LogPartnerWait(t, now);
+            }
+            if (t.ContinuePair && NoCpuPartner && ContinuePairMode == ContinuePairPolicy.Cancel && ContinuePairSeconds > 0 &&
+                now - t.Created >= ContinuePairSeconds)
+            {
+                Drop(t, now, reason: $"continue pair: no 4-human room within {ContinuePairSeconds:0}s " +
+                                     "(the cabinet would cancel itself at ~30s and the pair would wait on each other)");
+                return (ErrorCode.MatchCanceled, null, 0);
+            }
+            if (NoCpuPartner && CpuPartnerCancelSeconds > 0 && !t.OneOnOne && !t.Pair && t.HasCpuPartner &&
+                now - t.Created >= CpuPartnerCancelSeconds)
+            {
+                Drop(t, now, reason: $"CPU-partner entry: never placed while NoCpuPartner is on, cancelled after " +
+                                     $"{CpuPartnerCancelSeconds:0}s so the cabinet can re-enter solo");
+                return (ErrorCode.MatchCanceled, null, 0);
             }
             if (now - t.Created > t.Timeout)
             {
@@ -806,6 +861,15 @@ public sealed class Matchmaker
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     var fullPool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
+                    if (NoCpuPartner && a.ContinuePair && ContinuePairMode == ContinuePairPolicy.VsCpu &&
+                        now - a.Created >= ContinuePairSeconds)
+                    {
+                        Log?.Invoke($"continue pair: nodes=[{string.Join(",", a.NodeIds)}] alone after {now - a.Created:0}s, " +
+                                    "lone team vs CPU (no human gets a CPU partner)");
+                        MakeLoneTeamRoom(a, now);
+                        made = true;
+                        continue;
+                    }
                     if (NoCpuPartner)
                     {
                         // never a short-handed room: some solo would get a CPU partner (results hang). Keep waiting.
@@ -1038,8 +1102,22 @@ public sealed class Matchmaker
         return c;
     }
 
+    /// <summary>continue-pair fix: both humans of a 2-slot all-human team were on the same side of one recent room.</summary>
+    private bool IsContinuePair(Unit t, double now)
+    {
+        if (t.Pair || t.OneOnOne || t.Slots != TeamSlots || !t.Clients.All(Unit.IsHuman)) return false;
+        if (!_lastSideByNode.TryGetValue(t.Clients[0].NodeId, out var a) ||
+            !_lastSideByNode.TryGetValue(t.Clients[1].NodeId, out var b)) return false;
+        return a.Room == b.Room && a.Group == b.Group && now - a.At <= ContinuePairWindow && now >= a.At;
+    }
+
     private void RememberRoom(Unit u, Room room)
     {
+        foreach (var rc in room.Clients)
+            if (Unit.IsHuman(rc.Client)) _lastSideByNode[rc.Client.NodeId] = (room.RoomId, rc.GroupId, room.At);
+        if (_lastSideByNode.Count > LastRoomMax)
+            foreach (var k in _lastSideByNode.OrderBy(kv => kv.Value.At).Take(_lastSideByNode.Count - LastRoomMax).Select(kv => kv.Key).ToList())
+                _lastSideByNode.Remove(k);
         if (PostMatchWindow <= 0) return;
         foreach (var n in u.NodeIds) _lastRoomByNode[n] = (room.RoomId, room.At);
         foreach (var ip in u.SourceByNode.Values) _lastRoomByIp[ip] = (room.RoomId, room.At);
