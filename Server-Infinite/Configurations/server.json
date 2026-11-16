@@ -52,7 +52,7 @@
       "HumansTeamVsCpu": false,
       "NoCpuPartner": true,
       "ContinuePairMode": "VsCpu",
-      "ContinuePairSeconds": 12,
+      "ContinuePairSeconds": 18,
       "ContinuePairScope": "AnyDuo",
       "CpuPartnerCancelSeconds": 5,
       "PlaceCpuPartnerTeams": true,

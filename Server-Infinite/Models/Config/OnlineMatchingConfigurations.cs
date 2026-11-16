@@ -94,11 +94,12 @@ public class OnlineMatchingConfigurations
     /// "VsCpu" (default) = the pair plays a room against two CPU stand-ins; "Off" = old behaviour.</summary>
     public string ContinuePairMode { get; set; } = "VsCpu";
     /// <summary>Seconds a continuing pair waits for a 4-human room first (keep below the cabinet's ~30 s give-up).</summary>
-    public double ContinuePairSeconds { get; set; } = 12;
+    public double ContinuePairSeconds { get; set; } = 18;
     /// <summary>"AnyDuo" (default) = every lone all-human 2-slot team entry (results-screen team-ups of former
-    /// opponents, friends, duos picked on TEAM SELECT); "Teammates" = only teammates of a recent room. Keep
-    /// ContinuePairSeconds at or below ~12: a pair leader polls ~3 s after entry and then every ~15 s, and the cabinet
-    /// gave up after 28-34 s, so the answer must be ready by the second poll.</summary>
+    /// opponents, friends, duos picked on TEAM SELECT); "Teammates" = only teammates of a recent room.
+    /// Shipped default 18 s (the original ContinuePair value): under the cabinet's ~30 s pair-search give-up, so a
+    /// CPU room is sent before the partner-lost prompt. 30 s races that in-game timer and can black-screen the pair.
+    /// 12 s was tried later for more margin before the second CheckMatching poll (~3 s, then every ~15 s).</summary>
     public string ContinuePairScope { get; set; } = "AnyDuo";
     /// <summary>With NoCpuPartner: seconds before a 2v2 entry with a CPU partner ("N"), which is never placed, gets
     /// MATCH_CANCELED instead of waiting for the cabinet's own 150 s timeout. 0 = off.</summary>
