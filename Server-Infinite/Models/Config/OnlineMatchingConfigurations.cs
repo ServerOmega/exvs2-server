@@ -108,9 +108,17 @@ public class OnlineMatchingConfigurations
     /// cancel off; false = never placed (4d855a6 behaviour).</summary>
     public bool PlaceCpuPartnerTeams { get; set; } = true;
     /// <summary>With NoCpuPartner: when the only two humans searching are two solos and both have waited this many
-    /// seconds, team them against two CPU stand-ins (the shape the game played 2026-11-15 01:23 PT) instead of holding
+    /// seconds, team them against two CPU stand-ins (the battle ran 2026-11-15 01:23 PT, but see remarks) instead of holding
     /// them until the 150 s timeout. A 4-human room always wins. 0 = off.</summary>
-    public double SoloPairVsCpuSeconds { get; set; } = 12;
+    /// <remarks>2026-11-15 OFF by default: every two-solos-vs-CPU room so far left the cabinets stuck (01:23 PT local test:
+    /// results saved 01:26:22, then no request from either cab; class 15:39:28 room 3: no result at all; mix 15:54:03
+    /// room 7: results 15:57:02, then silence on both cabs), while a continued duo vs CPU always carried on (22:36,
+    /// 22:43, 15:38, 15:48). With it off, the solos simply hold and the CPU-room players regroup with them (15:51:17).</remarks>
+    public double SoloPairVsCpuSeconds { get; set; } = 0;
+    /// <summary>SoloPairVsCpu regroup guard: while one of the two solos' last room was a 4-human room whose other
+    /// players have not searched again, wait until the earlier solo has searched this long (losers return ~50-60 s after
+    /// the winners, 15:53:51 -> 15:54:39/48 PT). 0 = no guard.</summary>
+    public double SoloPairRegroupSeconds { get; set; } = 75;
     /// <summary>SoloPairVsCpu: while a humans-vs-CPU room of the same world started less than this many seconds ago, the
     /// two solos wait for its players instead, so all four get a 4-human room. 22:3x retest: winners of a CPU room come back
     /// as a duo ~130 s after its start, losers come back as solos after an automatic card re-read ~235-250 s after it (22:36:08 -> 22:40:02 /

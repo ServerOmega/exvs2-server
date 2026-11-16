@@ -108,6 +108,7 @@ public sealed class Matchmaker
         /// <summary>NoCpuPartner: the "held, no short-handed room" line was logged for this unit.</summary>
         public bool NoCpuHoldLogged;
         public bool SoloPairWaitLogged;
+        public bool SoloPairRegroupLogged;
         /// <summary>continue-pair fix: a lone 2-human team entry that gets an answer before the cabinet gives up
         /// (scope AnyDuo: every all-human 2-slot team; scope Teammates: only teammates of a recent room).</summary>
         public bool ContinuePair;
@@ -337,6 +338,15 @@ public sealed class Matchmaker
     /// contain one of the two solos do not count. 0 = never wait.
     /// </summary>
     public double SoloPairReturnWaitSeconds { get; set; } = 0;
+
+    /// <summary>
+    /// SoloPairVsCpu regroup guard (mix test 2026-11-15 15:53:51 PT): the winners of 4-human room 6 came back as two solos
+    /// 27 s after results and were teamed vs CPU at 12 s, while the losers of that room came back 48-57 s later and then
+    /// waited ~4 min. While one of the two solos' last room was a 4-human room whose other players are neither searching
+    /// nor in a newer room, keep waiting until the earlier solo has searched this many seconds. 0 = no guard.
+    /// </summary>
+    public double SoloPairRegroupSeconds { get; set; } = 0;
+    private const double RegroupRoomMaxAge = 900;           // a 4-human room older than this is history
 
     /// <summary>
     /// Class match test 2026-11-15 15:34-15:41 PT: solo entries use world 13 (class-solo) but the winners continue as a
@@ -1046,6 +1056,25 @@ public sealed class Matchmaker
         }
         var first = a.Created <= b.Created ? a : b;
         var second = ReferenceEquals(first, a) ? b : a;
+        if (SoloPairRegroupSeconds > 0 && now - first.Created < SoloPairRegroupSeconds)
+        {
+            var mine = a.NodeIds.Concat(b.NodeIds).ToHashSet();
+            foreach (var n in mine)
+            {
+                if (!_lastSideByNode.TryGetValue(n, out var last) || now - last.At > RegroupRoomMaxAge) continue;
+                var members = _lastSideByNode.Where(kv => kv.Value.Room == last.Room).Select(kv => kv.Key).ToList();
+                if (members.Count < 4) continue;                      // only a 4-human room is worth regrouping
+                var coming = members.Where(m => !mine.Contains(m) && !_queue.Any(u => u.Room == null && u.NodeIds.Contains(m))).ToList();
+                if (coming.Count == 0) continue;
+                if (!a.SoloPairRegroupLogged)
+                {
+                    a.SoloPairRegroupLogged = true;
+                    Log?.Invoke($"solo pair: nodes=[{string.Join(",", mine)}] waiting for [{string.Join(",", coming)}] of 4-human room " +
+                                $"{last.Room} to come back (up to {SoloPairRegroupSeconds:0}s)");
+                }
+                return false;
+            }
+        }
         Log?.Invoke($"solo pair: nodes=[{first.Clients[0].NodeId},{second.Clients[0].NodeId}] the only 2 humans after " +
                     $"{now - second.Created:0}s/{now - first.Created:0}s, teammates vs 2 CPU stand-ins (no human gets a CPU partner)");
         return MakeHumansVsCpuRoom(new List<Unit> { first, second }, now);

@@ -818,6 +818,97 @@ public class ContinuePairTests
         AssertTeamVsTwoStandIns(room!, a, b);
     }
 
+    // ---- mix test 15:44-15:58 PT: two-solos-vs-CPU rooms leave the cabinets stuck, so SoloPairVsCpu is off ----
+
+    [Fact]
+    public void SoloPairOff_winners_back_as_two_solos_and_losers_48s_later_make_one_4_human_room()
+    {
+        // 15:51:17 room 6; 15:53:51 winners 1238+1240 back as two solos (no team), losers 1234 at 15:54:39 and 1236 at
+        // 15:54:48. ff9ec8b teamed the winners vs CPU at 15:54:03 (they stuck after its result 15:57:02).
+        var log = new List<string>();
+        var mm = NewAnyDuo(log);
+        mm.PlaceCpuPartnerTeams = true;
+        mm.SoloPairReturnWaitSeconds = 270;                                          // irrelevant while SoloPair is off
+        var (m0, m1) = PlayOneRoom(mm);
+        mm.Entry(Entry(m0.Item1, apply: 2), 300);
+        mm.Entry(Entry(m1.Item1, apply: 2), 300);
+        Assert.Null(mm.Check(m0.Item1, 313).Room);
+        Assert.Null(mm.Check(m1.Item1, 345).Room);                                  // held, no CPU room
+        mm.Entry(Entry(m0.Item2, apply: 2), 348);
+        mm.Entry(Entry(m1.Item2, apply: 2), 357);
+        var room = mm.Check(m1.Item2, 357).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        Assert.DoesNotContain(log, l => l.Contains("humans-vs-cpu"));
+    }
+
+    [Fact]
+    public void SoloPairOff_a_continued_duo_still_gets_its_cpu_room_and_the_solos_then_hold()
+    {
+        var log = new List<string>();
+        var mm = NewAnyDuo(log);
+        var (win, lose) = PlayOneRoom(mm);
+        mm.Entry(Entry(win.Item1, win.Item2, apply: 2), 200);
+        AssertTeamVsTwoStandIns(mm.Check(win.Item1, 212).Room!, win.Item1, win.Item2);
+        mm.Entry(Entry(lose.Item1, apply: 2), 233);
+        mm.Entry(Entry(lose.Item2, apply: 2), 233);
+        Assert.Null(mm.Check(lose.Item1, 380).Room);
+        Assert.Equal(ErrorCode.Success, mm.Check(lose.Item1, 380).Code);
+        mm.Entry(Entry(win.Item1, apply: 3), 390);                                  // CPU room lost -> back as solos
+        mm.Entry(Entry(win.Item2, apply: 3), 391);
+        Assert.Equal(4, mm.Check(win.Item2, 391).Room!.Humans);
+    }
+
+    [Fact]
+    public void SoloPairRegroup_winners_back_as_two_solos_wait_for_the_losers_of_their_4_human_room()
+    {
+        // 15:53:51 PT: room 6 winners 1238+1240 back as two solos; ff9ec8b teamed them vs CPU at 15:54:03, the losers
+        // (15:54:39/48) then waited ~4 min. With the guard they wait and all four meet.
+        var log = new List<string>();
+        var mm = NewSoloPair(log);
+        mm.SoloPairReturnWaitSeconds = 270;
+        mm.SoloPairRegroupSeconds = 75;
+        var (m0, m1) = PlayOneRoom(mm);
+        mm.Entry(Entry(m0.Item1, apply: 2), 300);
+        mm.Entry(Entry(m1.Item1, apply: 2), 300);
+        Assert.Null(mm.Check(m0.Item1, 313).Room);
+        Assert.Null(mm.Check(m1.Item1, 345).Room);
+        Assert.Contains(log, l => l.Contains("to come back (up to 75s)"));
+        mm.Entry(Entry(m0.Item2, apply: 2), 348);
+        mm.Entry(Entry(m1.Item2, apply: 2), 357);
+        var room = mm.Check(m1.Item2, 357).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        Assert.DoesNotContain(log, l => l.Contains("humans-vs-cpu"));
+    }
+
+    [Fact]
+    public void SoloPairRegroup_nobody_comes_back_so_the_two_solos_get_their_cpu_room_at_75s()
+    {
+        var mm = NewSoloPair();
+        mm.SoloPairRegroupSeconds = 75;
+        var (m0, m1) = PlayOneRoom(mm);
+        mm.Entry(Entry(m0.Item1, apply: 2), 300);
+        mm.Entry(Entry(m1.Item1, apply: 2), 301);
+        Assert.Null(mm.Check(m0.Item1, 374.9).Room);
+        var room = mm.Check(m0.Item1, 375).Room;
+        Assert.NotNull(room);
+        AssertTeamVsTwoStandIns(room!, m0.Item1, m1.Item1);
+    }
+
+    [Fact]
+    public void SoloPairRegroup_two_fresh_solos_with_no_recent_room_are_not_delayed()
+    {
+        var mm = NewSoloPair();
+        mm.SoloPairRegroupSeconds = 75;
+        uint a = _node += 2, b = _node += 2;
+        mm.Entry(Entry(a), 0);
+        mm.Entry(Entry(b), 0);
+        var room = mm.Check(a, 12).Room;
+        Assert.NotNull(room);
+        AssertTeamVsTwoStandIns(room!, a, b);
+    }
+
     [Theory]
     [InlineData("AnyDuo", Matchmaker.ContinuePairScopeKind.AnyDuo)]
     [InlineData("", Matchmaker.ContinuePairScopeKind.AnyDuo)]
