@@ -13,6 +13,7 @@
     <Compile Include="..\..\Server-Infinite\Lobbies\*.cs" Link="Lobbies\%(Filename)%(Extension)" />
     <Compile Include="..\..\Server-Infinite\Models\Config\OnlineTagConfigurations.cs" Link="Config\OnlineTagConfigurations.cs" />
     <Compile Include="..\..\Server-Infinite\Models\Config\SecurityConfigurations.cs" Link="Config\SecurityConfigurations.cs" />
+    <Compile Include="..\..\Server-Infinite\Models\Config\OnlineMatchingConfigurations.cs" Link="Config\OnlineMatchingConfigurations.cs" />
     <Compile Include="..\..\Server-Infinite\Lobbies\Serilog\*.cs" Link="Lobbies\Serilog\%(Filename)%(Extension)" />
     <!-- exvs2-lobbies 2026-11-15: WebUI Teams tab helpers (pure, no Blazor) -->
     <Compile Include="..\..\WebUIInfinite\Shared\Dto\Common\Team.cs" Link="WebUI\Team.cs" />

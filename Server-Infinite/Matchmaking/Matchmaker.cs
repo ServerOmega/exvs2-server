@@ -114,6 +114,9 @@ public sealed class Matchmaker
         public bool ContinuePair;
         /// <summary>Both humans were on the same side of a recent room (log only under scope AnyDuo).</summary>
         public bool RecentTeammates;
+        /// <summary>Both humans were the two humans of a recent humans-vs-CPU room (same side): the pair is re-entering
+        /// after a CPU match (see <see cref="ContinuePairAfterCpuSeconds"/>).</summary>
+        public bool AfterCpuRoom;
         /// <summary>Online tag: the "waiting for partner … not searching" line was logged for this search.</summary>
         public bool PartnerWaitLogged;
         /// <summary>PairNeverCpu: the "kept queued, no CPU room" line was logged for this duo.</summary>
@@ -304,6 +307,25 @@ public sealed class Matchmaker
     /// seconds before the entry (a match + results is well under 15 min).</summary>
     public double ContinuePairWindow { get; set; } = 900;
     public enum ContinuePairPolicy { Off, Cancel, VsCpu }
+
+    /// <summary>
+    /// Class match test 2026-11-16 1:27-1:31 AM PT: a duo (PCB_03 node 1312 + PCB_14 node 1320) got the ContinuePair CPU
+    /// room at 18 s (room 8, 1:27:49), lost to the CPUs, and re-entered as the same pair at 1:30:27 (apply=4). With the
+    /// same WAIT replies that worked for its first search, the leader cancelled after only 11.7 s and both cabs showed the
+    /// "continue with a CPU partner?" prompt, then the pair-split black screen. The card-server CheckCommunication shows
+    /// the partner cab had started its search 10 s before the leader's entry (1:30:18 vs 1:30:28, found_player=false,
+    /// UDPHP_FAIL_CANCELED_MYSELF), so after a CPU match the cabinet's give-up comes much sooner than the ~30 s of a
+    /// first search. A lone all-human duo whose two humans were the humans of a recent humans-vs-CPU room therefore gets
+    /// its VsCpu room after this many seconds instead of <see cref="ContinuePairSeconds"/> (the leader's first poll comes
+    /// ~3 s after entry, so 2 = the room is on the first poll). A 4-human room still wins whenever one is possible.
+    /// Negative = off (use ContinuePairSeconds).
+    /// </summary>
+    public double ContinuePairAfterCpuSeconds { get; set; } = -1;
+    private readonly Dictionary<uint, double> _humansVsCpuRoomAt = new();   // room id -> made at (AfterCpuRoom)
+
+    /// <summary>Seconds this unit waits before the ContinuePair VsCpu room.</summary>
+    private double ContinuePairWait(Unit u) =>
+        u.AfterCpuRoom && ContinuePairAfterCpuSeconds >= 0 ? Math.Min(ContinuePairAfterCpuSeconds, ContinuePairSeconds) : ContinuePairSeconds;
 
     /// <summary>
     /// 4-cab test 13:40-13:46 PT: with <see cref="NoCpuPartner"/> a 2v2 entry whose partner is the game's CPU
@@ -591,6 +613,7 @@ public sealed class Matchmaker
         lock (_gate)
         {
             t.RecentTeammates = IsContinuePair(t, now);
+            t.AfterCpuRoom = t.RecentTeammates && IsAfterCpuRoom(t, now);
             t.ContinuePair = ContinuePairScope == ContinuePairScopeKind.AnyDuo ? IsLoneDuo(t) : t.RecentTeammates;
         }
         if (Realms != null)
@@ -686,6 +709,7 @@ public sealed class Matchmaker
             if (WantPairSearchLog(t))
                 Log?.Invoke(PairSearchLine("entry", t, now, t.Room == null ? "WAIT" : PairAnswer(t.Room),
                     extra: $"timeout={t.Timeout:0}s continue={(t.ContinuePair ? 1 : 0)} recent={(t.RecentTeammates ? 1 : 0)} " +
+                           $"after-cpu={(t.AfterCpuRoom ? 1 : 0)} cpu-wait={ContinuePairWait(t):0.#}s " +
                            $"hold-cpu={(HoldPairsWithoutCpu ? 1 : 0)} queue={_queue.Count}"));
             if (t.World == OnlineTagWorld && t.Attr2 == 0 && t.TagCodes.Length == 0 && t.Room == null)
                 (Warn ?? Log)?.Invoke($"TAG-WARN node={e.Myclient.NodeId} online-tag entry with pair key 0 (no partner id from the card server?) - it will never pair");
@@ -741,9 +765,9 @@ public sealed class Matchmaker
                 LogPartnerWait(t, now);
             }
             if (!HoldPairsWithoutCpu && t.ContinuePair && NoCpuPartner && ContinuePairMode == ContinuePairPolicy.Cancel &&
-                ContinuePairSeconds > 0 && now - t.Created >= ContinuePairSeconds)
+                ContinuePairSeconds > 0 && now - t.Created >= ContinuePairWait(t))
             {
-                Drop(t, now, reason: $"continue pair: no 4-human room within {ContinuePairSeconds:0}s " +
+                Drop(t, now, reason: $"continue pair: no 4-human room within {ContinuePairWait(t):0.#}s " +
                                      "(the cabinet would cancel itself at ~30s and the pair would wait on each other)");
                 return (ErrorCode.MatchCanceled, null, 0);
             }
@@ -1040,14 +1064,15 @@ public sealed class Matchmaker
                         // fall through to the NoCpuPartner hold (or keep waiting)
                     }
                     else if (NoCpuPartner && a.ContinuePair && ContinuePairMode == ContinuePairPolicy.VsCpu &&
-                        now - a.Created >= ContinuePairSeconds)
+                        now - a.Created >= ContinuePairWait(a))
                     {
                         // The bare lone-team room (both humans group 0, no other clients) is NOT played by the game:
                         // 2026-11-15 02:00 PT test, the pair got rooms 1-3 and re-entered ~26 s after each. Two CPU
                         // stand-in opponents in group 1 (the humans' own 2nd node ids) were played (01:23 PT room 1,
                         // result saved 01:26). No human gets a CPU partner.
                         Log?.Invoke($"continue pair: nodes=[{string.Join(",", a.NodeIds)}] " +
-                                    $"({(a.RecentTeammates ? "recent teammates" : "duo")}) alone after {now - a.Created:0}s, " +
+                                    $"({(a.AfterCpuRoom ? "back from a CPU room" : a.RecentTeammates ? "recent teammates" : "duo")}) " +
+                                    $"alone after {now - a.Created:0.#}s, " +
                                     "team vs 2 CPU stand-ins (no human gets a CPU partner)");
                         if (!MakeHumansVsCpuRoom(new List<Unit> { a }, now))
                             Drop(a, now, reason: "continue pair: no free 2nd node id for a CPU stand-in, MATCH_CANCELED " +
@@ -1218,6 +1243,10 @@ public sealed class Matchmaker
             RememberRoom(u, room);
         }
         _cpuRooms.Add(room);
+        _humansVsCpuRoomAt[room.RoomId] = now;
+        if (_humansVsCpuRoomAt.Count > LastRoomMax)
+            foreach (var k in _humansVsCpuRoomAt.OrderBy(kv => kv.Value).Take(_humansVsCpuRoomAt.Count - LastRoomMax).Select(kv => kv.Key).ToList())
+                _humansVsCpuRoomAt.Remove(k);
         Log?.Invoke($"MATCH room={room.RoomId} {units[0].WorldName} humans-vs-cpu " +
                     $"[{string.Join(",", humans.Select(c => c.NodeId))}] vs CPU [{string.Join(",", npcs.Select(n => n.Client.NodeId))}] " +
                     $"(humans={humans.Count}/4, HumansVsCpu)");
@@ -1379,6 +1408,13 @@ public sealed class Matchmaker
         if (!_lastSideByNode.TryGetValue(t.Clients[0].NodeId, out var a) ||
             !_lastSideByNode.TryGetValue(t.Clients[1].NodeId, out var b)) return false;
         return a.Room == b.Room && a.Group == b.Group && now - a.At <= ContinuePairWindow && now >= a.At;
+    }
+
+    /// <summary>Both humans' last room is the same recent humans-vs-CPU room (call with RecentTeammates already true).</summary>
+    private bool IsAfterCpuRoom(Unit t, double now)
+    {
+        if (!_lastSideByNode.TryGetValue(t.Clients[0].NodeId, out var a)) return false;
+        return _humansVsCpuRoomAt.TryGetValue(a.Room, out var at) && now - at <= ContinuePairWindow && now >= at;
     }
 
     private void RememberRoom(Unit u, Room room)
