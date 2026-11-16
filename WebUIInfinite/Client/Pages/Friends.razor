@@ -51,6 +51,7 @@
     @if (_tab == "teams")
     {
         <MudText Typo="Typo.body2" Class="mb-2">@localizer["teams_help"]</MudText>
+        <TeamsManagePanel ChipId="@ChipId" AccessCode="@_accessCode" OnTeamsChanged="OnManageTeamsChanged" />
         <TeamsList @ref="_teamsList" ChipId="@ChipId" AccessCode="@_accessCode" OnLoaded="OnTeamsLoaded" />
     }
     else
@@ -146,14 +147,21 @@
         </HeaderContent>
         <RowTemplate>
             <MudTd DataLabel="@localizer["friends_col_name"]">
-                @if (string.IsNullOrEmpty(context.Name))
-                {
-                    <MudText Typo="Typo.body2" Style="font-style: italic; opacity: .7">@localizer["friends_unknown_name"]</MudText>
-                }
-                else
-                {
-                    <MudText Typo="Typo.body2" Style="word-break: break-word">@context.Name</MudText>
-                }
+                <MudStack Spacing="0">
+                    @if (string.IsNullOrEmpty(context.Name))
+                    {
+                        <MudText Typo="Typo.body2" Style="font-style: italic; opacity: .7">@localizer["friends_unknown_name"]</MudText>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Style="word-break: break-word">@context.Name</MudText>
+                    }
+                    @if (_tab == "friends")
+                    {
+                        var nameTeams = _teamsByPartner.GetValueOrDefault(context.PilotId);
+                        <FriendTeamLinks ChipId="@ChipId" Teams="@nameTeams" HasTagTeam="@context.HasTagTeam" Typo="Typo.caption" />
+                    }
+                </MudStack>
             </MudTd>
             <MudTd DataLabel="@localizer["friends_col_pilotid"]"><span style="font-family: monospace">@context.PilotId</span></MudTd>
             @if (_tab == "requests")
@@ -179,33 +187,10 @@
             @if (_tab == "friends")
             {
                 <MudTd DataLabel="@localizer["friends_col_tagteam"]">
-                    @if (_teamsByPartner.TryGetValue(context.PilotId, out var friendTeams) && friendTeams.Count > 0)
-                    {
-                        @* exvs2-lobbies 2026-11-15: the team(s) with this friend, each linking to its editor *@
-                        <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
-                            @foreach (var team in friendTeams)
-                            {
-                                var teamName = TagTeamLinks.DisplayName(team, string.Format(localizer["teams_unnamed"], team.Id));
-                                <MudLink Href="@TagTeamLinks.EditHref(ChipId, team.Id)" Typo="Typo.body2" Class="d-inline-flex align-center gap-1"
-                                         Style="word-break: break-word" aria-label="@string.Format(localizer["friends_open_team"], teamName)"
-                                         UserAttributes="@(new Dictionary<string, object> { ["data-team-id"] = team.Id })">
-                                    <MudIcon Icon="@Icons.Material.Filled.Groups" Color="Color.Success" Size="Size.Small" />@teamName
-                                </MudLink>
-                            }
-                        </MudStack>
+                    @{
+                        var friendTeams = _teamsByPartner.GetValueOrDefault(context.PilotId);
                     }
-                    else if (context.HasTagTeam)
-                    {
-                        <MudTooltip Text="@localizer["friends_tagteam_pending"]">
-                            <MudLink Href="@TagTeamLinks.ListHref(ChipId)" aria-label="@localizer["friends_has_tagteam"]">
-                                <MudIcon Icon="@Icons.Material.Filled.Groups" Color="Color.Success" Size="Size.Small" Title="@localizer["friends_has_tagteam"]" />
-                            </MudLink>
-                        </MudTooltip>
-                    }
-                    else
-                    {
-                        <span>—</span>
-                    }
+                    <FriendTeamLinks ChipId="@ChipId" Teams="@friendTeams" HasTagTeam="@context.HasTagTeam" ShowDash="true" />
                 </MudTd>
             }
             <MudTd DataLabel="@localizer["friends_col_actions"]" Style="text-align: right; white-space: nowrap">
@@ -348,6 +333,12 @@
         _teams = teams;
         _teamsByPartner = TagTeamLinks.ByPartner(teams);
         _teamsLoaded = true;
+    }
+
+    private async Task OnManageTeamsChanged()
+    {
+        if (_teamsList is not null) await _teamsList.Reload();
+        else await LoadTeams();
     }
 
     private string ApiTab() => _tab == "requests" ? _requestsView : _tab;

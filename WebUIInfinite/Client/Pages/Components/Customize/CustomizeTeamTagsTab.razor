@@ -1,10 +1,7 @@
 @using WebUIInfinite.Shared.Dto.Common
-@using WebUIInfinite.Shared.Dto.Request
-@using WebUIInfinite.Shared.Dto.Response
+@using WebUIInfinite.Client.Pages.Components.Teams
+@using WebUIInfinite.Shared.Models
 @inherits BasicCustomizeComponent
-
-@inject ISnackbar Snackbar
-@inject HttpClient Http
 
 <MudGrid xs="12">
     <MudItem xs="12">
@@ -14,102 +11,14 @@
                     <MudText Typo="Typo.h6">@localizer["teamtag"]</MudText>
                 </CardHeaderContent>
                 <CardHeaderActions>
-                    <MudStack Row>
-                        <MudProgressCircular @bind-Class="@ProgressContext.HideTeamTagsProgress" Color="Color.Default" Indeterminate="true" />
-                        <MudIconButton Icon="@Icons.Material.Filled.Save" Variant="Variant.Filled" OnClick="@SaveTask"
-                                       Color="Color.Primary" Size="Size.Large" aria-label="save"></MudIconButton>
-                    </MudStack>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Groups"
+                               Href="@TagTeamLinks.ListHref(CustomizeCardContext.ChipId)">@localizer["teams_open_page"]</MudButton>
                 </CardHeaderActions>
             </MudCardHeader>
             <MudCardContent>
-                <MudCard Outlined="true" Class="my-2" Elevation="5">
-                    <MudCardHeader>
-                        <MudText>@localizer["teamtag_yourinfo"]</MudText>
-                    </MudCardHeader>
-                    <MudCardContent>
-                        <MudGrid>
-                            <MudItem xs="12" sm="6">
-                                <MudTextField @bind-Value="@CustomizeCardContext.BasicProfile.UserId" Label="@localizer["teamtag_youruserid"]" ReadOnly="true" Variant="Variant.Outlined"/>
-                            </MudItem>
-                            <MudItem xs="12" sm="6">
-                                <MudTextField @bind-Value="@CustomizeCardContext.TeamResponse.DistinctTeamFormationToken" Label="@localizer["teamtag_yourinvit"]" ReadOnly="true" Variant="Variant.Outlined"/>
-                            </MudItem>
-                            <MudItem xs="12">
-                                <MudTextField Value="@CustomizeCardContext.TeamResponse.YourPilotId.ToString()" Label="@localizer["teamtag_yourpilotid"]" ReadOnly="true" Variant="Variant.Outlined"/>
-                            </MudItem>
-                        </MudGrid>
-                    </MudCardContent>
-                </MudCard>
-                @if (CustomizeCardContext.TeamResponse.Teams.Count < MaxTeamCount)
-                {
-                    <MudCard Outlined="true" Class="my-2" Elevation="5">
-                        <MudCardHeader>
-                            <MudText>@localizer["teamtag_crossserver"]</MudText>
-                        </MudCardHeader>
-                        <MudCardContent>
-                            <MudText Typo="Typo.body2" Class="mb-3">@localizer["teamtag_crossserver_help"]</MudText>
-                            <MudGrid>
-                                <MudItem xs="12" sm="8">
-                                    <MudTextField @bind-Value="@MyPartnerCode" Label="@localizer["teamtag_crossserver_yourcode"]" ReadOnly="true" Variant="Variant.Outlined"/>
-                                </MudItem>
-                                <MudItem xs="12" sm="4" Class="d-flex align-center">
-                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" OnClick="CreatePartnerCode">@localizer["teamtag_crossserver_create"]</MudButton>
-                                </MudItem>
-                                <MudItem xs="12" sm="8">
-                                    <MudTextField @bind-Value="@JoinPartnerCode" Label="@localizer["teamtag_crossserver_joinlabel"]" Variant="Variant.Outlined"/>
-                                </MudItem>
-                                <MudItem xs="12" sm="4" Class="d-flex align-center">
-                                    <MudButton Variant="Variant.Filled" Color="Color.Secondary" FullWidth="true" OnClick="JoinPartnerCodeClick">@localizer["teamtag_crossserver_join"]</MudButton>
-                                </MudItem>
-                            </MudGrid>
-                        </MudCardContent>
-                    </MudCard>
-                    <MudCard Outlined="true" Class="my-2" Elevation="5">
-                        <MudCardHeader>
-                            <MudText>@localizer["teamtag_addteam"]</MudText>
-                        </MudCardHeader>
-                        <MudCardContent>
-                            <MudGrid>
-                                <MudItem xs="12" sm="6">
-                                    <MudNumericField T="uint" @bind-Value="@FriendUserId" Label="@localizer["teamtag_frienduserid"]" Variant="Variant.Outlined"/>
-                                </MudItem>
-                                <MudItem xs="12" sm="6">
-                                    <MudTextField @bind-Value="@FriendTeamToken" Label="@localizer["teamtag_friendinvit"]" Variant="Variant.Outlined"/>
-                                </MudItem>
-                                <MudItem xs="12">
-                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" OnClick="AddTeam">@localizer["add_team_button"]</MudButton>
-                                </MudItem>
-                            </MudGrid>
-                        </MudCardContent>
-                    </MudCard>
-                }
-                @if (CustomizeCardContext.TeamResponse.Teams.Count > 0)
-                {
-                    <MudCard Outlined="true" Class="my-2" Elevation="5">
-                        <MudCardHeader>
-                            <MudText>@localizer["teamtag_edit_team"]</MudText>
-                        </MudCardHeader>
-                        <MudCardContent>
-                            <MudGrid>
-                                @foreach (var tagTeam in CustomizeCardContext.TeamResponse.Teams)
-                                {
-                                    <MudItem xs="12">
-                                        <div id="@($"teamtag-{tagTeam.Id}")" data-team-id="@tagTeam.Id"
-                                             style="@(FocusTeamId != 0 && tagTeam.Id == FocusTeamId ? "outline: 2px solid var(--mud-palette-primary); outline-offset: 2px; border-radius: 6px; scroll-margin-top: 80px" : "scroll-margin-top: 80px")">
-                                        @if (tagTeam.IsRemote)
-                                        {
-                                            <MudText Typo="Typo.caption">@localizer["teamtag_crossserver_remote"] @(string.IsNullOrEmpty(tagTeam.SharedTagCode) ? "" : $"({tagTeam.SharedTagCode})")</MudText>
-                                        }
-                                        <WebUIInfinite.Client.Pages.Components.Customize.Inner.TeamTag TagTeams="@CustomizeCardContext.TeamResponse.Teams" CurrentTeam="@tagTeam" DeletedTeamIds="@CustomizeCardContext.DeletedTeamIds"
-                                                                                               OnDeleted="@(() => StateHasChanged())"
-                                                                                               EnableImagePreview="@EnableImagePreview"/>
-                                        </div>
-                                    </MudItem>
-                                }
-                            </MudGrid>
-                        </MudCardContent>
-                    </MudCard>
-                }
+                <MudText Typo="Typo.body2" Class="mb-3">@localizer["teams_moved_help"]</MudText>
+                <TeamsManagePanel ChipId="@CustomizeCardContext.ChipId" AccessCode="@CustomizeCardContext.AccessCode" />
+                <TeamsList ChipId="@CustomizeCardContext.ChipId" AccessCode="@CustomizeCardContext.AccessCode" />
             </MudCardContent>
         </MudCard>
     </MudItem>
@@ -118,172 +27,11 @@
 @code{
     [Parameter]
     public BasicProfile BasicProfile { get; set; } = new();
-    
+
     [Parameter]
     public bool EnableImagePreview { get; set; } = false;
 
-    /// <summary>exvs2-lobbies 2026-11-15: team opened from the Teams list / Friends list (scrolled to and outlined).</summary>
+    /// <summary>Unused: Edit Team is now its own page. Kept so existing CustomizeCard parameters still compile.</summary>
     [Parameter]
     public uint FocusTeamId { get; set; } = 0;
-
-    [Inject] private IJSRuntime JS { get; set; } = null!;
-    private bool _scrolledToFocus;
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (_scrolledToFocus || FocusTeamId == 0) return;
-        if (!CustomizeCardContext.TeamResponse.Teams.Any(t => t.Id == FocusTeamId)) return;
-        _scrolledToFocus = true;
-        try { await JS.InvokeVoidAsync("exvsUi.scrollToId", $"teamtag-{FocusTeamId}"); }
-        catch (Exception) { }
-    }
-
-    private const uint MaxTeamCount = 20;
-    private uint FriendUserId { get; set; } = 0;
-    private string FriendTeamToken { get; set; } = string.Empty;
-    private string MyPartnerCode { get; set; } = string.Empty;
-    private string JoinPartnerCode { get; set; } = string.Empty;
-
-    private async Task ReloadTeams()
-    {
-        var teams = await Http.GetFromJsonAsync<TeamResponse>($"/ui/team/getTeams/{CustomizeCardContext.AccessCode}/{CustomizeCardContext.ChipId}");
-        if (teams is not null)
-            CustomizeCardContext.TeamResponse = teams;
-            CustomizeCardContext.DeletedTeamIds.Clear();
-    }
-
-    private async void CreatePartnerCode()
-    {
-        var result = await Http.PostAsJsonAsync("/ui/team/crossServerInvite", new BasicCardRequest
-        {
-            AccessCode = CustomizeCardContext.AccessCode,
-            ChipId = CustomizeCardContext.ChipId
-        });
-        var body = await result.Content.ReadFromJsonAsync<CrossServerInviteResponse>();
-        if (body is null || !body.Success)
-        {
-            Snackbar.Add(body?.Message ?? localizer["teamtag_crossserver_failed"], Severity.Warning);
-            return;
-        }
-        MyPartnerCode = body.Code;
-        Snackbar.Add(localizer["teamtag_crossserver_created"], Severity.Success);
-        StateHasChanged();
-    }
-
-    private async void JoinPartnerCodeClick()
-    {
-        if (string.IsNullOrWhiteSpace(JoinPartnerCode))
-        {
-            Snackbar.Add(localizer["teamtag_crossserver_blank"], Severity.Warning);
-            return;
-        }
-        var result = await Http.PostAsJsonAsync("/ui/team/joinCrossServer", new JoinCrossServerTeamRequest
-        {
-            AccessCode = CustomizeCardContext.AccessCode,
-            ChipId = CustomizeCardContext.ChipId,
-            Code = JoinPartnerCode.Trim()
-        });
-        var body = await result.Content.ReadFromJsonAsync<CrossServerInviteResponse>();
-        if (body is null || !body.Success)
-        {
-            Snackbar.Add(body?.Message ?? localizer["teamtag_crossserver_failed"], Severity.Warning);
-            return;
-        }
-        JoinPartnerCode = string.Empty;
-        await ReloadTeams();
-        Snackbar.Add(localizer["teamtag_crossserver_joined"], Severity.Success);
-        StateHasChanged();
-    }
-
-    private async void AddTeam()
-    {
-        if (FriendUserId == 0)
-        {
-            Snackbar.Add($"{localizer["add_team_warning_blank_friend_user_id"]}", Severity.Warning);
-            return;
-        }
-
-        if (FriendUserId == BasicProfile.UserId)
-        {
-            Snackbar.Add($"{localizer["add_team_warning_self_user_id"]}", Severity.Warning);
-            return;
-        }
-
-        var allTeamPartnerIds = CustomizeCardContext.TeamResponse.Teams
-            .Select(tagTeam => tagTeam.PartnerId)
-            .ToList();
-
-        if (allTeamPartnerIds.Contains(FriendUserId))
-        {
-            Snackbar.Add($"{localizer["add_team_warning_already_form_team"]}", Severity.Warning);
-            return;
-        }
-        
-        if (FriendTeamToken == string.Empty)
-        {
-            Snackbar.Add($"{localizer["add_team_warning_blank_friend_invitation_code"]}", Severity.Warning);
-            return;
-        }
-        
-        var profileResult = await Http.GetFromJsonAsync<PlayerExistenceResult>($"/ui/team/checkPlayerExistence/{FriendUserId}/{FriendTeamToken}");
-
-        if (profileResult is null)
-        {
-            Snackbar.Add($"{localizer["add_team_warning_invalid_player_profile"]}", Severity.Warning);
-            return;
-        }
-        
-        if (!profileResult.Success)
-        {
-            Snackbar.Add($"{localizer["add_team_warning_invalid_player_profile"]}", Severity.Warning);
-            return;
-        }
-
-        var preCreateRequest = new PreCreateTeamRequest()
-        {
-            AccessCode = CustomizeCardContext.AccessCode,
-            ChipId = CustomizeCardContext.ChipId,
-            PartnerCardId = profileResult.PlayerId,
-            PartnerToken = FriendTeamToken
-        };
-        
-        var preCreate = await Http.PostAsJsonAsync("/ui/team/preCreateTeam", preCreateRequest);
-        var preCreateResult = await preCreate.Content.ReadFromJsonAsync<PreCreateTeamResponse>();
-        
-        if (preCreateResult is null)
-        {
-            Snackbar.Add($"{localizer["add_team_warning_invalid_player_profile"]}", Severity.Warning);
-            return;
-        }
-        
-        if (!preCreateResult.Success)
-        {
-            Snackbar.Add($"{localizer["add_team_warning_invalid_player_profile"]}", Severity.Warning);
-            return;
-        }
-
-        if (preCreateRequest.PartnerCardId == 0 || preCreateResult.NewTeamId == 0)
-        {
-            return;
-        }
-        FriendTeamToken = string.Empty;   // invitation codes are one-time by default (OnlineTag.OneTimeInviteCode)
-        
-        CustomizeCardContext.TeamResponse.Teams.Add(new Team()
-        {
-            Id = preCreateResult.NewTeamId,
-            PartnerName = profileResult.PlayerName,
-            BackgroundPartsId = 0,
-            BgmId = 0,
-            EffectId = 0,
-            EmblemId = 0,
-            Name = "EXTREME TEAM",
-            NameColorId = 0,
-            PartnerId = profileResult.PlayerId,
-            SkillPoint = 0,
-            SkillPointBoost = 0,
-            OnlineTag = false
-        });
-        
-        StateHasChanged();
-    }
 }

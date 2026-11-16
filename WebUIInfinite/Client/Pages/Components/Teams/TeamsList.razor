@@ -1,10 +1,12 @@
-@* exvs2-lobbies 2026-11-15: the card's online tag teams as a clickable list. Each row opens the existing team editor
-   (Customize page, Teams tab) at that team. Used by the Teams page and the Teams tab of the Friends page. *@
+@* exvs2-lobbies 2026-11-15: the card's online tag teams as a Friends-style table.
+   Each row opens the dedicated Edit Team page. Used by the Teams page and the Teams tab of the Friends page. *@
 @using WebUIInfinite.Shared.Dto.Common
 @using WebUIInfinite.Shared.Dto.Response
 @using WebUIInfinite.Shared.Models
+@using WebUIInfinite.Client.Services.Team
 @inject HttpClient Http
 @inject NavigationManager Nav
+@inject ITeamDataService TeamDataService
 
 @if (_failed)
 {
@@ -17,13 +19,15 @@
         <MudTh>@localizer["teams_col_team"]</MudTh>
         <MudTh>@localizer["teams_col_partner"]</MudTh>
         <MudTh>@localizer["teams_col_pilotid"]</MudTh>
-        <MudTh>@localizer["teams_col_kind"]</MudTh>
-        <MudTh Style="text-align: right"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">@localizer["teams_edit"]</span></MudTh>
+        <MudTh>@localizer["teams_col_level"]</MudTh>
+        <MudTh>@localizer["teams_col_online"]</MudTh>
+        <MudTh>@localizer["teams_col_server"]</MudTh>
+        <MudTh Style="text-align: right">@localizer["friends_col_actions"]</MudTh>
     </HeaderContent>
     <RowTemplate>
         <MudTd DataLabel="@localizer["teams_col_team"]">
             <MudLink Href="@TagTeamLinks.EditHref(ChipId, context.Id)" Typo="Typo.body2" Style="word-break: break-word; font-weight: 500"
-                     UserAttributes="@(new Dictionary<string, object> { ["data-team-id"] = context.Id })">
+                     data-team-id="@context.Id">
                 @TagTeamLinks.DisplayName(context, string.Format(localizer["teams_unnamed"], context.Id))
             </MudLink>
         </MudTd>
@@ -38,16 +42,32 @@
             }
         </MudTd>
         <MudTd DataLabel="@localizer["teams_col_pilotid"]"><span style="font-family: monospace">@(context.PartnerPilotId == 0 ? "—" : context.PartnerPilotId.ToString())</span></MudTd>
-        <MudTd DataLabel="@localizer["teams_col_kind"]">
-            <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
-                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@(context.IsRemote ? localizer["teams_kind_remote"] : localizer["teams_kind_local"])</MudChip>
-                @if (context.OnlineTag || context.IsRemote)
+        <MudTd DataLabel="@localizer["teams_col_level"]">
+            @{
+                var level = TagTeamLinks.LevelLabel(_mastery, context.SkillPoint);
+            }
+            @(string.IsNullOrEmpty(level) ? "—" : (level == "MASTER" ? level : $"Lv {level}"))
+        </MudTd>
+        <MudTd DataLabel="@localizer["teams_col_online"]">
+            @if (context.OnlineTag || context.IsRemote)
+            {
+                <MudChip T="string" Size="Size.Small" Color="Color.Success" Icon="@Icons.Material.Filled.Groups">@localizer["teams_online_tag"]</MudChip>
+            }
+            else
+            {
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@localizer["teams_kind_offline"]</MudChip>
+            }
+        </MudTd>
+        <MudTd DataLabel="@localizer["teams_col_server"]">
+            <MudStack Spacing="0">
+                <MudText Typo="Typo.body2">@(context.IsRemote ? localizer["teams_kind_remote"] : localizer["teams_kind_local"])</MudText>
+                @if (context.IsRemote && !string.IsNullOrWhiteSpace(context.SharedTagCode))
                 {
-                    <MudChip T="string" Size="Size.Small" Color="Color.Success" Icon="@Icons.Material.Filled.Groups">@localizer["teams_online_tag"]</MudChip>
+                    <MudText Typo="Typo.caption" Style="font-family: monospace; opacity: .8">@context.SharedTagCode</MudText>
                 }
             </MudStack>
         </MudTd>
-        <MudTd DataLabel="@localizer["teams_edit"]" Style="text-align: right; white-space: nowrap">
+        <MudTd DataLabel="@localizer["friends_col_actions"]" Style="text-align: right; white-space: nowrap">
             <MudTooltip Text="@localizer["teams_edit"]">
                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" Href="@TagTeamLinks.EditHref(ChipId, context.Id)"
                                aria-label="@($"{localizer["teams_edit"]} {TagTeamLinks.DisplayName(context, string.Format(localizer["teams_unnamed"], context.Id))}")" />
@@ -64,7 +84,6 @@
 
 <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-3">
     <MudText Typo="Typo.body2" role="status" aria-live="polite">@(_loading ? "" : string.Format(localizer["teams_count"], _teams.Count))</MudText>
-    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.GroupAdd" Href="@TagTeamLinks.EditHref(ChipId, 0)">@localizer["teams_open_editor"]</MudButton>
 </MudStack>
 
 @code {
@@ -74,11 +93,17 @@
     [Parameter] public EventCallback<List<Team>> OnLoaded { get; set; }
 
     private List<Team> _teams = new();
+    private IReadOnlyList<TagTeamMastery> _mastery = Array.Empty<TagTeamMastery>();
     private bool _loading = true;
     private bool _failed;
 
     protected override async Task OnParametersSetAsync()
     {
+        if (_mastery.Count == 0)
+        {
+            try { _mastery = TeamDataService.GetTagTeamMasterySortedById(); }
+            catch (Exception) { _mastery = Array.Empty<TagTeamMastery>(); }
+        }
         if (_loadedFor == (ChipId, AccessCode)) return;
         _loadedFor = (ChipId, AccessCode);
         await Reload();

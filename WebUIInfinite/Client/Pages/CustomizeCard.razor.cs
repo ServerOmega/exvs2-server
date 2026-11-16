@@ -80,9 +80,14 @@ public partial class CustomizeCard
         await base.OnInitializedAsync();
 
         EnableImagePreview = Configuration.GetValue<bool>("EnableImagePreview");
-        var deepLink = WebUIInfinite.Shared.Models.TagTeamLinks.ParseEditQuery(new Uri(Nav.Uri).Query);
-        _openTeamsTab = deepLink.TeamsTab;
-        _focusTeamId = deepLink.TeamId;
+        // Dedicated Edit Team / Teams list pages replaced the stacked Customize Teams tab.
+        // Keep old ?tab=teams&team= bookmarks working by redirecting.
+        var redirected = WebUIInfinite.Shared.Models.TagTeamLinks.RedirectFromCustomize(ChipId, new Uri(Nav.Uri).Query);
+        if (redirected is not null)
+        {
+            Nav.NavigateTo(redirected, replace: true);
+            return;
+        }
         
         _breadcrumbs.Add(new BreadcrumbItem("Menu", href: $"Cards/SingularCardMenu/{ChipId}", disabled: false));
 

@@ -1,7 +1,8 @@
 @page "/Cards/Teams/{ChipId}"
-@* exvs2-lobbies 2026-11-15: Teams page (next to Friends in the card menu): the card's tag teams as a clickable list;
-   a row opens the existing team editor at that team. *@
+@* exvs2-lobbies 2026-11-15: Teams list (Friends-style table). Create/join sections sit above the list;
+   a row opens the dedicated Edit Team page. *@
 @using WebUIInfinite.Client.Pages.Components.Teams
+@using WebUIInfinite.Shared.Dto.Common
 @using WebUIInfinite.Shared.Models
 @inject IJSRuntime JS
 
@@ -25,8 +26,9 @@
 
 @if (!string.IsNullOrEmpty(_accessCode))
 {
-    <MudPaper Outlined="true" Class="pa-4 mt-4">
-        <TeamsList ChipId="@ChipId" AccessCode="@_accessCode" />
+    <TeamsManagePanel @ref="_manage" ChipId="@ChipId" AccessCode="@_accessCode" OnTeamsChanged="OnTeamsChanged" />
+    <MudPaper Outlined="true" Class="pa-4 mt-2">
+        <TeamsList @ref="_list" ChipId="@ChipId" AccessCode="@_accessCode" OnLoaded="OnTeamsLoaded" />
     </MudPaper>
 }
 
@@ -36,6 +38,8 @@
     private readonly List<BreadcrumbItem> _breadcrumbs = new();
     private string _accessCode = "";
     private string? _errorMessage;
+    private TeamsList? _list;
+    private TeamsManagePanel? _manage;
 
     protected override async Task OnInitializedAsync()
     {
@@ -43,5 +47,16 @@
         _breadcrumbs.Add(new BreadcrumbItem(localizer["teams_title"], href: null, disabled: true));
         _accessCode = await JS.InvokeAsync<string>("accessCode.get", ChipId) ?? "";
         if (string.IsNullOrEmpty(_accessCode)) _errorMessage = localizer["invalid_user_login"];
+    }
+
+    private void OnTeamsLoaded(List<Team> teams)
+    {
+        // count is shown by TeamsList; hook kept so a future header can use it
+    }
+
+    private async Task OnTeamsChanged()
+    {
+        if (_list is not null) await _list.Reload();
+        if (_manage is not null) await _manage.Reload();
     }
 }

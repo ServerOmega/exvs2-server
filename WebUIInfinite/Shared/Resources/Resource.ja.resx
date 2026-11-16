@@ -1244,7 +1244,7 @@
     <value>最終対戦</value>
   </data>
   <data name="friends_col_tagteam" xml:space="preserve">
-    <value>オンラインタッグ</value>
+    <value>チーム</value>
   </data>
   <data name="friends_col_actions" xml:space="preserve">
     <value>操作</value>
@@ -1437,5 +1437,32 @@
   </data>
   <data name="teams_list" xml:space="preserve">
     <value>タッグチーム</value>
+  </data>
+  <data name="teams_col_level" xml:space="preserve">
+    <value>レベル</value>
+  </data>
+  <data name="teams_col_online" xml:space="preserve">
+    <value>オンライン / ローカル</value>
+  </data>
+  <data name="teams_col_server" xml:space="preserve">
+    <value>カードサーバー</value>
+  </data>
+  <data name="teams_kind_offline" xml:space="preserve">
+    <value>ローカル</value>
+  </data>
+  <data name="teams_back" xml:space="preserve">
+    <value>チーム一覧に戻る</value>
+  </data>
+  <data name="teams_save" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="teams_not_found" xml:space="preserve">
+    <value>そのチームは見つかりませんでした。削除された可能性があります。</value>
+  </data>
+  <data name="teams_moved_help" xml:space="preserve">
+    <value>チームはフレンドと同じように、専用のページになりました。一覧からチームを開くと、名前や見た目の変更、削除ができます。</value>
+  </data>
+  <data name="teams_open_page" xml:space="preserve">
+    <value>チームページを開く</value>
   </data>
 </root>
