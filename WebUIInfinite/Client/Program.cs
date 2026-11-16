@@ -96,6 +96,7 @@ builder.Services.AddSingleton<TrainingProfileSaver, TrainingProfileSaver>();
 
 builder.Services.AddSingleton<TriadCourseOverallResultFiller, TriadCourseOverallResultFiller>();
 builder.Services.AddSingleton<BattleHistoriesFiller, BattleHistoriesFiller>();
+builder.Services.AddSingleton<CardStatsFiller, CardStatsFiller>();
 
 builder.Services.AddSingleton<ISelectorService, SelectorService>();
 

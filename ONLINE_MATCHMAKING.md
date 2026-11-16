@@ -506,7 +506,7 @@ Waits come from the cabinets, not from a server delay:
 Tips: everyone pick the same mode; wait until all four are on the search screen; use Mix Match for a
 pair plus solos.
 
-## Online battle results (2026-11-16, branch `online-results-save`) — DB tests only, not yet tried in-game
+## Online battle results (2026-11-16, branch `online-results-save`) — confirmed on cabinets (Class solo + Mix)
 Before this, an online battle (`SaveVsmOnResult`) stored only the badge and, for Class Match, rate / class / grade /
 class win-lose. Internet games never reached the card's battle history or stats. Now, with
 `OnlineMatching.PersistOnlineBattleResults` (default `true`), the result goes through the same save commands as an
@@ -539,6 +539,22 @@ result is not saved (offline saves keep doing that).
 Tests: `Tests/Server.Tests` (15, in-memory SQLite with all migrations): Class solo, Class team, class W/L with the
 class persistence off, Mix solo / team, Fes, other modes, retry de-duplication (also after a restart), retry without
 timestamp, two battles in one room, two cards in one battle, flag off, progress off, unknown session, failure undo.
+
+## Card stats page (2026-11-16, branch `suit-stats-page`) — DB + local HTTP tests, not yet tried by a player
+View Card has a new first tab, **Stats** (VS Mobile style), read-only, for the logged-in card only (the same access
+code + chip id check as the battle history; `GET /ui/card-stats/get-card-stats/{accessCode}/{chipId}`; the response
+holds no card identifiers). No DB schema change; it reads the existing tables:
+
+| Section | Source |
+|---|---|
+| Win rate by mode: Total, Offline (solo + team), Class solo, Class team, Mix, Fes, Other | win/loss record (lifetime). Total is never shown below the sum of the modes; Other = online battles outside Class / Mix / Fes (private rooms...) |
+| Totals: damage, avg damage, kills, no-damage battles, EX burst damage, Class 10-win streaks; burst types | player statistics, burst-type statistics |
+| By mobile suit (sortable: name, cost, battles, wins, losses, win rate, avg damage, avg taken, kills, kills/battle, no-damage battles, EX burst damage, last played) | "All modes" = lifetime per-suit statistics (`MobileSuitPvPStatistic`); a single mode = counted from battle history (only battles with a stored history row; online ones from the online-results build on). Suit names / costs from `wwwroot/data/MobileSuits.json` |
+| Recent battles (30): date, mode, suit, result, damage dealt / taken, time | battle history |
+
+Deaths per suit are not stored by the game save (only kills), so there is no K/D column.
+Tests: `Tests/Server.Tests/CardStatsTests.cs` (9): owner-only access, empty card, offline + online split by mode and
+suit, other cards excluded, recent cap, legacy totals, no secrets in the response, mode keys, per-mode table rows.
 
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.

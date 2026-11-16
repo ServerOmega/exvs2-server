@@ -28,6 +28,11 @@ else
 {
     <MudStack Class="mt-2">
         <MudTabs Outlined="true" Position="Position.Top" Rounded="true" Border="true" ApplyEffectsToContainer="true" Class="mt-8" PanelClass="pa-6">
+            <MudTabPanel Text="@localizer["card_stats"]">
+                <WebUIInfinite.Client.Pages.Components.View.CardStatsComponent
+                    CardStats="_viewCardContext.CardStats"
+                />
+            </MudTabPanel>
             <MudTabPanel Text="@localizer["triadcoursescores"]">
                 <WebUIInfinite.Client.Pages.Components.View.TriadViewComponent
                     TriadCourseConfigs="TriadStageDataService.GetTriadCourseConfigs()"

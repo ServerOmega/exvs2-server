@@ -486,4 +486,139 @@
   <data name="teams_open_page" xml:space="preserve">
     <value>Open Teams page</value>
   </data>
+  <data name="card_stats" xml:space="preserve">
+    <value>Stats</value>
+  </data>
+  <data name="card_stats_unavailable" xml:space="preserve">
+    <value>Stats could not be loaded for this card.</value>
+  </data>
+  <data name="card_stats_summary" xml:space="preserve">
+    <value>Win rate by mode</value>
+  </data>
+  <data name="card_stats_w" xml:space="preserve">
+    <value>W</value>
+  </data>
+  <data name="card_stats_l" xml:space="preserve">
+    <value>L</value>
+  </data>
+  <data name="card_stats_battles" xml:space="preserve">
+    <value>Battles</value>
+  </data>
+  <data name="card_stats_wins" xml:space="preserve">
+    <value>Wins</value>
+  </data>
+  <data name="card_stats_losses" xml:space="preserve">
+    <value>Losses</value>
+  </data>
+  <data name="card_stats_win_rate" xml:space="preserve">
+    <value>Win rate</value>
+  </data>
+  <data name="card_stats_total_damage" xml:space="preserve">
+    <value>Total damage dealt</value>
+  </data>
+  <data name="card_stats_avg_damage" xml:space="preserve">
+    <value>Avg damage</value>
+  </data>
+  <data name="card_stats_avg_taken" xml:space="preserve">
+    <value>Avg taken</value>
+  </data>
+  <data name="card_stats_defeated" xml:space="preserve">
+    <value>Kills</value>
+  </data>
+  <data name="card_stats_defeated_per_battle" xml:space="preserve">
+    <value>Kills / battle</value>
+  </data>
+  <data name="card_stats_no_damage" xml:space="preserve">
+    <value>No-damage battles</value>
+  </data>
+  <data name="card_stats_ex_burst_damage" xml:space="preserve">
+    <value>EX burst damage</value>
+  </data>
+  <data name="card_stats_class_streaks" xml:space="preserve">
+    <value>Class 10-win streaks</value>
+  </data>
+  <data name="card_stats_burst" xml:space="preserve">
+    <value>Burst type</value>
+  </data>
+  <data name="card_stats_burst_extend" xml:space="preserve">
+    <value>Extend</value>
+  </data>
+  <data name="card_stats_burst_fighting" xml:space="preserve">
+    <value>Fighting</value>
+  </data>
+  <data name="card_stats_burst_shooting" xml:space="preserve">
+    <value>Shooting</value>
+  </data>
+  <data name="card_stats_by_suit" xml:space="preserve">
+    <value>By mobile suit</value>
+  </data>
+  <data name="card_stats_mode" xml:space="preserve">
+    <value>Mode</value>
+  </data>
+  <data name="card_stats_note_lifetime" xml:space="preserve">
+    <value>All modes: the card's lifetime per-suit totals. Avg taken and last played come from saved battle history.</value>
+  </data>
+  <data name="card_stats_note_history" xml:space="preserve">
+    <value>Single mode: counted from saved battle history only (online battles are saved from the online results build on).</value>
+  </data>
+  <data name="card_stats_suit" xml:space="preserve">
+    <value>Mobile suit</value>
+  </data>
+  <data name="card_stats_cost" xml:space="preserve">
+    <value>Cost</value>
+  </data>
+  <data name="card_stats_last_played" xml:space="preserve">
+    <value>Last played</value>
+  </data>
+  <data name="card_stats_no_battles" xml:space="preserve">
+    <value>No battles yet.</value>
+  </data>
+  <data name="card_stats_recent" xml:space="preserve">
+    <value>Recent battles</value>
+  </data>
+  <data name="card_stats_date" xml:space="preserve">
+    <value>Date</value>
+  </data>
+  <data name="card_stats_result" xml:space="preserve">
+    <value>Result</value>
+  </data>
+  <data name="card_stats_damage_dealt" xml:space="preserve">
+    <value>Damage dealt</value>
+  </data>
+  <data name="card_stats_damage_taken" xml:space="preserve">
+    <value>Damage taken</value>
+  </data>
+  <data name="card_stats_time" xml:space="preserve">
+    <value>Time</value>
+  </data>
+  <data name="card_stats_mode_All" xml:space="preserve">
+    <value>All modes (lifetime)</value>
+  </data>
+  <data name="card_stats_mode_Total" xml:space="preserve">
+    <value>Total</value>
+  </data>
+  <data name="card_stats_mode_Offline" xml:space="preserve">
+    <value>Offline</value>
+  </data>
+  <data name="card_stats_mode_OfflineSolo" xml:space="preserve">
+    <value>Offline (solo)</value>
+  </data>
+  <data name="card_stats_mode_OfflineTeam" xml:space="preserve">
+    <value>Offline (team)</value>
+  </data>
+  <data name="card_stats_mode_ClassSolo" xml:space="preserve">
+    <value>Class (solo)</value>
+  </data>
+  <data name="card_stats_mode_ClassTeam" xml:space="preserve">
+    <value>Class (team)</value>
+  </data>
+  <data name="card_stats_mode_Mix" xml:space="preserve">
+    <value>Mix</value>
+  </data>
+  <data name="card_stats_mode_Fes" xml:space="preserve">
+    <value>Fes</value>
+  </data>
+  <data name="card_stats_mode_Other" xml:space="preserve">
+    <value>Other</value>
+  </data>
 </root>

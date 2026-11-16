@@ -28,6 +28,7 @@ public partial class ViewCard
     
     [Inject] private TriadCourseOverallResultFiller _triadCourseOverallResultFiller { get; set; }
     [Inject] private BattleHistoriesFiller _battleHistoriesFiller { get; set; }
+    [Inject] private CardStatsFiller _cardStatsFiller { get; set; }
     
     private bool _loading = true;
     
@@ -55,6 +56,7 @@ public partial class ViewCard
 
         await _triadCourseOverallResultFiller.Fill(_viewCardContext);
         await _battleHistoriesFiller.Fill(_viewCardContext);
+        await _cardStatsFiller.Fill(_viewCardContext);
     }
     
     protected override void OnParametersSet()
