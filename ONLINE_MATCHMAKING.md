@@ -425,10 +425,14 @@ so the answer is ready on the leader's first CheckMatching poll at about 3 s. Fi
 the full 18 s. A 4-human room still wins if one is ready. `PAIR-SEARCH` entry logs show `after-cpu=0/1` and
 `cpu-wait`.
 
-This is in the v0.5.0 build (deployed 16 November 2026, 1:50 AM PT) and is covered by unit tests. The after-cpu
-path itself has not yet been confirmed on real cabinets: the 1:54 AM and 1:57 AM PT four-cabinet runs formed
-human rooms immediately (four solos; then a pair plus two solos on the pair's first check at about 3 s), so
-the shortened CPU send did not have to fire.
+This is in the v0.5.0 build (deployed 16 November 2026, 1:50 AM PT) and is covered by unit tests. Confirmed
+on real cabinets the same morning: at 2:04:21 AM PT a class-team pair got its first humans-vs-CPU room at
+18.4 s (the normal ContinuePair wait). They lost and re-queued at 2:06:46 AM PT; the log shows `after-cpu=1
+cpu-wait=2s`, and a new CPU room was sent on the first check at 3.1 s, with no partner-lost prompt and no
+black screen. Earlier 1:54 AM and 1:57 AM PT four-cabinet runs had already formed human rooms immediately
+(four solos; then a pair plus two solos on the pair's first check at about 3 s). Class solos searching at
+the same time as that 2:06 re-queue stayed in class-solo and did not join the class-team pair (the known
+class solo/team split, still open).
 
 ### Solo pair vs CPU (off)
 `SoloPairVsCpuSeconds` could send two leftover solos versus CPUs after a short wait. In testing this froze
@@ -511,10 +515,11 @@ pair plus solos.
 * A room is never refilled or torn down when a member drops after the match: the protocol has no message for it.
   Rooms are also final once sent (no later 1v1-to-2v2 merge).
 * Ranked results are saved per card (`SaveVsmOnResult`); a side that never reports simply records nothing.
-* A pair that loses to CPUs and searches again can still get the in-game partner-lost prompt and a black screen.
-  Mitigated in this build by `ContinuePairAfterCpuSeconds` (default 2): that pair is sent a CPU room on the
-  first poll (~3 s). Unit-tested; awaiting a real-cabinet confirmation of the after-cpu path. The quarantine
-  still stops a dirty follow-up room if a cancel does happen.
+* A pair that loses to CPUs and searches again could still get the in-game partner-lost prompt and a black
+  screen. Mitigated in this build by `ContinuePairAfterCpuSeconds` (default 2): that pair is sent a CPU room
+  on the first poll (~3 s). Confirmed on real cabinets 16 November 2026, 2:06:46 AM PT (`after-cpu=1
+  cpu-wait=2s`, CPU room at 3.1 s, no prompt). The quarantine still stops a dirty follow-up room if a cancel
+  does happen.
 * Class Match keeps solo (world 13) and team (world 14) in separate queues; a class pair cannot match two class
   solos with `CrossWorldTeamRooms` off.
 * Online tag across card servers and friend requests are implemented and were tested (see sections above);
