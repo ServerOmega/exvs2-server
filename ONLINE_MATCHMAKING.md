@@ -463,6 +463,25 @@ servers until they are closed and started again.
 Outside internet hosts also send junk traffic at the VPS STUN / match ports. The same noise was present during
 matches that completed normally, so it was not the cause of the 21-01s.
 
+### Long waits (16 November 2026, 1:31–1:43 AM PT)
+The matchmaker forms a room **instantly** once four compatible humans are searching in the same world.
+Waits come from the cabinets, not from a server delay:
+
+* Not everyone is searching at once (title screen, results screen, 45–60 s card re-read).
+* Different modes never mix: Mix Match is world 23, Class solo 13, Class team 14. At 1:39–1:42 one
+  cabinet searched Mix while the others were in Class; it cancelled at 1:40:30 and re-entered class
+  solo at 1:41:23. The others hit the game's 150 s search timeout and requeued. A four-solo class
+  room formed at 1:42:40.
+* `PairCancelQuarantineSeconds` (default 180) can hold a cab until a fresh node id. At 1:33–1:37 one
+  cabinet was held ~20 s after a pair split, then waited alone until its partner returned cleanly;
+  the match started at 1:37:33.
+* `NoCpuPartner` never fills a short-handed 2v2 with a CPU teammate, so three humans wait for a fourth.
+  A possible later option (3 humans + 1 CPU after a delay) is not implemented.
+* A class pair cannot match class solos.
+
+Tips: everyone pick the same mode; wait until all four are on the search screen; use Mix Match for a
+pair plus solos.
+
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.
   (`BindMatchNodesToSourceIp` limits Check/Cancel to the IP that entered, but is not a login.)
