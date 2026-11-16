@@ -20,7 +20,7 @@
 | Online tag (world 5) / partner recruit (21/22) | ordinary 4-seat worlds, pair key ignored | **pair** rooms: exactly 2 cabinets, same pair key (5) / class (22), both group 0; see "Online tag" below |
 | LoadCard `tag_teams` (36) | never filled → empty online-tag list | the card's tag teams, `partner_id` = partner's pilot id |
 | WebUI Teams tab | hidden; invite code checked only by the browser | re-enabled; the server checks the partner's invitation code, one-time by default |
-| SaveVsmOnResult | badge only | also stores Class Match `after_rate`, class, grade and class win/lose (OMM_CLASS) |
+| SaveVsmOnResult | badge only | also stores Class Match `after_rate`, class, grade and class win/lose (OMM_CLASS); since 2026-11-16 (`PersistOnlineBattleResults`) the whole result like an offline battle: history, win/loss, stats, per-suit stats, GP/level (see "Online battle results") |
 | PreLoadCard | `grade_solo/team` always 0 | returns the stored grade |
 | DB | — | migration `AddClassMatchGrade` (adds `Grade` to both class-record tables) |
 | Build | Windows only | optional Linux build: `-p:LinuxHost=true` (drops the WinForms disclaimer dialog) |
@@ -31,6 +31,7 @@
 # Linux host:                      dotnet build Server-Infinite -p:LinuxHost=true -o out && cd out && dotnet Server-Infinite.dll
 # Cross-check Windows build on Linux: dotnet build Server-Infinite -p:EnableWindowsTargeting=true -r win-x64
 # Matchmaker unit tests:           dotnet test Tests/Matchmaking.Tests
+# Card-server DB tests (Linux):    dotnet test Tests/Server.Tests -p:LinuxHost=true   (Windows: without -p:LinuxHost)
 # Online tag end to end (fake cabinets + fake cards): server-sketch/loadtest/online_tag_e2e.py (exvs2-lobbies repo)
 ```
 .NET 9 SDK required. Note `.gitignore` excludes `wwwroot/` image resources (needed only for the web UI).
@@ -66,6 +67,9 @@
   "PairCancelQuarantineSeconds": 180, // after a pair cancel, hold those cabs out of human rooms until a clean restart or this many seconds
   "StaleAfterSeconds": 20,     // drop a waiting cabinet that stopped polling (min 3 x poll interval)
   "ClassMatchScheduleMode": "Both",  // Both | Hours | UnixTime
+  "PersistClassMatchResult": true,   // store class rate / class / grade / class win-lose from SaveVsmOnResult
+  "PersistOnlineBattleResults": true,// store the whole online result like an offline one (history, W/L, stats), once per battle
+  "PersistOnlineProgress": true,     // with the above: also apply the result's GP, level exp, navi, mastery, team points
   "VerboseLog": false,         // true = also one line per CheckMatching poll (debugging only)
   "LogPostMatchTraffic": true, // MMS-POST / STUN-POST / MMS-UNHANDLED lines (logging only, no card data)
   "NetworkRealms": "",         // "" = default realms, "off" = none, or "name=cidr,name=cidr"
@@ -502,6 +506,40 @@ Waits come from the cabinets, not from a server delay:
 Tips: everyone pick the same mode; wait until all four are on the search screen; use Mix Match for a
 pair plus solos.
 
+## Online battle results (2026-11-16, branch `online-results-save`) — DB tests only, not yet tried in-game
+Before this, an online battle (`SaveVsmOnResult`) stored only the badge and, for Class Match, rate / class / grade /
+class win-lose. Internet games never reached the card's battle history or stats. Now, with
+`OnlineMatching.PersistOnlineBattleResults` (default `true`), the result goes through the same save commands as an
+offline `SaveVsmResult`:
+
+| Stored | Detail |
+|---|---|
+| Battle history (View Card → battle history) | one row per battle: mode, win/lose, stage, time, score, damage, burst, suit, partner and human foes (CPU stand-ins are not listed), action log |
+| Win / loss record | `TotalWin/Lose` for every online battle, plus Class solo / team (`ClassSoloWin`... counted once, by the class persistence when `PersistClassMatchResult` is on), Mix → `FreeWin/Lose`, Fes → `FesWin/Lose`; other online modes count in the totals only |
+| Player statistics | total given damage, enemies defeated, no-damage battles, EX burst damage, class 10-win streaks |
+| Per-suit statistics | `MobileSuitPvPStatistic`: battles, wins, damage, defeats per suit (the VS Mobile style tracker data) |
+| Burst-type statistics, daily challenge counters | as offline |
+| GP, player level / exp, navigator familiarity, suit mastery (use count), team skill points | `PersistOnlineProgress` (default `true`); the cabinet reports these deltas in `SaveVsmOnResult` like it does in the offline save, and each battle sends one save only (checked in the 2026-11-13..16 card-server logs: Mix / Class / Fes battles send `SaveVsmOnResult`, in-store worlds 15/16 send the offline `SaveVsmResult`, which was already stored in full), so nothing is applied twice; the captured online payloads carry the same per-battle deltas as offline ones (`level_exp` 10 after a loss in both) |
+
+Battle modes in the history: `online_matching_mode` + `shuffle_flag` → `ClassMatchSolo` / `ClassMatchTeam`
+(OMM_CLASS), `FreeSolo` / `FreeTeam` (OMM_FREE = Mix Match), `FesSolo` / `FesTeam` (OMM_FES), `OnlineOtherSolo` /
+`OnlineOtherTeam` (OMM_LOCAL, LOCATION, PRIVATE, PUB, EVENT).
+
+**Retries.** A result already stored for the same card (room id + `played_at` + suit + mode) is ignored completely
+(no second history row, no second win, GP or class-rate change): an in-memory key for 2 hours, and after a restart
+the stored history row (same card, `played_at`, mode, suit). A result with `played_at` = 0 is only de-duplicated in
+memory. Saves run one at a time (a retry that arrives while the first save still runs waits, then is recognised).
+**Failure.** The battle part runs in one DB transaction; if it fails (for example a damaged card without its stats
+row), it is undone and only the old badge + class part is stored; the cabinet still gets Success.
+**Switch off:** `"PersistOnlineBattleResults": false` → exactly the previous behaviour. No DB schema change (no
+migration); backing up `ServerInfinite.db` before swapping builds is still recommended.
+Only battles played with this build are recorded; earlier online games cannot be recovered. Partners / foes on
+other card servers show as "Player N" in the history (the result carries no names). Quick-start info in the online
+result is not saved (offline saves keep doing that).
+Tests: `Tests/Server.Tests` (15, in-memory SQLite with all migrations): Class solo, Class team, class W/L with the
+class persistence off, Mix solo / team, Fes, other modes, retry de-duplication (also after a restart), retry without
+timestamp, two battles in one room, two cards in one battle, flag off, progress off, unknown session, failure undo.
+
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.
   (`BindMatchNodesToSourceIp` limits Check/Cancel to the IP that entered, but is not a login.)
@@ -514,7 +552,7 @@ pair plus solos.
   and running cabinets can show Live Monitor 21-01 while the process is down.
 * A room is never refilled or torn down when a member drops after the match: the protocol has no message for it.
   Rooms are also final once sent (no later 1v1-to-2v2 merge).
-* Ranked results are saved per card (`SaveVsmOnResult`); a side that never reports simply records nothing.
+* Ranked and other online results are saved per card (`SaveVsmOnResult`); a side that never reports simply records nothing.
 * A pair that loses to CPUs and searches again could still get the in-game partner-lost prompt and a black
   screen. Mitigated in this build by `ContinuePairAfterCpuSeconds` (default 2): that pair is sent a CPU room
   on the first poll (~3 s). Confirmed on real cabinets 16 November 2026, 2:06:46 AM PT (`after-cpu=1

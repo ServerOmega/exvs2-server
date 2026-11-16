@@ -198,4 +198,16 @@ public class OnlineMatchingConfigurations
 
     /// <summary>Store rate / class / grade reported in SaveVsmOnResult.class_match_result (ranked).</summary>
     public bool PersistClassMatchResult { get; set; } = true;
+
+    /// <summary>exvs2-lobbies 2026-11-16: save online battle results (SaveVsmOnResult) like offline ones: battle
+    /// history, win/loss (total + class / Mix (Free) / Fes), player statistics, per-suit statistics, burst-type stats,
+    /// daily challenge counters. Retries of the same result are ignored. <c>false</c> = previous behaviour (badge +
+    /// class rate only).</summary>
+    public bool PersistOnlineBattleResults { get; set; } = true;
+
+    /// <summary>exvs2-lobbies 2026-11-16: with <see cref="PersistOnlineBattleResults"/>, also apply the GP, player
+    /// level / exp, navigator familiarity, suit mastery (use count) and team skill points that the cabinet reports
+    /// in SaveVsmOnResult (the same fields the offline SaveVsmResult applies). Online battles send no other save that
+    /// carries these, so nothing is applied twice.</summary>
+    public bool PersistOnlineProgress { get; set; } = true;
 }

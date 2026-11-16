@@ -70,7 +70,9 @@
       "NodeIdStateFile": "mms_nodeids.json",
       "FirstNodeId": 1000,
       "ClassMatchScheduleMode": "Both",
-      "PersistClassMatchResult": true
+      "PersistClassMatchResult": true,
+      "PersistOnlineBattleResults": true,
+      "PersistOnlineProgress": true
     },
     "OnlineTag": {
       "SendTagTeams": true,

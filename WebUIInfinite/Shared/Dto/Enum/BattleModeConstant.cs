@@ -11,4 +11,7 @@ public static class BattleModeConstant
     public static readonly string FesTeam = "FesTeam";
     public static readonly string FreeSolo = "FreeSolo";
     public static readonly string FreeTeam = "FreeTeam";
+    // exvs2-lobbies 2026-11-16: other online modes (OMM_LOCAL / LOCATION / PRIVATE / PUB / EVENT, custom rooms)
+    public static readonly string OnlineOtherSolo = "OnlineOtherSolo";
+    public static readonly string OnlineOtherTeam = "OnlineOtherTeam";
 }

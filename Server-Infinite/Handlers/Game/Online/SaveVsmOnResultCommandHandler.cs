@@ -5,15 +5,19 @@ using ServerInfinite.Persistence;
 using MediatR;
 using Microsoft.Extensions.Options;
 using ServerInfinite.Models.Config;
+using ServerInfinite.Commands.SaveBattle;
 using ServerInfinite.Commands.SaveBattle.Common;
+using ServerInfinite.Commands.SaveBattle.PvP;
 
 namespace ServerInfinite.Handlers.Game.Online;
 
 public record SaveVsmOnResultCommand(Request Request) : IRequest<Response>;
 
 /// <summary>
-/// Online battle result. Only the badge part is stored (the rest was never implemented):
-/// result.badge_id (tag 19) -> PlayerLevel.BadgeId, result.obtained_badge_point (tag 69) -> BadgeExp +=.
+/// Online battle result. Always: result.badge_id (tag 19) -> PlayerLevel.BadgeId, result.obtained_badge_point
+/// (tag 69) -> BadgeExp +=, and class rate / class / grade (PersistClassMatchResult).
+/// exvs2-lobbies 2026-11-16: with OnlineMatching.PersistOnlineBattleResults (default on) the rest of the result is
+/// stored like an offline SaveVsmResult (history, win/loss, stats, per-suit stats, GP/level...), once per battle.
 /// </summary>
 public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultCommand, Response>
 {
@@ -47,15 +51,18 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
             if (cardProfile != null)
             {
                 _logger.LogInformation("SaveVsmOnResult CardId={CardId} badge_id={BadgeId} badge_point={Point}", cardProfile.Id, save.Result.BadgeId, save.Result.ObtainedBadgePoint);
-                // exp delta first, then the reported badge (a badge change may reset exp, see SaveBadgeCommand).
-                SaveBadgeCommand badge = new SaveBadgeCommand(_context, _config, _logger);
-                badge.Save(cardProfile, save.Result.ObtainedBadgePoint);
-                badge.ApplyReportedBadge(cardProfile, save.Result.BadgeId, "SaveVsmOnResult");
-                if (_config.OnlineMatching.PersistClassMatchResult)
+                if (_config.OnlineMatching.PersistOnlineBattleResults)
                 {
-                    SaveClassMatchResult(cardProfile, save);
+                    lock (OnlineBattleResults.Gate)
+                    {
+                        SaveFullResult(cardProfile, save);
+                    }
                 }
-                _context.SaveChanges();
+                else
+                {
+                    SaveBadgeAndClass(cardProfile, save);
+                    _context.SaveChanges();
+                }
                 // exvs2-lobbies 2026-11-15: friends' last played (partner + foes; background, after this reply)
                 _played?.Report(ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id), save.Result.Partner, save.Result.Foes, "SaveVsmOnResult");
             }
@@ -69,18 +76,118 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
         });
     }
 
+    /// <summary>Previous behaviour (and the fallback): badge exp / badge, then the class-match rate / class / grade.
+    /// Returns true when the class persistence counted this battle in the class win/loss record.</summary>
+    private bool SaveBadgeAndClass(CardProfile cardProfile, Request.SaveVsmOnResult save)
+    {
+        // exp delta first, then the reported badge (a badge change may reset exp, see SaveBadgeCommand).
+        SaveBadgeCommand badge = new SaveBadgeCommand(_context, _config, _logger);
+        badge.Save(cardProfile, save.Result.ObtainedBadgePoint);
+        badge.ApplyReportedBadge(cardProfile, save.Result.BadgeId, "SaveVsmOnResult");
+        return _config.OnlineMatching.PersistClassMatchResult && SaveClassMatchResult(cardProfile, save);
+    }
+
+    /// <summary>
+    /// exvs2-lobbies 2026-11-16 (OnlineMatching.PersistOnlineBattleResults): store the online result like the offline
+    /// SaveVsmResult does: battle history, win/loss, player statistics, per-suit statistics, burst-type statistics,
+    /// challenge counters, and (PersistOnlineProgress) GP / level / navigator / mastery / team points.
+    /// A retry of a result already stored (same card, room_id, played_at, suit, mode) changes nothing.
+    /// Runs in one transaction; if the battle part fails, only the badge + class part is kept (old behaviour).
+    /// </summary>
+    private void SaveFullResult(CardProfile cardProfile, Request.SaveVsmOnResult save)
+    {
+        var result = save.Result;
+        var now = DateTime.UtcNow;
+        var key = OnlineBattleResults.Key(cardProfile.Id, result);
+        var mode = OnlineBattleResults.BattleModeFor(result.OnlineMatchingMode, save.ShuffleFlag);
+        if (IsDuplicate(cardProfile, result, key, mode, now))
+        {
+            _logger.LogInformation("SaveVsmOnResult duplicate ignored CardId={CardId} room={RoomId} played_at={PlayedAt} mode={Mode}",
+                cardProfile.Id, result.RoomId, result.PlayedAt, mode);
+            return;
+        }
+
+        var cardId = cardProfile.Id;
+        using (var tx = _context.Database.BeginTransaction())
+        {
+            try
+            {
+                var classCounted = SaveBadgeAndClass(cardProfile, save);
+                SaveBattle(cardProfile, save, classCounted);
+                _context.SaveChanges();
+                tx.Commit();
+                OnlineBattleResults.Remember(key, now);
+                _logger.LogInformation("SaveVsmOnResult stored CardId={CardId} mode={Mode} room={RoomId} win={Win} suit={Suit} progress={Progress}",
+                    cardId, mode, result.RoomId, result.WinFlag, result.MstMobileSuitId, _config.OnlineMatching.PersistOnlineProgress);
+                return;
+            }
+            catch (Exception e)
+            {
+                tx.Dispose();   // an uncommitted transaction is undone on dispose
+                _context.ChangeTracker.Clear();
+                _logger.LogWarning("SaveVsmOnResult battle save failed for CardId={CardId} mode={Mode} ({Error}); keeping badge + class only",
+                    cardId, mode, e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        var reloaded = _context.CardProfiles.FirstOrDefault(x => x.Id == cardId);
+        if (reloaded != null)
+        {
+            SaveBadgeAndClass(reloaded, save);
+            _context.SaveChanges();
+        }
+    }
+
+    private bool IsDuplicate(CardProfile cardProfile, Request.SaveVsmOnResult.PlayResultGroup result, string key, string mode, DateTime now)
+    {
+        if (OnlineBattleResults.SeenRecently(key, now))
+        {
+            return true;
+        }
+        if (result.PlayedAt == 0)
+        {
+            return false; // no timestamp: only the in-memory key can tell a retry from a new battle
+        }
+        var playedAt = result.PlayedAt;
+        var suit = result.MstMobileSuitId;
+        return _context.BattleHistoryDbSet.Any(x => x.CardId == cardProfile.Id && x.PlayedAt == playedAt
+                                                    && x.BattleMode == mode && x.BattleSelf.MobileSuitId == suit);
+    }
+
+    private void SaveBattle(CardProfile cardProfile, Request.SaveVsmOnResult save, bool classCounted)
+    {
+        var battleResultContext = OnlineBattleResults.ToContext(save);
+        var commands = new List<ISaveBattleDataCommand>();
+        if (_config.OnlineMatching.PersistOnlineProgress)
+        {
+            commands.Add(new SaveGpCommand(_context));
+            commands.Add(new SavePlayerLevelCommand(_context));
+            commands.Add(new SaveNaviCommand(_context));
+            commands.Add(new SaveMobileSuitMasteryCommand(_context));
+            commands.Add(new SaveTeamCommand(_context));
+        }
+        commands.Add(new SaveOnlineWinLossRecordCommand(_context, classCounted));
+        commands.Add(new SavePlayerStatisticCommand(_context));
+        commands.Add(new SaveChallengeMissionDataCommand(_context));
+        commands.Add(new SaveMobileSuitTrackerStatCommand(_context));
+        commands.Add(new SaveBurstTypeCommand(_context));
+        commands.Add(new SaveBattleHistoryCommand(_context));
+        commands.Add(new RemovePreBattleHistoryCommand(_context));
+        commands.ForEach(command => command.Save(cardProfile, battleResultContext));
+    }
+
     /// <summary>
     /// exvs2-lobbies / EXPERIMENTAL (untested with the real game): Class Match G (OMM_CLASS) results.
     /// The cabinet computes the new rate/grade/class itself and uploads them; the server only stores them and
     /// returns them in the next PreLoadCard (rate_*, class_id_*, grade_*, class_*_win/lose).
     /// shuffle_flag = solo (shuffle) class record, otherwise the team record.
     /// </summary>
-    private void SaveClassMatchResult(CardProfile cardProfile, Request.SaveVsmOnResult save)
+    private bool SaveClassMatchResult(CardProfile cardProfile, Request.SaveVsmOnResult save)
     {
         var result = save.Result;
         if (result.OnlineMatchingMode != OnlineMatchingMode.OmmClass || result.class_match_result == null)
         {
-            return;
+            return false;
         }
         var cmr = result.class_match_result;
         var solo = save.ShuffleFlag;
@@ -90,7 +197,7 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
         if (record == null)
         {
             _logger.LogWarning("SaveVsmOnResult class match: no {Kind} class record for card {CardId}", solo ? "solo" : "team", cardProfile.Id);
-            return;
+            return false;
         }
 
         var newClass = solo ? cmr.ClassIdSolo : cmr.ClassIdTeam;
@@ -117,9 +224,11 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
             record.WeeklyTotalWinCount++;
         }
 
+        var counted = false;
         var winLoss = _context.WinLossRecordDbSet.FirstOrDefault(x => x.CardProfile == cardProfile);
         if (winLoss != null)
         {
+            counted = true;
             if (solo)
             {
                 if (result.WinFlag) winLoss.ClassSoloWin++; else winLoss.ClassSoloLose++;
@@ -134,6 +243,7 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
             "SaveVsmOnResult class match card={CardId} {Kind} room={RoomId} win={Win} class={Class} grade={Grade} rate {Before}->{After} ({Obtained:+0.##;-0.##})",
             cardProfile.Id, solo ? "solo" : "team", result.RoomId, result.WinFlag, record.ClassId, cmr.GradeId,
             cmr.BeforeRate, record.Rate, cmr.ObtainedRate);
+        return counted;
     }
 
     /// <summary>exvs2-lobbies: one log line per SaveVsmOnResult.network_report (no card data in it).</summary>
