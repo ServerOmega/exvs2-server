@@ -118,6 +118,8 @@ public sealed class Matchmaker
         public bool PartnerWaitLogged;
         /// <summary>PairNeverCpu: the "kept queued, no CPU room" line was logged for this duo.</summary>
         public bool PairHoldLogged;
+        /// <summary>QUARANTINE hold line already logged for this unit.</summary>
+        public bool QuarantineHoldLogged;
         /// <summary>PAIR-SEARCH: CheckMatching polls from this duo (any of its cabinets).</summary>
         public int PairChecks;
         public double LastPairCheck;
@@ -401,8 +403,18 @@ public sealed class Matchmaker
     /// </summary>
     public bool PairSearchLog { get; set; } = false;
 
+    /// <summary>
+    /// After CancelMatching (or a stale / matching-timeout drop) of an all-human duo, keep those node ids
+    /// and cabinet serials out of human rooms until the cab enters with a new node id (IssueNodeId after a
+    /// clean restart) or this many seconds have passed. Default 180. 0 = off. Negative = no time expiry.
+    /// </summary>
+    public double PairCancelQuarantineSeconds { get; set; } = 180;
+
     /// <summary>In-game pair search / partner-lost timer (~30 s) used only in PAIR-SEARCH log wording.</summary>
     public const double PairTimerHintSeconds = 30;
+
+    private readonly Dictionary<(uint Node, string Serial), (double At, string? Source, string Reason)> _quarantine = new();
+    private const int QuarantineMax = 4096;
 
     private readonly List<Room> _cpuRooms = new();             // recent humans-vs-CPU rooms (SoloPairReturnWait)
     // recently ended duo searches, so PAIR-SEARCH can still tag a later Cancel / unhandled MMS method
@@ -647,6 +659,15 @@ public sealed class Matchmaker
                 Drop(old, now, reason: "same cabinet entered again");
             foreach (var n in t.NodeIds) _byNode[n] = t;
             _queue.Add(t);
+            ReleaseQuarantineIfNewNode(t, now);
+            if (IsQuarantinedUnit(t, now) && !t.QuarantineHoldLogged)
+            {
+                t.QuarantineHoldLogged = true;
+                foreach (var c in t.Humans)
+                    if (IsQuarantined(c.NodeId, c.PcbSerial ?? "", now))
+                        Log?.Invoke($"QUARANTINE hold node={c.NodeId} serial={c.PcbSerial} apply={t.ApplyId} " +
+                                    $"answer=WAIT {QuarantineUntilText(c.NodeId, c.PcbSerial ?? "", now)}");
+            }
             if (t.Pair && t.World == OnlineTagWorld)
             {
                 var am = t.Players.Count > 0 ? t.Players[0].BanapassportAmId : 0;
@@ -757,6 +778,7 @@ public sealed class Matchmaker
             if (WantPairSearchLog(t))
                 Log?.Invoke(PairSearchLine("cancel", t, now, "CANCEL",
                     extra: $"by={nodeId} apply={applyId} waited={now - t.Created:0.#}s"));
+            QuarantineDuo(t, now, $"cancelled by node {nodeId}");
             Drop(t, now, except: nodeId, reason: $"cancelled by node {nodeId}");
         }
     }
@@ -941,7 +963,8 @@ public sealed class Matchmaker
                 made = true;
                 continue;
             }
-            foreach (var bucket in _queue.GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key).Select(g => g.ToList()))
+            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now))
+                         .GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
                 if (bucket[0].OneOnOne)
@@ -1142,13 +1165,13 @@ public sealed class Matchmaker
     {
         static bool AllHuman(Unit u) => u.Clients.All(Unit.IsHuman) && !u.Pair && !u.OneOnOne;
         static string Game(Unit u) { var p = u.BaseKey.Split('|'); return p.Length >= 4 ? $"{p[0]}|{p[1]}|{p[3]}" : u.BaseKey; }
-        foreach (var d in _queue.Where(u => u.Room == null && u.IsTeam && u.Slots == TeamSlots && AllHuman(u)).ToList())
+        foreach (var d in _queue.Where(u => u.Room == null && !IsQuarantinedUnit(u, now) && u.IsTeam && u.Slots == TeamSlots && AllHuman(u)).ToList())
         {
             if (!CrossWorldOk.Contains(d.World) || !LinkedWorlds.TryGetValue(d.World, out var soloWorld) || !CrossWorldOk.Contains(soloWorld))
                 continue;
             if (d.World < soloWorld) continue;                       // 14 -> 13, 19 -> 18: d must be the team world
-            if (_queue.Any(u => !ReferenceEquals(u, d) && u.Room == null && u.World == d.World && Game(u) == Game(d))) continue;
-            var solos = _queue.Where(u => u.Room == null && u.World == soloWorld && Game(u) == Game(d)).OrderBy(u => u.Created).ToList();
+            if (_queue.Any(u => !ReferenceEquals(u, d) && u.Room == null && !IsQuarantinedUnit(u, now) && u.World == d.World && Game(u) == Game(d))) continue;
+            var solos = _queue.Where(u => u.Room == null && !IsQuarantinedUnit(u, now) && u.World == soloWorld && Game(u) == Game(d)).OrderBy(u => u.Created).ToList();
             if (solos.Count != 2 || !solos.All(u => !u.IsTeam && AllHuman(u))) continue;
             Log?.Invoke($"cross-world room: team nodes=[{string.Join(",", d.NodeIds)}] ({d.WorldName}) + solos " +
                         $"[{solos[0].Clients[0].NodeId},{solos[1].Clients[0].NodeId}] ({solos[0].WorldName}), EXPERIMENTAL");
@@ -1461,10 +1484,115 @@ public sealed class Matchmaker
         $"nodes=[{string.Join(",", t.NodeIds)}] apply={t.ApplyId} answer={answer}" +
         (string.IsNullOrEmpty(extra) ? "" : $" {extra}");
 
+
+    /// <summary>True when quarantine is active (0 = off; default 180 s; negative = until a new node only).</summary>
+    private bool QuarantineEnabled => PairCancelQuarantineSeconds != 0;
+
+    private static string SerialOf(Client c) => c.PcbSerial ?? "";
+
+    private bool IsQuarantined(uint node, string serial, double now)
+    {
+        if (!QuarantineEnabled || node == 0) return false;
+        if (!_quarantine.TryGetValue((node, serial), out var q)) return false;
+        if (PairCancelQuarantineSeconds > 0 && now - q.At >= PairCancelQuarantineSeconds) return false;
+        return now >= q.At;
+    }
+
+    private bool IsQuarantinedUnit(Unit t, double now) =>
+        QuarantineEnabled && t.Room == null && t.Humans.Any(c => IsQuarantined(c.NodeId, SerialOf(c), now));
+
+    private string QuarantineUntilText(uint node, string serial, double now)
+    {
+        if (!_quarantine.TryGetValue((node, serial), out var q)) return "until=new-node";
+        if (PairCancelQuarantineSeconds > 0)
+        {
+            var left = Math.Max(0, PairCancelQuarantineSeconds - (now - q.At));
+            return $"until={left:0.#}s-or-new-node";
+        }
+        return "until=new-node";
+    }
+
+    /// <summary>CancelMatching of an all-human duo, plus stale / matching-timeout drops of one.</summary>
+    private void MaybeQuarantineDroppedDuo(Unit t, double now, string? reason)
+    {
+        if (!QuarantineEnabled || t.Room != null || !IsLoneDuo(t)) return;
+        var r = reason ?? "";
+        if (!(r.StartsWith("cancelled", StringComparison.OrdinalIgnoreCase)
+              || r.StartsWith("stopped polling", StringComparison.OrdinalIgnoreCase)
+              || r.Contains("matching timeout", StringComparison.OrdinalIgnoreCase)))
+            return;
+        QuarantineDuo(t, now, r);
+    }
+
+    private void QuarantineDuo(Unit t, double now, string reason)
+    {
+        if (!QuarantineEnabled || t.Room != null || !IsLoneDuo(t)) return;
+        foreach (var c in t.Humans)
+        {
+            var serial = SerialOf(c);
+            t.SourceByNode.TryGetValue(c.NodeId, out var src);
+            if (src == null)
+                src = t.SourceByNode.Values.FirstOrDefault();
+            var key = (c.NodeId, serial);
+            if (_quarantine.ContainsKey(key) && IsQuarantined(c.NodeId, serial, now))
+                continue;   // already held; do not reset the timer
+            _quarantine[key] = (now, src, reason);
+            Log?.Invoke($"QUARANTINE add node={c.NodeId} serial={serial} reason={reason} " +
+                        $"seconds={(PairCancelQuarantineSeconds > 0 ? PairCancelQuarantineSeconds.ToString("0") : "until-new-node")}");
+        }
+        TrimQuarantine();
+    }
+
+    /// <summary>
+    /// A new node id on a previously quarantined cabinet serial means IssueNodeId ran (clean restart).
+    /// The old (node, serial) keys are released so this entry can be placed.
+    /// </summary>
+    private void ReleaseQuarantineIfNewNode(Unit t, double now)
+    {
+        if (!QuarantineEnabled) return;
+        foreach (var c in t.Humans)
+        {
+            var serial = SerialOf(c);
+            if (IsQuarantined(c.NodeId, serial, now)) continue;   // same dirty node: keep holding
+            var stale = _quarantine.Where(kv => kv.Key.Serial == serial &&
+                                                (PairCancelQuarantineSeconds <= 0 || now - kv.Value.At < PairCancelQuarantineSeconds))
+                .Select(kv => kv.Key).ToList();
+            if (stale.Count == 0) continue;
+            var viaIssue = _siblings.ContainsKey(c.NodeId) || _siblings.Values.Any(ids => ids.Contains(c.NodeId));
+            ClearQuarantineKeys(stale, now, viaIssue ? "IssueNodeId" : "new-node");
+        }
+    }
+
+    private void ExpireQuarantine(double now)
+    {
+        if (PairCancelQuarantineSeconds <= 0) return;
+        var expired = _quarantine.Where(kv => now - kv.Value.At >= PairCancelQuarantineSeconds)
+            .Select(kv => kv.Key).ToList();
+        if (expired.Count > 0) ClearQuarantineKeys(expired, now, "timeout");
+    }
+
+    private void ClearQuarantineKeys(List<(uint Node, string Serial)> keys, double now, string reason)
+    {
+        foreach (var k in keys)
+        {
+            if (!_quarantine.Remove(k)) continue;
+            Log?.Invoke($"QUARANTINE clear node={k.Node} serial={k.Serial} reason={reason}");
+        }
+    }
+
+    private void TrimQuarantine()
+    {
+        if (_quarantine.Count <= QuarantineMax) return;
+        foreach (var k in _quarantine.OrderBy(kv => kv.Value.At).Take(_quarantine.Count - QuarantineMax / 2)
+                     .Select(kv => kv.Key).ToList())
+            _quarantine.Remove(k);
+    }
+
     /// <summary>Remove a unit. With <paramref name="now"/>, its other human nodes (e.g. the partner of a
     /// fixed pair) get MATCH_CANCELED on their next poll instead of ERR_MATCH_NOENTRY.</summary>
     private void Drop(Unit t, double? now = null, uint? except = null, string? reason = null)
     {
+        if (now != null) MaybeQuarantineDroppedDuo(t, now.Value, reason);
         if (reason != null) Log?.Invoke($"drop nodes=[{string.Join(",", t.NodeIds)}] reason={reason}");
         if (WantPairSearchLog(t))
         {
@@ -1491,6 +1619,7 @@ public sealed class Matchmaker
 
     private void Sweep(double now)
     {
+        ExpireQuarantine(now);
         foreach (var t in _byNode.Values.Distinct().ToList())
         {
             // load test 2026-11-13: was LastSeen > StaleAfter + Timeout, so a cabinet that stopped polling stayed

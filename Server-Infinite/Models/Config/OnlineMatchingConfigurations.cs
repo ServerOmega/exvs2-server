@@ -139,6 +139,14 @@ public class OnlineMatchingConfigurations
     /// <summary>Log every pair Entry / Check / Cancel / drop (PAIR-SEARCH). Auto-on when PairNeverCpu is true or
     /// PairCpuFallbackSeconds is 0.</summary>
     public bool PairSearchLog { get; set; } = false;
+    /// <summary>
+    /// After CancelMatching (or a stale / timeout drop) of an all-human duo, keep those node ids + cabinet
+    /// serials out of human rooms until the cab enters with a new node id (IssueNodeId after a clean restart)
+    /// or this many seconds have passed. Default 180. 0 = off. Negative = no time expiry (new node only).
+    /// A quarantined re-entry is answered WAIT (Success, no room) so it keeps polling and is never placed
+    /// with others; its own matching timeout still ends the search with MATCH_CANCELED.
+    /// </summary>
+    public double PairCancelQuarantineSeconds { get; set; } = 180;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>
