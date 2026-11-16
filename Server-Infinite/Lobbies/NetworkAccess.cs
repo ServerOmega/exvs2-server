@@ -74,6 +74,9 @@ public static class NetworkAccess
 
     public static bool IsTagPath(string? path) => Under(path, "/tag");
 
+    /// <summary>[exvs2-lobbies 2026-11-16] The read-only global leaderboard page and its JSON (Leaderboard.PublicPage).</summary>
+    public static bool IsLeaderboardPath(string? path) => Under(path, "/leaderboard");
+
     private static bool Under(string? path, string prefix)
     {
         if (string.IsNullOrEmpty(path)) return false;
@@ -82,11 +85,13 @@ public static class NetworkAccess
     }
 
     /// <summary>Whether a request from <paramref name="ip"/> to <paramref name="path"/> may be served at all.</summary>
-    public static bool IsAllowed(AccessMode mode, string? path, IPAddress? ip, IReadOnlyList<IPNetwork>? extra = null)
+    public static bool IsAllowed(AccessMode mode, string? path, IPAddress? ip, IReadOnlyList<IPNetwork>? extra = null,
+        bool publicLeaderboard = false)
     {
         if (mode == AccessMode.Open) return true;
         if (IsLan(ip, extra)) return true;
-        return mode == AccessMode.PublicMatchmaker && (IsMatchPath(path) || IsTagPath(path));
+        return mode == AccessMode.PublicMatchmaker &&
+               (IsMatchPath(path) || IsTagPath(path) || (publicLeaderboard && IsLeaderboardPath(path)));
     }
 
     /// <summary>

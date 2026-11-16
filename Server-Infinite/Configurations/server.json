@@ -112,6 +112,20 @@
       "ExemptLoopbackFromRateLimit": true,
       "BindMatchNodesToSourceIp": true,
       "MaskNetworkInLog": true
+    },
+    "Leaderboard": {
+      "Enabled": true,
+      "SubmitEnabled": true,
+      "SubmitIntervalMinutes": 10,
+      "SubmitAfterResultSeconds": 15,
+      "SubmitMinMatches": 1,
+      "HideNamesByDefault": false,
+      "ViewCacheSeconds": 30,
+      "AcceptSubmissions": true,
+      "RegionName": "",
+      "MinMatches": 5,
+      "MaxRows": 100,
+      "PublicPage": true
     }
   }
 }

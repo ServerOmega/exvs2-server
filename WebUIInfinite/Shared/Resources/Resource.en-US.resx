@@ -1639,4 +1639,58 @@
   <data name="card_stats_mode_Other" xml:space="preserve">
     <value>Other</value>
   </data>
+  <data name="leaderboard_title" xml:space="preserve">
+    <value>Online leaderboards</value>
+  </data>
+  <data name="leaderboard_note" xml:space="preserve">
+    <value>Global boards for everyone on this matchmaker (one board per region). Rows show only the player name and online record.</value>
+  </data>
+  <data name="leaderboard_class_solo" xml:space="preserve">
+    <value>Class (solo)</value>
+  </data>
+  <data name="leaderboard_class_team" xml:space="preserve">
+    <value>Class (team)</value>
+  </data>
+  <data name="leaderboard_mix" xml:space="preserve">
+    <value>Mix</value>
+  </data>
+  <data name="leaderboard_unavailable" xml:space="preserve">
+    <value>The leaderboards are not available right now.</value>
+  </data>
+  <data name="leaderboard_meta" xml:space="preserve">
+    <value>{0} ranked players (at least {1} matches)</value>
+  </data>
+  <data name="leaderboard_player" xml:space="preserve">
+    <value>Player</value>
+  </data>
+  <data name="leaderboard_class" xml:space="preserve">
+    <value>Class</value>
+  </data>
+  <data name="leaderboard_rate" xml:space="preserve">
+    <value>Rate</value>
+  </data>
+  <data name="leaderboard_matches" xml:space="preserve">
+    <value>Matches</value>
+  </data>
+  <data name="leaderboard_top_suit" xml:space="preserve">
+    <value>Top suit</value>
+  </data>
+  <data name="leaderboard_hidden_name" xml:space="preserve">
+    <value>(hidden)</value>
+  </data>
+  <data name="leaderboard_empty" xml:space="preserve">
+    <value>Nobody has enough matches on this board yet.</value>
+  </data>
+  <data name="leaderboard_show_name" xml:space="preserve">
+    <value>Show my name on the online leaderboards</value>
+  </data>
+  <data name="leaderboard_show_name_note" xml:space="preserve">
+    <value>When off, your record still counts but your row shows (hidden). Takes effect at the next update (within a few minutes).</value>
+  </data>
+  <data name="leaderboard_name_shown" xml:space="preserve">
+    <value>Your name will be shown on the leaderboards.</value>
+  </data>
+  <data name="leaderboard_name_hidden" xml:space="preserve">
+    <value>Your name will be hidden on the leaderboards.</value>
+  </data>
 </root>

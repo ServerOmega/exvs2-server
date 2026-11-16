@@ -152,6 +152,48 @@ try
             cfg.Enabled && cfg.TrackLastPlayed ? sp.GetRequiredService<ServerInfinite.Matchmaking.IFriendClient>() : null,
             m => logger.LogInformation("{Message}", m));
     });
+    // exvs2-lobbies 2026-11-16: global Class / Mix leaderboards (store lives with /tag; card servers use /tag/leaderboard)
+    builder.Services.AddSingleton(sp =>
+    {
+        var lb = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Leaderboard;
+        var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Leaderboard");
+        return new ServerInfinite.Matchmaking.LeaderboardStore(string.IsNullOrWhiteSpace(lb.StateFile) ? "leaderboard.json" : lb.StateFile)
+        {
+            AcceptSubmissions = lb.Enabled && lb.AcceptSubmissions,
+            Region = lb.RegionName ?? "",
+            MinMatches = Math.Max(1, lb.MinMatches),
+            MaxRows = Math.Clamp(lb.MaxRows, 1, 1000),
+            MinSubmitInterval = TimeSpan.FromSeconds(Math.Max(0, lb.MinSubmitIntervalSeconds)),
+            MaxEntriesPerSubmit = Math.Max(1, lb.MaxEntriesPerSubmit),
+            MaxEntriesPerServer = Math.Max(1, lb.MaxEntriesPerServer),
+            MaxTotalEntries = Math.Max(1, lb.MaxTotalEntries),
+            MaxServers = Math.Max(1, lb.MaxServers),
+            EntryTtl = lb.EntryExpiryDays > 0 ? TimeSpan.FromDays(lb.EntryExpiryDays) : null,
+            MaxClockSkew = TimeSpan.FromMinutes(Math.Max(0, lb.MaxClockSkewMinutes)),
+            MaxSnapshotAge = TimeSpan.FromHours(Math.Max(0.1, lb.MaxSnapshotAgeHours)),
+            Log = m => logger.LogInformation("{Message}", m),
+        };
+    });
+    builder.Services.AddHttpClient("leaderboard");
+    builder.Services.AddSingleton<ServerInfinite.Matchmaking.ILeaderboardClient>(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var url = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(cfg.OnlineTag.InviteUrl, cfg.OnlineMatching.MatchUrl);
+        if (string.IsNullOrEmpty(url))
+            return new ServerInfinite.Matchmaking.InProcessLeaderboardClient(sp.GetRequiredService<ServerInfinite.Matchmaking.LeaderboardStore>());
+        var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("leaderboard");
+        return new ServerInfinite.Common.Leaderboard.HttpLeaderboardClient(http, url, cfg.OnlineTag.TagSecret);
+    });
+    builder.Services.AddSingleton(sp =>
+    {
+        var lb = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Leaderboard;
+        return new ServerInfinite.Leaderboards.LeaderboardIdentity(
+            string.IsNullOrWhiteSpace(lb.SaltFile) ? "leaderboard_salt.txt" : lb.SaltFile,
+            string.IsNullOrWhiteSpace(lb.HiddenFile) ? "leaderboard_hidden.json" : lb.HiddenFile,
+            lb.HideNamesByDefault);
+    });
+    builder.Services.AddSingleton<ServerInfinite.Leaderboards.LeaderboardSubmitter>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.Leaderboards.LeaderboardSubmitter>());
     builder.Services.AddSingleton(sp =>
     {
         var mm = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching;
@@ -231,6 +273,12 @@ try
     Log.Information("Friends: Enabled={Enabled} Mode={Mode} AutoCreateTagTeam={Auto} SendNgList={Ng} (max {NgMax})",
         config.Friends.Enabled, string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http /tag/friends",
         config.Friends.AutoCreateTagTeam, config.Friends.SendNgList, config.Friends.MaxNgListEntries);
+    Log.Information("Leaderboard: Enabled={Enabled} Submit={Submit} every {Interval} min (+{After}s after a result) via {Mode}, " +
+                    "Accept={Accept} MinMatches={Min} PublicPage={Public} Region={Region}",
+        config.Leaderboard.Enabled, config.Leaderboard.SubmitEnabled, config.Leaderboard.SubmitIntervalMinutes,
+        config.Leaderboard.SubmitAfterResultSeconds, string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http /tag/leaderboard",
+        config.Leaderboard.AcceptSubmissions, config.Leaderboard.MinMatches, config.Leaderboard.PublicPage,
+        string.IsNullOrWhiteSpace(config.Leaderboard.RegionName) ? "-" : config.Leaderboard.RegionName);
     Log.Information("Security: AccessMode={Mode} ExtraAllowedCidrs={Extra} rate /match={MatchRate}/min burst {MatchBurst}, " +
                     "/tag={TagRate}/min burst {TagBurst}, BindMatchNodesToSourceIp={Bind}, MaskNetworkInLog={Mask}, " +
                     "partner codes expire open {OpenDays}d / joined idle {JoinedDays}d",

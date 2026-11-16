@@ -1,0 +1,9 @@
+@page "/GlobalLeaderboards"
+@* exvs2-lobbies 2026-11-16: global online leaderboards page (also shown on the front page). *@
+
+<PageTitle>@localizer["leaderboard_title"]</PageTitle>
+<MudStack Row Class="flex-column">
+    <h1>@localizer["leaderboard_title"]</h1>
+</MudStack>
+<MudText Typo="Typo.body2" Class="mb-2">@localizer["leaderboard_note"]</MudText>
+<WebUIInfinite.Client.Pages.Components.Leaderboard.GlobalLeaderboardsComponent />

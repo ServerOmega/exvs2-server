@@ -45,6 +45,9 @@ public class CardServerConfig
     // exvs2-lobbies: friend requests and block (NG) lists, 2026-11-15
     public FriendsConfigurations Friends { get; set; } = new();
 
+    // exvs2-lobbies: global Class / Mix leaderboards, 2026-11-16
+    public LeaderboardConfigurations Leaderboard { get; set; } = new();
+
     // exvs2-lobbies: source filtering, rate limits and log masking (security hardening 2026-11-15)
     public SecurityConfigurations Security { get; set; } = new();
 

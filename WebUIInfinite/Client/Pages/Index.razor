@@ -8,3 +8,7 @@
 	<MudAlert Severity="Severity.Normal">@localizer["index_update"]<MudLink Href="https://github.com/Chiang-17/EXVS2-IB-Server" Typo="Typo.body2" Color="Color.Inherit"><b>www.github.com</b></MudLink></MudAlert>
 	<MudAlert Severity="Severity.Warning" Variant="Variant.Filled">@localizer["index_warn"]</MudAlert>
 </MudStack>
+
+@* exvs2-lobbies 2026-11-16: global online leaderboards *@
+<MudText Typo="Typo.h5" Class="mt-6 mb-2">@localizer["leaderboard_title"]</MudText>
+<WebUIInfinite.Client.Pages.Components.Leaderboard.GlobalLeaderboardsComponent />

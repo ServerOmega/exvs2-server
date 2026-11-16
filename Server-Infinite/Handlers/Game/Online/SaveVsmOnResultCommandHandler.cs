@@ -29,13 +29,16 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
 
     private readonly ServerInfinite.Lobbies.FriendPlayedReporter? _played;
 
+    private readonly ServerInfinite.Leaderboards.LeaderboardSubmitter? _leaderboard;
+
     public SaveVsmOnResultCommandHandler(ILogger<SaveVsmOnResultCommandHandler> logger, ServerDbContext context, IOptions<CardServerConfig> options,
-        ServerInfinite.Lobbies.FriendPlayedReporter? played = null)
+        ServerInfinite.Lobbies.FriendPlayedReporter? played = null, ServerInfinite.Leaderboards.LeaderboardSubmitter? leaderboard = null)
     {
         _logger = logger;
         _context = context;
         _config = options.Value;
         _played = played;
+        _leaderboard = leaderboard;
     }
 
     public Task<Response> Handle(SaveVsmOnResultCommand request, CancellationToken cancellationToken)
@@ -63,6 +66,9 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
                     SaveBadgeAndClass(cardProfile, save);
                     _context.SaveChanges();
                 }
+                // exvs2-lobbies 2026-11-16: global leaderboards (Class / Mix): snapshot to the matchmaker shortly after
+                if (save.Result.OnlineMatchingMode is OnlineMatchingMode.OmmClass or OnlineMatchingMode.OmmFree)
+                    _leaderboard?.ResultSaved();
                 // exvs2-lobbies 2026-11-15: friends' last played (partner + foes; background, after this reply)
                 _played?.Report(ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id), save.Result.Partner, save.Result.Foes, "SaveVsmOnResult");
             }
@@ -208,6 +214,15 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
             rate = record.Rate;
         }
 
+        var fallback = "";
+        if (_config.OnlineMatching.ClassRateServerFallback && cmr.ObtainedRate == 0f && cmr.AfterRate == cmr.BeforeRate)
+        {
+            // exvs2-lobbies 2026-11-16: the cabinet did not move the rate; apply upstream's documented formula.
+            var delta = ClassRateFallbackDelta(result.WinFlag, result.ResultScore);
+            rate = Math.Max(0f, record.Rate + delta);
+            fallback = $" server-fallback {delta:+0.##;-0.##}";
+        }
+
         if (newClass is >= 1 and <= 4)
         {
             record.ClassChangeStatus = newClass > record.ClassId ? 1u : newClass < record.ClassId ? 2u : 0u;
@@ -240,10 +255,18 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
         }
 
         _logger.LogInformation(
-            "SaveVsmOnResult class match card={CardId} {Kind} room={RoomId} win={Win} class={Class} grade={Grade} rate {Before}->{After} ({Obtained:+0.##;-0.##})",
+            "SaveVsmOnResult class match card={CardId} {Kind} room={RoomId} win={Win} class={Class} grade={Grade} rate {Before}->{After} ({Obtained:+0.##;-0.##}){Fallback}",
             cardProfile.Id, solo ? "solo" : "team", result.RoomId, result.WinFlag, record.ClassId, cmr.GradeId,
-            cmr.BeforeRate, record.Rate, cmr.ObtainedRate);
+            cmr.BeforeRate, record.Rate, cmr.ObtainedRate, fallback);
         return counted;
+    }
+
+    /// <summary>exvs2-lobbies 2026-11-16 (OnlineMatching.ClassRateServerFallback): win +10 * (1 + score / 25000),
+    /// loss -10 (LoadClassMatch ConstantRate / WinScoreCoefficient).</summary>
+    public static float ClassRateFallbackDelta(bool win, uint score)
+    {
+        const float constantRate = 10f, winScoreCoefficient = 25000f;
+        return win ? MathF.Round(constantRate * (1f + score / winScoreCoefficient), 2) : -constantRate;
     }
 
     /// <summary>exvs2-lobbies: one log line per SaveVsmOnResult.network_report (no card data in it).</summary>

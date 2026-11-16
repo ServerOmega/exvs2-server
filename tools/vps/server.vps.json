@@ -81,6 +81,19 @@
             "TagBurst":  60,
             "BindMatchNodesToSourceIp":  true,
             "MaskNetworkInLog":  true
+        },
+        "Leaderboard":  {
+            "Enabled":  true,
+            "AcceptSubmissions":  true,
+            "RegionName":  "",
+            "MinMatches":  5,
+            "MaxRows":  100,
+            "PublicPage":  true,
+            "PublicRequestsPerMinute":  60,
+            "PublicBurst":  20,
+            "MinSubmitIntervalSeconds":  20,
+            "MaxSubmitBytes":  524288,
+            "EntryExpiryDays":  60
         }
     }
 }
