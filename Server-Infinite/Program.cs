@@ -183,6 +183,9 @@ try
             PairCpuFallbackSeconds = mm.PairCpuFallbackSeconds,
             PairSearchLog = mm.PairSearchLog || mm.PairNeverCpu || mm.PairCpuFallbackSeconds == 0,
             PairCancelQuarantineSeconds = mm.PairCancelQuarantineSeconds,
+            RematchCooldownSeconds = mm.RematchCooldownSeconds,
+            RoomEndLog = mm.LogRoomEnd,
+            RoomEndTimeoutSeconds = mm.RoomEndTimeoutSeconds,
             Realms = ServerInfinite.Matchmaking.NetDiag.ParseRealms(mm.NetworkRealms),
             InStoreScope = mm.InStoreScope,
             ShopKeys = ServerInfinite.Matchmaking.NetDiag.ParseShopKeys(mm.ShopKeys),
@@ -210,13 +213,14 @@ try
     var config = app.Services.GetRequiredService<IOptions<CardServerConfig>>().Value;
     Log.Information("Card server config: {@Config}", config.ToString());
     Log.Information("Matchmaker policy: NoCpuPartner={NoCpuPartner} AllowPartialRooms={AllowPartial} OneOnOneWorlds={OneOnOne} " +
-                    "LoneTeamVsCpu={LoneTeam} HumansTeamVsCpu={HumansVsCpu} CpuStandInSeats={StandIns} ContinuePair={ContinuePair}/{ContinuePairSeconds}s/{ContinuePairScope}/after-cpu {ContinuePairAfterCpu}s CpuPartnerCancel={CpuPartnerCancel}s PlaceCpuPartnerTeams={PlaceCpuTeams} SoloPairVsCpu={SoloPair}s/wait-return {SoloPairReturn}s/regroup {SoloPairRegroup}s CrossWorldTeamRooms={CrossWorld} PairNeverCpu={PairNeverCpu} PairCpuFallback={PairCpuFallback}s PairSearchLog={PairSearchLog} PairCancelQuarantine={PairCancelQuarantine}s",
+                    "LoneTeamVsCpu={LoneTeam} HumansTeamVsCpu={HumansVsCpu} CpuStandInSeats={StandIns} ContinuePair={ContinuePair}/{ContinuePairSeconds}s/{ContinuePairScope}/after-cpu {ContinuePairAfterCpu}s CpuPartnerCancel={CpuPartnerCancel}s PlaceCpuPartnerTeams={PlaceCpuTeams} SoloPairVsCpu={SoloPair}s/wait-return {SoloPairReturn}s/regroup {SoloPairRegroup}s CrossWorldTeamRooms={CrossWorld} PairNeverCpu={PairNeverCpu} PairCpuFallback={PairCpuFallback}s PairSearchLog={PairSearchLog} PairCancelQuarantine={PairCancelQuarantine}s RematchCooldown={RematchCooldown}s RoomEndLog={RoomEndLog}/{RoomEndTimeout}s",
         config.OnlineMatching.NoCpuPartner, config.OnlineMatching.AllowPartialRooms, config.OnlineMatching.OneOnOneWorlds,
         config.OnlineMatching.LoneTeamVsCpu, config.OnlineMatching.HumansTeamVsCpu, config.OnlineMatching.CpuStandInSeats,
         config.OnlineMatching.ContinuePairMode, config.OnlineMatching.ContinuePairSeconds, config.OnlineMatching.ContinuePairScope, config.OnlineMatching.ContinuePairAfterCpuSeconds, config.OnlineMatching.CpuPartnerCancelSeconds, config.OnlineMatching.PlaceCpuPartnerTeams, config.OnlineMatching.SoloPairVsCpuSeconds, config.OnlineMatching.SoloPairReturnWaitSeconds, config.OnlineMatching.SoloPairRegroupSeconds, config.OnlineMatching.CrossWorldTeamRooms,
         config.OnlineMatching.PairNeverCpu, config.OnlineMatching.PairCpuFallbackSeconds,
         config.OnlineMatching.PairSearchLog || config.OnlineMatching.PairNeverCpu || config.OnlineMatching.PairCpuFallbackSeconds == 0,
-        config.OnlineMatching.PairCancelQuarantineSeconds);
+        config.OnlineMatching.PairCancelQuarantineSeconds, config.OnlineMatching.RematchCooldownSeconds,
+        config.OnlineMatching.LogRoomEnd, config.OnlineMatching.RoomEndTimeoutSeconds);
     var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
     ServerInfinite.Matchmaking.PilotId.Initialize(config.OnlineTag.ServerId, serverIdFile, s => Log.Information("{Message}", s));
     var inviteUrl = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(config.OnlineTag.InviteUrl, config.OnlineMatching.MatchUrl);

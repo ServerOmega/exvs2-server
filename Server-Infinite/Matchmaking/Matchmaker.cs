@@ -126,6 +126,8 @@ public sealed class Matchmaker
         /// <summary>PAIR-SEARCH: CheckMatching polls from this duo (any of its cabinets).</summary>
         public int PairChecks;
         public double LastPairCheck;
+        /// <summary>REMATCH-COOLDOWN: first time a room with this unit was held back by the rematch cooldown.</summary>
+        public double? CooldownDeferredAt;
         /// <summary>A 2-slot entry whose partner is the game's CPU stand-in ("N").</summary>
         public bool HasCpuPartner => Clients.Any(c => !IsHuman(c));
 
@@ -476,6 +478,45 @@ public sealed class Matchmaker
     /// <summary>Shop overrides: a shop on several public IPs / a range (see OnlineMatching.ShopKeys).</summary>
     public IReadOnlyList<(string Name, System.Net.IPNetwork Net)> ShopKeys { get; set; } = Array.Empty<(string, System.Net.IPNetwork)>();
 
+    /// <summary>
+    /// rematch cooldown 2026-11-16 (LA, 4 cabs on one LAN): room 19 (mix) was an exact rematch of room 18 (same node ids
+    /// 1406/1400/1404/1402, same teams) made the second the 4th cab re-entered, 27 s after room 18's results, and two cabs
+    /// got 21-01 while loading; room 13 (class) was an exact rematch of room 12, ~46 s after, no result. Two human nodes
+    /// whose last room is the same room are not placed in a room together again until this many seconds after that room's
+    /// FIRST re-entry (the first EntryMatching of any of its nodes after it, i.e. about 27 s after its results).
+    /// Only humans-vs-humans rooms count as the earlier room (not humans-vs-CPU, lone-team or pair-world rooms), and only
+    /// rooms made of SOLO entries are held (2v2 4 solos / short-handed, 1on1, solo-pair CPU rooms): both failures
+    /// were 4 solo entries, while rooms with a team entry (a continued duo regrouping with its former opponents: 09:01:59Z
+    /// room 3 one second after all four re-entered, 10:17:28Z room 8) played, so continue-pair / after-CPU / cross-world
+    /// rooms are unchanged. Pair-world rooms are exempt. Pure-solo exact rematches that played (08:16:38Z, 08:59:02Z,
+    /// 00:25:21Z) had the first returner waiting 45-51 s; the two failures 0 s and 20 s. Rooms without such a pair still
+    /// form at once, and the held group may meet again once the cooldown has passed. Logs REMATCH-COOLDOWN defer /
+    /// placed. 0 = off (default here; the config default is 30).
+    /// </summary>
+    public double RematchCooldownSeconds { get; set; } = 0;
+    /// <summary>ROOM-END / ROOM-SUMMARY lines (logging only). Off by default here; config default on.</summary>
+    public bool RoomEndLog { get; set; } = false;
+    /// <summary>ROOM-END: no re-entry / cancel this many seconds after the match = timeout.</summary>
+    public double RoomEndTimeoutSeconds { get; set; } = 900;
+
+    // node -> (room, at): the node's first EntryMatching after its last room (rematch cooldown + ROOM-END)
+    private readonly Dictionary<uint, (uint Room, double At)> _reentryByNode = new();
+    private readonly HashSet<uint> _pvpRoomIds = new();   // rooms with humans on both sides and no CPU stand-ins
+    private readonly Dictionary<uint, double> _roomFirstReentry = new();   // room -> first EntryMatching of any of its nodes
+    private readonly List<(List<Unit> Units, string Why)> _cooldownDefers = new();
+    private readonly HashSet<string> _cooldownLogged = new();
+
+    private sealed class RoomTrack
+    {
+        public required Room Room;
+        public required string WorldName;
+        public required List<Client> Humans;
+        public readonly Dictionary<uint, double> Fetched = new();
+        public readonly Dictionary<uint, (double At, string Reason)> Ended = new();
+    }
+    private readonly Dictionary<uint, RoomTrack> _rooms = new();
+    private const int RoomTrackMax = 1024;
+
     public Matchmaker(double fillAfter = 30, bool allowPartial = true, double softWait = 15, int seed = 0,
         FillTimerMode fillTimerMode = FillTimerMode.Rolling, double maxFillWait = 90)
     {
@@ -674,6 +715,7 @@ public sealed class Matchmaker
                 Drop(old, now, reason: "replaced by re-entry");
             }
             foreach (var n in t.NodeIds) _ended.Remove(n);
+            NoteReentry(t, now);
             // load test 2026-11-13: one queue slot per cabinet. A new entry (new node ids) from a cabinet that still
             // has an older waiting unit (it left without CancelMatching) used to let both match -> two rooms at once.
             // lm-mix test 2026-11-13: same cabinet = same serial + same global IP (serials repeat across stores).
@@ -755,7 +797,11 @@ public sealed class Matchmaker
                     ? ErrorCode.MatchCanceled : ErrorCode.ErrMatchNoentry, null, 0);
             t.LastSeen = now;
             if (t.Room == null) TryMatch(now);           // bands widen / fill timer runs with time
-            if (t.Room != null) return (ErrorCode.Success, t.Room, t.ApplyId);
+            if (t.Room != null)
+            {
+                NoteFetch(t.Room.RoomId, nodeId, now);
+                return (ErrorCode.Success, t.Room, t.ApplyId);
+            }
             if (!_byNode.ContainsKey(nodeId))            // TryMatch dropped it (continue pair, no stand-in id): say so now
                 return (_ended.Remove(nodeId) ? ErrorCode.MatchCanceled : ErrorCode.ErrMatchNoentry, null, 0);
             if (PartnerWaitLogAfter > 0 && !t.PartnerWaitLogged && t.Pair && t.World == OnlineTagWorld &&
@@ -794,7 +840,13 @@ public sealed class Matchmaker
         if (ForeignSource(nodeId, sourceIp, "cancel")) return;
         lock (_gate)
         {
-            if (!_byNode.TryGetValue(nodeId, out var t) || t.Room != null) return;
+            if (!_byNode.TryGetValue(nodeId, out var t) || t.Room != null)
+            {
+                // ROOM-END: a CancelMatching from a node that is (or just was) in a room
+                if (t?.Room != null) RoomEnd(t.Room.RoomId, nodeId, now, $"cancel-after-match apply={applyId}");
+                else if (_lastSideByNode.TryGetValue(nodeId, out var last)) RoomEnd(last.Room, nodeId, now, $"cancel apply={applyId}");
+                return;
+            }
             // disconnect test 2026-11-13: a late / reordered CancelMatching of an OLDER attempt (the leader already
             // re-entered with a new apply_id) cancelled the current entry. The partner's cancel carries its own
             // counter, so only the leader's apply_id is checked.
@@ -961,6 +1013,11 @@ public sealed class Matchmaker
                     for (var j = i + 1; j < units.Count && ok; j++)
                         ok = Compatible(units[i], units[j], now, ignoreSoft);
                 if (!ok) continue;
+                if (CooldownBlocks(units, now, out var why))
+                {
+                    _cooldownDefers.Add((units, why));
+                    continue;
+                }
 
                 foreach (var sides in SideSplits(units))
                 {
@@ -996,7 +1053,8 @@ public sealed class Matchmaker
                     // 1on1 worlds: first come, first matched; exactly 2 cabinets, one per side; no fill timer / CPU seats
                     for (var i = 0; i < bucket.Count && !made; i++)
                     {
-                        var b = bucket.Skip(i + 1).FirstOrDefault(u => Compatible(bucket[i], u, now));
+                        var b = bucket.Skip(i + 1).FirstOrDefault(u => Compatible(bucket[i], u, now) &&
+                                                                       !CooldownDefer(new List<Unit> { bucket[i], u }, now));
                         if (b == null) continue;
                         MakeOneOnOneRoom(bucket[i], b, now);
                         made = true;
@@ -1130,6 +1188,160 @@ public sealed class Matchmaker
                 if (made) break;
             }
         } while (made);
+        FlushCooldownDefers(now);
+    }
+
+    // ---- rematch cooldown + ROOM-END (lock held) ----
+
+    /// <summary>The room's first re-entry (any of its human nodes); "now" if none yet.</summary>
+    private double RoomReentryAt(uint room, double now) => _roomFirstReentry.TryGetValue(room, out var at) ? at : now;
+
+    /// <summary>True when two different units of <paramref name="units"/> hold nodes whose last room is the same room and
+    /// at least one of the two has re-entered less than <see cref="RematchCooldownSeconds"/> ago.</summary>
+    private bool CooldownBlocks(IReadOnlyList<Unit> units, double now, out string why)
+    {
+        why = "";
+        if (RematchCooldownSeconds <= 0) return false;
+        // solo rooms only: both LA failures (rooms 13 / 19) were 4 solo entries; a continued duo regrouping with its
+        // former opponents (09:01:59Z room 3 within 1 s, 10:17:28Z room 8 within 5 s, both played) keeps forming at once,
+        // so the continue-pair / after-CPU answers are unchanged
+        if (units.Any(u => u.IsTeam)) return false;
+        double worst = 0; uint room = 0;
+        var pairs = new List<string>();
+        for (var i = 0; i < units.Count; i++)
+            for (var j = i + 1; j < units.Count; j++)
+                foreach (var a in units[i].NodeIds)
+                    foreach (var b in units[j].NodeIds)
+                    {
+                        if (!_lastSideByNode.TryGetValue(a, out var la) || !_lastSideByNode.TryGetValue(b, out var lb) ||
+                            la.Room != lb.Room || !_pvpRoomIds.Contains(la.Room)) continue;
+                        var left = RematchCooldownSeconds - (now - RoomReentryAt(la.Room, now));
+                        if (left <= 0) continue;
+                        pairs.Add($"{a}+{b}");
+                        if (left > worst) { worst = left; room = la.Room; }
+                    }
+        if (pairs.Count == 0) return false;
+        why = $"room={room} pairs=[{string.Join(",", pairs)}] left={worst:0.#}s";
+        return true;
+    }
+
+    /// <summary>CooldownBlocks + remember the deferral for the REMATCH-COOLDOWN log.</summary>
+    private bool CooldownDefer(List<Unit> units, double now)
+    {
+        if (!CooldownBlocks(units, now, out var why)) return false;
+        _cooldownDefers.Add((units, why));
+        return true;
+    }
+
+    /// <summary>One REMATCH-COOLDOWN defer line per held group (only groups still waiting after this TryMatch).</summary>
+    private void FlushCooldownDefers(double now)
+    {
+        if (_cooldownDefers.Count == 0) return;
+        foreach (var (units, why) in _cooldownDefers)
+        {
+            if (units.Any(u => u.Room != null || !_queue.Contains(u))) continue;
+            foreach (var u in units) u.CooldownDeferredAt ??= now;
+            var nodes = units.SelectMany(u => u.NodeIds).OrderBy(n => n).ToList();
+            var key = $"{string.Join(",", nodes)}|{why.Split(' ')[0]}";
+            if (_cooldownLogged.Count > 4096) _cooldownLogged.Clear();
+            if (!_cooldownLogged.Add(key)) continue;
+            Log?.Invoke($"REMATCH-COOLDOWN defer {units[0].WorldName} nodes=[{string.Join(",", nodes)}] {why}: these cabinets " +
+                        $"were just in one room; not together again until {RematchCooldownSeconds:0.#}s after that room's first re-entry");
+        }
+        _cooldownDefers.Clear();
+    }
+
+    /// <summary>First EntryMatching of each node after its last room: cooldown anchor + ROOM-END reentry.</summary>
+    private void NoteReentry(Unit t, double now)
+    {
+        foreach (var c in t.Humans)
+        {
+            var n = c.NodeId;
+            if (!_lastSideByNode.TryGetValue(n, out var last) || now < last.At) continue;
+            if (_reentryByNode.TryGetValue(n, out var re) && re.Room == last.Room) continue;
+            _reentryByNode[n] = (last.Room, now);
+            _roomFirstReentry.TryAdd(last.Room, now);
+            RoomEnd(last.Room, n, now, $"reentry {t.WorldName} apply={t.ApplyId}{(t.IsTeam ? $" team=[{string.Join(",", t.NodeIds)}]" : "")}");
+        }
+        if (_reentryByNode.Count > LastRoomMax)
+            foreach (var k in _reentryByNode.OrderBy(kv => kv.Value.At).Take(_reentryByNode.Count - LastRoomMax).Select(kv => kv.Key).ToList())
+                _reentryByNode.Remove(k);
+        if (_roomFirstReentry.Count > LastRoomMax)
+            foreach (var k in _roomFirstReentry.OrderBy(kv => kv.Value).Take(_roomFirstReentry.Count - LastRoomMax).Select(kv => kv.Key).ToList())
+                _roomFirstReentry.Remove(k);
+        if (!RoomEndLog) return;
+        // the same cabinet back on a NEW node id (IssueNodeId after a restart / new credit)
+        foreach (var tr in _rooms.Values.ToList())
+            foreach (var h in tr.Humans)
+                if (!tr.Ended.ContainsKey(h.NodeId) && !t.NodeIds.Contains(h.NodeId) &&
+                    t.Humans.Any(c => NetDiag.SameCabinet(c, h)))
+                    RoomEnd(tr.Room.RoomId, h.NodeId, now,
+                        $"reentry-new-node new={string.Join(",", t.Humans.Where(c => NetDiag.SameCabinet(c, h)).Select(c => c.NodeId))} {t.WorldName}");
+    }
+
+    private void TrackRoom(Unit u, Room room)
+    {
+        // rematch cooldown counts only humans-vs-humans rooms (both failures were 4-human P2P rooms): not humans-vs-CPU,
+        // lone-team or pair rooms (all group 0), so CPU-room teammates regroup with the waiting solos as before
+        if (_pvpRoomIds.Count > LastRoomMax) _pvpRoomIds.Clear();
+        if (room.Clients.All(rc => Unit.IsHuman(rc.Client)) && room.Clients.Any(rc => rc.GroupId == 0) &&
+            room.Clients.Any(rc => rc.GroupId != 0))
+            _pvpRoomIds.Add(room.RoomId);
+        if (!RoomEndLog && RematchCooldownSeconds <= 0) return;
+        if (_rooms.ContainsKey(room.RoomId)) return;
+        // first unit of a new room: every unit of the room is still mapped in _byNode
+        var deferred = room.Clients.Where(rc => Unit.IsHuman(rc.Client))
+            .Select(rc => _byNode.TryGetValue(rc.Client.NodeId, out var x) ? x : null)
+            .Where(x => x?.CooldownDeferredAt != null).Distinct().ToList();
+        if (deferred.Count > 0)
+            Log?.Invoke($"REMATCH-COOLDOWN placed room={room.RoomId} nodes=[{string.Join(",", deferred.SelectMany(x => x!.NodeIds))}] " +
+                        $"after {room.At - deferred.Min(x => x!.CooldownDeferredAt!.Value):0.#}s held");
+        if (!RoomEndLog) return;
+        _rooms[room.RoomId] = new RoomTrack
+        {
+            Room = room, WorldName = u.WorldName,
+            Humans = room.Clients.Where(rc => Unit.IsHuman(rc.Client)).Select(rc => rc.Client).ToList(),
+        };
+        if (_rooms.Count > RoomTrackMax)
+            foreach (var k in _rooms.OrderBy(kv => kv.Value.Room.At).Take(_rooms.Count - RoomTrackMax).Select(kv => kv.Key).ToList())
+                _rooms.Remove(k);
+    }
+
+    private void NoteFetch(uint roomId, uint node, double now)
+    {
+        if (!RoomEndLog || !_rooms.TryGetValue(roomId, out var tr) || tr.Fetched.ContainsKey(node)) return;
+        if (tr.Humans.Any(h => h.NodeId == node)) tr.Fetched[node] = now;
+    }
+
+    private string FetchText(RoomTrack tr, uint node) =>
+        tr.Fetched.TryGetValue(node, out var f) ? $"+{f - tr.Room.At:0.#}s" : "never";
+
+    /// <summary>ROOM-END for one node; ROOM-SUMMARY once every human node of the room has ended.</summary>
+    private void RoomEnd(uint roomId, uint node, double now, string reason)
+    {
+        if (!RoomEndLog || !_rooms.TryGetValue(roomId, out var tr) || tr.Ended.ContainsKey(node)) return;
+        if (!tr.Humans.Any(h => h.NodeId == node)) return;
+        tr.Ended[node] = (now, reason);
+        var serial = tr.Humans.First(h => h.NodeId == node).PcbSerial;
+        Log?.Invoke($"ROOM-END room={roomId} {tr.WorldName} node={node} serial={serial} reason={reason} " +
+                    $"+{now - tr.Room.At:0.#}s since match fetched={FetchText(tr, node)} order={tr.Ended.Count}/{tr.Humans.Count}");
+        if (tr.Ended.Count < tr.Humans.Count) return;
+        var ends = tr.Humans.OrderBy(h => tr.Ended[h.NodeId].At).ThenBy(h => h.NodeId)
+            .Select(h => $"{h.NodeId}:{tr.Ended[h.NodeId].Reason.Split(' ')[0]}@+{tr.Ended[h.NodeId].At - tr.Room.At:0.#}s" +
+                         $"(fetch {FetchText(tr, h.NodeId)})");
+        var times = tr.Humans.Select(h => tr.Ended[h.NodeId].At).ToList();
+        Log?.Invoke($"ROOM-SUMMARY room={roomId} {tr.WorldName} humans={tr.Humans.Count} spread={times.Max() - times.Min():0.#}s " +
+                    $"ends: {string.Join(" ", ends)}");
+        _rooms.Remove(roomId);
+    }
+
+    private void SweepRooms(double now)
+    {
+        if (!RoomEndLog || RoomEndTimeoutSeconds <= 0) return;
+        foreach (var tr in _rooms.Values.Where(r => now - r.Room.At > RoomEndTimeoutSeconds).ToList())
+            foreach (var h in tr.Humans.ToList())
+                if (!tr.Ended.ContainsKey(h.NodeId))
+                    RoomEnd(tr.Room.RoomId, h.NodeId, now, $"timeout (no re-entry or cancel within {RoomEndTimeoutSeconds:0}s)");
     }
 
     /// <summary>SoloPairVsCpu: exactly two all-human solos in the world's queue, both waiting long enough -> teammates
@@ -1179,6 +1391,7 @@ public sealed class Matchmaker
                 return false;
             }
         }
+        if (CooldownDefer(new List<Unit> { first, second }, now)) return false;
         Log?.Invoke($"solo pair: nodes=[{first.Clients[0].NodeId},{second.Clients[0].NodeId}] the only 2 humans after " +
                     $"{now - second.Created:0}s/{now - first.Created:0}s, teammates vs 2 CPU stand-ins (no human gets a CPU partner)");
         return MakeHumansVsCpuRoom(new List<Unit> { first, second }, now);
@@ -1419,6 +1632,7 @@ public sealed class Matchmaker
 
     private void RememberRoom(Unit u, Room room)
     {
+        TrackRoom(u, room);
         foreach (var rc in room.Clients)
             if (Unit.IsHuman(rc.Client)) _lastSideByNode[rc.Client.NodeId] = (room.RoomId, rc.GroupId, room.At);
         if (_lastSideByNode.Count > LastRoomMax)
@@ -1656,6 +1870,7 @@ public sealed class Matchmaker
     private void Sweep(double now)
     {
         ExpireQuarantine(now);
+        SweepRooms(now);
         foreach (var t in _byNode.Values.Distinct().ToList())
         {
             // load test 2026-11-13: was LastSeen > StaleAfter + Timeout, so a cabinet that stopped polling stayed

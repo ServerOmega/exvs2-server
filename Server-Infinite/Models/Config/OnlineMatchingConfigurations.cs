@@ -152,6 +152,20 @@ public class OnlineMatchingConfigurations
     /// with others; its own matching timeout still ends the search with MATCH_CANCELED.
     /// </summary>
     public double PairCancelQuarantineSeconds { get; set; } = 180;
+    /// <summary>rematch cooldown 2026-11-16 (21-01 on LA, rooms 13 and 19 were exact rematches of rooms 12 and 18, same four
+    /// node ids, 46 s / 27 s after the results): two cabinet nodes that were in the same room (their last room) are not put
+    /// in a room together again until this many seconds after that room's first re-entry (the first EntryMatching of any of
+    /// its nodes after it, ~27 s after the results; the failures formed 0 s / 20 s after it, pure-solo rematches that
+    /// played 45-51 s after it). Only a humans-vs-humans earlier room counts (not a CPU / lone-team / pair room), and only
+    /// rooms made of solo entries are held (both failures were 4 solos); a room with a team entry
+    /// (continued duo regrouping, after-CPU duo, cross-world) forms as before, and pair worlds are exempt. Other players
+    /// are matched as usual meanwhile; once the cooldown has passed the same group may meet again. 0 = off.</summary>
+    public double RematchCooldownSeconds { get; set; } = 30;
+    /// <summary>Log ROOM-END (one line per cabinet node: re-entry / cancel / timeout, seconds since the match and when it
+    /// first fetched the room) and ROOM-SUMMARY (once every node of the room is accounted for). Logging only.</summary>
+    public bool LogRoomEnd { get; set; } = true;
+    /// <summary>ROOM-END: a node with no re-entry or cancel this many seconds after its match is logged as timeout.</summary>
+    public double RoomEndTimeoutSeconds { get; set; } = 900;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>
