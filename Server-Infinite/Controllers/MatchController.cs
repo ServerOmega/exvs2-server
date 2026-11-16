@@ -56,8 +56,10 @@ public class MatchController : BaseController<MatchController>
             if (src is { IsIPv4MappedToIPv6: true }) src = src.MapToIPv4();
             var now = MmsClock.Now;
             var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            var ctx = _mm?.PostMatchContext(ServerInfinite.Matchmaking.MmsTrace.NodeOf(request), src?.ToString(), now);
-            var line = _trace.Line(request, response, src?.ToString(), ctx, ms, now);
+            var node = ServerInfinite.Matchmaking.MmsTrace.NodeOf(request);
+            var ctx = _mm?.PostMatchContext(node, src?.ToString(), now);
+            var pair = _mm?.PairSearchContext(node, now);
+            var line = _trace.Line(request, response, src?.ToString(), ctx, ms, now, pair);
             if (line == null) return;
             if (line.StartsWith("MMS-UNHANDLED")) Logger.LogWarning("{Line}", line);
             else Logger.LogInformation("{Line}", line);

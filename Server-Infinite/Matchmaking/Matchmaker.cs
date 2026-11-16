@@ -116,6 +116,11 @@ public sealed class Matchmaker
         public bool RecentTeammates;
         /// <summary>Online tag: the "waiting for partner … not searching" line was logged for this search.</summary>
         public bool PartnerWaitLogged;
+        /// <summary>PairNeverCpu: the "kept queued, no CPU room" line was logged for this duo.</summary>
+        public bool PairHoldLogged;
+        /// <summary>PAIR-SEARCH: CheckMatching polls from this duo (any of its cabinets).</summary>
+        public int PairChecks;
+        public double LastPairCheck;
         /// <summary>A 2-slot entry whose partner is the game's CPU stand-in ("N").</summary>
         public bool HasCpuPartner => Clients.Any(c => !IsHuman(c));
 
@@ -372,7 +377,37 @@ public sealed class Matchmaker
     /// </summary>
     public bool CrossWorldTeamRooms { get; set; } = false;
 
+    /// <summary>
+    /// Official-cabinet test (2026-11-15): never answer a searching all-human duo (including a ContinuePair)
+    /// with a CPU-partner or CPU room; keep them queued until real players arrive, so we can see whether the
+    /// cabinet starts its own waiting practice (CAcSecPcbPracticeBattle) while still polling, or shows the
+    /// partner-lost popup after the ~30 s in-game pair timer. Off by default (ContinuePairMode=VsCpu still
+    /// answers at ContinuePairSeconds).
+    /// </summary>
+    public bool PairNeverCpu { get; set; } = false;
+
+    /// <summary>
+    /// 0 = same as <see cref="PairNeverCpu"/> (never a CPU fallback for a searching duo).
+    /// Negative (default -1) = leave <see cref="ContinuePairMode"/> alone. Only 0 changes behaviour.
+    /// </summary>
+    public double PairCpuFallbackSeconds { get; set; } = -1;
+
+    /// <summary>True when a searching all-human duo must be kept queued with no CPU room.</summary>
+    public bool HoldPairsWithoutCpu => PairNeverCpu || PairCpuFallbackSeconds == 0;
+
+    /// <summary>
+    /// Log every pair Entry / Check / Cancel / drop with timestamps, the answer, and poll gaps (PAIR-SEARCH
+    /// lines). Auto-enabled in Program.cs when <see cref="HoldPairsWithoutCpu"/> is on.
+    /// </summary>
+    public bool PairSearchLog { get; set; } = false;
+
+    /// <summary>In-game pair search / partner-lost timer (~30 s) used only in PAIR-SEARCH log wording.</summary>
+    public const double PairTimerHintSeconds = 30;
+
     private readonly List<Room> _cpuRooms = new();             // recent humans-vs-CPU rooms (SoloPairReturnWait)
+    // recently ended duo searches, so PAIR-SEARCH can still tag a later Cancel / unhandled MMS method
+    private readonly Dictionary<uint, (string Detail, double At)> _recentPairSearch = new();
+    private const double PairSearchRemember = 180;
 
     public static ContinuePairPolicy ParseContinuePairMode(string? s) => (s ?? "").Trim().ToLowerInvariant() switch
     {
@@ -627,6 +662,10 @@ public sealed class Matchmaker
             Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key}" +
                         (t.TagCodes.Length > 0 ? $" tag={string.Join(",", t.TagCodes.Select(TagInviteStore.MaskCode))}" : "") +
                         (t.Soft != null ? $" soft={t.Soft}" : "") + $" level={t.Level} queue={_queue.Count}");
+            if (WantPairSearchLog(t))
+                Log?.Invoke(PairSearchLine("entry", t, now, t.Room == null ? "WAIT" : PairAnswer(t.Room),
+                    extra: $"timeout={t.Timeout:0}s continue={(t.ContinuePair ? 1 : 0)} recent={(t.RecentTeammates ? 1 : 0)} " +
+                           $"hold-cpu={(HoldPairsWithoutCpu ? 1 : 0)} queue={_queue.Count}"));
             if (t.World == OnlineTagWorld && t.Attr2 == 0 && t.TagCodes.Length == 0 && t.Room == null)
                 (Warn ?? Log)?.Invoke($"TAG-WARN node={e.Myclient.NodeId} online-tag entry with pair key 0 (no partner id from the card server?) - it will never pair");
         }
@@ -649,6 +688,7 @@ public sealed class Matchmaker
     {
         if (ForeignSource(nodeId, sourceIp, "check")) return (ErrorCode.ErrMatchNoentry, null, 0);
         var r = CheckCore(nodeId, now);
+        LogPairCheck(nodeId, now, r);
         if (Verbose) Log?.Invoke($"check node={nodeId} -> {r.Code} room={r.Room?.RoomId.ToString() ?? "-"}");
         return r;
     }
@@ -679,8 +719,8 @@ public sealed class Matchmaker
                 t.PartnerWaitLogged = true;
                 LogPartnerWait(t, now);
             }
-            if (t.ContinuePair && NoCpuPartner && ContinuePairMode == ContinuePairPolicy.Cancel && ContinuePairSeconds > 0 &&
-                now - t.Created >= ContinuePairSeconds)
+            if (!HoldPairsWithoutCpu && t.ContinuePair && NoCpuPartner && ContinuePairMode == ContinuePairPolicy.Cancel &&
+                ContinuePairSeconds > 0 && now - t.Created >= ContinuePairSeconds)
             {
                 Drop(t, now, reason: $"continue pair: no 4-human room within {ContinuePairSeconds:0}s " +
                                      "(the cabinet would cancel itself at ~30s and the pair would wait on each other)");
@@ -714,6 +754,9 @@ public sealed class Matchmaker
             // re-entered with a new apply_id) cancelled the current entry. The partner's cancel carries its own
             // counter, so only the leader's apply_id is checked.
             if (applyId != 0 && nodeId == t.LeaderNode && applyId != t.ApplyId) return;
+            if (WantPairSearchLog(t))
+                Log?.Invoke(PairSearchLine("cancel", t, now, "CANCEL",
+                    extra: $"by={nodeId} apply={applyId} waited={now - t.Created:0.#}s"));
             Drop(t, now, except: nodeId, reason: $"cancelled by node {nodeId}");
         }
     }
@@ -961,7 +1004,19 @@ public sealed class Matchmaker
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     var fullPool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
-                    if (NoCpuPartner && a.ContinuePair && ContinuePairMode == ContinuePairPolicy.VsCpu &&
+                    if (HoldPairsWithoutCpu && IsLoneDuo(a))
+                    {
+                        if (!a.PairHoldLogged && now - a.Created >= Math.Min(Math.Max(1, ContinuePairSeconds), PairTimerHintSeconds))
+                        {
+                            a.PairHoldLogged = true;
+                            Log?.Invoke(PairSearchLine("hold", a, now, "WAIT",
+                                extra: "no CPU room; keeping the pair queued until 4 humans arrive or the cabinet " +
+                                       "stops / times out (polls past ~30s = waiting practice; stop or CancelMatching " +
+                                       "= partner-lost)"));
+                        }
+                        // fall through to the NoCpuPartner hold (or keep waiting)
+                    }
+                    else if (NoCpuPartner && a.ContinuePair && ContinuePairMode == ContinuePairPolicy.VsCpu &&
                         now - a.Created >= ContinuePairSeconds)
                     {
                         // The bare lone-team room (both humans group 0, no other clients) is NOT played by the game:
@@ -1000,7 +1055,8 @@ public sealed class Matchmaker
                     {
                         var sides = BestRoom(a, pool, idx, now, true);
                         // results-hang fix #1: two humans -> teammates vs two CPU stand-ins (3-human short rooms unchanged)
-                        if (HumansVsCpu && (sides == null || Humans(sides.Value) <= 2))
+                        if (HumansVsCpu && !(HoldPairsWithoutCpu && IsLoneDuo(a)) &&
+                            (sides == null || Humans(sides.Value) <= 2))
                         {
                             var together = HumansTogether(a, pool);
                             if (together != null && MakeHumansVsCpuRoom(together, now))
@@ -1016,7 +1072,7 @@ public sealed class Matchmaker
                             continue;
                         }
                     }
-                    if (LoneTeamVsCpu && a.IsTeam && a.Slots == TeamSlots
+                    if (LoneTeamVsCpu && !(HoldPairsWithoutCpu && IsLoneDuo(a)) && a.IsTeam && a.Slots == TeamSlots
                         && a.Clients.All(Unit.IsHuman) && ReadyForPartial(a, pool, now))
                     {
                         MakeLoneTeamRoom(a, now);
@@ -1340,11 +1396,91 @@ public sealed class Matchmaker
         }
     }
 
+    /// <summary>
+    /// PAIR-SEARCH: a short tag when this node is (or just was) a searching all-human duo, so unhandled or
+    /// unusual MMS methods from that cabinet are logged even after it stops CheckMatching.
+    /// </summary>
+    public string? PairSearchContext(uint nodeId, double now)
+    {
+        if (!PairSearchLog && !HoldPairsWithoutCpu) return null;
+        lock (_gate)
+        {
+            if (nodeId != 0 && _byNode.TryGetValue(nodeId, out var t) && IsLoneDuo(t))
+                return $"waiting nodes=[{string.Join(",", t.NodeIds)}] waited={now - t.Created:0.#}s " +
+                       $"polls={t.PairChecks} room={(t.Room == null ? "-" : t.Room.RoomId.ToString())}";
+            if (nodeId != 0 && _recentPairSearch.TryGetValue(nodeId, out var e) &&
+                now - e.At <= PairSearchRemember && now >= e.At)
+                return $"ended {e.Detail}";
+            return null;
+        }
+    }
+
+    private bool WantPairSearchLog(Unit t) => (PairSearchLog || HoldPairsWithoutCpu) && IsLoneDuo(t);
+
+    private void LogPairCheck(uint nodeId, double now, (ErrorCode Code, Room? Room, uint ApplyId) r)
+    {
+        Unit? t = null;
+        lock (_gate)
+        {
+            if (!_byNode.TryGetValue(nodeId, out t) || !WantPairSearchLog(t))
+            {
+                // just cancelled / stale-dropped: the end line already ran
+                if (t == null && _recentPairSearch.ContainsKey(nodeId) && (PairSearchLog || HoldPairsWithoutCpu))
+                    Log?.Invoke($"PAIR-SEARCH check now={now:0.###} node={nodeId} answer={r.Code} room=" +
+                                $"{r.Room?.RoomId.ToString() ?? "-"} (unit already ended)");
+                return;
+            }
+            var since = t.LastPairCheck > 0 ? now - t.LastPairCheck : 0;
+            t.PairChecks++;
+            t.LastPairCheck = now;
+            var past = now - t.Created >= PairTimerHintSeconds;
+            var gap = t.PairChecks > 1 && since >= 8 ? $" poll-gap={since:0.#}s" : "";
+            Log?.Invoke(PairSearchLine("check", t, now, PairCheckAnswer(r),
+                extra: $"node={nodeId} apply={t.ApplyId} code={r.Code} since-last={since:0.#}s polls={t.PairChecks} " +
+                       $"past-pair-timer={(past ? 1 : 0)} queue={_queue.Count(u => u.Room == null)}{gap}"));
+        }
+    }
+
+    private static string PairCheckAnswer((ErrorCode Code, Room? Room, uint ApplyId) r)
+    {
+        if (r.Room != null) return PairAnswer(r.Room);
+        if (r.Code == ErrorCode.MatchCanceled) return "CANCELED";
+        if (r.Code != ErrorCode.Success) return r.Code.ToString();
+        return "WAIT";
+    }
+
+    private static string PairAnswer(Room room)
+    {
+        var cpu = room.Clients.Count(c => !Unit.IsHuman(c.Client));
+        return cpu > 0 ? $"CPU-ROOM room={room.RoomId} humans={room.Humans} cpu={cpu}"
+                       : $"ROOM room={room.RoomId} humans={room.Humans}";
+    }
+
+    private static string PairSearchLine(string what, Unit t, double now, string answer, string? extra = null) =>
+        $"PAIR-SEARCH {what} now={now:0.###} waited={now - t.Created:0.#}s world={t.WorldName} " +
+        $"nodes=[{string.Join(",", t.NodeIds)}] apply={t.ApplyId} answer={answer}" +
+        (string.IsNullOrEmpty(extra) ? "" : $" {extra}");
+
     /// <summary>Remove a unit. With <paramref name="now"/>, its other human nodes (e.g. the partner of a
     /// fixed pair) get MATCH_CANCELED on their next poll instead of ERR_MATCH_NOENTRY.</summary>
     private void Drop(Unit t, double? now = null, uint? except = null, string? reason = null)
     {
         if (reason != null) Log?.Invoke($"drop nodes=[{string.Join(",", t.NodeIds)}] reason={reason}");
+        if (WantPairSearchLog(t))
+        {
+            var at = now ?? t.LastSeen;
+            var last = t.LastPairCheck > 0 ? at - t.LastPairCheck : at - t.LastSeen;
+            var detail = $"nodes=[{string.Join(",", t.NodeIds)}] reason={reason ?? "dropped"} " +
+                         $"waited={at - t.Created:0.#}s last-poll={last:0.#}s-ago polls={t.PairChecks}" +
+                         (t.Room != null ? $" room={t.Room.RoomId}" : "");
+            Log?.Invoke($"PAIR-SEARCH end now={at:0.###} {detail}");
+            foreach (var n in t.NodeIds)
+                _recentPairSearch[n] = (detail, at);
+            if (_recentPairSearch.Count > 4096)
+                foreach (var k in _recentPairSearch.OrderBy(kv => kv.Value.At).Take(_recentPairSearch.Count - 2048)
+                             .Select(kv => kv.Key).ToList())
+                    _recentPairSearch.Remove(k);
+        }
         if (now != null)
             foreach (var n in t.NodeIds)
                 if (n != except && _byNode.TryGetValue(n, out var u) && ReferenceEquals(u, t)) _ended[n] = now.Value;

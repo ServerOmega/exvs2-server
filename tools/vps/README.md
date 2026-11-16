@@ -47,3 +47,13 @@ and in `CardServerConfig.OnlineTag` add `"TagSecret": "<the matchmaker's secret>
 to `LanOnly` (the default) on a card server. Then restart that card server. The cabinet's `config.ini` `Server=` keeps pointing at its local card server.
 (Pointing `Server=` straight at `<VPS_IP>:28090` also matches, but then the cabinet's cards are created on the
 VPS instead of the PC.)
+
+## Pair-keep-searching test config
+
+`server.vps.pair-keep-searching.json` is the VPS config with `PairNeverCpu=true`,
+`PairCpuFallbackSeconds=0` and `PairSearchLog=true`. It is a reference only: do not
+`--force-config` it over a live `server.json` (that file holds MatchUrl, StunHost and
+the /tag secret). After a binary deploy, add or set those three keys on the existing
+VPS `Configurations/server.json` and restart `exvs2-mm`. Other policy stays the same
+(linked-world wait, regroup 75 s, SoloPairVsCpu off, CrossWorldTeamRooms off,
+ContinuePairMode=VsCpu so turning the flags off restores the current 12 s CPU room).

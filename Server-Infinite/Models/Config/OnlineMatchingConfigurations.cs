@@ -128,6 +128,17 @@ public class OnlineMatchingConfigurations
     /// two human solos waiting in class-solo (13) / free-solo (18) get one 4-human room (team vs the two solos), so a
     /// winning duo that continued as a team can meet the two losers who came back solo. false = never.</summary>
     public bool CrossWorldTeamRooms { get; set; } = false;
+    /// <summary>
+    /// Official-cabinet test: never answer a searching all-human duo (including a continued pair) with a CPU room;
+    /// keep them queued until real players arrive. Off by default. When on, overrides ContinuePairMode=VsCpu / Cancel
+    /// for those duos (4-human rooms still form immediately).
+    /// </summary>
+    public bool PairNeverCpu { get; set; } = false;
+    /// <summary>0 = same as PairNeverCpu (no CPU fallback for a searching duo). Negative (default -1) = unchanged.</summary>
+    public double PairCpuFallbackSeconds { get; set; } = -1;
+    /// <summary>Log every pair Entry / Check / Cancel / drop (PAIR-SEARCH). Auto-on when PairNeverCpu is true or
+    /// PairCpuFallbackSeconds is 0.</summary>
+    public bool PairSearchLog { get; set; } = false;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>

@@ -60,7 +60,10 @@
             "SoloPairVsCpuSeconds":  0,
             "SoloPairRegroupSeconds":  75,
             "SoloPairReturnWaitSeconds":  270,
-            "CrossWorldTeamRooms":  false
+            "CrossWorldTeamRooms":  false,
+            "PairNeverCpu":  false,
+            "PairCpuFallbackSeconds":  -1,
+            "PairSearchLog":  false
         },
         "OnlineTag":  {
             "OpenCodeExpiryDays":  7,
