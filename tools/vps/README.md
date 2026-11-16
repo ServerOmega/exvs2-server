@@ -56,4 +56,5 @@ VPS instead of the PC.)
 the /tag secret). After a binary deploy, add or set those three keys on the existing
 VPS `Configurations/server.json` and restart `exvs2-mm`. Other policy stays the same
 (linked-world wait, regroup 75 s, SoloPairVsCpu off, CrossWorldTeamRooms off,
-ContinuePairMode=VsCpu so turning the flags off restores the current 18 s CPU room).
+ContinuePairMode=VsCpu so turning the flags off restores the current 18 s CPU room;
+ContinuePairAfterCpuSeconds=2 for a pair re-entering after its own CPU room).

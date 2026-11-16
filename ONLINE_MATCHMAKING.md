@@ -58,6 +58,7 @@
   "ContinuePairMode": "VsCpu", // lone all-human pair: after ContinuePairSeconds, room vs 2 CPU stand-ins
   "ContinuePairSeconds": 18,   // original value; must stay under the game's ~30 s pair-search give-up (do not use 30)
   "ContinuePairScope": "AnyDuo",
+  "ContinuePairAfterCpuSeconds": 2, // pair back from its own humans-vs-CPU room: CPU room on the first poll (~3 s); first searches still wait 18 s
   "SoloPairVsCpuSeconds": 0,   // off: two leftover solos vs CPUs froze cabinets in testing
   "CrossWorldTeamRooms": false,// experimental: class/free pair vs two solos in the linked world; untested in-game
   "PairNeverCpu": false,       // test only: never send a waiting pair a CPU room (game still cancels at ~30 s)
@@ -414,6 +415,21 @@ would be ready with more margin before the second CheckMatching poll (the pair l
 every 15 s). 18 s was restored after the 2026-11-16 tests, and a pair that waited with only one other cabinet
 searching did get the CPU room at 18 s with no prompt.
 
+### ContinuePairAfterCpuSeconds (default 2)
+A pair that loses its ContinuePair CPU room and searches again can still hit the in-game partner-lost prompt
+before the usual 18 s CPU send (class test 2026-11-16 1:30 AM PT: the leader cancelled at 11.7 s; the partner
+had started searching about 10 s earlier). `ContinuePairAfterCpuSeconds` (default **2**, negative = off) shortens
+the wait for a lone all-human pair whose two humans were in a humans-vs-CPU room within `ContinuePairWindow`
+(default 900 s). That pair is sent its VsCpu room after `min(ContinuePairAfterCpuSeconds, ContinuePairSeconds)`,
+so the answer is ready on the leader's first CheckMatching poll at about 3 s. First-time searches still wait
+the full 18 s. A 4-human room still wins if one is ready. `PAIR-SEARCH` entry logs show `after-cpu=0/1` and
+`cpu-wait`.
+
+This is in the v0.5.0 build (deployed 16 November 2026, 1:50 AM PT) and is covered by unit tests. The after-cpu
+path itself has not yet been confirmed on real cabinets: the 1:54 AM and 1:57 AM PT four-cabinet runs formed
+human rooms immediately (four solos; then a pair plus two solos on the pair's first check at about 3 s), so
+the shortened CPU send did not have to fire.
+
 ### Solo pair vs CPU (off)
 `SoloPairVsCpuSeconds` could send two leftover solos versus CPUs after a short wait. In testing this froze
 cabinets, so it is **off by default** (0). Leave it off.
@@ -437,7 +453,7 @@ search by starting waiting Practice while the search continues; this server cann
 ### Optional game change (last resort, not in this build)
 There is research into a small game-side change that would raise the in-game pair-search timeout (about 30 s)
 toward the general matching timeout (about 150 s), so a pair could stay in search longer and closer to official
-waiting Practice. That work is a last resort, is not part of this pre-release, and this document does not include
+waiting Practice. That work is a last resort, is not part of this release, and this document does not include
 patch bytes or offsets.
 
 ### Pair-cancel quarantine
@@ -495,8 +511,10 @@ pair plus solos.
 * A room is never refilled or torn down when a member drops after the match: the protocol has no message for it.
   Rooms are also final once sent (no later 1v1-to-2v2 merge).
 * Ranked results are saved per card (`SaveVsmOnResult`); a side that never reports simply records nothing.
-* A pair that loses to CPUs and searches again can still get the in-game partner-lost prompt and a black screen
-  (under investigation; the quarantine stops a bad follow-up room, it does not remove the prompt).
+* A pair that loses to CPUs and searches again can still get the in-game partner-lost prompt and a black screen.
+  Mitigated in this build by `ContinuePairAfterCpuSeconds` (default 2): that pair is sent a CPU room on the
+  first poll (~3 s). Unit-tested; awaiting a real-cabinet confirmation of the after-cpu path. The quarantine
+  still stops a dirty follow-up room if a cancel does happen.
 * Class Match keeps solo (world 13) and team (world 14) in separate queues; a class pair cannot match two class
   solos with `CrossWorldTeamRooms` off.
 * Online tag across card servers and friend requests are implemented and were tested (see sections above);

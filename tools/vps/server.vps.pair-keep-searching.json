@@ -64,6 +64,7 @@
             "ContinuePairMode": "VsCpu",
             "ContinuePairSeconds": 18,
             "ContinuePairScope": "AnyDuo",
+            "ContinuePairAfterCpuSeconds": 2,
             "CpuPartnerCancelSeconds": 5,
             "PlaceCpuPartnerTeams": true,
             "SoloPairVsCpuSeconds": 0,
