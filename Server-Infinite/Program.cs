@@ -171,6 +171,7 @@ try
             NoCpuPartner = mm.NoCpuPartner,
             ContinuePairMode = ServerInfinite.Matchmaking.Matchmaker.ParseContinuePairMode(mm.ContinuePairMode),
             ContinuePairSeconds = mm.ContinuePairSeconds,
+            ContinuePairAfterCpuSeconds = mm.ContinuePairAfterCpuSeconds,
             ContinuePairScope = ServerInfinite.Matchmaking.Matchmaker.ParseContinuePairScope(mm.ContinuePairScope),
             CpuPartnerCancelSeconds = mm.CpuPartnerCancelSeconds,
             PlaceCpuPartnerTeams = mm.PlaceCpuPartnerTeams,
@@ -209,10 +210,10 @@ try
     var config = app.Services.GetRequiredService<IOptions<CardServerConfig>>().Value;
     Log.Information("Card server config: {@Config}", config.ToString());
     Log.Information("Matchmaker policy: NoCpuPartner={NoCpuPartner} AllowPartialRooms={AllowPartial} OneOnOneWorlds={OneOnOne} " +
-                    "LoneTeamVsCpu={LoneTeam} HumansTeamVsCpu={HumansVsCpu} CpuStandInSeats={StandIns} ContinuePair={ContinuePair}/{ContinuePairSeconds}s/{ContinuePairScope} CpuPartnerCancel={CpuPartnerCancel}s PlaceCpuPartnerTeams={PlaceCpuTeams} SoloPairVsCpu={SoloPair}s/wait-return {SoloPairReturn}s/regroup {SoloPairRegroup}s CrossWorldTeamRooms={CrossWorld} PairNeverCpu={PairNeverCpu} PairCpuFallback={PairCpuFallback}s PairSearchLog={PairSearchLog} PairCancelQuarantine={PairCancelQuarantine}s",
+                    "LoneTeamVsCpu={LoneTeam} HumansTeamVsCpu={HumansVsCpu} CpuStandInSeats={StandIns} ContinuePair={ContinuePair}/{ContinuePairSeconds}s/{ContinuePairScope}/after-cpu {ContinuePairAfterCpu}s CpuPartnerCancel={CpuPartnerCancel}s PlaceCpuPartnerTeams={PlaceCpuTeams} SoloPairVsCpu={SoloPair}s/wait-return {SoloPairReturn}s/regroup {SoloPairRegroup}s CrossWorldTeamRooms={CrossWorld} PairNeverCpu={PairNeverCpu} PairCpuFallback={PairCpuFallback}s PairSearchLog={PairSearchLog} PairCancelQuarantine={PairCancelQuarantine}s",
         config.OnlineMatching.NoCpuPartner, config.OnlineMatching.AllowPartialRooms, config.OnlineMatching.OneOnOneWorlds,
         config.OnlineMatching.LoneTeamVsCpu, config.OnlineMatching.HumansTeamVsCpu, config.OnlineMatching.CpuStandInSeats,
-        config.OnlineMatching.ContinuePairMode, config.OnlineMatching.ContinuePairSeconds, config.OnlineMatching.ContinuePairScope, config.OnlineMatching.CpuPartnerCancelSeconds, config.OnlineMatching.PlaceCpuPartnerTeams, config.OnlineMatching.SoloPairVsCpuSeconds, config.OnlineMatching.SoloPairReturnWaitSeconds, config.OnlineMatching.SoloPairRegroupSeconds, config.OnlineMatching.CrossWorldTeamRooms,
+        config.OnlineMatching.ContinuePairMode, config.OnlineMatching.ContinuePairSeconds, config.OnlineMatching.ContinuePairScope, config.OnlineMatching.ContinuePairAfterCpuSeconds, config.OnlineMatching.CpuPartnerCancelSeconds, config.OnlineMatching.PlaceCpuPartnerTeams, config.OnlineMatching.SoloPairVsCpuSeconds, config.OnlineMatching.SoloPairReturnWaitSeconds, config.OnlineMatching.SoloPairRegroupSeconds, config.OnlineMatching.CrossWorldTeamRooms,
         config.OnlineMatching.PairNeverCpu, config.OnlineMatching.PairCpuFallbackSeconds,
         config.OnlineMatching.PairSearchLog || config.OnlineMatching.PairNeverCpu || config.OnlineMatching.PairCpuFallbackSeconds == 0,
         config.OnlineMatching.PairCancelQuarantineSeconds);

@@ -100,6 +100,11 @@ public class OnlineMatchingConfigurations
     /// ContinuePairSeconds at or below ~12: a pair leader polls ~3 s after entry and then every ~15 s, and the cabinet
     /// gave up after 28-34 s, so the answer must be ready by the second poll.</summary>
     public string ContinuePairScope { get; set; } = "AnyDuo";
+    /// <summary>A pair re-entering right after its own humans-vs-CPU room (the ContinuePair CPU match) gets its CPU room
+    /// after this many seconds instead of ContinuePairSeconds (class test 2026-11-16 1:30 AM PT: after losing to the
+    /// CPUs the cab gave up at 11.7 s and showed the "continue with a CPU partner?" prompt). 2 = on the leader's first
+    /// poll (~3 s). Negative = off (use ContinuePairSeconds).</summary>
+    public double ContinuePairAfterCpuSeconds { get; set; } = 2;
     /// <summary>With NoCpuPartner: seconds before a 2v2 entry with a CPU partner ("N"), which is never placed, gets
     /// MATCH_CANCELED instead of waiting for the cabinet's own 150 s timeout. 0 = off.</summary>
     public double CpuPartnerCancelSeconds { get; set; } = 5;
