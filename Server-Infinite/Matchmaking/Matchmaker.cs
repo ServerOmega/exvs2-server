@@ -520,6 +520,119 @@ public sealed class Matchmaker
     // cabinets placed in a room (until they search again or the in-match window passes). Never exposed one by one.
     private readonly Dictionary<string, double> _statusSeen = new();
     private readonly Dictionary<string, (uint Room, double At)> _statusInMatch = new();
+
+    // ---- [exvs2-lobbies 2026-11-17] structured match events (Lobbies/StructuredEvents.cs, docs EVENTS.md) ----
+    /// <summary>Structured event sink (null = off). Called under the matchmaker lock; must not block (EventLogWriter only enqueues).</summary>
+    public Action<ServerInfinite.Lobbies.EventRecord>? Events { get; set; }
+    /// <summary>This run's id, part of every match id ("m-&lt;boot&gt;-&lt;room&gt;"). Also served by GET /status.</summary>
+    public string BootId { get; init; } = ServerInfinite.Lobbies.EventIds.NewBootId();
+    /// <summary>gap_warning when a human cabinet has not fetched its new room after this many seconds (0 = off).</summary>
+    public double RoomFetchWarnSeconds { get; set; } = 10;
+    public string? MatchIdOf(uint room) => ServerInfinite.Lobbies.EventIds.MatchId(BootId, room);
+
+    private sealed class EvRoom
+    {
+        public double At;
+        public string World = "";
+        public readonly Dictionary<uint, string?> CabByNode = new();
+        public readonly HashSet<uint> Pending = new();
+        public bool Warned;
+    }
+    private readonly Dictionary<uint, EvRoom> _evRooms = new();
+
+    private ServerInfinite.Lobbies.EventRecord Ev(string name) => new("mm", name);
+
+    private void Emit(ServerInfinite.Lobbies.EventRecord e)
+    {
+        try { Events?.Invoke(e); } catch (Exception) { /* logging only */ }
+    }
+
+    private static string? CabOf(Client c) => ServerInfinite.Lobbies.EventIds.Cab(c.PcbSerial);
+
+    private void EvQueueStart(Unit t, string? sourceIp)
+    {
+        if (Events == null) return;
+        var leader = t.Clients[0];
+        Emit(Ev(ServerInfinite.Lobbies.EventNames.QueueStart)
+            .With("cab", CabOf(leader)).With("node", leader.NodeId).With("apply", t.ApplyId).With("world", t.WorldName)
+            .With("slots", t.Slots).With("team", t.Humans.Count() > 1 ? t.Humans.Select(CabOf).OfType<string>().ToList() : null)
+            .With("cpu_partner", t.HasCpuPartner ? true : null)
+            .With("ip", ServerInfinite.Lobbies.EventIds.Ip(sourceIp)));
+    }
+
+    private void EvQueueStop(Unit t, double? now, string reason)
+    {
+        if (Events == null || t.Room != null || t.Clients.Count == 0) return;
+        var leader = t.Clients[0];
+        Emit(Ev(ServerInfinite.Lobbies.EventNames.QueueStop)
+            .With("cab", CabOf(leader)).With("node", leader.NodeId).With("apply", t.ApplyId).With("world", t.WorldName)
+            .With("reason", reason).With("waited_s", now is double n ? Math.Round(n - t.Created, 1) : null));
+    }
+
+    private void EvRoomCreated(Unit u, Room room)
+    {
+        if (Events == null || _evRooms.ContainsKey(room.RoomId)) return;
+        var ev = new EvRoom { At = room.At, World = u.WorldName };
+        foreach (var rc in room.Clients)
+            if (Unit.IsHuman(rc.Client))
+            {
+                ev.CabByNode[rc.Client.NodeId] = CabOf(rc.Client);
+                ev.Pending.Add(rc.Client.NodeId);
+            }
+        _evRooms[room.RoomId] = ev;
+        if (_evRooms.Count > 2048)
+            foreach (var k in _evRooms.OrderBy(kv => kv.Value.At).Take(_evRooms.Count - 1024).Select(kv => kv.Key).ToList())
+                _evRooms.Remove(k);
+        var humans = room.Clients.Where(rc => Unit.IsHuman(rc.Client)).ToList();
+        Emit(Ev(ServerInfinite.Lobbies.EventNames.RoomCreated)
+            .With("match", MatchIdOf(room.RoomId)).With("room", room.RoomId).With("world", u.WorldName)
+            .With("humans", humans.Count).With("seats", room.Clients.Count).With("cpu", room.Clients.Count - humans.Count)
+            .With("cabs", humans.Select(rc => CabOf(rc.Client) ?? "-").ToList())
+            .With("groups", humans.Select(rc => rc.GroupId).ToList())
+            .With("nodes", humans.Select(rc => rc.Client.NodeId).ToList()));
+    }
+
+    private void EvFetch(Unit t, uint nodeId, double now)
+    {
+        if (Events == null || t.Room == null || !_evRooms.TryGetValue(t.Room.RoomId, out var ev) || !ev.Pending.Remove(nodeId)) return;
+        var cab = ev.CabByNode.TryGetValue(nodeId, out var c) ? c : null;
+        var match = MatchIdOf(t.Room.RoomId);
+        Emit(Ev(ServerInfinite.Lobbies.EventNames.MatchFound)
+            .With("match", match).With("room", t.Room.RoomId).With("cab", cab).With("node", nodeId).With("apply", t.ApplyId)
+            .With("world", ev.World).With("wait_s", Math.Round(t.Room.At - t.Created, 1)).With("fetch_s", Math.Round(now - t.Room.At, 1)));
+        Emit(Ev(ServerInfinite.Lobbies.EventNames.LoadStart)
+            .With("match", match).With("room", t.Room.RoomId).With("cab", cab).With("node", nodeId));
+    }
+
+    private void EvRoomEnd(uint roomId, Client h, double sinceMatch, bool fetched, string reason)
+    {
+        if (Events == null) return;
+        var kind = reason.Split(' ')[0];
+        var match = MatchIdOf(roomId);
+        Emit(Ev(ServerInfinite.Lobbies.EventNames.RoomEnded)
+            .With("match", match).With("room", roomId).With("cab", CabOf(h)).With("node", h.NodeId)
+            .With("reason", kind).With("since_s", Math.Round(sinceMatch, 1)).With("fetched", fetched));
+        // a cancel right after the match, or no sign of life for RoomEndTimeoutSeconds, is how a drop looks from here
+        if (kind is "cancel-after-match" or "timeout")
+            Emit(Ev(ServerInfinite.Lobbies.EventNames.Disconnect)
+                .With("match", match).With("room", roomId).With("cab", CabOf(h)).With("node", h.NodeId)
+                .With("reason", kind).With("since_s", Math.Round(sinceMatch, 1)));
+    }
+
+    private void EvSweep(double now)
+    {
+        if (Events == null || RoomFetchWarnSeconds <= 0) return;
+        foreach (var (roomId, ev) in _evRooms)
+        {
+            if (ev.Warned || ev.Pending.Count == 0 || now - ev.At < RoomFetchWarnSeconds) continue;
+            ev.Warned = true;
+            foreach (var n in ev.Pending)
+                Emit(Ev(ServerInfinite.Lobbies.EventNames.GapWarning)
+                    .With("match", MatchIdOf(roomId)).With("room", roomId).With("cab", ev.CabByNode.GetValueOrDefault(n)).With("node", n)
+                    .With("stage", "fetch").With("after", ServerInfinite.Lobbies.EventNames.RoomCreated)
+                    .With("waited_s", Math.Round(now - ev.At, 1)).With("limit_s", RoomFetchWarnSeconds));
+        }
+    }
     private const int StatusTrackMax = 8192;
     private const int RoomTrackMax = 1024;
 
@@ -731,6 +844,7 @@ public sealed class Matchmaker
                 Drop(old, now, reason: "same cabinet entered again");
             foreach (var n in t.NodeIds) _byNode[n] = t;
             _queue.Add(t);
+            EvQueueStart(t, sourceIp);
             ReleaseQuarantineIfNewNode(t, now);
             if (IsQuarantinedUnit(t, now) && !t.QuarantineHoldLogged)
             {
@@ -809,6 +923,7 @@ public sealed class Matchmaker
             if (t.Room != null)
             {
                 NoteFetch(t.Room.RoomId, nodeId, now);
+                EvFetch(t, nodeId, now);
                 return (ErrorCode.Success, t.Room, t.ApplyId);
             }
             if (!_byNode.ContainsKey(nodeId))            // TryMatch dropped it (continue pair, no stand-in id): say so now
@@ -1331,6 +1446,7 @@ public sealed class Matchmaker
         if (!RoomEndLog || !_rooms.TryGetValue(roomId, out var tr) || tr.Ended.ContainsKey(node)) return;
         if (!tr.Humans.Any(h => h.NodeId == node)) return;
         tr.Ended[node] = (now, reason);
+        EvRoomEnd(roomId, tr.Humans.First(h => h.NodeId == node), now - tr.Room.At, tr.Fetched.ContainsKey(node), reason);
         var serial = tr.Humans.First(h => h.NodeId == node).PcbSerial;
         Log?.Invoke($"ROOM-END room={roomId} {tr.WorldName} node={node} serial={serial} reason={reason} " +
                     $"+{now - tr.Room.At:0.#}s since match fetched={FetchText(tr, node)} order={tr.Ended.Count}/{tr.Humans.Count}");
@@ -1641,6 +1757,7 @@ public sealed class Matchmaker
 
     private void RememberRoom(Unit u, Room room)
     {
+        EvRoomCreated(u, room);
         TrackRoom(u, room);
         foreach (var rc in room.Clients)
             if (Unit.IsHuman(rc.Client))
@@ -1911,6 +2028,7 @@ public sealed class Matchmaker
     {
         if (now != null) MaybeQuarantineDroppedDuo(t, now.Value, reason);
         if (reason != null) Log?.Invoke($"drop nodes=[{string.Join(",", t.NodeIds)}] reason={reason}");
+        if (reason != null) EvQueueStop(t, now, reason);
         if (WantPairSearchLog(t))
         {
             var at = now ?? t.LastSeen;
@@ -1938,6 +2056,7 @@ public sealed class Matchmaker
     {
         ExpireQuarantine(now);
         SweepRooms(now);
+        EvSweep(now);
         foreach (var t in _byNode.Values.Distinct().ToList())
         {
             // load test 2026-11-13: was LastSeen > StaleAfter + Timeout, so a cabinet that stopped polling stayed

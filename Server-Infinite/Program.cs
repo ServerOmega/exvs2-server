@@ -239,9 +239,29 @@ try
             StaleAfter = Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
             PostMatchWindow = mm.LogPostMatchTraffic ? 1800 : 0,
             FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0,
-            BindNodesToSource = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Security.BindMatchNodesToSourceIp
+            BindNodesToSource = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Security.BindMatchNodesToSourceIp,
+            Events = sp.GetRequiredService<ServerInfinite.Lobbies.IEventSink>() is { Enabled: true } sink ? sink.Emit : null,
+            RoomFetchWarnSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog.Gaps.RoomFetchSeconds,
         };
     });
+    // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*
+    builder.Services.AddSingleton<ServerInfinite.Lobbies.IEventSink>(sp =>
+    {
+        var sl = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog;
+        if (!sl.Enabled) return ServerInfinite.Lobbies.NullEventSink.Instance;
+        return new ServerInfinite.Lobbies.EventLogWriter(new ServerInfinite.Lobbies.EventLogOptions
+        {
+            Directory = string.IsNullOrWhiteSpace(sl.Directory) ? "./Logs/events" : sl.Directory,
+            RetentionDays = Math.Max(1, sl.RetentionDays),
+            MaxTotalBytes = Math.Max(1, sl.MaxTotalMegabytes) * 1024L * 1024L,
+            QueueCapacity = sl.QueueCapacity,
+        });
+    });
+    builder.Services.AddSingleton(sp => new ServerInfinite.Lobbies.CardEventTracker(
+        sp.GetRequiredService<ServerInfinite.Lobbies.IEventSink>(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog.Gaps));
+    builder.Services.AddHttpClient("mm-status");
+    builder.Services.AddHostedService<ServerInfinite.Lobbies.Hosting.StructuredEventsService>();
     // exvs2-lobbies 2026-11-16: public read-only GET /status (totals only, cached), Status.*
     builder.Services.AddSingleton(sp =>
     {
@@ -249,7 +269,10 @@ try
         return new ServerInfinite.Matchmaking.MatchmakerStatus(
             sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>(),
             () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
-            st.OnlineWindowSeconds, st.InMatchWindowSeconds, st.Version, st.CacheSeconds);
+            st.OnlineWindowSeconds, st.InMatchWindowSeconds, st.Version, st.CacheSeconds)
+        {
+            Boot = sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>().BootId,
+        };
     });
     // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic
     builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.MmsTrace
@@ -288,6 +311,12 @@ try
         config.Leaderboard.SubmitAfterResultSeconds, string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http /tag/leaderboard",
         config.Leaderboard.AcceptSubmissions, config.Leaderboard.MinMatches, config.Leaderboard.PublicPage,
         string.IsNullOrWhiteSpace(config.Leaderboard.RegionName) ? "-" : config.Leaderboard.RegionName);
+    Log.Information("StructuredLog: Enabled={Enabled} Directory={Dir} keep {Days} days / {Mb} MB, FetchMatchmakerBootId={Fetch}, " +
+                    "gaps fetch {Fetch2}s connect {Connect}s loading {Loading}s battle {Battle}s results {Results}s",
+        config.StructuredLog.Enabled, config.StructuredLog.Directory, config.StructuredLog.RetentionDays,
+        config.StructuredLog.MaxTotalMegabytes, config.StructuredLog.FetchMatchmakerBootId,
+        config.StructuredLog.Gaps.RoomFetchSeconds, config.StructuredLog.Gaps.ConnectSeconds,
+        config.StructuredLog.Gaps.LoadingSeconds, config.StructuredLog.Gaps.BattleSeconds, config.StructuredLog.Gaps.ResultsSeconds);
     Log.Information("Status: PublicStatus={Public} cache {Cache}s rate {Rate}/min burst {Burst} windows online {Online}s / in match {InMatch}s",
         config.Status.PublicStatus, config.Status.CacheSeconds, config.Status.RequestsPerMinute, config.Status.Burst,
         config.Status.OnlineWindowSeconds, config.Status.InMatchWindowSeconds);

@@ -14,7 +14,9 @@ public sealed record MatchmakerStatusReply(
     [property: JsonPropertyName("inMatch")] int InMatch,
     [property: JsonPropertyName("matches")] int Matches,
     [property: JsonPropertyName("updatedAt")] DateTime UpdatedAt,
-    [property: JsonPropertyName("cacheSeconds")] int CacheSeconds);
+    [property: JsonPropertyName("cacheSeconds")] int CacheSeconds,
+    // [exvs2-lobbies 2026-11-17] this run's id (start time, base36): card servers build the shared match id from it
+    [property: JsonPropertyName("boot"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Boot = null);
 
 /// <summary>
 /// [exvs2-lobbies 2026-11-16] Builds <see cref="MatchmakerStatusReply"/> from the matchmaker at most once per
@@ -51,6 +53,9 @@ public sealed class MatchmakerStatus
 
     public int CacheSeconds => _cacheSeconds;
 
+    /// <summary>Matchmaker boot id served as "boot" (null = omitted).</summary>
+    public string? Boot { get; init; }
+
     public MatchmakerStatusReply Get()
     {
         lock (_gate)
@@ -60,7 +65,7 @@ public sealed class MatchmakerStatus
             var c = _counts(now);
             var at = _utcNow();
             _cached = new MatchmakerStatusReply(ServiceName, _version, c.Online, c.Searching, c.InMatch, c.Matches,
-                new DateTime(at.Ticks - at.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc), _cacheSeconds);
+                new DateTime(at.Ticks - at.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc), _cacheSeconds, Boot);
             _cachedAt = now;
             return _cached;
         }

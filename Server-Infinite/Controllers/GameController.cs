@@ -18,10 +18,13 @@ public class GameController : BaseController<GameController>
     private readonly ServerDbContext context;
     private readonly ServerInfinite.Models.Config.CardServerConfig config;
     private readonly IServiceScopeFactory scopeFactory;
+    private readonly ServerInfinite.Lobbies.CardEventTracker? events;
     
     public GameController(IMediator mediator, ServerDbContext context,
-        IOptions<ServerInfinite.Models.Config.CardServerConfig> options, IServiceScopeFactory scopeFactory)
+        IOptions<ServerInfinite.Models.Config.CardServerConfig> options, IServiceScopeFactory scopeFactory,
+        ServerInfinite.Lobbies.CardEventTracker? events = null)
     {
+        this.events = events;
         this.mediator = mediator;
         this.context = context;
         this.config = options.Value;
@@ -64,10 +67,14 @@ public class GameController : BaseController<GameController>
             if (timedOut)
                 Logger.LogWarning("WATCHDOG {Type} not finished after {Ms} ms: replied Success early (empty body)", request.Type,
                     ServerInfinite.Lobbies.PostMatchWatchdog.Clamp(config.PostMatchWatchdogMs));
+            events?.Observe(request, reply);
             return Ok(reply);
         }
 
-        return Ok(await Dispatch(mediator, request, baseAddress));
+        var response = await Dispatch(mediator, request, baseAddress);
+        // exvs2-lobbies 2026-11-17: structured events (logging only; the reply is not touched; enqueue only, no disk)
+        events?.Observe(request, response);
+        return Ok(response);
     }
 
     private async Task<Response> Dispatch(IMediator mediator, Request request, string baseAddress)

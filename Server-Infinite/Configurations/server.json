@@ -34,6 +34,21 @@
         "ResetBadgeExpOnChange": false
       }
     },
+    "StructuredLog": {
+      "Enabled": true,
+      "Directory": "./Logs/events",
+      "RetentionDays": 14,
+      "MaxTotalMegabytes": 200,
+      "QueueCapacity": 20000,
+      "FetchMatchmakerBootId": true,
+      "Gaps": {
+        "RoomFetchSeconds": 10,
+        "ConnectSeconds": 40,
+        "LoadingSeconds": 20,
+        "BattleSeconds": 480,
+        "ResultsSeconds": 60
+      }
+    },
     "OnlineMatching": {
       "Enabled": false,
       "MatchUrl": "",

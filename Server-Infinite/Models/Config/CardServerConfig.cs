@@ -54,6 +54,9 @@ public class CardServerConfig
     // exvs2-lobbies: public read-only matchmaker status (GET /status, totals only), 2026-11-16
     public StatusConfigurations Status { get; set; } = new();
 
+    // exvs2-lobbies: structured match events (JSON lines, background writer), 2026-11-17
+    public StructuredLogConfigurations StructuredLog { get; set; } = new();
+
     public override string ToString()
     {
         var options = new JsonSerializerOptions
