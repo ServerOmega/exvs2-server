@@ -15,11 +15,17 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
 {
     private readonly ILogger<PreLoadCardQueryHandler> _logger;
     private readonly ServerDbContext _context;
+    private readonly ServerInfinite.Matchmaking.ICustomRoomClient? _rooms;
+    private readonly ServerInfinite.Models.Config.CustomRoomConfigurations _roomCfg;
 
-    public PreLoadCardQueryHandler(ILogger<PreLoadCardQueryHandler> logger, ServerDbContext context)
+    public PreLoadCardQueryHandler(ILogger<PreLoadCardQueryHandler> logger, ServerDbContext context,
+        Microsoft.Extensions.Options.IOptions<ServerInfinite.Models.Config.CardServerConfig>? options = null,
+        ServerInfinite.Matchmaking.ICustomRoomClient? rooms = null)
     {
         _logger = logger;
         _context = context;
+        _rooms = rooms;
+        _roomCfg = options?.Value.CustomRooms ?? new ServerInfinite.Models.Config.CustomRoomConfigurations();
     }
 
     public async Task<Response> Handle(PreLoadCardQuery query, CancellationToken cancellationToken)
@@ -178,6 +184,27 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
         };
         
         preLoadCardCommands.ForEach(command => command.Fill(cardProfile, response.pre_load_card));
+
+        // exvs2-lobbies 2026-11-17 (EXPERIMENTAL, CustomRooms.SendMatchingTag): Custom Match room picked on the LM today
+        if (_roomCfg.Enabled && _roomCfg.SendMatchingTag && _rooms != null && response.pre_load_card.matching_tag == null)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                var room = await _rooms.SelectedForAsync(response.pre_load_card.AmId, cts.Token);
+                if (room != null)
+                {
+                    response.pre_load_card.matching_tag = ServerInfinite.Matchmaking.CustomRoomReplies.MatchingTag(room,
+                        _roomCfg.SoloWorldId, _roomCfg.TeamWorldId);
+                    _logger.LogInformation("ROOM-TAG pilot={Pilot} room={Room} world={World} matching={Matching}",
+                        response.pre_load_card.AmId, room.RoomId, response.pre_load_card.matching_tag.WorldId, room.MatchingType);
+                }
+            }
+            catch (Exception e)
+            {
+                _logger.LogWarning("ROOM-TAG skipped: room registry unavailable ({Error})", e.GetBaseException().Message);
+            }
+        }
         
         return response;
     }

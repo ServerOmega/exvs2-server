@@ -109,6 +109,37 @@ try
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("tag-invites");
         return new ServerInfinite.Common.TagInvites.HttpTagInviteClient(http, url, cfg.OnlineTag.TagSecret);
     });
+    // exvs2-lobbies 2026-11-17: Custom Match rooms (store lives with /tag; card servers use /tag/rooms or LocalStore)
+    builder.Services.AddSingleton(sp =>
+    {
+        var cr = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.CustomRooms;
+        var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("CustomRooms");
+        var zone = TimeZoneInfo.Local;
+        if (!string.IsNullOrWhiteSpace(cr.TimeZone))
+        {
+            try { zone = TimeZoneInfo.FindSystemTimeZoneById(cr.TimeZone.Trim()); }
+            catch (Exception) { logger.LogWarning("CustomRooms.TimeZone {Zone} not found; using the local zone", cr.TimeZone); }
+        }
+        return new ServerInfinite.Matchmaking.CustomRoomStore(string.IsNullOrWhiteSpace(cr.StateFile) ? "custom_rooms.json" : cr.StateFile)
+        {
+            Zone = zone,
+            DayResetHour = Math.Clamp(cr.DayResetHour, 0, 23),
+            DefaultMemberLimit = Math.Clamp(cr.MaxMembers, 2u, ServerInfinite.Matchmaking.CustomRoomStore.MaxMemberLimit),
+            MaxRoomsPerOwner = Math.Max(1, cr.MaxRoomsPerOwner),
+            MaxRoomsPerPilot = Math.Max(1, cr.MaxRoomsPerPilot),
+            Log = m => logger.LogInformation("{Message}", m),
+        };
+    });
+    builder.Services.AddHttpClient("custom-rooms");
+    builder.Services.AddSingleton<ServerInfinite.Matchmaking.ICustomRoomClient>(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var url = cfg.CustomRooms.LocalStore ? null : ServerInfinite.Matchmaking.TagInviteUrl.Resolve(cfg.OnlineTag.InviteUrl, cfg.OnlineMatching.MatchUrl);
+        if (string.IsNullOrEmpty(url))
+            return new ServerInfinite.Matchmaking.InProcessCustomRoomClient(sp.GetRequiredService<ServerInfinite.Matchmaking.CustomRoomStore>());
+        var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("custom-rooms");
+        return new ServerInfinite.Common.CustomRooms.HttpCustomRoomClient(http, url, cfg.OnlineTag.TagSecret);
+    });
     // exvs2-lobbies 2026-11-15: friend requests / block lists (store lives with /tag; card servers use /tag/friends)
     builder.Services.AddSingleton(sp =>
     {

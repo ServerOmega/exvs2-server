@@ -57,6 +57,9 @@ public class CardServerConfig
     // exvs2-lobbies: structured match events (JSON lines, background writer), 2026-11-17
     public StructuredLogConfigurations StructuredLog { get; set; } = new();
 
+    // exvs2-lobbies: Custom Match rooms (LM LoadRoom / RegisterRoom), 2026-11-17
+    public CustomRoomConfigurations CustomRooms { get; set; } = new();
+
     public override string ToString()
     {
         var options = new JsonSerializerOptions

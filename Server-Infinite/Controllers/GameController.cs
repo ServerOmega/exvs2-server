@@ -5,6 +5,7 @@ using Microsoft.OpenApi.Extensions;
 using nue.protocol.exvs;
 using ServerInfinite.Handlers.Game;
 using ServerInfinite.Handlers.Game.Online;
+using ServerInfinite.Handlers.Game.CustomRooms;
 using ServerInfinite.Handlers.Game.Tournament;
 using ServerInfinite.Persistence;
 using Swan.Formatters;
@@ -123,6 +124,9 @@ public class GameController : BaseController<GameController>
             MethodType.MthdCheckResourceData => await mediator.Send(new CheckResourceDataQuery(request)),
             // exvs2-lobbies 2026-11-15: results-screen friend request / NG (306), forwarded to the matchmaker
             MethodType.MthdRegisterOption when config.Friends.Enabled => await mediator.Send(new RegisterOptionCommand(request)),
+            // exvs2-lobbies 2026-11-17: LM Custom Match room search (418) / room pick (419)
+            MethodType.MthdLoadRoom when config.CustomRooms.Enabled => await mediator.Send(new LoadRoomQuery(request)),
+            MethodType.MthdRegisterRoom when config.CustomRooms.Enabled => await mediator.Send(new RegisterRoomCommand(request)),
             // exvs2-lobbies results-hang fix #4: store-nothing answers for 205/211/225/306/406/407 (off by default)
             var t when config.PostMatchStubs && PostMatchStubCommandHandler.Methods.Contains(t)
                 => await mediator.Send(new PostMatchStubCommand(request)),
