@@ -17,8 +17,8 @@ public sealed class CustomRoom
     public string Name { get; set; } = "";
     public uint OwnerPilotId { get; set; }
     public string OwnerName { get; set; } = "";
-    /// <summary>1 = no MS restriction, 2 = MS restriction (upstream PrivateMatchRoom.TagType).</summary>
-    public uint TagType { get; set; } = 1;
+    /// <summary>LoadRoom RoomGroup.tag_type: 2 = listed by the LM, 4 = special slot. 1 is a legacy default and is emitted as 2.</summary>
+    public uint TagType { get; set; } = 2;
     /// <summary>1 = solo, 2 = team.</summary>
     public uint MatchingType { get; set; } = 1;
     public uint RuleType { get; set; } = 1;
@@ -33,7 +33,7 @@ public sealed class CustomRoom
 public sealed class CustomRoomOptions
 {
     public string Name { get; set; } = "";
-    public uint TagType { get; set; } = 1;
+    public uint TagType { get; set; } = 2;
     public uint MatchingType { get; set; } = 1;
     public uint RuleType { get; set; } = 1;
     public uint WorldId { get; set; }
@@ -140,7 +140,7 @@ public sealed class CustomRoomStore
     {
         if (ownerPilotId == 0) return new(CustomRoomStatus.Invalid);
         var o = options ?? new CustomRoomOptions();
-        if (o.MatchingType is not (1 or 2) || o.TagType is not (1 or 2)) return new(CustomRoomStatus.Invalid);
+        if (o.MatchingType is not (1 or 2) || o.TagType is not (1 or 2 or 4)) return new(CustomRoomStatus.Invalid);
         lock (_gate)
         {
             Prune();

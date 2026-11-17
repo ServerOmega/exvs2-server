@@ -10,13 +10,15 @@ namespace ServerInfinite.Handlers.Game.CustomRooms;
 
 // [exvs2-lobbies 2026-11-17] Live Monitor "カスタムマッチのルーム検索" (Custom Match room search).
 // Before this the LM got ErrServer "Unhandled case" for LoadRoom and showed "このカードは使用できません".
+// LoadRoom.status must be 1 (not 0) or the LM still shows that dialog; see CustomRoomReplies.
 
 public record LoadRoomQuery(Request Request) : IRequest<Response>;
 
 /// <summary>
 /// LoadRoom (418): request {is_card, access_code, chip_id, mucha_country_code}. Looks the card up like
 /// LoadMeetingCard (access code + chip id; unknown card → ErrServer, the LM's "card cannot be used"), then lists the
-/// rooms the card has joined today. An empty list is a valid reply. A registry outage also gives an empty list.
+/// rooms the card has joined today. An empty list is a valid Success reply (the LM shows NOROOM).
+/// A registry outage also gives an empty list. LoadRoom.status is 1; is_new_card true is left as-is (LM NOTUSE).
 /// </summary>
 public class LoadRoomQueryHandler : IRequestHandler<LoadRoomQuery, Response>
 {

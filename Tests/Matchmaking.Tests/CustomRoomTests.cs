@@ -216,7 +216,8 @@ public class CustomRoomTests
         Assert.True(back.load_room.ShouldSerializeIsNewCard());
         Assert.False(back.load_room.IsNewCard);
         Assert.True(back.load_room.ShouldSerializeStatus());
-        Assert.Equal(0u, back.load_room.Status);
+        Assert.Equal(CustomRoomReplies.LoadRoomStatusOk, back.load_room.Status);
+        Assert.Equal(1u, back.load_room.Status);
         Assert.Equal(AcidError.AcidSuccess, back.load_room.AcidError);
         Assert.Empty(back.load_room.rooms);
     }
@@ -255,6 +256,7 @@ public class CustomRoomTests
         var lr = CustomRoomReplies.LoadRoom(1, true, s.RoomsFor(1));
         Assert.True(lr.IsNewCard);
         Assert.Empty(lr.rooms);
+        Assert.Equal(CustomRoomReplies.LoadRoomStatusOk, lr.Status);
     }
 
     [Fact]
@@ -274,12 +276,28 @@ public class CustomRoomTests
         Assert.True(idx >= 0, "load_room (1418) not found");
         var len = bytes[idx + 2];
         var inner = bytes.AsSpan(idx + 3, len).ToArray();
-        // 08 AC 02 (pilot_id 300), 10 00 (is_new_card false), 20 00 (status 0), 28 00 (acid_error 0)
-        Assert.Equal(new byte[] { 0x08, 0xAC, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00 }, inner);
+        // 08 AC 02 (pilot_id 300), 10 00 (is_new_card false), 20 01 (status 1, required by the LM), 28 00 (acid_error 0)
+        Assert.Equal(new byte[] { 0x08, 0xAC, 0x02, 0x10, 0x00, 0x20, 0x01, 0x28, 0x00 }, inner);
+    }
+
+    [Fact]
+    public void LoadRoom_MapsLegacyTagTypeOneToListableTwo()
+    {
+        var s = NewStore();
+        var legacy = s.Create(1, "Owner", new CustomRoomOptions { TagType = 1 }).Room!;
+        var special = s.Create(2, "Owner", new CustomRoomOptions { TagType = 4 }).Room!;
+        Assert.Equal(2u, CustomRoomReplies.RoomGroup(legacy).TagType);
+        Assert.Equal(2u, CustomRoomReplies.RoomGroup(s.Create(3, "x").Room!).TagType);
+        Assert.Equal(4u, CustomRoomReplies.RoomGroup(special).TagType);
+        Assert.Equal(2u, CustomRoomReplies.ToLoadRoomTagType(0));
+        Assert.Equal(2u, CustomRoomReplies.ToLoadRoomTagType(1));
+        Assert.Equal(2u, CustomRoomReplies.ToLoadRoomTagType(2));
+        Assert.Equal(4u, CustomRoomReplies.ToLoadRoomTagType(4));
     }
 
     [Fact]
     public void RegisterRoom_StatusIsAlwaysSerialized()
+
     {
         var ok = RoundTrip(new Response { Type = MethodType.MthdRegisterRoom, RequestId = "1", Error = Error.Success,
             register_room = CustomRoomReplies.RegisterRoom(true) });

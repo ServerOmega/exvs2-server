@@ -1,6 +1,6 @@
 # Custom Match rooms (カスタムマッチ) — exvs2-lobbies, 2026-11-17
 
-Status: **card-server handlers built and tested locally (fake cards). Not deployed. Not tried on a real LM yet.**
+Status: **card-server handlers built and tested locally. A first live LM trial with status=0 showed "このカードは使用できません" even with a room; the reply was corrected against the vsac29 LM callback (status must be 1, listable tag_type 2). Not redeployed.**
 
 ## What the game sends
 
@@ -20,10 +20,10 @@ Before this branch the server answered both with `ErrServer "Unhandled case"`, a
 ## Flow (vsmobile replaced by the launcher)
 
 1. **Make a room** (launcher → its card server → matchmaker `POST /tag/rooms`): owner pilot id, solo/team
-   (`matchingType` 1/2), MS restriction (`tagType` 1/2), rule, member limit. Reply has the 6-character room code.
+   (`matchingType` 1/2), room kind (`tagType` 2 = listed by the LM, 4 = special slot; legacy 1 is stored but emitted as 2), rule, member limit. Reply has the 6-character room code.
 2. **Join** (`POST /tag/rooms/join {code, pilotId}`): friends type the code in their launcher.
 3. **LM room search** (LoadRoom): the card is looked up like LoadMeetingCard (access code + chip id; unknown card →
-   ErrServer as before). The reply lists the rooms the card joined today. No rooms → a valid empty list.
+   ErrServer as before). The reply lists the rooms the card joined today with `status = 1`. No rooms → a valid empty list (the LM shows NOROOM, not "cannot be used").
 4. **LM pick** (RegisterRoom): the registry records "pilot X plays room Y today" if X is a member (status 0), else status 1.
 5. **Next credit** (PreLoadCard, only with `CustomRooms.SendMatchingTag=true`): `matching_tag` carries the room id and
    `world_id` (6 solo / 7 team by default, or the room's own world). The cabinet's world override is static analysis
@@ -67,15 +67,22 @@ API (all JSON, camelCase; logical outcomes are 200 `{status, room}`):
 | `MaxMembers`, `MaxRoomsPerOwner`, `MaxRoomsPerPilot` | 32, 3, 10 | limits |
 | `ClassIdMin` / `ClassIdMax` | 1 / 4 | RoomGroup class bounds (Pilot … Over) |
 
+## What the LM actually checks (vsac29 `CAcSeqLmCustomMatch`)
+
+LoadRoom response callback: `[exe addr]` (thunk `[exe addr]`). WaitResponse: `[exe addr]`. Error window: `Proc_ErrorResponse` `[exe addr]`.
+
+* `Response.Error` must be `SUCCESS`. Then `load_room.status` must be **1** (clears dest `+0xa58` to 0). `status = 0` (what the first trial sent) is remapped to internal 4 and shown as **LM_BANAP_MES_ERROR_NOTUSE**. 2 = `LM_RPLY_DAT_ERR_3`, 3 = `LM_CUS_DIALOG_NOROOM`, 4 = `LM_CUS_DIALOG_COMP`.
+* On that success path, `is_new_card` is copied to `+0xa5c`. If it is true, WaitResponse shows NOTUSE (a new card cannot join rooms). `acid_error` is not consulted once status is 1.
+* Rooms are then copied (stride `0x78`). WaitResponse keeps a room only if `_time64` + the LM clock offset is inside `[start_date, end_date]` (Unix seconds, confirmed via the `_time64` import at `[exe addr]`) and `tag_type` is **2** (list, up to 7 rooms) or **4** (one special slot). Types 1 and 3 are skipped; if nothing remains, dest `+0xa8c` is set and the LM shows **LM_CUS_DIALOG_NOROOM**.
+* Class / win-rate / grade bounds are copied for display (defaults: class 1–4, win-rate max 100). They are not used as a keep-or-skip filter.
+* RegisterRoom is separate: callback `[exe addr]` treats `status = 0` as OK.
+
 ## Open questions (need the real LM / cabinet)
 
-1. Does the LM accept `status = 0` / `acid_error = ACID_SUCCESS` as OK for LoadRoom, and `status = 0` for RegisterRoom?
-   (Assumed; no LM-side code was read. The LM binary is not on the box.)
-2. What does the LM show for an empty list (a "no rooms" message is expected) and for a new (unregistered) card
-   (`is_new_card = true`, no rooms)?
-3. Units of `start_date` / `end_date` (sent as Unix seconds like other `end_date` fields) and whether the LM hides a
-   room whose window does not include "now".
-4. `win_rate_*`, `grade_*`, `policy` are not sent; if the LM requires them for display, add them.
+1. ~~Does the LM accept `status = 0` as OK for LoadRoom?~~ No. LoadRoom status must be 1. RegisterRoom status 0 is still OK.
+2. Confirmed from the exe: empty list (after the date/type filter) is NOROOM; `is_new_card = true` is NOTUSE. Still worth seeing those dialogs on the real LM.
+3. Date units are Unix seconds. A room whose window does not include "now" is skipped (same NOROOM path if all are skipped).
+4. `win_rate_*`, `grade_*`, `policy` are not sent; defaults apply if the fields are absent. Add them only if display looks wrong.
 5. Which world and attr2 the cabinet really uses after a `matching_tag` (watch MMS `EntryMatching` world/attr2 in the
    log with `SendMatchingTag=true`). If attr2 is not the room id, two rooms of the same type would share a bucket and
    the matchmaker needs a room key (next step below).
