@@ -42,30 +42,46 @@ No public-queue fallback and no CPU fill: a room world is a hard bucket in the m
   `OnlineMatching.MatchUrl` is set, else in-process. `CustomRooms.LocalStore=true` forces in-process (single-PC test
   where only the card server exe is swapped). Registry down → LoadRoom answers an empty list, RegisterRoom status 1.
 
-API (all JSON, camelCase; logical outcomes are 200 `{status, room}`):
+API (all JSON, camelCase; logical outcomes are 200 `{status, room, error}`; room codes never appear in URLs):
 
 | Method | Path | Body / reply |
 |---|---|---|
-| POST | `/tag/rooms` | `{ownerPilotId, ownerName, name, matchingType, tagType, ruleType, worldId, memberLimit}` |
-| POST | `/tag/rooms/join` | `{code, pilotId}` |
+| POST | `/tag/rooms` | `{ownerPilotId, ownerName, name, tagType, matchingType, ruleType, worldId, memberLimit, fesRuleType, comment, classIdMin, classIdMax, gradeIdMin, gradeIdMax, winRateUpper, winRateLower, timer, revengeFlag, randomStageOnly, startUtc, endUtc}` (see CUSTOM_ROOM_OPTIONS.md) |
+| POST | `/tag/rooms/join` | `{code, pilotId, name}` |
 | POST | `/tag/rooms/leave` | `{code, pilotId}` (owner leaving closes the room) |
+| POST | `/tag/rooms/close` | `{code, pilotId}` owner only |
 | POST | `/tag/rooms/register` | `{pilotId, roomId}` |
-| GET | `/tag/rooms/pilot/{pilotId}` | rooms the pilot can enter today |
-| GET | `/tag/rooms/pilot/{pilotId}/selected` | today's pick or 204 |
-| GET | `/tag/rooms/{code}` | room summary without member ids |
+| POST | `/tag/rooms/lookup` | `{code}` → room summary (settings + member count, no member ids / names) or 404 |
+| GET | `/tag/rooms/pilot/{pilotId}` | rooms the pilot is in today (scheduled ones included) |
+| GET | `/tag/rooms/pilot/{pilotId}/selected` | today's pick if it is open now, else 204 |
 
-## Config (`CardServerConfig.CustomRooms`)
+A card server whose matchmaker predates `/tag/rooms` gets 404 → treated as "registry down" (LM: empty list).
 
-| Key | Default | Meaning |
-|---|---|---|
-| `Enabled` | true | answer 418/419 (false = old Unhandled reply) |
-| `LocalStore` | false | keep the registry in this process |
-| `StateFile` | `custom_rooms.json` | registry state |
-| `SendMatchingTag` | **false** | EXPERIMENTAL PreLoadCard.matching_tag for today's pick |
-| `SoloWorldId` / `TeamWorldId` | 6 / 7 | default world_id |
-| `DayResetHour` / `TimeZone` | 0 / local | room expiry |
-| `MaxMembers`, `MaxRoomsPerOwner`, `MaxRoomsPerPilot` | 32, 3, 10 | limits |
-| `ClassIdMin` / `ClassIdMax` | 1 / 4 | RoomGroup class bounds (Pilot … Over) |
+## Web UI (card server, `/Cards/Rooms/{chip}`, API `/ui/rooms/*`)
+
+Menu button **Custom Match Rooms** on the card menu. Same auth model as Friends: access code + chip id in the POST
+body (never URL), the server maps the card to its wire pilot id and calls `ICustomRoomClient` (so with
+`LocalStore=false` it works across every card server on the same matchmaker).
+
+* **Make a room**: name (≤ 36 UTF-8 bytes, the cab shows 0x24 bytes), private / public, solo / team / mix, max players,
+  opens / closes (`HH:mm` in the room time zone; empty = now / daily reset), class from/to, win rate from/to, fes rule,
+  preset comment, unit setting rule (default **off**), and an *Experimental (cab side)* panel: battle timer, rematch,
+  random stage only. Event rooms (tag_type 1) are config/API only.
+* **Join by code** (case-insensitive, `ABC-DEF` dash ok). With `EnforceClassRange` (default true) a card whose class
+  (solo class for solo rooms, team class for team rooms, the higher for mix; none yet = Pilot) is outside the room's
+  class range is refused (the game itself never checks it).
+* **Today's rooms**: code + copy, kind/mode/open-or-scheduled/owner/"picked on the LM" chips, hours, players, class,
+  win rate, unit rule, fes rule, comment, members (names), **Leave** or (owner) **Close room** with a confirm.
+* Config: `CustomRooms.WebUi` (true) hides the API (404) when false; `CustomRooms.Enabled=false` hides it too.
+
+## Matchmaker: one bucket per room
+
+The cabinet sends `attr2 = PreLoadCard.matching_tag.id` (the room id) in worlds 6–9, 24, 26–33 (vsac29 attr table
+`[exe addr]`). `Matchmaker.IsCustomRoomWorld` marks those worlds; their bucket key is
+`game|version|world|attr1|room<attr2>`, so two rooms never mix, and attr3 (matching_attribute) never splits a room.
+`queue_start` events carry `custom_room=<id>` there. Room ids are unique per registry: card servers that should meet in
+the same rooms must share the matchmaker registry (`LocalStore=false`); a `LocalStore=true` server numbers its rooms
+from 1 too and could collide with another server's room 1 on the same matchmaker.
 
 ## What the LM actually checks (vsac29 `CAcSeqLmCustomMatch`)
 
@@ -82,24 +98,25 @@ LoadRoom response callback: `[exe addr]` (thunk `[exe addr]`). WaitResponse: `[e
 1. ~~Does the LM accept `status = 0` as OK for LoadRoom?~~ No. LoadRoom status must be 1. RegisterRoom status 0 is still OK.
 2. Confirmed from the exe: empty list (after the date/type filter) is NOROOM; `is_new_card = true` is NOTUSE. Still worth seeing those dialogs on the real LM.
 3. Date units are Unix seconds. A room whose window does not include "now" is skipped (same NOROOM path if all are skipped).
-4. `win_rate_*`, `grade_*`, `policy` are not sent; defaults apply if the fields are absent. Add them only if display looks wrong.
-5. Which world and attr2 the cabinet really uses after a `matching_tag` (watch MMS `EntryMatching` world/attr2 in the
-   log with `SendMatchingTag=true`). If attr2 is not the room id, two rooms of the same type would share a bucket and
-   the matchmaker needs a room key (next step below).
+4. `win_rate_*`, `grade_*`, `fes_rule_type`, `policy` are now sent when set (CUSTOM_ROOM_OPTIONS.md); default rooms
+   still omit them. Check the LM panel shows them as expected.
+5. attr2 = room id is read from the exe; confirm on LA with the new `custom_room` field on `queue_start`.
 
 ## Next steps (not built)
 
-* **Matchmaker room key**: when a cabinet enters a tag world, look up its am_id's pick in `CustomRoomStore` and add
-  the room id to the hard bucket key, so two rooms never mix even if attr2 is the same.
 * **Launcher room UI** (Windows WPF + Linux): a "Custom room" panel with *Create* (solo/team, MS restriction, limit) →
   shows the code with a copy button; *Join* (code box); *My rooms today* (list, leave/close). The launcher talks to its
-  local card server, which adds the card's wire pilot id and forwards to `/tag/rooms` with the shared secret (the
-  launcher never holds the secret). Card-server side endpoint for that: `/ui/rooms/*` scoped to the signed-in card.
+  local card server's `/ui/rooms/*` (built, see Web UI), which adds the card's wire pilot id and forwards to
+  `/tag/rooms` with the shared secret (the launcher never holds the secret).
 * Vsmobile-style public/event rooms (daily schedule) would be server-made rooms with every pilot treated as a member.
 
 ## Tests
 
-* `Tests/Matchmaking.Tests/CustomRoomTests.cs` (20): store, expiry/zone, persistence, LM reply wire layout
-  (field 1418 bytes), strict round trips, matching_tag, in-process client.
+* `Tests/Matchmaking.Tests/CustomRoomTests.cs`: store, options validation, scheduled rooms, names, close, expiry/zone,
+  persistence, LM reply wire layout, option fields in RoomGroup / matching_tag, in-process client.
+* `Tests/Matchmaking.Tests/MatchmakerTests.cs` / `StructuredEventTests.cs`: per-room buckets, `custom_room` event field.
+* `Tests/Server.Tests/CustomRoomsUiTests.cs`: web UI backend (card auth, HH:mm, class range, leave / close).
+* `Tests/Server.Tests/CustomRoomRegistryTests.cs`: real Kestrel `/tag/rooms` + `HttpCustomRoomClient` (secret, every
+  call, old-matchmaker 404) and two card servers sharing one registry (same room id → same matchmaker key).
 * `server-sketch/loadtest/custom_room_e2e.py` (exvs2-lobbies repo): real server, fake cards, strict proto2 parse with
   the exe schema; 15/15 in-process, 15/15 with the registry on a separate matchmaker, plus registry-down fallback.

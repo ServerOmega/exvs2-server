@@ -43,7 +43,14 @@ public class CustomRoomConfigurations
     /// <summary>Rooms one card may be a member of at a time (the LM lists them all).</summary>
     public int MaxRoomsPerPilot { get; set; } = 10;
 
-    /// <summary>Class bounds sent in LoadRoom.RoomGroup (1 = Pilot … 4 = Over).</summary>
+    /// <summary>Web UI join: refuse a card whose class (solo class for solo rooms, team class for team rooms, the higher
+    /// of the two for mix) is outside the room's class range. The game itself never checks it (LM display only).</summary>
+    public bool EnforceClassRange { get; set; } = true;
+
+    /// <summary>Show the Rooms page in the card web UI (ui/rooms). The LM handlers follow <see cref="Enabled"/>.</summary>
+    public bool WebUi { get; set; } = true;
+
+    /// <summary>Default class bounds for new rooms (1 = Pilot, 2 = Valiant, 3 = Ace, 4 = Over).</summary>
     public uint ClassIdMin { get; set; } = 1;
     public uint ClassIdMax { get; set; } = 4;
 }

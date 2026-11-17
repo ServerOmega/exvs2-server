@@ -46,6 +46,14 @@
                     @localizer["teams_title"]
                 </MudButton>
             </MudItem>
+            @* exvs2-lobbies 2026-11-17: Custom Match room codes *@
+            <MudItem xs="12" sm="6" Class="align-center">
+                <MudButton Color="Color.Secondary" FullWidth="true" Variant="Variant.Filled"
+                           StartIcon="@Icons.Material.Filled.MeetingRoom"
+                           OnClick="() => OnRoomsClicked()">
+                    @localizer["rooms_title"]
+                </MudButton>
+            </MudItem>
         </MudGrid>
     </MudItem>
     <MudItem xs="2" Class="my-auto"></MudItem>

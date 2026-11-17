@@ -127,10 +127,13 @@ try
             DefaultMemberLimit = Math.Clamp(cr.MaxMembers, 2u, ServerInfinite.Matchmaking.CustomRoomStore.MaxMemberLimit),
             MaxRoomsPerOwner = Math.Max(1, cr.MaxRoomsPerOwner),
             MaxRoomsPerPilot = Math.Max(1, cr.MaxRoomsPerPilot),
+            DefaultClassIdMin = Math.Clamp(cr.ClassIdMin, ServerInfinite.Matchmaking.CustomRoomLimits.ClassMin, ServerInfinite.Matchmaking.CustomRoomLimits.ClassMax),
+            DefaultClassIdMax = Math.Clamp(cr.ClassIdMax, ServerInfinite.Matchmaking.CustomRoomLimits.ClassMin, ServerInfinite.Matchmaking.CustomRoomLimits.ClassMax),
             Log = m => logger.LogInformation("{Message}", m),
         };
     });
     builder.Services.AddHttpClient("custom-rooms");
+    builder.Services.AddScoped<ServerInfinite.Handlers.UI.CustomRooms.CustomRoomsUiService>();
     builder.Services.AddSingleton<ServerInfinite.Matchmaking.ICustomRoomClient>(sp =>
     {
         var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;

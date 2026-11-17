@@ -37,7 +37,7 @@ public class CustomRoomTests
         var s = NewStore();
         s.MaxRoomsPerOwner = 2;
         Assert.Equal(CustomRoomStatus.Invalid, s.Create(0, "x").Status);
-        Assert.Equal(CustomRoomStatus.Invalid, s.Create(1, "x", new CustomRoomOptions { MatchingType = 3 }).Status);
+        Assert.Equal(CustomRoomStatus.Invalid, s.Create(1, "x", new CustomRoomOptions { MatchingType = 4 }).Status);
         Assert.Equal(CustomRoomStatus.Invalid, s.Create(1, "x", new CustomRoomOptions { TagType = 0 }).Status);
         Assert.True(s.Create(1, "x").Ok);
         Assert.True(s.Create(1, "x").Ok);
@@ -361,6 +361,178 @@ public class CustomRoomTests
         Assert.Equal(a.RoomId, (await c.SelectedForAsync(2))!.RoomId);
         Assert.True((await c.LeaveAsync(a.Code, 2)).Ok);
         Assert.Null(await c.SelectedForAsync(2));
+    }
+
+    // ---- [2026-11-17] room options / web UI ----
+
+    [Theory]
+    [InlineData(3u, 0u, 0u, 0u, true)]   // mix
+    [InlineData(1u, 15u, 0u, 0u, false)] // unknown fes rule
+    [InlineData(1u, 24u, 11u, 999u, true)]
+    [InlineData(1u, 0u, 12u, 0u, false)] // comment > 11
+    [InlineData(1u, 0u, 0u, 1000u, false)]
+    public void Create_ValidatesOptions(uint matching, uint fes, uint comment, uint timer, bool ok)
+    {
+        var s = NewStore();
+        var r = s.Create(1, "x", new CustomRoomOptions { MatchingType = matching, FesRuleType = fes, Comment = comment, Timer = timer });
+        Assert.Equal(ok, r.Ok);
+        if (!ok) Assert.False(string.IsNullOrEmpty(r.Error));
+    }
+
+    [Fact]
+    public void Create_ValidatesRangesNameAndHours()
+    {
+        var s = NewStore();
+        Assert.False(s.Create(1, "x", new CustomRoomOptions { ClassIdMin = 3, ClassIdMax = 2 }).Ok);
+        Assert.False(s.Create(1, "x", new CustomRoomOptions { ClassIdMax = 5 }).Ok);
+        Assert.False(s.Create(1, "x", new CustomRoomOptions { GradeIdMin = 0 }).Ok);
+        Assert.False(s.Create(1, "x", new CustomRoomOptions { WinRateUpper = 40, WinRateLower = 60 }).Ok);
+        Assert.False(s.Create(1, "x", new CustomRoomOptions { WinRateUpper = 101 }).Ok);
+        Assert.False(s.Create(1, "x", new CustomRoomOptions { Name = new string('あ', 13) }).Ok); // 39 bytes
+        Assert.True(s.Create(1, "x", new CustomRoomOptions { Name = new string('あ', 12) }).Ok);  // 36 bytes
+        Assert.False(s.Create(1, "x", new CustomRoomOptions { EndUtc = T0.AddDays(1).AddHours(1) }).Ok); // after reset
+        Assert.False(s.Create(1, "x", new CustomRoomOptions { StartUtc = T0.AddHours(3), EndUtc = T0.AddHours(2) }).Ok);
+        Assert.False(s.Create(1, "x", new CustomRoomOptions { EndUtc = T0.AddMinutes(-1) }).Ok);
+    }
+
+    [Fact]
+    public void Create_AppliesDefaults_AndStoreClassDefaults()
+    {
+        var s = NewStore();
+        s.DefaultClassIdMin = 2; s.DefaultClassIdMax = 3;
+        var r = s.Create(1, "Owner").Room!;
+        Assert.Equal((2u, 3u), (r.ClassIdMin, r.ClassIdMax));
+        Assert.Equal((1u, 11u), (r.GradeIdMin, r.GradeIdMax));
+        Assert.Equal((100u, 0u), (r.WinRateUpper, r.WinRateLower));
+        Assert.Equal("Owner", r.MemberNames[1]);
+        Assert.Equal(T0, r.StartUtc);
+    }
+
+    [Fact]
+    public void ScheduledRoom_IsListedButNotSelectableUntilItOpens()
+    {
+        var now = T0;
+        var s = new CustomRoomStore { UtcNow = () => now, Zone = TimeZoneInfo.Utc };
+        var a = s.Create(1, "x", new CustomRoomOptions { StartUtc = T0.AddHours(2), EndUtc = T0.AddHours(4) }).Room!;
+        Assert.Equal(T0.AddHours(2), a.OpensUtc);
+        Assert.Single(s.RoomsFor(1));
+        Assert.True(s.Register(1, a.RoomId).Ok);
+        Assert.Null(s.SelectedFor(1));
+        now = T0.AddHours(3);
+        Assert.Equal(a.RoomId, s.SelectedFor(1)!.RoomId);
+        now = T0.AddHours(5);
+        Assert.Empty(s.RoomsFor(1));
+    }
+
+    [Fact]
+    public void JoinNames_LeaveDropsName_CloseIsOwnerOnly()
+    {
+        var s = NewStore();
+        var a = s.Create(1, "Owner").Room!;
+        var j = s.Join(a.Code, 2, "Guest").Room!;
+        Assert.Equal("Guest", j.MemberNames[2]);
+        Assert.Equal("Renamed", s.Join(a.Code, 2, "Renamed").Room!.MemberNames[2]);
+        Assert.Equal(CustomRoomStatus.NotOwner, s.Close(a.Code, 2).Status);
+        Assert.False(s.Leave(a.Code, 2).Room!.MemberNames.ContainsKey(2));
+        s.Join(a.Code, 3);
+        Assert.Equal(CustomRoomStatus.NotFound, s.Close("ZZZZZZ", 1).Status);
+        Assert.True(s.Close(a.Code, 1).Ok);
+        Assert.Null(s.Get(a.Code));
+        Assert.Empty(s.RoomsFor(3));
+    }
+
+    [Fact]
+    public void Summary_HidesMembers_KeepsCount()
+    {
+        var s = NewStore();
+        var a = s.Create(1, "Owner").Room!;
+        s.Join(a.Code, 2, "Guest");
+        var v = CustomRoomStore.Summary(s.Get(a.Code))!;
+        Assert.Empty(v.Members);
+        Assert.Empty(v.MemberNames);
+        Assert.Equal(2, v.MemberCount);
+        Assert.Null(CustomRoomStore.Summary(null));
+    }
+
+    [Fact]
+    public void LoadRoom_CarriesRoomOptions()
+    {
+        var s = NewStore();
+        var a = s.Create(1, "Owner", new CustomRoomOptions
+        {
+            MatchingType = 3, TagType = 4, RuleType = 0, ClassIdMin = 2, ClassIdMax = 3, GradeIdMin = 4, GradeIdMax = 9,
+            WinRateUpper = 70, WinRateLower = 30, FesRuleType = 12, Comment = 5,
+        }).Room!;
+        var g = RoundTrip(new Response
+        {
+            Type = MethodType.MthdLoadRoom, RequestId = "1", Error = Error.Success,
+            load_room = CustomRoomReplies.LoadRoom(1, false, s.RoomsFor(1), 1, 4),
+        }).load_room.rooms.Single();
+        Assert.Equal(4u, g.TagType);
+        Assert.Equal(3u, g.MatchingType);
+        Assert.Equal((2u, 3u), (g.ClassIdMin, g.ClassIdMax));
+        Assert.Equal((4u, 9u), (g.GradeIdMin, g.GradeIdMax));
+        Assert.Equal(70u, g.WinRateMin); // field 9 = upper bound (LM shows "9%~10%")
+        Assert.Equal(30u, g.WinRateMax);
+        Assert.Equal(12u, g.FesRuleType);
+        Assert.Equal(5u, g.Policy);
+        Assert.Equal(0u, g.RuleType);
+    }
+
+    [Fact]
+    public void LoadRoom_DefaultRoom_LeavesOptionalFieldsUnset()
+    {
+        var s = NewStore();
+        s.Create(1, "Owner");
+        var g = CustomRoomReplies.RoomGroup(s.RoomsFor(1).Single());
+        Assert.False(g.ShouldSerializeWinRateMin());
+        Assert.False(g.ShouldSerializeFesRuleType());
+        Assert.False(g.ShouldSerializePolicy());
+    }
+
+    [Fact]
+    public void LoadRoom_StartDate_IsTheOpeningTime()
+    {
+        var s = NewStore();
+        var a = s.Create(1, "x", new CustomRoomOptions { StartUtc = T0.AddHours(1) }).Room!;
+        var g = CustomRoomReplies.RoomGroup(a);
+        Assert.Equal((ulong)new DateTimeOffset(T0.AddHours(1)).ToUnixTimeSeconds(), g.StartDate);
+    }
+
+    [Fact]
+    public void MatchingTag_CarriesCabinetOptions_OnlyWhenSet()
+    {
+        var s = NewStore();
+        var plain = CustomRoomReplies.MatchingTag(s.Create(1, "a").Room!, 6, 7);
+        Assert.False(plain.ShouldSerializeTimer());
+        Assert.False(plain.ShouldSerializeFesRuleType());
+        Assert.False(plain.ShouldSerializeRevengeFlag());
+        Assert.False(plain.ShouldSerializeRandomstageOnlyFlag());
+        var t = CustomRoomReplies.MatchingTag(s.Create(2, "b", new CustomRoomOptions
+        {
+            Timer = 120, FesRuleType = 3, RevengeFlag = true, RandomStageOnly = true, MatchingType = 3,
+        }).Room!, 6, 7);
+        Assert.Equal(120u, t.Timer);
+        Assert.Equal(3u, t.FesRuleType);
+        Assert.True(t.RevengeFlag);
+        Assert.True(t.RandomstageOnlyFlag);
+        Assert.Equal(3u, t.MatchingType);
+        Assert.Equal(6u, t.WorldId); // mix uses the solo world
+    }
+
+    [Fact]
+    public async Task InProcessClient_JoinWithName_Close_AndSummary()
+    {
+        var s = NewStore();
+        ICustomRoomClient c = new InProcessCustomRoomClient(s);
+        var a = (await c.CreateAsync(1, "a", new CustomRoomOptions())).Room!;
+        Assert.Equal("Bee", (await c.JoinAsync(a.Code, 2, "Bee")).Room!.MemberNames[2]);
+        var v = (await c.GetAsync(a.Code))!;
+        Assert.Empty(v.Members);
+        Assert.Equal(2, v.MemberCount);
+        Assert.Equal(CustomRoomStatus.NotOwner, (await c.CloseAsync(a.Code, 2)).Status);
+        Assert.True((await c.CloseAsync(a.Code, 1)).Ok);
+        Assert.Null(await c.GetAsync(a.Code));
     }
 
     private static int IndexOf(byte[] hay, byte[] needle)

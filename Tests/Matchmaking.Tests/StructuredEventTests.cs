@@ -526,4 +526,23 @@ public class StructuredEventTests
         Assert.Single(events);
         Assert.False(MatchTimeline.Build(events, "m-zz-9").Found);
     }
+
+    [Fact]
+    public void QueueStart_LogsCustomRoomId_OnlyInTagWorlds()
+    {
+        var sink = new ListEventSink();
+        var mm = NewMm(sink);
+        var room = Entry(301, SerialA, IpA, 8000111, world: 6);
+        room.Myplayer.Parameters[1].parameter = 42;
+        mm.Entry(room, 0);
+        var casual = Entry(302, SerialB, IpB, 8000222, world: 20);
+        casual.Myplayer.Parameters[1].parameter = 5;
+        mm.Entry(casual, 0);
+        var starts = sink.Snapshot().Where(e => e.Ev == EventNames.QueueStart).ToList();
+        Assert.Equal(2, starts.Count);
+        Assert.Equal(42L, starts[0].Get("custom_room"));
+        Assert.Null(starts[1].Get("custom_room"));
+        Assert.True(Matchmaker.IsCustomRoomWorld(26));
+        Assert.False(Matchmaker.IsCustomRoomWorld(5));
+    }
 }

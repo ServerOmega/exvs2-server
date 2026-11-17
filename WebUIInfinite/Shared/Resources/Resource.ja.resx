@@ -1465,4 +1465,268 @@
   <data name="teams_open_page" xml:space="preserve">
     <value>チームページを開く</value>
   </data>
+  <data name="rooms_title" xml:space="preserve">
+    <value>カスタムマッチ ルーム</value>
+  </data>
+  <data name="rooms_help" xml:space="preserve">
+    <value>ルームコードを作って共有するか、フレンドのコードで参加します。参加中のルームはLMのカスタムマッチメニューに表示されます。そこで選んでから筐体でカスタムマッチを選んでください。ルームは日替わり時刻に閉じます。</value>
+  </data>
+  <data name="rooms_clock" xml:space="preserve">
+    <value>現在 {0} ・ 終了 {1} ({2})</value>
+  </data>
+  <data name="rooms_join_title" xml:space="preserve">
+    <value>ルームに参加</value>
+  </data>
+  <data name="rooms_code" xml:space="preserve">
+    <value>ルームコード</value>
+  </data>
+  <data name="rooms_join" xml:space="preserve">
+    <value>参加</value>
+  </data>
+  <data name="rooms_your_class" xml:space="preserve">
+    <value>あなたのクラス: シャッフル {0} / チーム {1}</value>
+  </data>
+  <data name="rooms_create_title" xml:space="preserve">
+    <value>ルームを作成</value>
+  </data>
+  <data name="rooms_name" xml:space="preserve">
+    <value>ルーム名</value>
+  </data>
+  <data name="rooms_name_hint" xml:space="preserve">
+    <value>筐体のカードタッチ画面に表示（全角12文字まで）。空欄ならコード。</value>
+  </data>
+  <data name="rooms_kind" xml:space="preserve">
+    <value>ルーム種別</value>
+  </data>
+  <data name="rooms_kind_private" xml:space="preserve">
+    <value>プライベート</value>
+  </data>
+  <data name="rooms_kind_public" xml:space="preserve">
+    <value>パブリック</value>
+  </data>
+  <data name="rooms_mode" xml:space="preserve">
+    <value>モード</value>
+  </data>
+  <data name="rooms_mode_solo" xml:space="preserve">
+    <value>シャッフル</value>
+  </data>
+  <data name="rooms_mode_team" xml:space="preserve">
+    <value>チーム</value>
+  </data>
+  <data name="rooms_mode_mix" xml:space="preserve">
+    <value>ミックス</value>
+  </data>
+  <data name="rooms_members" xml:space="preserve">
+    <value>最大人数</value>
+  </data>
+  <data name="rooms_start" xml:space="preserve">
+    <value>開始</value>
+  </data>
+  <data name="rooms_start_hint" xml:space="preserve">
+    <value>空欄＝今すぐ</value>
+  </data>
+  <data name="rooms_end" xml:space="preserve">
+    <value>終了</value>
+  </data>
+  <data name="rooms_end_hint" xml:space="preserve">
+    <value>空欄＝日替わり</value>
+  </data>
+  <data name="rooms_class_min" xml:space="preserve">
+    <value>クラス（下限）</value>
+  </data>
+  <data name="rooms_class_max" xml:space="preserve">
+    <value>クラス（上限）</value>
+  </data>
+  <data name="rooms_class_1" xml:space="preserve">
+    <value>パイロット</value>
+  </data>
+  <data name="rooms_class_2" xml:space="preserve">
+    <value>ヴァリアント</value>
+  </data>
+  <data name="rooms_class_3" xml:space="preserve">
+    <value>エース</value>
+  </data>
+  <data name="rooms_class_4" xml:space="preserve">
+    <value>オーバー</value>
+  </data>
+  <data name="rooms_winrate_low" xml:space="preserve">
+    <value>勝率（下限）</value>
+  </data>
+  <data name="rooms_winrate_high" xml:space="preserve">
+    <value>勝率（上限）</value>
+  </data>
+  <data name="rooms_winrate" xml:space="preserve">
+    <value>勝率</value>
+  </data>
+  <data name="rooms_fes" xml:space="preserve">
+    <value>フェスルール</value>
+  </data>
+  <data name="rooms_fes_none" xml:space="preserve">
+    <value>なし</value>
+  </data>
+  <data name="rooms_fes_1" xml:space="preserve">
+    <value>デュアル</value>
+  </data>
+  <data name="rooms_fes_2" xml:space="preserve">
+    <value>スコア</value>
+  </data>
+  <data name="rooms_fes_3" xml:space="preserve">
+    <value>バースト</value>
+  </data>
+  <data name="rooms_fes_4" xml:space="preserve">
+    <value>Aスコア</value>
+  </data>
+  <data name="rooms_fes_5" xml:space="preserve">
+    <value>Aブースト</value>
+  </data>
+  <data name="rooms_fes_6" xml:space="preserve">
+    <value>アンリミテッド</value>
+  </data>
+  <data name="rooms_fes_7" xml:space="preserve">
+    <value>無限</value>
+  </data>
+  <data name="rooms_fes_one" xml:space="preserve">
+    <value>ワン ({0})</value>
+  </data>
+  <data name="rooms_fes_onexu" xml:space="preserve">
+    <value>ワンXU ({0})</value>
+  </data>
+  <data name="rooms_comment" xml:space="preserve">
+    <value>コメント</value>
+  </data>
+  <data name="rooms_comment_none" xml:space="preserve">
+    <value>なし</value>
+  </data>
+  <data name="rooms_comment_n" xml:space="preserve">
+    <value>定型メッセージ {0}</value>
+  </data>
+  <data name="rooms_unit_rule" xml:space="preserve">
+    <value>機体設定ルール（LMで「あり」表示）</value>
+  </data>
+  <data name="rooms_unit_rule_short" xml:space="preserve">
+    <value>機体設定ルール</value>
+  </data>
+  <data name="rooms_unit_rule_hint" xml:space="preserve">
+    <value>LM表示のみ。機体リストは送らないため全機体使用可能です。</value>
+  </data>
+  <data name="rooms_advanced" xml:space="preserve">
+    <value>実験的（筐体側）</value>
+  </data>
+  <data name="rooms_advanced_hint" xml:space="preserve">
+    <value>LMには表示されず筐体が読み取ります。実戦では未検証です。</value>
+  </data>
+  <data name="rooms_timer" xml:space="preserve">
+    <value>対戦タイマー（秒）</value>
+  </data>
+  <data name="rooms_timer_hint" xml:space="preserve">
+    <value>0＝通常</value>
+  </data>
+  <data name="rooms_timer_short" xml:space="preserve">
+    <value>タイマー {0}秒</value>
+  </data>
+  <data name="rooms_revenge" xml:space="preserve">
+    <value>リベンジ</value>
+  </data>
+  <data name="rooms_random_stage" xml:space="preserve">
+    <value>ランダムステージのみ</value>
+  </data>
+  <data name="rooms_create" xml:space="preserve">
+    <value>ルームコードを作成</value>
+  </data>
+  <data name="rooms_today" xml:space="preserve">
+    <value>本日のルーム</value>
+  </data>
+  <data name="rooms_refresh" xml:space="preserve">
+    <value>更新</value>
+  </data>
+  <data name="rooms_empty" xml:space="preserve">
+    <value>参加中のルームはありません。作成するかコードで参加してください。</value>
+  </data>
+  <data name="rooms_unnamed" xml:space="preserve">
+    <value>（名前なし）</value>
+  </data>
+  <data name="rooms_copy" xml:space="preserve">
+    <value>コードをコピー</value>
+  </data>
+  <data name="rooms_copied" xml:space="preserve">
+    <value>ルームコードをコピーしました。</value>
+  </data>
+  <data name="rooms_open" xml:space="preserve">
+    <value>開催中</value>
+  </data>
+  <data name="rooms_scheduled" xml:space="preserve">
+    <value>開始前</value>
+  </data>
+  <data name="rooms_owner" xml:space="preserve">
+    <value>オーナー</value>
+  </data>
+  <data name="rooms_selected" xml:space="preserve">
+    <value>LMで選択中</value>
+  </data>
+  <data name="rooms_hours" xml:space="preserve">
+    <value>開催時間</value>
+  </data>
+  <data name="rooms_players" xml:space="preserve">
+    <value>人数</value>
+  </data>
+  <data name="rooms_class" xml:space="preserve">
+    <value>クラス</value>
+  </data>
+  <data name="rooms_on" xml:space="preserve">
+    <value>あり</value>
+  </data>
+  <data name="rooms_off" xml:space="preserve">
+    <value>なし</value>
+  </data>
+  <data name="rooms_member_list" xml:space="preserve">
+    <value>メンバー</value>
+  </data>
+  <data name="rooms_close" xml:space="preserve">
+    <value>ルームを閉じる</value>
+  </data>
+  <data name="rooms_leave" xml:space="preserve">
+    <value>退出</value>
+  </data>
+  <data name="rooms_cancel" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="rooms_confirm_close" xml:space="preserve">
+    <value>「{0}」を全員分閉じますか？</value>
+  </data>
+  <data name="rooms_confirm_leave" xml:space="preserve">
+    <value>「{0}」から退出しますか？</value>
+  </data>
+  <data name="rooms_created" xml:space="preserve">
+    <value>ルームを作成しました。コードを共有してください。</value>
+  </data>
+  <data name="rooms_joined" xml:space="preserve">
+    <value>参加しました。LMでルームを選んでください。</value>
+  </data>
+  <data name="rooms_range_invalid" xml:space="preserve">
+    <value>クラスと勝率の範囲を確認してください。</value>
+  </data>
+  <data name="rooms_unavailable" xml:space="preserve">
+    <value>現在ルームを利用できません。</value>
+  </data>
+  <data name="rooms_disabled" xml:space="preserve">
+    <value>このサーバーではカスタムマッチルームは無効です。</value>
+  </data>
+  <data name="rooms_status_NotFound" xml:space="preserve">
+    <value>そのコードの開催中ルームはありません。</value>
+  </data>
+  <data name="rooms_status_Full" xml:space="preserve">
+    <value>そのルームは満員です。</value>
+  </data>
+  <data name="rooms_status_NotMember" xml:space="preserve">
+    <value>そのルームに参加していません。</value>
+  </data>
+  <data name="rooms_status_TooManyRooms" xml:space="preserve">
+    <value>ルーム数の上限です。</value>
+  </data>
+  <data name="rooms_status_NotOwner" xml:space="preserve">
+    <value>オーナーのみ操作できます。</value>
+  </data>
+  <data name="rooms_status_NotAllowed" xml:space="preserve">
+    <value>クラスがこのルームの範囲外です。</value>
+  </data>
 </root>

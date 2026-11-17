@@ -1693,4 +1693,268 @@
   <data name="leaderboard_name_hidden" xml:space="preserve">
     <value>Your name will be hidden on the leaderboards.</value>
   </data>
+  <data name="rooms_title" xml:space="preserve">
+    <value>Custom Match Rooms</value>
+  </data>
+  <data name="rooms_help" xml:space="preserve">
+    <value>Make a room code and share it, or join a friend's room by code. Rooms you are in show up in the LM's Custom Match menu; pick one there, then choose Custom Match on the cab. Rooms close at the daily reset.</value>
+  </data>
+  <data name="rooms_clock" xml:space="preserve">
+    <value>Now {0} · rooms close {1} ({2})</value>
+  </data>
+  <data name="rooms_join_title" xml:space="preserve">
+    <value>Join a room</value>
+  </data>
+  <data name="rooms_code" xml:space="preserve">
+    <value>Room code</value>
+  </data>
+  <data name="rooms_join" xml:space="preserve">
+    <value>Join</value>
+  </data>
+  <data name="rooms_your_class" xml:space="preserve">
+    <value>Your class: solo {0}, team {1}</value>
+  </data>
+  <data name="rooms_create_title" xml:space="preserve">
+    <value>Make a room</value>
+  </data>
+  <data name="rooms_name" xml:space="preserve">
+    <value>Room name</value>
+  </data>
+  <data name="rooms_name_hint" xml:space="preserve">
+    <value>Shown on the cab's card-touch screen (about 12 Japanese or 36 Latin characters). Empty = the code.</value>
+  </data>
+  <data name="rooms_kind" xml:space="preserve">
+    <value>Room type</value>
+  </data>
+  <data name="rooms_kind_private" xml:space="preserve">
+    <value>Private</value>
+  </data>
+  <data name="rooms_kind_public" xml:space="preserve">
+    <value>Public</value>
+  </data>
+  <data name="rooms_mode" xml:space="preserve">
+    <value>Mode</value>
+  </data>
+  <data name="rooms_mode_solo" xml:space="preserve">
+    <value>Solo (shuffle)</value>
+  </data>
+  <data name="rooms_mode_team" xml:space="preserve">
+    <value>Team</value>
+  </data>
+  <data name="rooms_mode_mix" xml:space="preserve">
+    <value>Mix</value>
+  </data>
+  <data name="rooms_members" xml:space="preserve">
+    <value>Max players</value>
+  </data>
+  <data name="rooms_start" xml:space="preserve">
+    <value>Opens</value>
+  </data>
+  <data name="rooms_start_hint" xml:space="preserve">
+    <value>Empty = now</value>
+  </data>
+  <data name="rooms_end" xml:space="preserve">
+    <value>Closes</value>
+  </data>
+  <data name="rooms_end_hint" xml:space="preserve">
+    <value>Empty = reset</value>
+  </data>
+  <data name="rooms_class_min" xml:space="preserve">
+    <value>Class from</value>
+  </data>
+  <data name="rooms_class_max" xml:space="preserve">
+    <value>Class to</value>
+  </data>
+  <data name="rooms_class_1" xml:space="preserve">
+    <value>Pilot</value>
+  </data>
+  <data name="rooms_class_2" xml:space="preserve">
+    <value>Valiant</value>
+  </data>
+  <data name="rooms_class_3" xml:space="preserve">
+    <value>Ace</value>
+  </data>
+  <data name="rooms_class_4" xml:space="preserve">
+    <value>Over</value>
+  </data>
+  <data name="rooms_winrate_low" xml:space="preserve">
+    <value>Win rate from</value>
+  </data>
+  <data name="rooms_winrate_high" xml:space="preserve">
+    <value>Win rate to</value>
+  </data>
+  <data name="rooms_winrate" xml:space="preserve">
+    <value>Win rate</value>
+  </data>
+  <data name="rooms_fes" xml:space="preserve">
+    <value>Fes rule</value>
+  </data>
+  <data name="rooms_fes_none" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="rooms_fes_1" xml:space="preserve">
+    <value>Dual</value>
+  </data>
+  <data name="rooms_fes_2" xml:space="preserve">
+    <value>Score</value>
+  </data>
+  <data name="rooms_fes_3" xml:space="preserve">
+    <value>Burst</value>
+  </data>
+  <data name="rooms_fes_4" xml:space="preserve">
+    <value>A-Score</value>
+  </data>
+  <data name="rooms_fes_5" xml:space="preserve">
+    <value>A-Boost</value>
+  </data>
+  <data name="rooms_fes_6" xml:space="preserve">
+    <value>Unlimited</value>
+  </data>
+  <data name="rooms_fes_7" xml:space="preserve">
+    <value>Mugen</value>
+  </data>
+  <data name="rooms_fes_one" xml:space="preserve">
+    <value>One ({0})</value>
+  </data>
+  <data name="rooms_fes_onexu" xml:space="preserve">
+    <value>One XU ({0})</value>
+  </data>
+  <data name="rooms_comment" xml:space="preserve">
+    <value>Comment</value>
+  </data>
+  <data name="rooms_comment_none" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="rooms_comment_n" xml:space="preserve">
+    <value>Preset message {0}</value>
+  </data>
+  <data name="rooms_unit_rule" xml:space="preserve">
+    <value>Unit setting rule (shown as ON on the LM)</value>
+  </data>
+  <data name="rooms_unit_rule_short" xml:space="preserve">
+    <value>Unit setting rule</value>
+  </data>
+  <data name="rooms_unit_rule_hint" xml:space="preserve">
+    <value>The LM only shows it; no unit list is sent, so every unit stays usable.</value>
+  </data>
+  <data name="rooms_advanced" xml:space="preserve">
+    <value>Experimental (cab side)</value>
+  </data>
+  <data name="rooms_advanced_hint" xml:space="preserve">
+    <value>Read by the cab from the room, not shown on the LM. Untested in real matches.</value>
+  </data>
+  <data name="rooms_timer" xml:space="preserve">
+    <value>Battle timer (seconds)</value>
+  </data>
+  <data name="rooms_timer_hint" xml:space="preserve">
+    <value>0 = normal</value>
+  </data>
+  <data name="rooms_timer_short" xml:space="preserve">
+    <value>timer {0}s</value>
+  </data>
+  <data name="rooms_revenge" xml:space="preserve">
+    <value>Rematch</value>
+  </data>
+  <data name="rooms_random_stage" xml:space="preserve">
+    <value>Random stage only</value>
+  </data>
+  <data name="rooms_create" xml:space="preserve">
+    <value>Make room code</value>
+  </data>
+  <data name="rooms_today" xml:space="preserve">
+    <value>Today's rooms</value>
+  </data>
+  <data name="rooms_refresh" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="rooms_empty" xml:space="preserve">
+    <value>You are not in any room yet. Make one or join with a code.</value>
+  </data>
+  <data name="rooms_unnamed" xml:space="preserve">
+    <value>(no name)</value>
+  </data>
+  <data name="rooms_copy" xml:space="preserve">
+    <value>Copy code</value>
+  </data>
+  <data name="rooms_copied" xml:space="preserve">
+    <value>Room code copied.</value>
+  </data>
+  <data name="rooms_open" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="rooms_scheduled" xml:space="preserve">
+    <value>Not open yet</value>
+  </data>
+  <data name="rooms_owner" xml:space="preserve">
+    <value>Owner</value>
+  </data>
+  <data name="rooms_selected" xml:space="preserve">
+    <value>Picked on the LM</value>
+  </data>
+  <data name="rooms_hours" xml:space="preserve">
+    <value>Hours</value>
+  </data>
+  <data name="rooms_players" xml:space="preserve">
+    <value>Players</value>
+  </data>
+  <data name="rooms_class" xml:space="preserve">
+    <value>Class</value>
+  </data>
+  <data name="rooms_on" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="rooms_off" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="rooms_member_list" xml:space="preserve">
+    <value>Members</value>
+  </data>
+  <data name="rooms_close" xml:space="preserve">
+    <value>Close room</value>
+  </data>
+  <data name="rooms_leave" xml:space="preserve">
+    <value>Leave</value>
+  </data>
+  <data name="rooms_cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="rooms_confirm_close" xml:space="preserve">
+    <value>Close "{0}" for everyone?</value>
+  </data>
+  <data name="rooms_confirm_leave" xml:space="preserve">
+    <value>Leave "{0}"?</value>
+  </data>
+  <data name="rooms_created" xml:space="preserve">
+    <value>Room made. Share the code.</value>
+  </data>
+  <data name="rooms_joined" xml:space="preserve">
+    <value>Joined. Pick the room on the LM.</value>
+  </data>
+  <data name="rooms_range_invalid" xml:space="preserve">
+    <value>Check the class and win-rate ranges (from must not be above to).</value>
+  </data>
+  <data name="rooms_unavailable" xml:space="preserve">
+    <value>Rooms are unavailable right now.</value>
+  </data>
+  <data name="rooms_disabled" xml:space="preserve">
+    <value>Custom Match rooms are turned off on this server.</value>
+  </data>
+  <data name="rooms_status_NotFound" xml:space="preserve">
+    <value>No open room with that code.</value>
+  </data>
+  <data name="rooms_status_Full" xml:space="preserve">
+    <value>That room is full.</value>
+  </data>
+  <data name="rooms_status_NotMember" xml:space="preserve">
+    <value>You are not in that room.</value>
+  </data>
+  <data name="rooms_status_TooManyRooms" xml:space="preserve">
+    <value>Room limit reached.</value>
+  </data>
+  <data name="rooms_status_NotOwner" xml:space="preserve">
+    <value>Only the room owner can do that.</value>
+  </data>
+  <data name="rooms_status_NotAllowed" xml:space="preserve">
+    <value>Your class is outside this room's class range.</value>
+  </data>
 </root>

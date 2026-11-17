@@ -688,4 +688,45 @@ public class MatchmakerTests
         for (var i = 0; i < 4; i++) code.Entry(InStore(15, $"203.0.113.{20 + i}", "192.168.1.10"), 0);
         Assert.Equal(0, code.QueueLength);
     }
+
+    [Theory]
+    [InlineData(6u)]
+    [InlineData(7u)]
+    [InlineData(26u)]
+    public void CustomRooms_DifferentRoomIdsNeverPair(uint world)
+    {
+        // the cabinet sends attr2 = matching_tag.id (room id) in the tag worlds; Policy.Hard keys on it
+        var mm = New();
+        var sortie = world == 7 ? "T" : "S";
+        var a = Entry(world, sortie, attr2: 11); mm.Entry(a, 0);
+        var b = Entry(world, sortie, attr2: 12); mm.Entry(b, 0);
+        Assert.Null(mm.Check(a.Myclient.NodeId, 100).Room);
+        var c = Entry(world, sortie, attr2: 11); mm.Entry(c, 100);
+        var room = mm.Check(a.Myclient.NodeId, 101).Room;
+        Assert.NotNull(room);
+        Assert.Contains(room!.Clients, x => x.Client.NodeId == c.Myclient.NodeId);
+        Assert.DoesNotContain(room.Clients, x => x.Client.NodeId == b.Myclient.NodeId);
+    }
+
+    [Fact]
+    public void CustomRooms_SameRoomPairs_EvenWithDifferentAttr3()
+    {
+        var mm = New();
+        var a = Entry(6, attr2: 77); a.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 3, parameter = 1 });
+        var b = Entry(6, attr2: 77); b.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 3, parameter = 2 });
+        mm.Entry(a, 0); mm.Entry(b, 0);
+        var room = mm.Check(a.Myclient.NodeId, 40).Room;
+        Assert.NotNull(room);
+        Assert.Contains(room!.Clients, x => x.Client.NodeId == b.Myclient.NodeId);
+    }
+
+    [Fact]
+    public void CustomRooms_RoomIdDoesNotLeakIntoOtherWorlds()
+    {
+        Assert.True(Matchmaker.IsCustomRoomWorld(6));
+        Assert.True(Matchmaker.IsCustomRoomWorld(33));
+        Assert.False(Matchmaker.IsCustomRoomWorld(5));   // online tag pair key
+        Assert.False(Matchmaker.IsCustomRoomWorld(13));  // ranked class
+        Assert.False(Matchmaker.IsCustomRoomWorld(23));  // casual
+    }
 }

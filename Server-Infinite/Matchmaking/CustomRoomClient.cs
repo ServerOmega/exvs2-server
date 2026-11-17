@@ -4,7 +4,10 @@ namespace ServerInfinite.Matchmaking;
 public interface ICustomRoomClient
 {
     Task<CustomRoomResult> CreateAsync(uint ownerPilotId, string ownerName, CustomRoomOptions options, CancellationToken ct = default);
-    Task<CustomRoomResult> JoinAsync(string code, uint pilotId, CancellationToken ct = default);
+    Task<CustomRoomResult> JoinAsync(string code, uint pilotId, string? name = null, CancellationToken ct = default);
+    Task<CustomRoomResult> CloseAsync(string code, uint ownerPilotId, CancellationToken ct = default);
+    /// <summary>Room summary by code (no member ids), or null.</summary>
+    Task<CustomRoom?> GetAsync(string code, CancellationToken ct = default);
     Task<CustomRoomResult> LeaveAsync(string code, uint pilotId, CancellationToken ct = default);
     Task<IReadOnlyList<CustomRoom>> RoomsForAsync(uint pilotId, CancellationToken ct = default);
     Task<CustomRoomResult> RegisterAsync(uint pilotId, uint roomId, CancellationToken ct = default);
@@ -18,8 +21,12 @@ public sealed class InProcessCustomRoomClient : ICustomRoomClient
 
     public Task<CustomRoomResult> CreateAsync(uint ownerPilotId, string ownerName, CustomRoomOptions options, CancellationToken ct = default) =>
         Task.FromResult(_store.Create(ownerPilotId, ownerName, options));
-    public Task<CustomRoomResult> JoinAsync(string code, uint pilotId, CancellationToken ct = default) =>
-        Task.FromResult(_store.Join(code, pilotId));
+    public Task<CustomRoomResult> JoinAsync(string code, uint pilotId, string? name = null, CancellationToken ct = default) =>
+        Task.FromResult(_store.Join(code, pilotId, name));
+    public Task<CustomRoomResult> CloseAsync(string code, uint ownerPilotId, CancellationToken ct = default) =>
+        Task.FromResult(_store.Close(code, ownerPilotId));
+    public Task<CustomRoom?> GetAsync(string code, CancellationToken ct = default) =>
+        Task.FromResult(CustomRoomStore.Summary(_store.Get(code)));
     public Task<CustomRoomResult> LeaveAsync(string code, uint pilotId, CancellationToken ct = default) =>
         Task.FromResult(_store.Leave(code, pilotId));
     public Task<IReadOnlyList<CustomRoom>> RoomsForAsync(uint pilotId, CancellationToken ct = default) =>

@@ -85,6 +85,8 @@ public sealed class Matchmaker
         public bool OneOnOne;
         /// <summary>attr2 as sent (world 5: the pair key; world 22: the team class).</summary>
         public long Attr2;
+        /// <summary>Custom Match room id (attr2 in the custom / tag worlds), 0 = none.</summary>
+        public long CustomRoomId;
         /// <summary>Key without attr2 (game|version|world|attr1). World 5 buckets use this so a shared
         /// tag code can still pair when the two cabinets' attr2 values disagree.</summary>
         public string BaseKey = "";
@@ -159,7 +161,16 @@ public sealed class Matchmaker
             u.BaseKey = $"{e.World?.MuchaGameId}|{e.World?.Version}|{u.World}|{attrs.GetValueOrDefault(AGroup)}";
             u.Key = u.BaseKey;
             // world 5: only identical pair keys meet (unless a shared tag code is registered); world 22: same team class; world 21: one first-come pool
-            if (policy is Policy.Class or Policy.Hard || (u.Pair && u.World != CasualRecruitWorld))
+            if (IsCustomRoomWorld(u.World))
+            {
+                // Custom Match: the cabinet sends attr2 = PreLoadCard.matching_tag.id, the room id from the room
+                // registry. One bucket per room, so two rooms in the same custom world never mix. Room ids are
+                // unique per registry: card servers sharing the matchmaker's /tag/rooms (LocalStore = false) can
+                // meet in a room; local-store rooms on different card servers may reuse an id.
+                u.CustomRoomId = u.Attr2;
+                u.Key += $"|room{u.Attr2}";
+            }
+            else if (policy is Policy.Class or Policy.Hard || (u.Pair && u.World != CasualRecruitWorld))
                 u.Key += $"|{attrs.GetValueOrDefault(AExtra)}";
             u.Soft = policy == Policy.Soft ? attrs.GetValueOrDefault(AExtra) : null;
             u.Level = attrs.GetValueOrDefault(ALevel);
@@ -547,6 +558,10 @@ public sealed class Matchmaker
         try { Events?.Invoke(e); } catch (Exception) { /* logging only */ }
     }
 
+    /// <summary>Custom Match / tag worlds where the cabinet sends attr2 = PreLoadCard.matching_tag.id (vsac29 table
+    /// [exe addr]). They are Policy.Hard, so rooms never mix; the id is logged as custom_room.</summary>
+    public static bool IsCustomRoomWorld(uint world) => world is 6 or 7 or 8 or 9 or 24 or (>= 26 and <= 33);
+
     private static string? CabOf(Client c) => ServerInfinite.Lobbies.EventIds.Cab(c.PcbSerial);
 
     private void EvQueueStart(Unit t, string? sourceIp)
@@ -557,6 +572,7 @@ public sealed class Matchmaker
             .With("cab", CabOf(leader)).With("node", leader.NodeId).With("apply", t.ApplyId).With("world", t.WorldName)
             .With("slots", t.Slots).With("team", t.Humans.Count() > 1 ? t.Humans.Select(CabOf).OfType<string>().ToList() : null)
             .With("cpu_partner", t.HasCpuPartner ? true : null)
+            .With("custom_room", t.CustomRoomId > 0 ? (object?)t.CustomRoomId : null)
             .With("ip", ServerInfinite.Lobbies.EventIds.Ip(sourceIp)));
     }
 
