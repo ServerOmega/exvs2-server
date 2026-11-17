@@ -270,6 +270,7 @@ try
             InStoreFillAfter = mm.InStoreFillAfterSeconds,
             InStoreMaxFillWait = mm.InStoreMaxFillWaitSeconds,
             OneOnOneWorlds = ServerInfinite.Matchmaking.Matchmaker.ParseWorlds(mm.OneOnOneWorlds),
+            CustomRoomFesRule = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.GetById(id)?.FesRuleType,
             StaleAfter = Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
             PostMatchWindow = mm.LogPostMatchTraffic ? 1800 : 0,
             FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0,

@@ -235,6 +235,14 @@ public sealed class Matchmaker
     /// </summary>
     public HashSet<uint> OneOnOneWorlds { get; set; } = new() { 20 };
 
+    /// <summary>
+    /// Custom rooms 2026-11-17: room id (MMS attr2) -> the room's fes rule, from the room registry when this matchmaker
+    /// hosts it (null = unknown room / no registry). A solo Custom Match entry whose room has a 1on1 fes rule
+    /// (CustomRoomLimits.IsOneOnOneFes: 10-14, 20-24) is matched like a 1on1 world: two humans, one per side, no
+    /// CPU seats and no NOCPU hold. Dual Select and the other fes rules stay 2v2.
+    /// </summary>
+    public Func<long, uint?>? CustomRoomFesRule { get; set; }
+
     /// <summary>Parse OnlineMatching.OneOnOneWorlds ("20", "20,30", "" = none).</summary>
     public static HashSet<uint> ParseWorlds(string? s) =>
         (s ?? "").Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries)
@@ -786,6 +794,17 @@ public sealed class Matchmaker
     {
         var t = Unit.From(e, now);
         t.OneOnOne = !t.Pair && OneOnOneWorlds.Contains(t.World);
+        if (!t.Pair && !t.OneOnOne && t.CustomRoomId > 0 && CustomRoomFesRule != null)
+        {
+            uint? fes = null;
+            try { fes = CustomRoomFesRule(t.CustomRoomId); }
+            catch (Exception ex) { Warn?.Invoke($"custom room {t.CustomRoomId} fes lookup failed: {ex.Message}"); }
+            if (fes is uint f && CustomRoomLimits.IsOneOnOneFes(f))
+            {
+                t.OneOnOne = true;
+                Log?.Invoke($"entry node={e.Myclient?.NodeId} custom_room={t.CustomRoomId} fes={f}: 1on1 room (2 humans, no CPU seats)");
+            }
+        }
         lock (_gate)
         {
             t.RecentTeammates = IsContinuePair(t, now);

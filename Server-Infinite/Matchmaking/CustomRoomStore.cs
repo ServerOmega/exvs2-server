@@ -105,6 +105,10 @@ public static class CustomRoomLimits
     /// <summary>LM [exe addr]: 1-7 → kinds DUAL..MUGEN, 10-14 → ONE_0..4, 20-24 → ONEXU_0..4; anything else shows none.</summary>
     public static readonly uint[] FesRuleTypes = { 0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24 };
     public static bool IsFesRule(uint v) => Array.IndexOf(FesRuleTypes, v) >= 0;
+    /// <summary>Fes rules that are a real 1on1 (ONE_0..4 = 10-14, ONEXU_0..4 = 20-24): one human per side.
+    /// Dual Select (1) and the other 1-7 rules are normal 2v2 battles (Dual Select = each player picks two MS and
+    /// chooses one just before the VS screen), so a solo still needs a partner there.</summary>
+    public static bool IsOneOnOneFes(uint v) => v is >= 10 and <= 14 or >= 20 and <= 24;
 }
 
 public enum CustomRoomStatus
@@ -378,6 +382,17 @@ public sealed class CustomRoomStore
             Persist();
             Log?.Invoke($"ROOM-CLOSE id={room.RoomId} by owner");
             return new(CustomRoomStatus.Ok, Clone(room));
+        }
+    }
+
+    /// <summary>Room by registry id (matchmaker: MMS attr2 of a Custom Match entry), or null if gone.</summary>
+    public CustomRoom? GetById(long roomId)
+    {
+        lock (_gate)
+        {
+            Prune();
+            var r = _byCode.Values.FirstOrDefault(x => x.RoomId == roomId);
+            return r == null ? null : Clone(r);
         }
     }
 

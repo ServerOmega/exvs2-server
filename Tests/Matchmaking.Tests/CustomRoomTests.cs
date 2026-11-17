@@ -541,4 +541,22 @@ public class CustomRoomTests
             if (hay.AsSpan(i, needle.Length).SequenceEqual(needle)) return i;
         return -1;
     }
+
+    [Fact]
+    public void OneOnOneFes_IsOnlyTheOneOnOneRules()
+    {
+        foreach (var v in new uint[] { 10, 11, 12, 13, 14, 20, 21, 22, 23, 24 }) Assert.True(CustomRoomLimits.IsOneOnOneFes(v));
+        foreach (var v in new uint[] { 0, 1, 2, 3, 4, 5, 6, 7, 9, 15, 19, 25 }) Assert.False(CustomRoomLimits.IsOneOnOneFes(v));
+    }
+
+    [Fact]
+    public void GetById_ReturnsTheRoomsFesRule_OrNullWhenClosed()
+    {
+        var s = NewStore();
+        var r = s.Create(1_000_001, "Owner", new CustomRoomOptions { MatchingType = 1, TagType = 4, FesRuleType = 10 }).Room!;
+        Assert.Equal(10u, s.GetById(r.RoomId)!.FesRuleType);
+        Assert.Null(s.GetById(r.RoomId + 1));
+        s.Close(r.Code, 1_000_001);
+        Assert.Null(s.GetById(r.RoomId));
+    }
 }

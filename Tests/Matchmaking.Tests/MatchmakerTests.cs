@@ -729,4 +729,54 @@ public class MatchmakerTests
         Assert.False(Matchmaker.IsCustomRoomWorld(13));  // ranked class
         Assert.False(Matchmaker.IsCustomRoomWorld(23));  // casual
     }
+
+    // ---- custom rooms 2026-11-17: a 1on1 fes rule makes the room a real 1v1 (2 humans, no CPU, no NOCPU hold) ----
+
+    private static Matchmaker NoCpu(Func<long, uint?>? fes) =>
+        new(fillAfter: 30, allowPartial: true, softWait: 15, seed: 1)
+        { StaleAfter = 1e6, NoCpuPartner = true, PairNeverCpu = true, CustomRoomFesRule = fes };
+
+    [Theory]
+    [InlineData(10u)]
+    [InlineData(14u)]
+    [InlineData(20u)]
+    [InlineData(24u)]
+    public void CustomRooms_OneOnOneFes_PairsTwoSolosAtOnce_NoCpu(uint fes)
+    {
+        var mm = NoCpu(id => id == 2 ? fes : null);
+        var a = Entry(26, attr2: 2); var b = Entry(26, attr2: 2);
+        mm.Entry(a, 0); mm.Entry(b, 3);
+        var room = mm.Check(a.Myclient.NodeId, 4).Room;
+        Assert.NotNull(room);
+        Assert.Equal(2, room!.Clients.Count);
+        Assert.Equal(2, room.Humans);
+        Assert.Equal(new[] { 0u, 1u }, room.Clients.Select(c => c.GroupId).OrderBy(x => x));
+        Assert.Same(room, mm.Check(b.Myclient.NodeId, 5).Room);
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]   // Dual Select: still 2v2 (each player picks 2 MS, uses 1)
+    [InlineData(5u)]
+    public void CustomRooms_TwoVsTwoFes_StillWaitsForFourHumans(uint fes)
+    {
+        var mm = NoCpu(id => id == 2 ? fes : null);
+        var a = Entry(26, attr2: 2); var b = Entry(26, attr2: 2);
+        mm.Entry(a, 0); mm.Entry(b, 3);
+        Assert.Null(mm.Check(a.Myclient.NodeId, 120).Room);
+    }
+
+    [Fact]
+    public void CustomRooms_OneOnOneFes_OnlyThatRoom_AndLookupFailuresAreHarmless()
+    {
+        var mm = NoCpu(id => id switch { 2 => 10u, 3 => throw new InvalidOperationException("x"), _ => null });
+        var a = Entry(26, attr2: 3); var b = Entry(26, attr2: 3);   // lookup throws -> normal 2v2 rules
+        var c = Entry(26, attr2: 4); var d = Entry(26, attr2: 4);   // unknown room -> normal 2v2 rules
+        foreach (var x in new[] { a, b, c, d }) Assert.Equal(ErrorCode.Success, mm.Entry(x, 0));
+        Assert.Null(mm.Check(a.Myclient.NodeId, 120).Room);
+        Assert.Null(mm.Check(c.Myclient.NodeId, 120).Room);
+        // a 1on1 room never takes a 2-cab team entry
+        var team = Entry(27, "T", attr2: 2);
+        if (team.Groups.Count > 0) Assert.Equal(ErrorCode.ErrMatchCondition, mm.Entry(team, 121));
+    }
 }
