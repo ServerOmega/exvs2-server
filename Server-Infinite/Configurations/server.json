@@ -126,6 +126,15 @@
       "MinMatches": 5,
       "MaxRows": 100,
       "PublicPage": true
+    },
+    "Status": {
+      "PublicStatus": true,
+      "CacheSeconds": 5,
+      "RequestsPerMinute": 60,
+      "Burst": 20,
+      "OnlineWindowSeconds": 600,
+      "InMatchWindowSeconds": 480,
+      "Version": ""
     }
   }
 }

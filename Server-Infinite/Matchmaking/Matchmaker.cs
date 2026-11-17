@@ -515,6 +515,12 @@ public sealed class Matchmaker
         public readonly Dictionary<uint, (double At, string Reason)> Ended = new();
     }
     private readonly Dictionary<uint, RoomTrack> _rooms = new();
+
+    // [exvs2-lobbies 2026-11-16] public /status totals: per cabinet (pcb serial + public IP) last contact, and the
+    // cabinets placed in a room (until they search again or the in-match window passes). Never exposed one by one.
+    private readonly Dictionary<string, double> _statusSeen = new();
+    private readonly Dictionary<string, (uint Room, double At)> _statusInMatch = new();
+    private const int StatusTrackMax = 8192;
     private const int RoomTrackMax = 1024;
 
     public Matchmaker(double fillAfter = 30, bool allowPartial = true, double softWait = 15, int seed = 0,
@@ -694,6 +700,7 @@ public sealed class Matchmaker
                 done.LastSeen = now;
                 return ErrorCode.Success;                              // next CheckMatching returns the same room
             }
+            foreach (var c in t.Humans) StatusContact(c, now, searching: true);
             foreach (var n in t.NodeIds)
             {
                 _ended.Remove(n);
@@ -788,6 +795,8 @@ public sealed class Matchmaker
             {
                 seen.LastSeen = now;                                        // before Sweep: the poller is alive
                 if (seen.NodeIds.Contains(nodeId)) seen.SeenByNode[nodeId] = now;
+                var me = seen.Humans.FirstOrDefault(c => c.NodeId == nodeId);
+                if (me != null) StatusContact(me, now, searching: false);
             }
             Sweep(now);
             if (!_byNode.TryGetValue(nodeId, out var t))
@@ -1634,6 +1643,13 @@ public sealed class Matchmaker
     {
         TrackRoom(u, room);
         foreach (var rc in room.Clients)
+            if (Unit.IsHuman(rc.Client))
+            {
+                var key = StatusKey(rc.Client);
+                _statusInMatch[key] = (room.RoomId, room.At);
+                _statusSeen[key] = Math.Max(room.At, _statusSeen.TryGetValue(key, out var was) ? was : 0);
+            }
+        foreach (var rc in room.Clients)
             if (Unit.IsHuman(rc.Client)) _lastSideByNode[rc.Client.NodeId] = (room.RoomId, rc.GroupId, room.At);
         if (_lastSideByNode.Count > LastRoomMax)
             foreach (var k in _lastSideByNode.OrderBy(kv => kv.Value.At).Take(_lastSideByNode.Count - LastRoomMax).Select(kv => kv.Key).ToList())
@@ -1836,6 +1852,57 @@ public sealed class Matchmaker
         foreach (var k in _quarantine.OrderBy(kv => kv.Value.At).Take(_quarantine.Count - QuarantineMax / 2)
                      .Select(kv => kv.Key).ToList())
             _quarantine.Remove(k);
+    }
+
+    /// <summary>[exvs2-lobbies 2026-11-16] Totals for the public GET /status (no ids of any kind).</summary>
+    public readonly record struct StatusCounts(int Online, int Searching, int InMatch, int Matches);
+
+    private static string StatusKey(Client c) =>
+        (string.IsNullOrEmpty(c.PcbSerial) ? "node:" + c.NodeId : c.PcbSerial) + "|" + NetDiag.Norm(c.GlobalIpaddress);
+
+    /// <summary>Call under _gate. A search (EntryMatching) ends the cabinet's previous match.</summary>
+    private void StatusContact(Client c, double now, bool searching)
+    {
+        var key = StatusKey(c);
+        _statusSeen[key] = now;
+        if (searching) _statusInMatch.Remove(key);
+        if (_statusSeen.Count > StatusTrackMax)
+            foreach (var k in _statusSeen.OrderBy(kv => kv.Value).Take(_statusSeen.Count - StatusTrackMax / 2)
+                         .Select(kv => kv.Key).ToList())
+                _statusSeen.Remove(k);
+        if (_statusInMatch.Count > StatusTrackMax)
+            foreach (var k in _statusInMatch.OrderBy(kv => kv.Value.At).Take(_statusInMatch.Count - StatusTrackMax / 2)
+                         .Select(kv => kv.Key).ToList())
+                _statusInMatch.Remove(k);
+    }
+
+    /// <summary>
+    /// [exvs2-lobbies 2026-11-16] Cabinet totals for GET /status. Searching = human cabinets in the queue right now;
+    /// in match = cabinets placed in a room within <paramref name="inMatchWindow"/> seconds that have not searched
+    /// again; online = cabinets that searched, polled or were matched within <paramref name="onlineWindow"/> seconds
+    /// (plus the two above). Matches = rooms with at least one cabinet still counted in match. Estimates: a cabinet
+    /// in menus or practice does not talk to the matchmaker.
+    /// </summary>
+    public StatusCounts GetStatusCounts(double now, double onlineWindow = 600, double inMatchWindow = 480)
+    {
+        lock (_gate)
+        {
+            Sweep(now);
+            var searching = new HashSet<string>();
+            foreach (var u in _queue)
+                if (u.Room == null)
+                    foreach (var c in u.Humans) searching.Add(StatusKey(c));
+            foreach (var k in _statusInMatch.Where(kv => now - kv.Value.At > inMatchWindow).Select(kv => kv.Key).ToList())
+                _statusInMatch.Remove(k);
+            foreach (var k in _statusSeen.Where(kv => now - kv.Value > Math.Max(onlineWindow, inMatchWindow)).Select(kv => kv.Key).ToList())
+                _statusSeen.Remove(k);
+            var inMatch = _statusInMatch.Where(kv => !searching.Contains(kv.Key)).ToList();
+            var online = new HashSet<string>(searching);
+            foreach (var kv in _statusSeen)
+                if (now - kv.Value <= onlineWindow) online.Add(kv.Key);
+            foreach (var kv in inMatch) online.Add(kv.Key);
+            return new StatusCounts(online.Count, searching.Count, inMatch.Count, inMatch.Select(kv => kv.Value.Room).Distinct().Count());
+        }
     }
 
     /// <summary>Remove a unit. With <paramref name="now"/>, its other human nodes (e.g. the partner of a

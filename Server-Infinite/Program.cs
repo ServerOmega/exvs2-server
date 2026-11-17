@@ -242,6 +242,15 @@ try
             BindNodesToSource = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Security.BindMatchNodesToSourceIp
         };
     });
+    // exvs2-lobbies 2026-11-16: public read-only GET /status (totals only, cached), Status.*
+    builder.Services.AddSingleton(sp =>
+    {
+        var st = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Status;
+        return new ServerInfinite.Matchmaking.MatchmakerStatus(
+            sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>(),
+            () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
+            st.OnlineWindowSeconds, st.InMatchWindowSeconds, st.Version, st.CacheSeconds);
+    });
     // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic
     builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.MmsTrace
     {
@@ -279,6 +288,9 @@ try
         config.Leaderboard.SubmitAfterResultSeconds, string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http /tag/leaderboard",
         config.Leaderboard.AcceptSubmissions, config.Leaderboard.MinMatches, config.Leaderboard.PublicPage,
         string.IsNullOrWhiteSpace(config.Leaderboard.RegionName) ? "-" : config.Leaderboard.RegionName);
+    Log.Information("Status: PublicStatus={Public} cache {Cache}s rate {Rate}/min burst {Burst} windows online {Online}s / in match {InMatch}s",
+        config.Status.PublicStatus, config.Status.CacheSeconds, config.Status.RequestsPerMinute, config.Status.Burst,
+        config.Status.OnlineWindowSeconds, config.Status.InMatchWindowSeconds);
     Log.Information("Security: AccessMode={Mode} ExtraAllowedCidrs={Extra} rate /match={MatchRate}/min burst {MatchBurst}, " +
                     "/tag={TagRate}/min burst {TagBurst}, BindMatchNodesToSourceIp={Bind}, MaskNetworkInLog={Mask}, " +
                     "partner codes expire open {OpenDays}d / joined idle {JoinedDays}d",

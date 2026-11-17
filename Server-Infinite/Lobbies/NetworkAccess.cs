@@ -77,6 +77,12 @@ public static class NetworkAccess
     /// <summary>[exvs2-lobbies 2026-11-16] The read-only global leaderboard page and its JSON (Leaderboard.PublicPage).</summary>
     public static bool IsLeaderboardPath(string? path) => Under(path, "/leaderboard");
 
+    /// <summary>[exvs2-lobbies 2026-11-16] The read-only status reply (Status.PublicStatus). Exactly <c>/status</c> or
+    /// <c>/status/</c>: sub-paths would reach the WebUI's index.html fallback, so they are not public.</summary>
+    public static bool IsStatusPath(string? path) =>
+        string.Equals(path, "/status", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(path, "/status/", StringComparison.OrdinalIgnoreCase);
+
     private static bool Under(string? path, string prefix)
     {
         if (string.IsNullOrEmpty(path)) return false;
@@ -86,12 +92,13 @@ public static class NetworkAccess
 
     /// <summary>Whether a request from <paramref name="ip"/> to <paramref name="path"/> may be served at all.</summary>
     public static bool IsAllowed(AccessMode mode, string? path, IPAddress? ip, IReadOnlyList<IPNetwork>? extra = null,
-        bool publicLeaderboard = false)
+        bool publicLeaderboard = false, bool publicStatus = false)
     {
         if (mode == AccessMode.Open) return true;
         if (IsLan(ip, extra)) return true;
         return mode == AccessMode.PublicMatchmaker &&
-               (IsMatchPath(path) || IsTagPath(path) || (publicLeaderboard && IsLeaderboardPath(path)));
+               (IsMatchPath(path) || IsTagPath(path) || (publicLeaderboard && IsLeaderboardPath(path)) ||
+                (publicStatus && IsStatusPath(path)));
     }
 
     /// <summary>

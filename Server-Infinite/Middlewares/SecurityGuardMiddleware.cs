@@ -28,6 +28,8 @@ public sealed class SecurityGuardMiddleware
     private readonly IpRateLimiter _tagLimiter;
     private readonly IpRateLimiter _leaderboardLimiter;
     private readonly bool _publicLeaderboard;
+    private readonly IpRateLimiter _statusLimiter;
+    private readonly bool _publicStatus;
     private readonly IpRateLimiter _warnLimiter = new(6, 3);   // at most a few "refused" lines per source per minute
 
     public SecurityGuardMiddleware(RequestDelegate next, IOptions<CardServerConfig> options, ILogger<SecurityGuardMiddleware> log)
@@ -44,6 +46,9 @@ public sealed class SecurityGuardMiddleware
         // exvs2-lobbies 2026-11-16: public read-only leaderboard page (Leaderboard.PublicPage) and its own bucket
         _publicLeaderboard = cfg.Leaderboard.Enabled && cfg.Leaderboard.PublicPage;
         _leaderboardLimiter = new IpRateLimiter(cfg.Leaderboard.PublicRequestsPerMinute, cfg.Leaderboard.PublicBurst);
+        // exvs2-lobbies 2026-11-16: public read-only GET /status (totals only) and its own bucket
+        _publicStatus = cfg.Status.PublicStatus;
+        _statusLimiter = new IpRateLimiter(cfg.Status.RequestsPerMinute, cfg.Status.Burst);
     }
 
     public AccessMode Mode => _mode;
@@ -54,7 +59,7 @@ public sealed class SecurityGuardMiddleware
         var path = context.Request.Path.Value ?? "/";
         var now = System.Diagnostics.Stopwatch.GetTimestamp() / TickFreq;
 
-        if (!NetworkAccess.IsAllowed(_mode, path, ip, _extra, _publicLeaderboard))
+        if (!NetworkAccess.IsAllowed(_mode, path, ip, _extra, _publicLeaderboard, _publicStatus))
         {
             Refuse(context, StatusCodes.Status403Forbidden, ip, "not allowed from this network", now);
             return;
@@ -72,13 +77,15 @@ public sealed class SecurityGuardMiddleware
         }
 
         var limiter = isTag ? _tagLimiter : NetworkAccess.IsMatchPath(path) ? _matchLimiter
-            : NetworkAccess.IsLeaderboardPath(path) ? _leaderboardLimiter : null;
+            : NetworkAccess.IsLeaderboardPath(path) ? _leaderboardLimiter
+            : NetworkAccess.IsStatusPath(path) ? _statusLimiter : null;
         if (limiter != null && !(_exemptLoopback && NetworkAccess.IsLoopback(ip)) &&
             !limiter.TryAcquire(ip?.ToString() ?? "?", now))
         {
             context.Response.Headers["Retry-After"] = "5";
             Refuse(context, StatusCodes.Status429TooManyRequests, ip,
-                isTag ? "/tag rate limit" : NetworkAccess.IsLeaderboardPath(path) ? "/leaderboard rate limit" : "/match rate limit", now);
+                isTag ? "/tag rate limit" : NetworkAccess.IsLeaderboardPath(path) ? "/leaderboard rate limit"
+                    : NetworkAccess.IsStatusPath(path) ? "/status rate limit" : "/match rate limit", now);
             return;
         }
 

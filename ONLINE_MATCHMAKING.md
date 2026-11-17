@@ -674,6 +674,32 @@ Both are untested on a cabinet. The cabinet's own formula has not been reverse e
   on A, HTML page, secret required, 413 / stale / 400s, WebUI proxy, hide / show name, and no access code / chip id /
   salt / key in A's public output, files or logs.
 
+## Public status endpoint (2026-11-16, branch `status-endpoint`) — unit + local e2e tests, not yet on a VPS
+
+`GET /status` on the matchmaker returns totals only, for launchers and status pages:
+
+```json
+{"service":"exvs2-matchmaking","version":"0.6.0-dev","online":16,"searching":14,"inMatch":2,"matches":1,
+ "updatedAt":"2026-11-17T00:06:39Z","cacheSeconds":5}
+```
+
+* `searching`: human cabinets in the queue now. `inMatch`: cabinets placed in a room in the last
+  `InMatchWindowSeconds` (480) that have not searched again. `matches`: rooms with at least one of those cabinets.
+  `online`: cabinets that searched, polled or were matched in the last `OnlineWindowSeconds` (600), plus the two
+  above. A cabinet is counted by pcb serial + public IP, so a restart on a new node id is not counted twice.
+  These are estimates: a cabinet in menus or practice does not talk to the matchmaker.
+* **Never** in the reply: card ids, access codes, chip ids, names, serials, node ids, IP addresses.
+* Access: with `Security.AccessMode = PublicMatchmaker` the internet may reach exactly `/status` (and `/status/`);
+  `/status/anything` and every other WebUI path stay LAN-only (403). `LanOnly` card servers answer the LAN only.
+* Cost: the totals are computed at most once per `CacheSeconds` (5; `Cache-Control: public, max-age=5`), and each
+  source IP has its own bucket (`RequestsPerMinute` 60, `Burst` 20, 429 above it; loopback exempt like `/match`).
+* `CardServerConfig.Status`: `PublicStatus` (true; false = 404), `CacheSeconds`, `RequestsPerMinute`, `Burst`,
+  `OnlineWindowSeconds`, `InMatchWindowSeconds`, `Version` (empty = built-in `0.6.0-dev`). No config change is
+  needed on an existing VPS: the defaults apply when the section is missing.
+* Tests: Matchmaking.Tests +15 (counts, cache, JSON fields, exact-path access); local e2e on Linux with a
+  PublicMatchmaker build: `/status` 200 from a non-LAN source address, `/status/x`, `/`, `/ui` 403, 429 after the
+  burst; a 16-cabinet fake load test showed searching / in-match moving as rooms formed.
+
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.
   (`BindMatchNodesToSourceIp` limits Check/Cancel to the IP that entered, but is not a login.)

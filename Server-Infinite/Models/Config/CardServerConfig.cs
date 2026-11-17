@@ -51,6 +51,9 @@ public class CardServerConfig
     // exvs2-lobbies: source filtering, rate limits and log masking (security hardening 2026-11-15)
     public SecurityConfigurations Security { get; set; } = new();
 
+    // exvs2-lobbies: public read-only matchmaker status (GET /status, totals only), 2026-11-16
+    public StatusConfigurations Status { get; set; } = new();
+
     public override string ToString()
     {
         var options = new JsonSerializerOptions
