@@ -334,6 +334,8 @@
             Snackbar.Add(localizer["rooms_range_invalid"], Severity.Warning);
             return;
         }
+        _new.Start = NormalizeTime(_new.Start);
+        _new.End = NormalizeTime(_new.End);
         _new.AccessCode = _accessCode;
         _new.ChipId = ChipId;
         var r = await Post("ui/rooms/create", _new);
@@ -388,6 +390,19 @@
             Snackbar.Add(localizer["rooms_copied"], Severity.Info);
         }
         catch (Exception) { /* clipboard blocked (http): the code is on screen */ }
+    }
+
+    /// <summary>Time box value → "HH:mm" (drops seconds; converts "h:mm AM/PM"). Unknown text is sent as is so
+    /// the server can explain it.</summary>
+    private static string NormalizeTime(string? v)
+    {
+        if (string.IsNullOrWhiteSpace(v)) return "";
+        var t = v.Trim();
+        var formats = new[] { "H:mm", "HH:mm", "H:mm:ss", "HH:mm:ss", "h:mm tt", "h:mm:ss tt", "hh:mm tt", "hh:mm:ss tt", "h:mmtt", "h:mm:sstt" };
+        if (DateTime.TryParseExact(t.ToUpperInvariant(), formats, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var d))
+            return d.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        return t;
     }
 
     private string DisplayName(RoomItem r) => string.IsNullOrEmpty(r.Name) ? FormatCode(r.Code) : r.Name;

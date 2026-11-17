@@ -126,4 +126,53 @@ public sealed class CustomRoomsUiTests : IDisposable
     [InlineData(1u, 0u, 0u, 1u)]
     public void ClassFor_PicksTheModeClass(uint matching, uint solo, uint team, uint expected) =>
         Assert.Equal(expected, CustomRoomsUiService.ClassFor(matching, solo, team));
+
+    [Theory]
+    [InlineData("9:05", 9, 5)]
+    [InlineData("09:05", 9, 5)]
+    [InlineData("22:49:00", 22, 49)]
+    [InlineData("22:49:37", 22, 49)]
+    [InlineData("10:49 AM", 10, 49)]
+    [InlineData("10:49 PM", 22, 49)]
+    [InlineData("10:49PM", 22, 49)]
+    [InlineData("10:49:15 pm", 22, 49)]
+    [InlineData("12:00 AM", 0, 0)]
+    [InlineData("12:30 PM", 12, 30)]
+    [InlineData("10:49 p.m.", 22, 49)]
+    [InlineData("10:49\u202FPM", 22, 49)]
+    [InlineData("24:00", 24, 0)]
+    [InlineData(" 7:00 ", 7, 0)]
+    public void TryParseClock_AcceptsTimeBoxFormats(string text, int h, int m)
+    {
+        Assert.True(CustomRoomsUiService.TryParseClock(text, out var hh, out var mm));
+        Assert.Equal((h, m), (hh, mm));
+    }
+
+    [Theory]
+    [InlineData("25:00")]
+    [InlineData("24:01")]
+    [InlineData("13:00 PM")]
+    [InlineData("0:30 AM")]
+    [InlineData("10:5")]
+    [InlineData("10:60")]
+    [InlineData("10")]
+    [InlineData("1:2:3:4")]
+    [InlineData("ab:cd")]
+    [InlineData("-1:00")]
+    public void TryParseClock_RejectsGarbage(string text) =>
+        Assert.False(CustomRoomsUiService.TryParseClock(text, out _, out _));
+
+    [Fact]
+    public async Task Create_AcceptsTheUsersTimeBoxValues()
+    {
+        var (ac, chip, _) = NewCard("a", "OWNER");
+        // what the user's browser showed: Opens "10:49 AM" (past: now 17:00 UTC zone) / Closes "10:49 PM"
+        var r = await _svc.Create(new RoomCreateRequest { AccessCode = ac, ChipId = chip, Start = "10:49 AM", End = "10:49 PM" }, default);
+        Assert.True(r.Success, r.Message);
+        Assert.Equal("17:00", r.Room!.Start); // a past opening time means "now"
+        Assert.Equal("22:49", r.Room.End);
+        var s = await _svc.Create(new RoomCreateRequest { AccessCode = ac, ChipId = chip, Start = "18:15:00", End = "23:59:59" }, default);
+        Assert.True(s.Success, s.Message);
+        Assert.Equal(("18:15", "23:59"), (s.Room!.Start, s.Room.End));
+    }
 }
