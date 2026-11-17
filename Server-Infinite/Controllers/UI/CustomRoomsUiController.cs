@@ -29,6 +29,10 @@ public class CustomRoomsUiController : BaseController<CustomRoomsUiController>
     public async Task<ActionResult<RoomActionResponse>> Join([FromBody] RoomCodeRequest r, CancellationToken ct) =>
         _svc.Enabled ? await _svc.Join(r, ct) : NotFound();
 
+    [HttpPost("select")]
+    public async Task<ActionResult<RoomActionResponse>> Select([FromBody] RoomCodeRequest r, CancellationToken ct) =>
+        _svc.Enabled ? await _svc.Select(r, ct) : NotFound();
+
     [HttpPost("leave")]
     public async Task<ActionResult<RoomActionResponse>> Leave([FromBody] RoomCodeRequest r, CancellationToken ct) =>
         _svc.Enabled ? await _svc.Leave(r, ct) : NotFound();

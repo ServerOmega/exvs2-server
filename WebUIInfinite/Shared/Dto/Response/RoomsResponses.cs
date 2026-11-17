@@ -24,7 +24,8 @@ public class RoomItem
     public string Start { get; set; } = "";
     public string End { get; set; } = "";
     public bool OpenNow { get; set; }
-    /// <summary>Picked on the LM (RegisterRoom) by this card.</summary>
+    /// <summary>This card's pick for the cab (LM RegisterRoom, or web create / join / "Use this room"); only set
+    /// while the room is open.</summary>
     public bool Selected { get; set; }
     public uint ClassIdMin { get; set; }
     public uint ClassIdMax { get; set; }
@@ -69,4 +70,6 @@ public class RoomActionResponse
     public string Status { get; set; } = "";
     public string? Message { get; set; }
     public RoomItem? Room { get; set; }
+    /// <summary>Create / join / select: the room is now this card's pick for the cab.</summary>
+    public bool Selected { get; set; }
 }

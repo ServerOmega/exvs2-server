@@ -47,6 +47,10 @@ public class CustomRoomConfigurations
     /// of the two for mix) is outside the room's class range. The game itself never checks it (LM display only).</summary>
     public bool EnforceClassRange { get; set; } = true;
 
+    /// <summary>Creating or joining a room on the web page also picks it for the cab (like RegisterRoom on the LM),
+    /// so the LM visit is optional. The LM's pick still overrides.</summary>
+    public bool WebSelectsRoom { get; set; } = true;
+
     /// <summary>Show the Rooms page in the card web UI (ui/rooms). The LM handlers follow <see cref="Enabled"/>.</summary>
     public bool WebUi { get; set; } = true;
 

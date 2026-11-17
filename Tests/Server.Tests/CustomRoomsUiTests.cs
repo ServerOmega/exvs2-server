@@ -175,4 +175,88 @@ public sealed class CustomRoomsUiTests : IDisposable
         Assert.True(s.Success, s.Message);
         Assert.Equal(("18:15", "23:59"), (s.Room!.Start, s.Room.End));
     }
+
+    // ---- web create / join picks the room for the cab (no LM RegisterRoom needed) ----
+
+    [Fact]
+    public async Task CreateAndJoin_SelectTheRoomForTheCab()
+    {
+        var (ac, chip, owner) = NewCard("a", "OWNER");
+        var (ac2, chip2, guest) = NewCard("b", "GUEST");
+        var c = await _svc.Create(new RoomCreateRequest { AccessCode = ac, ChipId = chip, Name = "R1" }, default);
+        Assert.True(c.Success && c.Selected, c.Message);
+        Assert.Equal(c.Room!.RoomId, _store.SelectedFor(owner)!.RoomId);
+
+        var j = await _svc.Join(new RoomCodeRequest { AccessCode = ac2, ChipId = chip2, Code = c.Room.Code }, default);
+        Assert.True(j.Success && j.Selected, j.Message);
+        Assert.Equal(c.Room.RoomId, _store.SelectedFor(guest)!.RoomId);
+        // what PreLoadCard sends for each cab: same room id -> same matchmaker key
+        Assert.Equal(CustomRoomReplies.MatchingTag(_store.SelectedFor(owner)!, 6, 7).Id,
+                     CustomRoomReplies.MatchingTag(_store.SelectedFor(guest)!, 6, 7).Id);
+
+        var list = await _svc.List(new RoomsListRequest { AccessCode = ac2, ChipId = chip2 }, default);
+        Assert.True(Assert.Single(list.Rooms).Selected);
+    }
+
+    [Fact]
+    public async Task UseThisRoom_SwitchesBetweenRooms_AndLmRegisterOverrides()
+    {
+        var (ac, chip, owner) = NewCard("a", "OWNER");
+        var (ac2, chip2, guest) = NewCard("b", "GUEST");
+        var r1 = (await _svc.Create(new RoomCreateRequest { AccessCode = ac, ChipId = chip, Name = "R1" }, default)).Room!;
+        var r2 = (await _svc.Create(new RoomCreateRequest { AccessCode = ac, ChipId = chip, Name = "R2" }, default)).Room!;
+        Assert.Equal(r2.RoomId, _store.SelectedFor(owner)!.RoomId); // newest made wins
+        await _svc.Join(new RoomCodeRequest { AccessCode = ac2, ChipId = chip2, Code = r1.Code }, default);
+        await _svc.Join(new RoomCodeRequest { AccessCode = ac2, ChipId = chip2, Code = r2.Code }, default);
+        Assert.Equal(r2.RoomId, _store.SelectedFor(guest)!.RoomId);
+
+        var sel = await _svc.Select(new RoomCodeRequest { AccessCode = ac2, ChipId = chip2, Code = r1.Code.ToLowerInvariant() }, default);
+        Assert.True(sel.Success && sel.Selected, sel.Message);
+        Assert.Equal(r1.RoomId, _store.SelectedFor(guest)!.RoomId);
+        var rooms = (await _svc.List(new RoomsListRequest { AccessCode = ac2, ChipId = chip2 }, default)).Rooms;
+        Assert.Equal(new[] { r1.RoomId }, rooms.Where(x => x.Selected).Select(x => x.RoomId));
+
+        // LM RegisterRoom (419) still works and overrides the web pick
+        Assert.True(_store.Register(guest, r2.RoomId).Ok);
+        Assert.Equal(r2.RoomId, _store.SelectedFor(guest)!.RoomId);
+
+        // not a member / unknown code / bad card
+        var (ac3, chip3, _) = NewCard("c", "OTHER");
+        Assert.Equal("NotMember", (await _svc.Select(new RoomCodeRequest { AccessCode = ac3, ChipId = chip3, Code = r1.Code }, default)).Status);
+        Assert.Equal("NotMember", (await _svc.Select(new RoomCodeRequest { AccessCode = ac2, ChipId = chip2, Code = "ZZZZZZ" }, default)).Status);
+        Assert.False((await _svc.Select(new RoomCodeRequest { AccessCode = "x", ChipId = "y", Code = r1.Code }, default)).Success);
+    }
+
+    [Fact]
+    public async Task LeavingOrClosingTheSelectedRoom_ClearsTheSelection()
+    {
+        var (ac, chip, owner) = NewCard("a", "OWNER");
+        var (ac2, chip2, guest) = NewCard("b", "GUEST");
+        var r1 = (await _svc.Create(new RoomCreateRequest { AccessCode = ac, ChipId = chip }, default)).Room!;
+        await _svc.Join(new RoomCodeRequest { AccessCode = ac2, ChipId = chip2, Code = r1.Code }, default);
+        Assert.True((await _svc.Leave(new RoomCodeRequest { AccessCode = ac2, ChipId = chip2, Code = r1.Code }, default)).Success);
+        Assert.Null(_store.SelectedFor(guest));
+        await _svc.Join(new RoomCodeRequest { AccessCode = ac2, ChipId = chip2, Code = r1.Code }, default);
+        Assert.NotNull(_store.SelectedFor(guest));
+        Assert.True((await _svc.Close(new RoomCodeRequest { AccessCode = ac, ChipId = chip, Code = r1.Code }, default)).Success);
+        Assert.Null(_store.SelectedFor(guest));
+        Assert.Null(_store.SelectedFor(owner));
+    }
+
+    [Fact]
+    public async Task WebSelectsRoomOff_KeepsTheLmOnlyBehaviour()
+    {
+        var cfg = new CardServerConfig();
+        cfg.CustomRooms.Enabled = true;
+        cfg.CustomRooms.WebSelectsRoom = false;
+        var svc = new CustomRoomsUiService(_db, new InProcessCustomRoomClient(_store), _store, Options.Create(cfg),
+            NullLogger<CustomRoomsUiService>.Instance);
+        var (ac, chip, owner) = NewCard("a", "OWNER");
+        var c = await svc.Create(new RoomCreateRequest { AccessCode = ac, ChipId = chip }, default);
+        Assert.True(c.Success);
+        Assert.False(c.Selected);
+        Assert.Null(_store.SelectedFor(owner));
+        Assert.True((await svc.Select(new RoomCodeRequest { AccessCode = ac, ChipId = chip, Code = c.Room!.Code }, default)).Selected);
+        Assert.NotNull(_store.SelectedFor(owner));
+    }
 }

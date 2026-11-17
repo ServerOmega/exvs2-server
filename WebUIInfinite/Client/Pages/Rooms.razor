@@ -203,7 +203,12 @@
                         </MudChip>
                     }
                 </MudStack>
-                <MudStack Row="true" Justify="Justify.FlexEnd">
+                <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="2">
+                    @if (!room.Selected)
+                    {
+                        <MudButton Variant="Variant.Filled" Color="Color.Secondary" StartIcon="@Icons.Material.Filled.SportsEsports" Disabled="_busy"
+                                   OnClick="@(() => Select(room))">@localizer["rooms_use"]</MudButton>
+                    }
                     @if (room.IsOwner)
                     {
                         <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Close" Disabled="_busy"
@@ -342,7 +347,7 @@
         _new.AccessCode = "";
         if (r is { Success: true })
         {
-            Snackbar.Add(localizer["rooms_created"], Severity.Success);
+            Snackbar.Add(r.Selected ? localizer["rooms_created_selected"] : localizer["rooms_created"], Severity.Success);
             ResetForm();
             await Load();
         }
@@ -358,8 +363,18 @@
         var r = await Post("ui/rooms/join", new RoomCodeRequest { AccessCode = _accessCode, ChipId = ChipId, Code = _joinCode.Trim() });
         if (r is { Success: true })
         {
-            Snackbar.Add(localizer["rooms_joined"], Severity.Success);
+            Snackbar.Add(r.Selected ? localizer["rooms_joined_selected"] : localizer["rooms_joined"], Severity.Success);
             _joinCode = "";
+            await Load();
+        }
+    }
+
+    private async Task Select(RoomItem room)
+    {
+        var r = await Post("ui/rooms/select", new RoomCodeRequest { AccessCode = _accessCode, ChipId = ChipId, Code = room.Code });
+        if (r is { Success: true })
+        {
+            Snackbar.Add(localizer["rooms_use_done"], Severity.Success);
             await Load();
         }
     }

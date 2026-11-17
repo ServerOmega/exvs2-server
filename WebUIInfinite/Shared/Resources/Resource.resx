@@ -679,7 +679,7 @@
     <value>Custom Match Rooms</value>
   </data>
   <data name="rooms_help" xml:space="preserve">
-    <value>Make a room code and share it, or join a friend's room by code. Rooms you are in show up in the LM's Custom Match menu; pick one there, then choose Custom Match on the cab. Rooms close at the daily reset.</value>
+    <value>Make a room code and share it, or join a friend's room by code. Making or joining a room also picks it for your cab, so you can go straight to Custom Match on the cab (picking a room on the LM still works and overrides). In several rooms? Press "Use this room". Rooms close at the daily reset.</value>
   </data>
   <data name="rooms_clock" xml:space="preserve">
     <value>Now {0} · rooms close {1} ({2})</value>
@@ -871,7 +871,7 @@
     <value>Owner</value>
   </data>
   <data name="rooms_selected" xml:space="preserve">
-    <value>Picked on the LM</value>
+    <value>Selected for the cab</value>
   </data>
   <data name="rooms_hours" xml:space="preserve">
     <value>Hours</value>
@@ -938,5 +938,17 @@
   </data>
   <data name="rooms_status_NotAllowed" xml:space="preserve">
     <value>Your class is outside this room's class range.</value>
+  </data>
+  <data name="rooms_use" xml:space="preserve">
+    <value>Use this room</value>
+  </data>
+  <data name="rooms_use_done" xml:space="preserve">
+    <value>Room selected. Re-touch your card on the cab, then choose Custom Match.</value>
+  </data>
+  <data name="rooms_created_selected" xml:space="preserve">
+    <value>Room made and selected for your cab. Share the code.</value>
+  </data>
+  <data name="rooms_joined_selected" xml:space="preserve">
+    <value>Joined and selected for your cab. Re-touch your card on the cab, then choose Custom Match.</value>
   </data>
 </root>

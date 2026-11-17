@@ -1469,7 +1469,7 @@
     <value>カスタムマッチ ルーム</value>
   </data>
   <data name="rooms_help" xml:space="preserve">
-    <value>ルームコードを作って共有するか、フレンドのコードで参加します。参加中のルームはLMのカスタムマッチメニューに表示されます。そこで選んでから筐体でカスタムマッチを選んでください。ルームは日替わり時刻に閉じます。</value>
+    <value>ルームコードを作って共有するか、フレンドのコードで参加します。作成・参加したルームはそのまま筐体で使うルームに選ばれるので、筐体でカスタムマッチを選ぶだけで遊べます（LMで選んだ場合はそちらが優先）。複数参加中なら「このルームを使う」を押してください。ルームは日替わり時刻に閉じます。</value>
   </data>
   <data name="rooms_clock" xml:space="preserve">
     <value>現在 {0} ・ 終了 {1} ({2})</value>
@@ -1661,7 +1661,7 @@
     <value>オーナー</value>
   </data>
   <data name="rooms_selected" xml:space="preserve">
-    <value>LMで選択中</value>
+    <value>筐体で使用中</value>
   </data>
   <data name="rooms_hours" xml:space="preserve">
     <value>開催時間</value>
@@ -1728,5 +1728,17 @@
   </data>
   <data name="rooms_status_NotAllowed" xml:space="preserve">
     <value>クラスがこのルームの範囲外です。</value>
+  </data>
+  <data name="rooms_use" xml:space="preserve">
+    <value>このルームを使う</value>
+  </data>
+  <data name="rooms_use_done" xml:space="preserve">
+    <value>ルームを選択しました。筐体でカードをタッチし直してカスタムマッチを選んでください。</value>
+  </data>
+  <data name="rooms_created_selected" xml:space="preserve">
+    <value>ルームを作成し、筐体で使うルームに選びました。コードを共有してください。</value>
+  </data>
+  <data name="rooms_joined_selected" xml:space="preserve">
+    <value>参加し、筐体で使うルームに選びました。筐体でカードをタッチし直してカスタムマッチを選んでください。</value>
   </data>
 </root>

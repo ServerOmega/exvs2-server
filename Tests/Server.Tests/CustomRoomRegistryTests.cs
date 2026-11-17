@@ -139,15 +139,22 @@ public sealed class CustomRoomRegistryTests : IAsyncLifetime
         Assert.Equal(made.Room.RoomId, seenByB.RoomId);
         Assert.False(seenByB.IsOwner);
 
-        // PreLoadCard on each cab carries the same matching_tag.id -> same matchmaker key (attr2)
+        // web create / join already picked the room on the shared registry: no LM RegisterRoom needed
         var pilotA = listA.YourPilotId; var pilotB = listB.YourPilotId;
         Assert.NotEqual(pilotA, pilotB);
-        Assert.True((await b.Rooms.RegisterAsync(pilotB, seenByB.RoomId)).Ok);
-        Assert.True((await a.Rooms.RegisterAsync(pilotA, seenByB.RoomId)).Ok);
+        Assert.True(made.Selected && joined.Selected);
+        Assert.True(seenByB.Selected);
+        Assert.Equal(seenByB.RoomId, _registry.SelectedFor(pilotA)!.RoomId);
+        Assert.Equal(seenByB.RoomId, _registry.SelectedFor(pilotB)!.RoomId);
+        // "Use this room" over HTTP, and leave clears the pick on the registry
+        Assert.True((await b.Ui.Select(new RoomCodeRequest { AccessCode = acB, ChipId = chipB, Code = code }, default)).Selected);
         var tagA = CustomRoomReplies.MatchingTag((await a.Rooms.SelectedForAsync(pilotA))!, 6, 7);
         var tagB = CustomRoomReplies.MatchingTag((await b.Rooms.SelectedForAsync(pilotB))!, 6, 7);
         Assert.Equal(tagA.Id, tagB.Id);
         Assert.Equal(tagA.WorldId, tagB.WorldId);
+        Assert.True((await b.Ui.Leave(new RoomCodeRequest { AccessCode = acB, ChipId = chipB, Code = code }, default)).Success);
+        Assert.Null(await b.Rooms.SelectedForAsync(pilotB));
+        Assert.NotNull(await a.Rooms.SelectedForAsync(pilotA));
     }
 
     private sealed class CardServer : IDisposable
