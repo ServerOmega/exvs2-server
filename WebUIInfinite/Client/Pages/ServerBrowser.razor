@@ -1,0 +1,161 @@
+@page "/ServerBrowser"
+@* exvs2-lobbies 2026-11-18: server browser (matchmaking servers, the same /status data as the launcher's server browser)
+   and the relay hub's public LMs with free / taken seats. Read-only: pick an LM for your own relay from your card's
+   menu (LM seats) or in the launcher. No hosts, IPs, codes or tokens are shown. *@
+@using WebUIInfinite.Shared.Dto.Response
+@using WebUIInfinite.Client.Pages.Components.Lm
+@implements IDisposable
+@inject HttpClient Http
+
+<PageTitle>@localizer["lmb_browser_title"]</PageTitle>
+<MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
+    <MudText Typo="Typo.h4" HtmlTag="h1">@localizer["lmb_browser_title"]</MudText>
+    <MudStack Row="true" AlignItems="AlignItems.Center">
+        @if (_updated is DateTime u)
+        {
+            <MudChip T="string" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Schedule">@string.Format(localizer["lmb_updated"], u.ToLocalTime().ToString("HH:mm:ss"))</MudChip>
+        }
+        <MudIconButton Icon="@Icons.Material.Filled.Refresh" aria-label="@localizer["lmb_refresh"]" Disabled="_busy" OnClick="Load" />
+    </MudStack>
+</MudStack>
+<MudText Typo="Typo.body2" Class="mb-4">@localizer["lmb_browser_help"]</MudText>
+
+<MudTabs Outlined="true" Rounded="true" Border="true" PanelClass="pa-4" @bind-ActivePanelIndex="_tab">
+    <MudTabPanel Text="@localizer["lmb_tab_servers"]" Icon="@Icons.Material.Filled.Dns">
+        @if (_servers is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (!_serversEnabled)
+        {
+            <MudAlert Severity="Severity.Info">@localizer["lmb_servers_disabled"]</MudAlert>
+        }
+        else if (_servers.Servers.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info">@localizer["lmb_servers_empty"]</MudAlert>
+        }
+        else
+        {
+            <MudTable Items="_servers.Servers" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+                <HeaderContent>
+                    <MudTh>@localizer["lmb_col_region"]</MudTh>
+                    <MudTh>@localizer["lmb_col_server"]</MudTh>
+                    <MudTh>@localizer["lmb_col_status"]</MudTh>
+                    <MudTh>@localizer["lmb_col_ping"]</MudTh>
+                    <MudTh>@localizer["lmb_col_players"]</MudTh>
+                    <MudTh>@localizer["lmb_col_searching"]</MudTh>
+                    <MudTh>@localizer["lmb_col_inmatch"]</MudTh>
+                    <MudTh>@localizer["lmb_col_matches"]</MudTh>
+                    <MudTh>@localizer["lmb_col_version"]</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="@localizer["lmb_col_region"]"><MudTooltip Text="@context.RegionLabel"><MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@context.RegionCode</MudChip></MudTooltip></MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_server"]">
+                        @context.Name
+                        @if (context.InUse) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Class="ml-1">@localizer["lmb_in_use"]</MudChip> }
+                    </MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_status"]"><MudChip T="string" Size="Size.Small" Color="@StatusColor(context)" Variant="Variant.Text">@localizer[$"lmb_reach_{context.Reachability}"]</MudChip></MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_ping"]">
+                        <MudTooltip Text="@localizer["lmb_ping_note"]">
+                            <span style="font-family: monospace; letter-spacing: -1px; color: @BarsColor(context.SignalBars)">@Bars(context.SignalBars)</span>
+                            @(context.PingMs is int ms ? $" {ms} ms" : " —")
+                        </MudTooltip>
+                    </MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_players"]">@Num(context.Online)</MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_searching"]">@Num(context.Searching)</MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_inmatch"]">@Num(context.InMatch)</MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_matches"]">@Num(context.Matches)</MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_version"]">@(context.Version ?? "—")</MudTd>
+                </RowTemplate>
+            </MudTable>
+            <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["lmb_servers_note"]</MudText>
+        }
+    </MudTabPanel>
+    <MudTabPanel Text="@localizer["lmb_tab_lms"]" Icon="@Icons.Material.Filled.Hub">
+        @if (_lms is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (!_lmsEnabled)
+        {
+            <MudAlert Severity="Severity.Info">@localizer["lmb_disabled"]</MudAlert>
+        }
+        else
+        {
+            @if (!string.IsNullOrEmpty(_lms.Message))
+            {
+                <MudAlert Severity="@(_lms.Success ? Severity.Warning : Severity.Error)" Class="mb-3">@_lms.Message</MudAlert>
+            }
+            <LmLegend />
+            @if (_lms.Success && _lms.Lms.Count == 0)
+            {
+                <MudPaper Outlined="true" Class="pa-4"><MudText Typo="Typo.body2">@localizer["lmb_empty"]</MudText></MudPaper>
+            }
+            <MudGrid Spacing="3">
+                @foreach (var lm in _lms.Lms)
+                {
+                    <MudItem xs="12" md="6"><LmCard Lm="lm" /></MudItem>
+                }
+            </MudGrid>
+            <MudText Typo="Typo.caption" Class="d-block">@localizer["lmb_pick_hint"]</MudText>
+        }
+    </MudTabPanel>
+</MudTabs>
+
+@code {
+    private ServerBrowserResponse? _servers;
+    private LmListResponse? _lms;
+    private bool _serversEnabled = true, _lmsEnabled = true, _busy;
+    private DateTime? _updated;
+    private int _tab;
+    private System.Threading.Timer? _timer;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+        var every = Math.Max(10, Math.Max(_servers?.RefreshSeconds ?? 15, _lms?.RefreshSeconds ?? 10));
+        _timer = new System.Threading.Timer(_ => InvokeAsync(Load), null, TimeSpan.FromSeconds(every), TimeSpan.FromSeconds(every));
+    }
+
+    private async Task Load()
+    {
+        if (_busy) return;
+        _busy = true;
+        StateHasChanged();
+        try
+        {
+            var s = Http.GetAsync("ui/servers");
+            var l = Http.GetAsync("ui/lms");
+            var sr = await s;
+            _serversEnabled = sr.StatusCode != System.Net.HttpStatusCode.NotFound;
+            _servers = sr.IsSuccessStatusCode ? await sr.Content.ReadFromJsonAsync<ServerBrowserResponse>() : new ServerBrowserResponse();
+            var lr = await l;
+            _lmsEnabled = lr.StatusCode != System.Net.HttpStatusCode.NotFound;
+            _lms = lr.IsSuccessStatusCode ? await lr.Content.ReadFromJsonAsync<LmListResponse>() : new LmListResponse { Message = _lmsEnabled ? localizer["lmb_unavailable"] : null };
+            _updated = DateTime.UtcNow;
+        }
+        catch (Exception)
+        {
+            _servers ??= new ServerBrowserResponse();
+            _lms ??= new LmListResponse { Message = localizer["lmb_unavailable"] };
+        }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
+
+    private static string Num(int? n) => n?.ToString() ?? "—";
+    private static string Bars(int n) => new string('▮', n) + new string('▯', 4 - Math.Clamp(n, 0, 4));
+    private static string BarsColor(int n) => n >= 3 ? "var(--mud-palette-success)" : n == 2 ? "var(--mud-palette-warning)" : n == 1 ? "var(--mud-palette-error)" : "var(--mud-palette-text-disabled)";
+    private static Color StatusColor(ServerBrowserItem s) => s.Reachability switch
+    {
+        "Online" => Color.Success,
+        "Offline" => Color.Error,
+        "Unknown" => Color.Warning,
+        _ => Color.Default,
+    };
+
+    public void Dispose() => _timer?.Dispose();
+}

@@ -60,6 +60,9 @@ public class CardServerConfig
     // exvs2-lobbies: Custom Match rooms (LM LoadRoom / RegisterRoom), 2026-11-17
     public CustomRoomConfigurations CustomRooms { get; set; } = new();
 
+    // exvs2-lobbies: WebUI server browser, LM list with seats and LM picker for the LM relay hub, 2026-11-18
+    public LmBrowserConfigurations LmBrowser { get; set; } = new();
+
     public override string ToString()
     {
         var options = new JsonSerializerOptions

@@ -1969,4 +1969,247 @@
   <data name="rooms_joined_selected" xml:space="preserve">
     <value>Joined and selected for your cab. Re-touch your card on the cab, then choose Custom Match.</value>
   </data>
+  <data name="lmb_browser_title" xml:space="preserve">
+    <value>Server Browser</value>
+  </data>
+  <data name="lmb_browser_help" xml:space="preserve">
+    <value>Matchmaking servers and the relay hub's public LMs, with free and taken seats. Pick an LM for your own relay from your card's menu (LM Seats) or in the launcher.</value>
+  </data>
+  <data name="lmb_tab_servers" xml:space="preserve">
+    <value>Matchmaking servers</value>
+  </data>
+  <data name="lmb_tab_lms" xml:space="preserve">
+    <value>LMs</value>
+  </data>
+  <data name="lmb_refresh" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="lmb_updated" xml:space="preserve">
+    <value>Updated {0}</value>
+  </data>
+  <data name="lmb_stale" xml:space="preserve">
+    <value>Hub not answering: last list</value>
+  </data>
+  <data name="lmb_col_region" xml:space="preserve">
+    <value>Region</value>
+  </data>
+  <data name="lmb_col_server" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="lmb_col_status" xml:space="preserve">
+    <value>Status</value>
+  </data>
+  <data name="lmb_col_ping" xml:space="preserve">
+    <value>Ping</value>
+  </data>
+  <data name="lmb_col_players" xml:space="preserve">
+    <value>Online</value>
+  </data>
+  <data name="lmb_col_searching" xml:space="preserve">
+    <value>Searching</value>
+  </data>
+  <data name="lmb_col_inmatch" xml:space="preserve">
+    <value>In match</value>
+  </data>
+  <data name="lmb_col_matches" xml:space="preserve">
+    <value>Matches</value>
+  </data>
+  <data name="lmb_col_version" xml:space="preserve">
+    <value>Version</value>
+  </data>
+  <data name="lmb_in_use" xml:space="preserve">
+    <value>IN USE</value>
+  </data>
+  <data name="lmb_reach_Online" xml:space="preserve">
+    <value>Online</value>
+  </data>
+  <data name="lmb_reach_Offline" xml:space="preserve">
+    <value>Offline</value>
+  </data>
+  <data name="lmb_reach_Unknown" xml:space="preserve">
+    <value>No status</value>
+  </data>
+  <data name="lmb_reach_NoAddress" xml:space="preserve">
+    <value>No address</value>
+  </data>
+  <data name="lmb_ping_note" xml:space="preserve">
+    <value>Round trip from this card server, not from your browser.</value>
+  </data>
+  <data name="lmb_servers_note" xml:space="preserve">
+    <value>IN USE is the matchmaker this card server is set to. The server operator changes it; in the launcher you can pick one for your own card server.</value>
+  </data>
+  <data name="lmb_servers_disabled" xml:space="preserve">
+    <value>The server browser is turned off on this server.</value>
+  </data>
+  <data name="lmb_servers_empty" xml:space="preserve">
+    <value>No matchmaking servers are listed on this server yet.</value>
+  </data>
+  <data name="lmb_disabled" xml:space="preserve">
+    <value>The LM list is turned off on this server.</value>
+  </data>
+  <data name="lmb_unavailable" xml:space="preserve">
+    <value>The LM list isn't available right now.</value>
+  </data>
+  <data name="lmb_empty" xml:space="preserve">
+    <value>No public LMs on the hub right now.</value>
+  </data>
+  <data name="lmb_pick_hint" xml:space="preserve">
+    <value>Taken and held seats can't be picked: the cab already playing keeps its seat.</value>
+  </data>
+  <data name="lmb_default" xml:space="preserve">
+    <value>DEFAULT</value>
+  </data>
+  <data name="lmb_private" xml:space="preserve">
+    <value>PRIVATE</value>
+  </data>
+  <data name="lmb_your_pick" xml:space="preserve">
+    <value>YOUR PICK</value>
+  </data>
+  <data name="lmb_you_here" xml:space="preserve">
+    <value>YOU'RE HERE</value>
+  </data>
+  <data name="lmb_cabs_free" xml:space="preserve">
+    <value>{0}/{1} cabs · {2} free</value>
+  </data>
+  <data name="lmb_shared" xml:space="preserve">
+    <value>shared store</value>
+  </data>
+  <data name="lmb_isolated" xml:space="preserve">
+    <value>isolated</value>
+  </data>
+  <data name="lmb_you" xml:space="preserve">
+    <value>You</value>
+  </data>
+  <data name="lmb_other_cabs" xml:space="preserve">
+    <value>Cabs on no standard seat: {0}</value>
+  </data>
+  <data name="lmb_seat_Free" xml:space="preserve">
+    <value>FREE</value>
+  </data>
+  <data name="lmb_seat_Taken" xml:space="preserve">
+    <value>TAKEN</value>
+  </data>
+  <data name="lmb_seat_Held" xml:space="preserve">
+    <value>HELD</value>
+  </data>
+  <data name="lmb_seat_Yours" xml:space="preserve">
+    <value>YOURS</value>
+  </data>
+  <data name="lmb_seat_Full" xml:space="preserve">
+    <value>FULL</value>
+  </data>
+  <data name="lmb_seat_Picked" xml:space="preserve">
+    <value>PICKED</value>
+  </data>
+  <data name="lmb_legend_Free" xml:space="preserve">
+    <value>Nobody on it: you can pick it.</value>
+  </data>
+  <data name="lmb_legend_Taken" xml:space="preserve">
+    <value>A cab from another home is playing on it. It keeps its seat.</value>
+  </data>
+  <data name="lmb_legend_Held" xml:space="preserve">
+    <value>That home's relay dropped; the hub keeps the seat for about a minute.</value>
+  </data>
+  <data name="lmb_legend_Yours" xml:space="preserve">
+    <value>One of your cabs, through your relay.</value>
+  </data>
+  <data name="lmb_legend_Full" xml:space="preserve">
+    <value>Free, but the LM has no room for another cab.</value>
+  </data>
+  <data name="lmb_tip_free" xml:space="preserve">
+    <value>Seat {0} is free.</value>
+  </data>
+  <data name="lmb_tip_taken" xml:space="preserve">
+    <value>Seat {0} is in use by {1} since {2}. The cab already playing keeps its seat.</value>
+  </data>
+  <data name="lmb_tip_held" xml:space="preserve">
+    <value>Seat {0} is held for {1}, whose relay is reconnecting.</value>
+  </data>
+  <data name="lmb_tip_yours" xml:space="preserve">
+    <value>Seat {0}: your cab (since {1}).</value>
+  </data>
+  <data name="lmb_tip_full" xml:space="preserve">
+    <value>Seat {0} is free, but the LM is full.</value>
+  </data>
+  <data name="lmb_picker_title" xml:space="preserve">
+    <value>LM Seats</value>
+  </data>
+  <data name="lmb_picker_help" xml:space="preserve">
+    <value>Pick the LM your relay joins. The launcher, signed in with this card, pairs by itself and uses your pick: public LMs need no code. Taken seats can't be picked, and a cab that is playing is never moved.</value>
+  </data>
+  <data name="lmb_your_relay" xml:space="preserve">
+    <value>Your relay</value>
+  </data>
+  <data name="lmb_paired_as" xml:space="preserve">
+    <value>Paired: relay '{0}'</value>
+  </data>
+  <data name="lmb_playing_on" xml:space="preserve">
+    <value>Playing on {0}, seat {1}</value>
+  </data>
+  <data name="lmb_no_cab" xml:space="preserve">
+    <value>None of your cabs is on an LM right now.</value>
+  </data>
+  <data name="lmb_not_paired" xml:space="preserve">
+    <value>Not paired yet. Open the launcher's LM Seats tab and sign in with this card: it pairs automatically. You can pick an LM now; the launcher uses it once paired.</value>
+  </data>
+  <data name="lmb_your_pick_title" xml:space="preserve">
+    <value>Your pick</value>
+  </data>
+  <data name="lmb_pick_seat" xml:space="preserve">
+    <value>Seat {0}: set your cab's TERMINAL No. to this in the test menu.</value>
+  </data>
+  <data name="lmb_when_idle" xml:space="preserve">
+    <value>Your cab was playing elsewhere: the launcher switches after it leaves.</value>
+  </data>
+  <data name="lmb_clear" xml:space="preserve">
+    <value>Clear pick</value>
+  </data>
+  <data name="lmb_no_pick" xml:space="preserve">
+    <value>No pick: your relay uses the hub's default LM, or what you choose in the launcher.</value>
+  </data>
+  <data name="lmb_private_title" xml:space="preserve">
+    <value>Private LM</value>
+  </data>
+  <data name="lmb_private_help" xml:space="preserve">
+    <value>Got an LM id and join code from its owner? The code is checked with the hub once and never stored or shown. The launcher asks for it when it joins.</value>
+  </data>
+  <data name="lmb_private_id" xml:space="preserve">
+    <value>LM id</value>
+  </data>
+  <data name="lmb_private_code" xml:space="preserve">
+    <value>Join code</value>
+  </data>
+  <data name="lmb_seat_optional" xml:space="preserve">
+    <value>Seat (optional)</value>
+  </data>
+  <data name="lmb_use_private" xml:space="preserve">
+    <value>Use private LM</value>
+  </data>
+  <data name="lmb_seat_click_hint" xml:space="preserve">
+    <value>Click a free seat to plan your cab's seat (optional).</value>
+  </data>
+  <data name="lmb_terminal_hint" xml:space="preserve">
+    <value>Seat {0}: set your cab's TERMINAL No. to {0}.</value>
+  </data>
+  <data name="lmb_use_lm" xml:space="preserve">
+    <value>Use this LM</value>
+  </data>
+  <data name="lmb_update_pick" xml:space="preserve">
+    <value>Update pick</value>
+  </data>
+  <data name="lmb_pick_lost" xml:space="preserve">
+    <value>Seat {0} was taken in the meantime; pick another one.</value>
+  </data>
+  <data name="lmb_confirm_title" xml:space="preserve">
+    <value>Your cab is playing</value>
+  </data>
+  <data name="lmb_confirm_yes" xml:space="preserve">
+    <value>Switch after it leaves</value>
+  </data>
+  <data name="lmb_confirm_no" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="lmb_saved" xml:space="preserve">
+    <value>Saved.</value>
+  </data>
 </root>

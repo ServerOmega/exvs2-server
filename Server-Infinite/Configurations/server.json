@@ -150,6 +150,29 @@
       "OnlineWindowSeconds": 600,
       "InMatchWindowSeconds": 480,
       "Version": ""
+    },
+    "LmBrowser": {
+      "Enabled": false,
+      "Source": "Cli",
+      "RelayProgram": "",
+      "HubAddress": "",
+      "TokenFile": "",
+      "ListRelayId": "webui-list",
+      "HttpUrl": "",
+      "FilePath": "",
+      "RefreshSeconds": 10,
+      "PickFreshSeconds": 2,
+      "TimeoutSeconds": 15,
+      "AllowPrivate": true,
+      "PreferenceFile": "lm_prefs.json",
+      "PairSecretFile": "lm_pair_secret.txt",
+      "ServerBrowser": {
+        "Enabled": true,
+        "Servers": [],
+        "IncludeConfiguredMatchmaker": true,
+        "ProbeSeconds": 15,
+        "ProbeTimeoutMs": 3000
+      }
     }
   }
 }

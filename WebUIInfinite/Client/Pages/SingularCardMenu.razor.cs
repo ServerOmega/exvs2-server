@@ -69,6 +69,11 @@ public partial class SingularCardMenu
         NavManager.NavigateTo($"Cards/Rooms/{ChipId}");
     }
 
+    private void OnLmsClicked()
+    {
+        NavManager.NavigateTo($"Cards/Lms/{ChipId}");
+    }
+
     private void OnTeamsClicked()
     {
         NavManager.NavigateTo(WebUIInfinite.Shared.Models.TagTeamLinks.ListHref(ChipId));

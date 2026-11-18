@@ -143,6 +143,32 @@ try
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("custom-rooms");
         return new ServerInfinite.Common.CustomRooms.HttpCustomRoomClient(http, url, cfg.OnlineTag.TagSecret);
     });
+    // exvs2-lobbies 2026-11-18: WebUI server browser, LM list with seats and LM picker for the LM relay hub
+    builder.Services.AddHttpClient("lm-hub");
+    builder.Services.AddHttpClient("server-browser");
+    builder.Services.AddSingleton(sp =>
+    {
+        var lb = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.LmBrowser;
+        var source = ServerInfinite.LmRelay.LmHubSourceFactory.Create(lb,
+            () => sp.GetRequiredService<IHttpClientFactory>().CreateClient("lm-hub"));
+        return new ServerInfinite.LmRelay.LmDirectory(source, TimeSpan.FromSeconds(Math.Clamp(lb.RefreshSeconds, 3, 300)));
+    });
+    builder.Services.AddSingleton(sp =>
+    {
+        var lb = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.LmBrowser;
+        var keyFile = string.IsNullOrWhiteSpace(lb.PairSecretFile) ? "lm_pair_secret.txt" : lb.PairSecretFile;
+        return new ServerInfinite.LmRelay.LmPreferenceStore(string.IsNullOrWhiteSpace(lb.PreferenceFile) ? "lm_prefs.json" : lb.PreferenceFile,
+            ServerInfinite.LmRelay.LmPreferenceStore.LoadOrCreateKey(keyFile));
+    });
+    builder.Services.AddSingleton<ServerInfinite.LmRelay.PrivateCodeLimiter>();
+    builder.Services.AddSingleton(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("server-browser");
+        return new ServerInfinite.LmRelay.ServerBrowserService(http, cfg.LmBrowser.ServerBrowser,
+            cfg.OnlineMatching.Enabled ? cfg.OnlineMatching.MatchUrl : null);
+    });
+    builder.Services.AddScoped<ServerInfinite.Handlers.UI.LmBrowser.LmBrowserUiService>();
     // exvs2-lobbies 2026-11-15: friend requests / block lists (store lives with /tag; card servers use /tag/friends)
     builder.Services.AddSingleton(sp =>
     {

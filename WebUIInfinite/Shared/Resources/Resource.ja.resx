@@ -1741,4 +1741,247 @@
   <data name="rooms_joined_selected" xml:space="preserve">
     <value>参加し、筐体で使うルームに選びました。筐体でカードをタッチし直してカスタムマッチを選んでください。</value>
   </data>
+  <data name="lmb_browser_title" xml:space="preserve">
+    <value>サーバーブラウザ</value>
+  </data>
+  <data name="lmb_browser_help" xml:space="preserve">
+    <value>マッチングサーバーと、リレーハブの公開LM（空席・使用中の席）の一覧です。自分のリレーのLMはカードメニューの「LM席」かランチャーで選べます。</value>
+  </data>
+  <data name="lmb_tab_servers" xml:space="preserve">
+    <value>マッチングサーバー</value>
+  </data>
+  <data name="lmb_tab_lms" xml:space="preserve">
+    <value>LM</value>
+  </data>
+  <data name="lmb_refresh" xml:space="preserve">
+    <value>更新</value>
+  </data>
+  <data name="lmb_updated" xml:space="preserve">
+    <value>更新 {0}</value>
+  </data>
+  <data name="lmb_stale" xml:space="preserve">
+    <value>ハブが応答なし：前回の一覧</value>
+  </data>
+  <data name="lmb_col_region" xml:space="preserve">
+    <value>地域</value>
+  </data>
+  <data name="lmb_col_server" xml:space="preserve">
+    <value>サーバー</value>
+  </data>
+  <data name="lmb_col_status" xml:space="preserve">
+    <value>状態</value>
+  </data>
+  <data name="lmb_col_ping" xml:space="preserve">
+    <value>Ping</value>
+  </data>
+  <data name="lmb_col_players" xml:space="preserve">
+    <value>オンライン</value>
+  </data>
+  <data name="lmb_col_searching" xml:space="preserve">
+    <value>検索中</value>
+  </data>
+  <data name="lmb_col_inmatch" xml:space="preserve">
+    <value>対戦中</value>
+  </data>
+  <data name="lmb_col_matches" xml:space="preserve">
+    <value>対戦数</value>
+  </data>
+  <data name="lmb_col_version" xml:space="preserve">
+    <value>バージョン</value>
+  </data>
+  <data name="lmb_in_use" xml:space="preserve">
+    <value>使用中</value>
+  </data>
+  <data name="lmb_reach_Online" xml:space="preserve">
+    <value>オンライン</value>
+  </data>
+  <data name="lmb_reach_Offline" xml:space="preserve">
+    <value>オフライン</value>
+  </data>
+  <data name="lmb_reach_Unknown" xml:space="preserve">
+    <value>状態なし</value>
+  </data>
+  <data name="lmb_reach_NoAddress" xml:space="preserve">
+    <value>アドレスなし</value>
+  </data>
+  <data name="lmb_ping_note" xml:space="preserve">
+    <value>このカードサーバーからの往復時間です（ブラウザからではありません）。</value>
+  </data>
+  <data name="lmb_servers_note" xml:space="preserve">
+    <value>「使用中」はこのカードサーバーが設定しているマッチングサーバーです。変更はサーバー管理者が行います。ランチャーでは自分のカードサーバー用に選べます。</value>
+  </data>
+  <data name="lmb_servers_disabled" xml:space="preserve">
+    <value>このサーバーではサーバーブラウザがオフです。</value>
+  </data>
+  <data name="lmb_servers_empty" xml:space="preserve">
+    <value>このサーバーにはまだマッチングサーバーが登録されていません。</value>
+  </data>
+  <data name="lmb_disabled" xml:space="preserve">
+    <value>このサーバーではLM一覧がオフです。</value>
+  </data>
+  <data name="lmb_unavailable" xml:space="preserve">
+    <value>LM一覧を取得できません。</value>
+  </data>
+  <data name="lmb_empty" xml:space="preserve">
+    <value>現在、ハブに公開LMはありません。</value>
+  </data>
+  <data name="lmb_pick_hint" xml:space="preserve">
+    <value>使用中・保留中の席は選べません。プレイ中の筐体はそのまま席を保持します。</value>
+  </data>
+  <data name="lmb_default" xml:space="preserve">
+    <value>既定</value>
+  </data>
+  <data name="lmb_private" xml:space="preserve">
+    <value>非公開</value>
+  </data>
+  <data name="lmb_your_pick" xml:space="preserve">
+    <value>選択中</value>
+  </data>
+  <data name="lmb_you_here" xml:space="preserve">
+    <value>接続中</value>
+  </data>
+  <data name="lmb_cabs_free" xml:space="preserve">
+    <value>{0}/{1} 台 · 空き {2}</value>
+  </data>
+  <data name="lmb_shared" xml:space="preserve">
+    <value>共有店舗</value>
+  </data>
+  <data name="lmb_isolated" xml:space="preserve">
+    <value>個別</value>
+  </data>
+  <data name="lmb_you" xml:space="preserve">
+    <value>あなた</value>
+  </data>
+  <data name="lmb_other_cabs" xml:space="preserve">
+    <value>標準の席にない筐体: {0}</value>
+  </data>
+  <data name="lmb_seat_Free" xml:space="preserve">
+    <value>空き</value>
+  </data>
+  <data name="lmb_seat_Taken" xml:space="preserve">
+    <value>使用中</value>
+  </data>
+  <data name="lmb_seat_Held" xml:space="preserve">
+    <value>保留</value>
+  </data>
+  <data name="lmb_seat_Yours" xml:space="preserve">
+    <value>あなた</value>
+  </data>
+  <data name="lmb_seat_Full" xml:space="preserve">
+    <value>満席</value>
+  </data>
+  <data name="lmb_seat_Picked" xml:space="preserve">
+    <value>選択</value>
+  </data>
+  <data name="lmb_legend_Free" xml:space="preserve">
+    <value>誰もいません。選べます。</value>
+  </data>
+  <data name="lmb_legend_Taken" xml:space="preserve">
+    <value>他の家の筐体がプレイ中です。席はそのままです。</value>
+  </data>
+  <data name="lmb_legend_Held" xml:space="preserve">
+    <value>その家のリレーが切断。ハブが約1分間席を保持します。</value>
+  </data>
+  <data name="lmb_legend_Yours" xml:space="preserve">
+    <value>あなたのリレー経由の筐体です。</value>
+  </data>
+  <data name="lmb_legend_Full" xml:space="preserve">
+    <value>空いていますが、LMに空きがありません。</value>
+  </data>
+  <data name="lmb_tip_free" xml:space="preserve">
+    <value>席 {0} は空いています。</value>
+  </data>
+  <data name="lmb_tip_taken" xml:space="preserve">
+    <value>席 {0} は {1} が {2} から使用中です。プレイ中の筐体はそのまま席を保持します。</value>
+  </data>
+  <data name="lmb_tip_held" xml:space="preserve">
+    <value>席 {0} は再接続中の {1} のために保留されています。</value>
+  </data>
+  <data name="lmb_tip_yours" xml:space="preserve">
+    <value>席 {0}: あなたの筐体（{1} から）。</value>
+  </data>
+  <data name="lmb_tip_full" xml:space="preserve">
+    <value>席 {0} は空いていますが、LMが満員です。</value>
+  </data>
+  <data name="lmb_picker_title" xml:space="preserve">
+    <value>LM席</value>
+  </data>
+  <data name="lmb_picker_help" xml:space="preserve">
+    <value>リレーが参加するLMを選びます。このカードでサインインしたランチャーが自動でペアリングし、選択を使います（公開LMはコード不要）。使用中の席は選べず、プレイ中の筐体が移動されることはありません。</value>
+  </data>
+  <data name="lmb_your_relay" xml:space="preserve">
+    <value>あなたのリレー</value>
+  </data>
+  <data name="lmb_paired_as" xml:space="preserve">
+    <value>ペアリング済み: リレー '{0}'</value>
+  </data>
+  <data name="lmb_playing_on" xml:space="preserve">
+    <value>{0} の席 {1} でプレイ中</value>
+  </data>
+  <data name="lmb_no_cab" xml:space="preserve">
+    <value>現在、LMに接続中の筐体はありません。</value>
+  </data>
+  <data name="lmb_not_paired" xml:space="preserve">
+    <value>まだペアリングされていません。ランチャーの「LM席」タブでこのカードでサインインすると自動でペアリングします。今LMを選んでおくと、ペアリング後にランチャーが使います。</value>
+  </data>
+  <data name="lmb_your_pick_title" xml:space="preserve">
+    <value>あなたの選択</value>
+  </data>
+  <data name="lmb_pick_seat" xml:space="preserve">
+    <value>席 {0}: テストメニューで筐体の TERMINAL No. をこの番号にしてください。</value>
+  </data>
+  <data name="lmb_when_idle" xml:space="preserve">
+    <value>筐体が別のLMでプレイ中でした。終了後にランチャーが切り替えます。</value>
+  </data>
+  <data name="lmb_clear" xml:space="preserve">
+    <value>選択を解除</value>
+  </data>
+  <data name="lmb_no_pick" xml:space="preserve">
+    <value>未選択: ハブの既定LM、またはランチャーで選んだLMを使います。</value>
+  </data>
+  <data name="lmb_private_title" xml:space="preserve">
+    <value>非公開LM</value>
+  </data>
+  <data name="lmb_private_help" xml:space="preserve">
+    <value>LMのIDと参加コードを持ち主からもらった場合に入力します。コードはハブで一度だけ確認され、保存も表示もされません。参加時にランチャーが入力を求めます。</value>
+  </data>
+  <data name="lmb_private_id" xml:space="preserve">
+    <value>LM ID</value>
+  </data>
+  <data name="lmb_private_code" xml:space="preserve">
+    <value>参加コード</value>
+  </data>
+  <data name="lmb_seat_optional" xml:space="preserve">
+    <value>席（任意）</value>
+  </data>
+  <data name="lmb_use_private" xml:space="preserve">
+    <value>非公開LMを使う</value>
+  </data>
+  <data name="lmb_seat_click_hint" xml:space="preserve">
+    <value>空き席をクリックすると筐体の席を予定できます（任意）。</value>
+  </data>
+  <data name="lmb_terminal_hint" xml:space="preserve">
+    <value>席 {0}: 筐体の TERMINAL No. を {0} にしてください。</value>
+  </data>
+  <data name="lmb_use_lm" xml:space="preserve">
+    <value>このLMを使う</value>
+  </data>
+  <data name="lmb_update_pick" xml:space="preserve">
+    <value>選択を更新</value>
+  </data>
+  <data name="lmb_pick_lost" xml:space="preserve">
+    <value>席 {0} は先に使われました。別の席を選んでください。</value>
+  </data>
+  <data name="lmb_confirm_title" xml:space="preserve">
+    <value>筐体がプレイ中です</value>
+  </data>
+  <data name="lmb_confirm_yes" xml:space="preserve">
+    <value>終了後に切り替える</value>
+  </data>
+  <data name="lmb_confirm_no" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="lmb_saved" xml:space="preserve">
+    <value>保存しました。</value>
+  </data>
 </root>

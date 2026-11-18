@@ -54,6 +54,14 @@
                     @localizer["rooms_title"]
                 </MudButton>
             </MudItem>
+            @* exvs2-lobbies 2026-11-18: pick the LM your relay uses (LM relay hub) *@
+            <MudItem xs="12" sm="6" Class="align-center">
+                <MudButton Color="Color.Secondary" FullWidth="true" Variant="Variant.Filled"
+                           StartIcon="@Icons.Material.Filled.Hub"
+                           OnClick="() => OnLmsClicked()">
+                    @localizer["lmb_picker_title"]
+                </MudButton>
+            </MudItem>
         </MudGrid>
     </MudItem>
     <MudItem xs="2" Class="my-auto"></MudItem>
