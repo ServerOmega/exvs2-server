@@ -139,11 +139,10 @@ public sealed class LmPreferenceStore
     private static void WriteUserOnly(string path, string text)
     {
         if (File.Exists(path)) File.Delete(path);
-        using var fs = new FileStream(path, new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew, Access = FileAccess.Write,
-            UnixCreateMode = OperatingSystem.IsWindows() ? null : UnixFileMode.UserRead | UnixFileMode.UserWrite,
-        });
+        var opts = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        // Setting UnixCreateMode at all (even to null) throws PlatformNotSupportedException on Windows.
+        if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using var fs = new FileStream(path, opts);
         var b = Encoding.UTF8.GetBytes(text);
         fs.Write(b, 0, b.Length);
     }

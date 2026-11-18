@@ -56,11 +56,10 @@ public sealed class CliLmHubSource : ILmHubSource
         var tmp = Path.Combine(Path.GetTempPath(), "exvs2-lmcode-" + Guid.NewGuid().ToString("n"));
         try
         {
-            await using (var fs = new FileStream(tmp, new FileStreamOptions
-                         {
-                             Mode = FileMode.CreateNew, Access = FileAccess.Write,
-                             UnixCreateMode = OperatingSystem.IsWindows() ? null : UnixFileMode.UserRead | UnixFileMode.UserWrite,
-                         }))
+            var opts = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            // Setting UnixCreateMode at all (even to null) throws PlatformNotSupportedException on Windows.
+            if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            await using (var fs = new FileStream(tmp, opts))
             {
                 var bytes = Encoding.UTF8.GetBytes(joinCode);
                 await fs.WriteAsync(bytes, ct);
