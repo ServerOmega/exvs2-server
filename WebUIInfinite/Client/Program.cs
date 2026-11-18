@@ -99,6 +99,7 @@ builder.Services.AddSingleton<BattleHistoriesFiller, BattleHistoriesFiller>();
 builder.Services.AddSingleton<CardStatsFiller, CardStatsFiller>();
 
 builder.Services.AddSingleton<ISelectorService, SelectorService>();
+builder.Services.AddSingleton<OperatorApi>();
 
 builder.Services.AddLocalization();
 builder.Services.AddTransient<MudLocalizer, ResXMudLocalizer>();

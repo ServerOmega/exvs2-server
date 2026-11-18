@@ -1,4 +1,7 @@
 ﻿@using Blazorise.Icons.FontAwesome
+@using WebUIInfinite.Client.Services
+@implements IDisposable
+@inject OperatorApi Operator
 <MudNavMenu>
     <MudNavLink Href="" Match="NavLinkMatch.All" Icon="fa-solid fa-house">@localizer["home"]</MudNavLink>
     <MudNavLink Href="SingularCardLogin" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-id-card-clip">@localizer["login"]</MudNavLink>
@@ -6,4 +9,25 @@
     <MudNavLink Href="GlobalLeaderboards" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-trophy">@localizer["leaderboard_title"]</MudNavLink>
     <MudNavLink Href="ServerBrowser" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-server">@localizer["lmb_browser_title"]</MudNavLink>
     <MudNavLink Href="ServerMobileSuitUsages" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-ranking-star">@localizer["server_mobile_suit_usages"]</MudNavLink>
+    @* exvs2-lobbies 2026-11-18: operator pages, shown to the operator (or where an operator password lets one sign in) *@
+    @if (Operator.Status is { } st && (st.IsOperator || st.PasswordSet))
+    {
+        @if (st.IsOperator && !st.SetupCompleted)
+        {
+            <MudNavLink Href="setup" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-wand-magic-sparkles">@localizer["op_setup_title"]</MudNavLink>
+        }
+        <MudNavLink Href="settings" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-sliders">@localizer["op_settings_title"]</MudNavLink>
+    }
 </MudNavMenu>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        Operator.Changed += Refresh;
+        if (Operator.Status is null) await Operator.RefreshStatus();
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Operator.Changed -= Refresh;
+}

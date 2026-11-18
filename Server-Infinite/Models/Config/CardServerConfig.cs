@@ -63,6 +63,11 @@ public class CardServerConfig
     // exvs2-lobbies: WebUI server browser, LM list with seats and LM picker for the LM relay hub, 2026-11-18
     public LmBrowserConfigurations LmBrowser { get; set; } = new();
 
+    // exvs2-lobbies: first-run web setup and operator settings (launcher parity), 2026-11-18
+    /// <summary>This server's display name (web page title, /setup step 1). Like the launcher's profile name.</summary>
+    public string ServerName { get; set; } = "";
+    public WebSetupConfigurations WebSetup { get; set; } = new();
+
     public override string ToString()
     {
         var options = new JsonSerializerOptions

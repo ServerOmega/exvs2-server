@@ -2062,4 +2062,10 @@
   <data name="lmb_pair_button" xml:space="preserve">
     <value>ペアリング</value>
   </data>
+  <data name="op_setup_title" xml:space="preserve">
+    <value>サーバー初期設定</value>
+  </data>
+  <data name="op_settings_title" xml:space="preserve">
+    <value>サーバー設定</value>
+  </data>
 </root>

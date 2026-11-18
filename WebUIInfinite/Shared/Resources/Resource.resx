@@ -1272,4 +1272,298 @@
   <data name="lmb_pair_button" xml:space="preserve">
     <value>Pair</value>
   </data>
+  <data name="op_setup_title" xml:space="preserve">
+    <value>Server setup</value>
+  </data>
+  <data name="op_setup_help" xml:space="preserve">
+    <value>Set up this server in a few steps. Each step can be skipped and changed later in Settings.</value>
+  </data>
+  <data name="op_settings_title" xml:space="preserve">
+    <value>Server settings</value>
+  </data>
+  <data name="op_settings_help" xml:space="preserve">
+    <value>The launcher's server settings, here. Each save backs up server.json first. Changes apply right away unless it says a restart is needed.</value>
+  </data>
+  <data name="op_setup_banner" xml:space="preserve">
+    <value>This server isn't set up yet.</value>
+  </data>
+  <data name="op_open_setup" xml:space="preserve">
+    <value>Open setup</value>
+  </data>
+  <data name="op_setup_not_done" xml:space="preserve">
+    <value>Setup isn't finished.</value>
+  </data>
+  <data name="op_gate_title" xml:space="preserve">
+    <value>Server operator only</value>
+  </data>
+  <data name="op_gate_password_help" xml:space="preserve">
+    <value>Sign in with the operator password to change this server's settings.</value>
+  </data>
+  <data name="op_gate_local_only" xml:space="preserve">
+    <value>Open this page on the PC running the server (http://localhost:28080). To use it from another device, set an operator password there first.</value>
+  </data>
+  <data name="op_gate_players" xml:space="preserve">
+    <value>Players can't change server settings. Your card's own settings are on your card's page.</value>
+  </data>
+  <data name="op_password" xml:space="preserve">
+    <value>Operator password</value>
+  </data>
+  <data name="op_sign_in" xml:space="preserve">
+    <value>Sign in</value>
+  </data>
+  <data name="op_sign_out" xml:space="preserve">
+    <value>Sign out</value>
+  </data>
+  <data name="op_step_name" xml:space="preserve">
+    <value>Server name</value>
+  </data>
+  <data name="op_step_matchmaking" xml:space="preserve">
+    <value>Matchmaking server</value>
+  </data>
+  <data name="op_step_tagsecret" xml:space="preserve">
+    <value>Online tag secret</value>
+  </data>
+  <data name="op_step_images" xml:space="preserve">
+    <value>Images</value>
+  </data>
+  <data name="op_step_password" xml:space="preserve">
+    <value>Operator password</value>
+  </data>
+  <data name="op_step_finish" xml:space="preserve">
+    <value>Finish</value>
+  </data>
+  <data name="op_name" xml:space="preserve">
+    <value>Server name</value>
+  </data>
+  <data name="op_name_help" xml:space="preserve">
+    <value>Shown at the top of this web page. Up to 40 characters.</value>
+  </data>
+  <data name="op_mm_help" xml:space="preserve">
+    <value>Where your cabs search for online matches. Use the built-in one if this PC is the matchmaker, or pick the server you play on.</value>
+  </data>
+  <data name="op_mm_builtin" xml:space="preserve">
+    <value>Built-in (this server)</value>
+  </data>
+  <data name="op_mm_list" xml:space="preserve">
+    <value>From the server browser</value>
+  </data>
+  <data name="op_mm_custom" xml:space="preserve">
+    <value>Another address</value>
+  </data>
+  <data name="op_mm_builtin_help" xml:space="preserve">
+    <value>This server matches its own cabs. Leave it like this for a LAN or if you run the matchmaker here.</value>
+  </data>
+  <data name="op_mm_pick" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="op_mm_list_help" xml:space="preserve">
+    <value>The servers in the Server Browser list. Add more in Settings.</value>
+  </data>
+  <data name="op_mm_address" xml:space="preserve">
+    <value>Matchmaker address</value>
+  </data>
+  <data name="op_mm_custom_help" xml:space="preserve">
+    <value>From the matchmaker's operator, for example host:28090 or http://host:28090/match.</value>
+  </data>
+  <data name="op_mm_more" xml:space="preserve">
+    <value>Changing the matchmaker needs a restart of this server.</value>
+  </data>
+  <data name="op_mm_current" xml:space="preserve">
+    <value>Now: {0}</value>
+  </data>
+  <data name="op_tag_help" xml:space="preserve">
+    <value>The shared secret for online tag, friends, rooms and leaderboards on the matchmaker. Get it from the matchmaker's operator.</value>
+  </data>
+  <data name="op_tag_set" xml:space="preserve">
+    <value>Set</value>
+  </data>
+  <data name="op_tag_not_set" xml:space="preserve">
+    <value>Not set</value>
+  </data>
+  <data name="op_tag_secret" xml:space="preserve">
+    <value>Online tag secret</value>
+  </data>
+  <data name="op_tag_replace" xml:space="preserve">
+    <value>New online tag secret (replaces the saved one)</value>
+  </data>
+  <data name="op_tag_writeonly" xml:space="preserve">
+    <value>Saved only in server.json. It is never shown again or written to the log.</value>
+  </data>
+  <data name="op_tag_clear" xml:space="preserve">
+    <value>Clear secret</value>
+  </data>
+  <data name="op_tag_clear_confirm" xml:space="preserve">
+    <value>Clear the online tag secret? Online tag, friends and leaderboards stop working with the matchmaker until a new one is saved.</value>
+  </data>
+  <data name="op_tag_env" xml:space="preserve">
+    <value>An environment variable sets the secret and wins over server.json.</value>
+  </data>
+  <data name="op_img_folder" xml:space="preserve">
+    <value>Images folder</value>
+  </data>
+  <data name="op_img_help" xml:space="preserve">
+    <value>A folder on the server's PC with your suit and pilot images. Nothing is bundled or downloaded.</value>
+  </data>
+  <data name="op_img_step_help" xml:space="preserve">
+    <value>Point the server at the folder with your suit and pilot images. The bulk labeler can then match and rename them.</value>
+  </data>
+  <data name="op_img_scan" xml:space="preserve">
+    <value>Check folder</value>
+  </data>
+  <data name="op_img_label" xml:space="preserve">
+    <value>Run bulk labeler</value>
+  </data>
+  <data name="op_img_stub" xml:space="preserve">
+    <value>The bulk labeler isn't built into this server yet. The button tells you so and changes nothing.</value>
+  </data>
+  <data name="op_pw_help" xml:space="preserve">
+    <value>Optional. Without one, setup and settings open only on the PC running the server. With one, you can sign in from another device on your network.</value>
+  </data>
+  <data name="op_pw_is_set" xml:space="preserve">
+    <value>Password set</value>
+  </data>
+  <data name="op_pw_not_set" xml:space="preserve">
+    <value>No password</value>
+  </data>
+  <data name="op_pw_new" xml:space="preserve">
+    <value>New password (8+ characters)</value>
+  </data>
+  <data name="op_pw_confirm" xml:space="preserve">
+    <value>Repeat the password</value>
+  </data>
+  <data name="op_pw_current" xml:space="preserve">
+    <value>Current password</value>
+  </data>
+  <data name="op_pw_set" xml:space="preserve">
+    <value>Set password</value>
+  </data>
+  <data name="op_pw_change" xml:space="preserve">
+    <value>Change password</value>
+  </data>
+  <data name="op_pw_remove" xml:space="preserve">
+    <value>Remove password</value>
+  </data>
+  <data name="op_pw_remove_confirm" xml:space="preserve">
+    <value>Remove the operator password? Settings will open only on the PC running the server.</value>
+  </data>
+  <data name="op_loopback" xml:space="preserve">
+    <value>The PC running the server needs no password</value>
+  </data>
+  <data name="op_loopback_help" xml:space="preserve">
+    <value>Turn off if a proxy on this PC forwards traffic from outside.</value>
+  </data>
+  <data name="op_finish_help" xml:space="preserve">
+    <value>Here is what's set. Finish to close setup; everything stays editable in Settings.</value>
+  </data>
+  <data name="op_back" xml:space="preserve">
+    <value>Back</value>
+  </data>
+  <data name="op_skip" xml:space="preserve">
+    <value>Skip</value>
+  </data>
+  <data name="op_save_next" xml:space="preserve">
+    <value>Save and continue</value>
+  </data>
+  <data name="op_finish" xml:space="preserve">
+    <value>Finish</value>
+  </data>
+  <data name="op_save" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="op_saved" xml:space="preserve">
+    <value>Saved.</value>
+  </data>
+  <data name="op_cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="op_edit" xml:space="preserve">
+    <value>Edit</value>
+  </data>
+  <data name="op_add" xml:space="preserve">
+    <value>Add</value>
+  </data>
+  <data name="op_remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="op_remove_confirm" xml:space="preserve">
+    <value>Remove '{0}' from the server browser list?</value>
+  </data>
+  <data name="op_new_name" xml:space="preserve">
+    <value>Name (e.g. LA (Los Angeles))</value>
+  </data>
+  <data name="op_col_name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="op_col_address" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="op_in_use" xml:space="preserve">
+    <value>In use</value>
+  </data>
+  <data name="op_show_addresses" xml:space="preserve">
+    <value>Show addresses</value>
+  </data>
+  <data name="op_sec_server" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="op_sec_browser" xml:space="preserve">
+    <value>Server browser list</value>
+  </data>
+  <data name="op_browser_help" xml:space="preserve">
+    <value>Matchmaking servers listed in the Server Browser and the setup step. Players see names only, never addresses.</value>
+  </data>
+  <data name="op_sec_game" xml:space="preserve">
+    <value>Game settings</value>
+  </data>
+  <data name="op_game_help" xml:space="preserve">
+    <value>Test-menu style settings the server sends to cabs. They apply at the next cab boot.</value>
+  </data>
+  <data name="op_training" xml:space="preserve">
+    <value>Training time (minutes, 0 = default)</value>
+  </data>
+  <data name="op_fes" xml:space="preserve">
+    <value>Event (Fes) per weekday</value>
+  </data>
+  <data name="op_rtt" xml:space="preserve">
+    <value>Online RTT limit (ms)</value>
+  </data>
+  <data name="op_delay" xml:space="preserve">
+    <value>Online delay limit (frames)</value>
+  </data>
+  <data name="op_sec_access" xml:space="preserve">
+    <value>Operator access</value>
+  </data>
+  <data name="op_cards_note" xml:space="preserve">
+    <value>Cards: only each card's owner can change it, from the card's own page. Server settings never edit a player's card.</value>
+  </data>
+  <data name="op_restart_needed" xml:space="preserve">
+    <value>Restart the server to use: {0}.</value>
+  </data>
+  <data name="op_applied" xml:space="preserve">
+    <value>Applied now: {0}.</value>
+  </data>
+  <data name="op_error" xml:space="preserve">
+    <value>The server didn't answer. Try again.</value>
+  </data>
+  <data name="op_day_Monday" xml:space="preserve">
+    <value>Monday</value>
+  </data>
+  <data name="op_day_Tuesday" xml:space="preserve">
+    <value>Tuesday</value>
+  </data>
+  <data name="op_day_Wednesday" xml:space="preserve">
+    <value>Wednesday</value>
+  </data>
+  <data name="op_day_Thursday" xml:space="preserve">
+    <value>Thursday</value>
+  </data>
+  <data name="op_day_Friday" xml:space="preserve">
+    <value>Friday</value>
+  </data>
+  <data name="op_day_Saturday" xml:space="preserve">
+    <value>Saturday</value>
+  </data>
+  <data name="op_day_Sunday" xml:space="preserve">
+    <value>Sunday</value>
+  </data>
 </root>

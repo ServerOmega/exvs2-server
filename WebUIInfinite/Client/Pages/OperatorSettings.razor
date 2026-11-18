@@ -1,0 +1,307 @@
+@page "/settings"
+@* exvs2-lobbies 2026-11-18: operator Settings (the launcher's server settings in the web UI, docs/WEBUI-LAUNCHER-PARITY.md).
+   Every save backs up server.json first, validates, applies live where the server reads the value per request, and
+   says "restart needed" otherwise. Players can't open it; there is nothing here that edits a player's card. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+<PageTitle>@localizer["op_settings_title"]</PageTitle>
+<MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
+    <MudText Typo="Typo.h4" HtmlTag="h1">@localizer["op_settings_title"]</MudText>
+    @if (_view is not null)
+    {
+        <MudSwitch T="bool" @bind-Value="_showAddresses" Color="Color.Primary" Label="@localizer["op_show_addresses"]" />
+    }
+</MudStack>
+<MudText Typo="Typo.body2" Class="mb-4">@localizer["op_settings_help"]</MudText>
+
+<OperatorGate OnOperator="Load">
+    @if (_view is null)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        @if (!_view.SetupCompleted)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                @localizer["op_setup_not_done"] <MudLink Href="setup">@localizer["op_open_setup"]</MudLink>
+            </MudAlert>
+        }
+        @if (_view.RestartNeeded.Count > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@string.Format(localizer["op_restart_needed"], string.Join(", ", _view.RestartNeeded))</MudAlert>
+        }
+        <MudGrid Spacing="3">
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-2">@localizer["op_sec_server"]</MudText>
+                    <MudTextField T="string" @bind-Value="_name" Label="@localizer["op_name"]" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="40" Counter="40" Immediate="true" />
+                    <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_name_help"]</MudText>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="_busy" OnClick="SaveName">@localizer["op_save"]</MudButton>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_step_matchmaking"]</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-2">@CurrentMatchmaker</MudText>
+                    <MatchmakingChoice @bind-Mode="_mmMode" @bind-ServerName="_mmServer" @bind-Custom="_mmCustom" Servers="@_view.Servers.Select(s => s.Name).ToList()" ShowAddresses="_showAddresses" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="@(_busy || (_mmMode == "list" && string.IsNullOrEmpty(_mmServer)) || (_mmMode == "custom" && string.IsNullOrWhiteSpace(_mmCustom)))" OnClick="SaveMatchmaker">@localizer["op_save"]</MudButton>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_sec_browser"]</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_browser_help"]</MudText>
+                    <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+                        <thead><tr><th>@localizer["op_col_name"]</th><th>@localizer["op_col_address"]</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var s in _view.Servers)
+                            {
+                                var srv = s;
+                                @if (_editing == srv.Name)
+                                {
+                                    <tr>
+                                        <td><MudTextField T="string" @bind-Value="_editName" Margin="Margin.Dense" Variant="Variant.Outlined" MaxLength="60" Immediate="true" /></td>
+                                        <td><MudTextField T="string" @bind-Value="_editUrl" Margin="Margin.Dense" Variant="Variant.Outlined" Immediate="true" InputType="@(_showAddresses ? InputType.Text : InputType.Password)" autocomplete="off" /></td>
+                                        <td style="white-space:nowrap">
+                                            <MudIconButton Icon="@Icons.Material.Filled.Check" Color="Color.Primary" aria-label="@localizer["op_save"]" Disabled="_busy" OnClick="() => SaveEdit(srv)" />
+                                            <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="@localizer["op_cancel"]" OnClick="() => _editing = null" />
+                                        </td>
+                                    </tr>
+                                }
+                                else
+                                {
+                                    <tr>
+                                        <td>@srv.Name @if (srv.Name == _view.MatchServerName) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">@localizer["op_in_use"]</MudChip> }</td>
+                                        <td>@(_showAddresses ? srv.Url : OperatorApi.Mask(srv.Url))</td>
+                                        <td style="white-space:nowrap">
+                                            <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@localizer["op_edit"]" OnClick="() => StartEdit(srv)" />
+                                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@localizer["op_remove"]" Disabled="_busy" OnClick="() => Remove(srv)" />
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                            <tr>
+                                <td><MudTextField T="string" @bind-Value="_newName" Placeholder="@localizer["op_new_name"]" Margin="Margin.Dense" Variant="Variant.Outlined" MaxLength="60" Immediate="true" /></td>
+                                <td><MudTextField T="string" @bind-Value="_newUrl" Placeholder="http://host:28090" Margin="Margin.Dense" Variant="Variant.Outlined" Immediate="true" InputType="@(_showAddresses ? InputType.Text : InputType.Password)" autocomplete="off" /></td>
+                                <td><MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_busy || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrWhiteSpace(_newUrl))" OnClick="Add">@localizer["op_add"]</MudButton></td>
+                            </tr>
+                        </tbody>
+                    </MudSimpleTable>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-1">
+                        <MudText Typo="Typo.h6">@localizer["op_step_tagsecret"]</MudText>
+                        <MudChip T="string" Size="Size.Small" Color="@(_view.TagSecretSet ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[_view.TagSecretSet ? "op_tag_set" : "op_tag_not_set"]</MudChip>
+                    </MudStack>
+                    <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_tag_help"]</MudText>
+                    @if (_view.TagSecretFromEnvironment)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@localizer["op_tag_env"]</MudAlert>
+                    }
+                    <MudTextField T="string" @bind-Value="_tagSecret" Label="@localizer[_view.TagSecretSet ? "op_tag_replace" : "op_tag_secret"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="off" />
+                    <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_tag_writeonly"]</MudText>
+                    <MudStack Row="true" Spacing="2" Class="mt-3">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _tagSecret.Trim().Length == 0)" OnClick="SaveTag">@localizer["op_save"]</MudButton>
+                        <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="@(_busy || !_view.TagSecretSet)" OnClick="ClearTag">@localizer["op_tag_clear"]</MudButton>
+                    </MudStack>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-2">@localizer["op_step_images"]</MudText>
+                    <ImagesPanel @bind-Folder="_images" LabelerAvailable="_view.LabelerAvailable" Saved="@(!string.IsNullOrWhiteSpace(_view.ImagesFolder))" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="_busy" OnClick="SaveImages">@localizer["op_save"]</MudButton>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_sec_game"]</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_game_help"]</MudText>
+                    <MudNumericField T="uint" @bind-Value="_training" Label="@localizer["op_training"]" Min="0" Max="60" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    <MudText Typo="Typo.subtitle2" Class="mt-3 mb-1">@localizer["op_fes"]</MudText>
+                    <MudGrid Spacing="1">
+                        @foreach (var d in _fes.Keys.ToList())
+                        {
+                            var day = d;
+                            <MudItem xs="12" sm="6">
+                                <MudSelect T="string" Value="_fes[day]" ValueChanged="v => _fes[day] = v" Label="@localizer["op_day_" + day]" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+                                    @foreach (var t in _view.Game.FesTypes)
+                                    {
+                                        <MudSelectItem T="string" Value="@t">@t</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                        }
+                    </MudGrid>
+                    <MudStack Row="true" Spacing="2" Class="mt-3">
+                        <MudNumericField T="uint" @bind-Value="_rtt" Label="@localizer["op_rtt"]" Min="50" Max="1000" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        <MudNumericField T="uint" @bind-Value="_delay" Label="@localizer["op_delay"]" Min="1" Max="30" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudStack>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="_busy" OnClick="SaveGame">@localizer["op_save"]</MudButton>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-1">
+                        <MudText Typo="Typo.h6">@localizer["op_sec_access"]</MudText>
+                        <MudChip T="string" Size="Size.Small" Color="@(_view.PasswordSet ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[_view.PasswordSet ? "op_pw_is_set" : "op_pw_not_set"]</MudChip>
+                    </MudStack>
+                    <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_pw_help"]</MudText>
+                    @if (_view.PasswordSet && !_view.IsLoopback)
+                    {
+                        <MudTextField T="string" @bind-Value="_pwCur" Label="@localizer["op_pw_current"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="current-password" Class="mb-2" />
+                    }
+                    <MudTextField T="string" @bind-Value="_pw1" Label="@localizer["op_pw_new"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" />
+                    <MudTextField T="string" @bind-Value="_pw2" Label="@localizer["op_pw_confirm"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Class="mt-2" />
+                    <MudStack Row="true" Spacing="2" Class="mt-3">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _pw1.Length == 0 || _pw1 != _pw2)" OnClick="SavePassword">@localizer[_view.PasswordSet ? "op_pw_change" : "op_pw_set"]</MudButton>
+                        <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="@(_busy || !_view.PasswordSet)" OnClick="RemovePassword">@localizer["op_pw_remove"]</MudButton>
+                    </MudStack>
+                    <MudSwitch T="bool" Value="_view.LoopbackIsOperator" ValueChanged="SetLoopback" Color="Color.Primary" Class="mt-3" Disabled="_busy" Label="@localizer["op_loopback"]" />
+                    <MudText Typo="Typo.caption" Class="d-block">@localizer["op_loopback_help"]</MudText>
+                    @if (!_view.IsLoopback)
+                    {
+                        <MudButton Variant="Variant.Text" Class="mt-2" StartIcon="@Icons.Material.Filled.Logout" OnClick="SignOut">@localizer["op_sign_out"]</MudButton>
+                    }
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+        <MudText Typo="Typo.caption" Class="d-block mt-4">@localizer["op_cards_note"]</MudText>
+    }
+</OperatorGate>
+
+@code {
+    private OperatorSettingsView? _view;
+    private bool _busy, _showAddresses;
+    private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "", _pw1 = "", _pw2 = "", _pwCur = "";
+    private string? _mmServer, _editing;
+    private string _editName = "", _editUrl = "", _newName = "", _newUrl = "";
+    private uint _training, _rtt, _delay;
+    private Dictionary<string, string> _fes = new();
+
+    private async Task Load()
+    {
+        var v = await Api.Settings();
+        if (v is not null) Fill(v);
+        StateHasChanged();
+    }
+
+    private void Fill(OperatorSettingsView v)
+    {
+        _view = v;
+        _name = v.ServerName;
+        _mmMode = v.MatchIsBuiltin ? "builtin" : v.MatchServerName is not null ? "list" : "custom";
+        _mmServer = v.MatchServerName ?? v.Servers.FirstOrDefault()?.Name;
+        _mmCustom = v.MatchIsBuiltin || v.MatchServerName is not null ? "" : v.MatchUrl;
+        _images = v.ImagesFolder;
+        _training = v.Game.TrainingMinutes;
+        _rtt = v.Game.ThresholdDelayedRtt;
+        _delay = v.Game.ThresholdDelayedFrame;
+        _fes = new Dictionary<string, string>(v.Game.Fes);
+    }
+
+    private string CurrentMatchmaker => _view is null ? "" : string.Format(localizer["op_mm_current"],
+        _view.MatchIsBuiltin ? localizer["op_mm_builtin"] : _view.MatchServerName ?? (_showAddresses ? _view.MatchUrl : OperatorApi.Mask(_view.MatchUrl)));
+
+    private Task SaveName() => Save(new OperatorSettingsRequest { ServerName = _name }, refreshStatus: true);
+
+    private Task SaveMatchmaker()
+    {
+        var (url, server) = MatchmakingChoice.ToRequest(_mmMode, _mmServer, _mmCustom);
+        return Save(new OperatorSettingsRequest { MatchUrl = url, MatchServerName = server });
+    }
+
+    private async Task SaveTag() { await Save(new OperatorSettingsRequest { TagSecret = _tagSecret }); _tagSecret = ""; }
+
+    private async Task ClearTag()
+    {
+        if (await DialogService.ShowMessageBox(localizer["op_tag_clear"], localizer["op_tag_clear_confirm"], yesText: localizer["op_tag_clear"], cancelText: localizer["op_cancel"]) != true) return;
+        await Save(new OperatorSettingsRequest { ClearTagSecret = true });
+    }
+
+    private Task SaveImages() => Save(new OperatorSettingsRequest { ImagesFolder = _images });
+
+    private Task SaveGame() => Save(new OperatorSettingsRequest { TrainingMinutes = _training, Fes = new Dictionary<string, string>(_fes), ThresholdDelayedRtt = _rtt, ThresholdDelayedFrame = _delay });
+
+    private async Task SavePassword()
+    {
+        await Save(new OperatorSettingsRequest { NewPassword = _pw1, CurrentPassword = _pwCur }, refreshStatus: true);
+        _pw1 = _pw2 = _pwCur = "";
+    }
+
+    private async Task RemovePassword()
+    {
+        if (await DialogService.ShowMessageBox(localizer["op_pw_remove"], localizer["op_pw_remove_confirm"], yesText: localizer["op_pw_remove"], cancelText: localizer["op_cancel"]) != true) return;
+        await Save(new OperatorSettingsRequest { RemovePassword = true, CurrentPassword = _pwCur }, refreshStatus: true);
+        _pwCur = "";
+    }
+
+    private Task SetLoopback(bool v) => Save(new OperatorSettingsRequest { LoopbackIsOperator = v }, refreshStatus: true);
+
+    private async Task SignOut() { await Api.Logout(); _view = null; }
+
+    private void StartEdit(OperatorServerEntry s) { _editing = s.Name; _editName = s.Name; _editUrl = s.Url; }
+
+    private async Task SaveEdit(OperatorServerEntry s)
+    {
+        if (await Servers(new OperatorServerListRequest { Op = "update", Name = s.Name, NewName = _editName, Url = _editUrl })) _editing = null;
+    }
+
+    private async Task Add()
+    {
+        if (await Servers(new OperatorServerListRequest { Op = "add", Name = _newName, Url = _newUrl })) { _newName = ""; _newUrl = ""; }
+    }
+
+    private async Task Remove(OperatorServerEntry s)
+    {
+        if (await DialogService.ShowMessageBox(localizer["op_remove"], string.Format(localizer["op_remove_confirm"], s.Name), yesText: localizer["op_remove"], cancelText: localizer["op_cancel"]) != true) return;
+        await Servers(new OperatorServerListRequest { Op = "remove", Name = s.Name });
+    }
+
+    private async Task<bool> Servers(OperatorServerListRequest r)
+    {
+        _busy = true;
+        var res = await Api.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/servers", r);
+        _busy = false;
+        return Show(res);
+    }
+
+    private async Task Save(OperatorSettingsRequest r, bool refreshStatus = false)
+    {
+        _busy = true;
+        var res = await Api.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/settings", r);
+        _busy = false;
+        Show(res);
+        if (refreshStatus) await Api.RefreshStatus();
+    }
+
+    private bool Show(OperatorSaveResponse? res)
+    {
+        if (res is null) { Snackbar.Add(localizer["op_error"], Severity.Error); return false; }
+        if (res.Settings is not null) Fill(res.Settings);
+        var text = string.Join(" ", res.Messages);
+        if (res.Success)
+        {
+            if (res.Applied.Count > 0) text = (text + " " + string.Format(localizer["op_applied"], string.Join(", ", res.Applied))).Trim();
+            if (res.RestartNeeded.Count > 0) text = (text + " " + string.Format(localizer["op_restart_needed"], string.Join(", ", res.RestartNeeded))).Trim();
+            Snackbar.Add(text.Length > 0 ? text : localizer["op_saved"], res.RestartNeeded.Count > 0 ? Severity.Warning : Severity.Success);
+        }
+        else Snackbar.Add(text.Length > 0 ? text : res.Status, Severity.Warning);
+        return res.Success;
+    }
+}

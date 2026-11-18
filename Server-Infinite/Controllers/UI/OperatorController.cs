@@ -1,0 +1,74 @@
+using System.Net;
+using Microsoft.AspNetCore.Mvc;
+using ServerInfinite.Operator;
+using WebUIInfinite.Shared.Dto.Request;
+using WebUIInfinite.Shared.Dto.Response;
+
+namespace ServerInfinite.Controllers.UI;
+
+/// <summary>
+/// [exvs2-lobbies 2026-11-18] First-run setup and operator Settings (docs/WEBUI-LAUNCHER-PARITY.md).
+/// GET ui/operator/status is public (no values). Everything else needs the operator: a browser on this PC
+/// (loopback) or an operator password session (header X-Operator-Session). There is no card-editing route here.
+/// </summary>
+[ApiController]
+[Route("ui/operator")]
+public class OperatorController : BaseController<OperatorController>
+{
+    private readonly OperatorAccess _access;
+    private readonly OperatorSettingsService _svc;
+
+    public OperatorController(OperatorAccess access, OperatorSettingsService svc)
+    {
+        _access = access;
+        _svc = svc;
+    }
+
+    private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
+    private string? Session => Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault();
+    private bool IsOperator => _access.IsOperator(Remote, Session);
+    private bool IsLoopback => _access.IsLoopbackOperator(Remote);
+
+    private ObjectResult NotOperator() => StatusCode(403, new OperatorSaveResponse
+    {
+        Status = "NotOperator",
+        Messages = { _access.PasswordSet ? "Sign in with the operator password." : "Open this page on the PC running the server (http://localhost)." },
+    });
+
+    [HttpGet("status")]
+    public ActionResult<OperatorStatusResponse> Status() => _svc.Status(Remote, Session);
+
+    [HttpPost("login")]
+    public ActionResult<OperatorLoginResponse> Login([FromBody] OperatorLoginRequest r)
+    {
+        var res = _access.Login(Remote, r.Password, out var session);
+        return res switch
+        {
+            OperatorAccess.LoginResult.Ok => new OperatorLoginResponse { Success = true, Status = "Ok", Session = session },
+            OperatorAccess.LoginResult.NoPassword => new OperatorLoginResponse { Status = "NoPassword", Message = "No operator password is set. Open this page on the PC running the server." },
+            OperatorAccess.LoginResult.TooMany => new OperatorLoginResponse { Status = "TooMany", Message = "Too many wrong passwords. Wait a minute." },
+            _ => new OperatorLoginResponse { Status = "Wrong", Message = "That password isn't right." },
+        };
+    }
+
+    [HttpPost("logout")]
+    public ActionResult Logout() { _access.Logout(Session); return Ok(); }
+
+    [HttpGet("settings")]
+    public ActionResult<OperatorSettingsView> Settings() => IsOperator ? _svc.View(IsLoopback) : NotOperator();
+
+    [HttpPost("settings")]
+    public ActionResult<OperatorSaveResponse> Save([FromBody] OperatorSettingsRequest r) => IsOperator ? _svc.Save(r, IsLoopback) : NotOperator();
+
+    [HttpPost("setup")]
+    public ActionResult<OperatorSaveResponse> Setup([FromBody] OperatorSetupStepRequest r) => IsOperator ? _svc.SetupStep(r, IsLoopback) : NotOperator();
+
+    [HttpPost("servers")]
+    public ActionResult<OperatorSaveResponse> Servers([FromBody] OperatorServerListRequest r) => IsOperator ? _svc.Servers(r, IsLoopback) : NotOperator();
+
+    [HttpPost("images/scan")]
+    public ActionResult<OperatorImagesResponse> Scan([FromBody] OperatorImagesRequest r) => IsOperator ? _svc.ScanImages(r.Folder) : NotOperator();
+
+    [HttpPost("images/label")]
+    public async Task<ActionResult<OperatorImagesResponse>> Label(CancellationToken ct) => IsOperator ? await _svc.RunLabelerAsync(ct) : NotOperator();
+}

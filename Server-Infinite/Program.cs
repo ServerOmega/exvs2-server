@@ -171,6 +171,16 @@ try
             cfg.OnlineMatching.Enabled ? cfg.OnlineMatching.MatchUrl : null);
     });
     builder.Services.AddScoped<ServerInfinite.Handlers.UI.LmBrowser.LmBrowserUiService>();
+    // exvs2-lobbies 2026-11-18: first-run web setup and operator Settings (docs/WEBUI-LAUNCHER-PARITY.md)
+    var serverJsonPath = Path.Combine(builder.Environment.ContentRootPath, configurationsDirectory, "server.json");
+    builder.Services.AddSingleton(new ServerInfinite.Operator.ServerJsonStore(serverJsonPath));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorAccess(sp.GetRequiredService<IOptions<CardServerConfig>>()));
+    builder.Services.AddSingleton<ServerInfinite.Operator.IImageLabeler, ServerInfinite.Operator.NotBuiltImageLabeler>(); // STUB until the labeler exists
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorSettingsService(
+        sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<IOptions<CardServerConfig>>(),
+        sp.GetRequiredService<ServerInfinite.Operator.OperatorAccess>(), sp.GetRequiredService<ServerInfinite.Operator.IImageLabeler>(),
+        sp.GetRequiredService<ILogger<ServerInfinite.Operator.OperatorSettingsService>>(),
+        sp.GetRequiredService<ServerInfinite.LmRelay.ServerBrowserService>()));
     // exvs2-lobbies 2026-11-15: friend requests / block lists (store lives with /tag; card servers use /tag/friends)
     builder.Services.AddSingleton(sp =>
     {
@@ -447,6 +457,14 @@ try
         return Task.CompletedTask;
     });
     app.UseForwardedHeaders();
+    // exvs2-lobbies 2026-11-18: until web setup is finished, the console only points the operator to /setup.
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        if (config.WebSetup.Completed) return;
+        var addresses = app.Services.GetService<Microsoft.AspNetCore.Hosting.Server.IServer>()?
+            .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses;
+        Log.Information("{SetupLine}", ServerInfinite.Operator.SetupUrl.Line(addresses));
+    });
     app.Run();
 }
 catch (Exception ex) when (

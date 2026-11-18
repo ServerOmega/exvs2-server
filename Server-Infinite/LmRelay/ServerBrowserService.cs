@@ -18,8 +18,8 @@ public sealed class ServerBrowserService
     public sealed record Target(string Name, Uri? StatusUri, bool InUse);
 
     private readonly HttpClient _http;
-    private readonly ServerBrowserConfigurations _cfg;
-    private readonly IReadOnlyList<Target> _targets;
+    private ServerBrowserConfigurations _cfg;
+    private volatile IReadOnlyList<Target> _targets;
     private readonly Func<DateTime> _utcNow;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private ServerBrowserResponse? _cached;
@@ -36,6 +36,14 @@ public sealed class ServerBrowserService
     }
 
     public IReadOnlyList<Target> Targets => _targets;
+
+    /// <summary>The operator changed the list (Settings): rebuild the targets and probe again on the next request.</summary>
+    public void Reload(ServerBrowserConfigurations cfg, string? configuredMatchUrl)
+    {
+        _cfg = cfg;
+        _targets = BuildTargets(cfg, configuredMatchUrl);
+        _cached = null;
+    }
 
     /// <summary>Configured servers plus (optionally) the one OnlineMatching.MatchUrl points at. "InUse" = same host+port.</summary>
     public static IReadOnlyList<Target> BuildTargets(ServerBrowserConfigurations cfg, string? matchUrl)

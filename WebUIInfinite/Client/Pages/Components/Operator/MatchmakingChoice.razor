@@ -1,0 +1,54 @@
+@* exvs2-lobbies 2026-11-18: pick this server's matchmaker: built-in, one from the server browser list, or an address. *@
+@using WebUIInfinite.Client.Services
+
+<MudRadioGroup T="string" Value="Mode" ValueChanged="SetMode">
+    <MudRadio T="string" Value="@("builtin")" Color="Color.Primary">@localizer["op_mm_builtin"]</MudRadio>
+    <MudRadio T="string" Value="@("list")" Color="Color.Primary" Disabled="@(Servers.Count == 0)">@localizer["op_mm_list"]</MudRadio>
+    <MudRadio T="string" Value="@("custom")" Color="Color.Primary">@localizer["op_mm_custom"]</MudRadio>
+</MudRadioGroup>
+@if (Mode == "builtin")
+{
+    <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_mm_builtin_help"]</MudText>
+}
+else if (Mode == "list")
+{
+    <MudSelect T="string" Value="ServerName" ValueChanged="SetServer" Label="@localizer["op_mm_pick"]" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2">
+        @foreach (var s in Servers)
+        {
+            <MudSelectItem T="string" Value="@s">@s</MudSelectItem>
+        }
+    </MudSelect>
+    <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_mm_list_help"]</MudText>
+}
+else
+{
+    <MudTextField T="string" Value="Custom" ValueChanged="SetCustom" Label="@localizer["op_mm_address"]" Placeholder="http://host:28090/match"
+                  Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Class="mt-2" InputType="@(ShowAddresses || _peek ? InputType.Text : InputType.Password)"
+                  Adornment="@(ShowAddresses ? Adornment.None : Adornment.End)" AdornmentIcon="@(_peek ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+                  OnAdornmentClick="() => _peek = !_peek" autocomplete="off" />
+    <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_mm_custom_help"]</MudText>
+}
+
+@code {
+    [Parameter] public string Mode { get; set; } = "builtin";
+    [Parameter] public EventCallback<string> ModeChanged { get; set; }
+    [Parameter] public string? ServerName { get; set; }
+    [Parameter] public EventCallback<string?> ServerNameChanged { get; set; }
+    [Parameter] public string Custom { get; set; } = "";
+    [Parameter] public EventCallback<string> CustomChanged { get; set; }
+    [Parameter] public List<string> Servers { get; set; } = new();
+    [Parameter] public bool ShowAddresses { get; set; }
+    private bool _peek;
+
+    private Task SetMode(string v) { Mode = v; return ModeChanged.InvokeAsync(v); }
+    private Task SetServer(string v) { ServerName = v; return ServerNameChanged.InvokeAsync(v); }
+    private Task SetCustom(string v) { Custom = v; return CustomChanged.InvokeAsync(v); }
+
+    /// <summary>The request fields for the chosen option.</summary>
+    public static (string? matchUrl, string? serverName) ToRequest(string mode, string? server, string custom) => mode switch
+    {
+        "list" => (null, server),
+        "custom" => (custom?.Trim() ?? "", null),
+        _ => ("", null),
+    };
+}

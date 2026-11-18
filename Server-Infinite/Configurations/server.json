@@ -175,6 +175,15 @@
         "ProbeSeconds": 15,
         "ProbeTimeoutMs": 3000
       }
+    },
+    "ServerName": "",
+    "WebSetup": {
+      "Completed": false,
+      "StepsDone": [],
+      "OperatorPasswordHash": "",
+      "LoopbackIsOperator": true,
+      "ImagesFolder": "",
+      "SessionHours": 12
     }
   }
 }

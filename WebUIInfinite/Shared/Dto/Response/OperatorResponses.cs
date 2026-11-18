@@ -1,0 +1,77 @@
+namespace WebUIInfinite.Shared.Dto.Response;
+
+/// <summary>[exvs2-lobbies 2026-11-18] Public: is this browser the operator, and is setup done. No settings values.</summary>
+public class OperatorStatusResponse
+{
+    public bool IsOperator { get; set; }
+    public bool IsLoopback { get; set; }
+    public bool PasswordSet { get; set; }
+    public bool SetupCompleted { get; set; }
+    public string ServerName { get; set; } = "";
+}
+
+public class OperatorLoginResponse
+{
+    public bool Success { get; set; }
+    public string Status { get; set; } = "";
+    public string? Message { get; set; }
+    public string? Session { get; set; }
+}
+
+public class OperatorServerEntry
+{
+    public string Name { get; set; } = "";
+    public string Url { get; set; } = "";
+}
+
+public class OperatorGameSettings
+{
+    public uint TrainingMinutes { get; set; }
+    public Dictionary<string, string> Fes { get; set; } = new();
+    public List<string> FesTypes { get; set; } = new();
+    public uint ThresholdDelayedRtt { get; set; }
+    public uint ThresholdDelayedFrame { get; set; }
+}
+
+/// <summary>Operator only. The tag secret is never here: only whether one is set.</summary>
+public class OperatorSettingsView
+{
+    public string ServerName { get; set; } = "";
+    public string MatchUrl { get; set; } = "";
+    public bool MatchIsBuiltin { get; set; }
+    public string? MatchServerName { get; set; }
+    public bool OnlineMatchingEnabled { get; set; }
+    public bool TagSecretSet { get; set; }
+    public bool TagSecretFromEnvironment { get; set; }
+    public string ImagesFolder { get; set; } = "";
+    public bool PasswordSet { get; set; }
+    public bool LoopbackIsOperator { get; set; }
+    public bool IsLoopback { get; set; }
+    public bool SetupCompleted { get; set; }
+    public List<string> StepsDone { get; set; } = new();
+    public List<OperatorServerEntry> Servers { get; set; } = new();
+    public OperatorGameSettings Game { get; set; } = new();
+    /// <summary>Saved settings the running server picks up only after a restart (e.g. "Matchmaking server").</summary>
+    public List<string> RestartNeeded { get; set; } = new();
+    public bool LabelerAvailable { get; set; }
+}
+
+public class OperatorSaveResponse
+{
+    public bool Success { get; set; }
+    public string Status { get; set; } = "";
+    public List<string> Messages { get; set; } = new();
+    public List<string> Applied { get; set; } = new();
+    public List<string> RestartNeeded { get; set; } = new();
+    public string? Backup { get; set; }
+    public OperatorSettingsView? Settings { get; set; }
+}
+
+public class OperatorImagesResponse
+{
+    public bool Success { get; set; }
+    public string Status { get; set; } = "";
+    public string? Message { get; set; }
+    public int Images { get; set; }
+    public int Folders { get; set; }
+}

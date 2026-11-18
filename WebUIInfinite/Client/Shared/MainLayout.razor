@@ -1,6 +1,9 @@
 @inherits LayoutComponentBase
 @inject IJSRuntime JSRuntime
 @inject ILogger<MainLayout> Logger
+@inject WebUIInfinite.Client.Services.OperatorApi Operator
+@inject NavigationManager Nav
+@implements IDisposable
 
 <MudThemeProvider @bind-IsDarkMode="_darkTheme" />
 <MudPopoverProvider/>
@@ -10,6 +13,10 @@
 <MudLayout>
     <MudAppBar Elevation="0">
         <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="@((e) => DrawerToggle())"/>
+        @if (!string.IsNullOrEmpty(Operator.Status?.ServerName))
+        {
+            <MudText Typo="Typo.h6" Class="ml-2" Style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">@Operator.Status.ServerName</MudText>
+        }
         <MudSpacer/>
         <WebUIInfinite.Client.Pages.ChooseLanguage/>
         <MudMenu Icon="@Icons.Material.Filled.Settings" Color="Color.Inherit">
@@ -25,6 +32,10 @@
     </MudDrawer>
     <MudMainContent>
         <MudContainer MaxWidth="MaxWidth.Large" Class="my-16 pt-16">
+            @if (Operator.Status is { IsOperator: true, SetupCompleted: false } && !Nav.Uri.Contains("/setup", StringComparison.OrdinalIgnoreCase))
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@localizer["op_setup_banner"] <MudLink Href="setup">@localizer["op_open_setup"]</MudLink></MudAlert>
+            }
             @Body
         </MudContainer>
     </MudMainContent>
@@ -35,8 +46,19 @@
     bool _darkTheme = false;
     string _darkThemeStr { get; set; }
 
+    private void OperatorChanged() => InvokeAsync(StateHasChanged);
+    private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Operator.Changed -= OperatorChanged;
+        Nav.LocationChanged -= LocationChanged;
+    }
+
     protected override async Task OnInitializedAsync()
     {
+        Operator.Changed += OperatorChanged;
+        Nav.LocationChanged += LocationChanged;
         var js = (IJSInProcessRuntime)JSRuntime;
         _darkTheme = Convert.ToBoolean(await js.InvokeAsync<string>("blazorDarkTheme.get"));
 
