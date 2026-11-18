@@ -1984,4 +1984,82 @@
   <data name="lmb_saved" xml:space="preserve">
     <value>保存しました。</value>
   </data>
+  <data name="lmb_sc_title" xml:space="preserve">
+    <value>あなたの筐体の席</value>
+  </data>
+  <data name="lmb_sc_signin" xml:space="preserve">
+    <value>カード（Cards）でログインすると、リレーのLMの空席をクリックして筐体の席を設定できます。</value>
+  </data>
+  <data name="lmb_sc_state_On" xml:space="preserve">
+    <value>席の変更：オン。筐体の席は {0} です。</value>
+  </data>
+  <data name="lmb_sc_state_On_running" xml:space="preserve">
+    <value>席の変更：オン。筐体の席は {0} で起動中です。変更する前に閉じてください。</value>
+  </data>
+  <data name="lmb_sc_state_Off" xml:space="preserve">
+    <value>リレーで席の変更がオフです。空席をクリックすると、テストメニューで設定するTERMINAL No.が表示されます。</value>
+  </data>
+  <data name="lmb_sc_state_NotConfigured" xml:space="preserve">
+    <value>リレーに筐体の設定ファイルの場所（--pcb-config）が設定されていません。</value>
+  </data>
+  <data name="lmb_sc_state_NotPaired" xml:space="preserve">
+    <value>未ペアリング：カードのLM Seatsページでリレーとペアリングしてください。</value>
+  </data>
+  <data name="lmb_sc_state_NeedCode" xml:space="preserve">
+    <value>ペアコードなしでペアリングされています。リレーに表示されるコードで再ペアリングしてください（LM Seatsページ）。</value>
+  </data>
+  <data name="lmb_sc_state_PairCodeWrong" xml:space="preserve">
+    <value>リレーのペアコードが変わりました。表示されているコードで再ペアリングしてください。</value>
+  </data>
+  <data name="lmb_sc_state_RelayOffline" xml:space="preserve">
+    <value>リレーがハブに接続されていません。</value>
+  </data>
+  <data name="lmb_sc_state_Unsupported" xml:space="preserve">
+    <value>リレーが古いため席の変更に対応していません。更新してください。</value>
+  </data>
+  <data name="lmb_sc_state_HubDown" xml:space="preserve">
+    <value>現在リレーハブに接続できません。</value>
+  </data>
+  <data name="lmb_sc_state_Unavailable" xml:space="preserve">
+    <value>このサーバーでは席の変更が設定されていません。テストメニューでTERMINAL No.を設定してください。</value>
+  </data>
+  <data name="lmb_sc_click_hint" xml:space="preserve">
+    <value>{0} の空席をクリックすると、筐体をその席に設定します。</value>
+  </data>
+  <data name="lmb_sc_other_lm" xml:space="preserve">
+    <value>リレーは別のLMにいるため、ここでは席を設定できません。</value>
+  </data>
+  <data name="lmb_sc_confirm_title" xml:space="preserve">
+    <value>筐体の席を設定しますか？</value>
+  </data>
+  <data name="lmb_sc_confirm" xml:space="preserve">
+    <value>筐体のTERMINAL No.を {0} に設定しますか？リレーはこの設定だけを、筐体が閉じている間に、バックアップを取ってから変更します。次回起動時に席 {0} になります。</value>
+  </data>
+  <data name="lmb_sc_confirm_yes" xml:space="preserve">
+    <value>席を設定</value>
+  </data>
+  <data name="lmb_sc_test_menu" xml:space="preserve">
+    <value>テストメニューで筐体を席 {0}（TERMINAL No.）に設定してください。</value>
+  </data>
+  <data name="lmb_sc_not_free" xml:space="preserve">
+    <value>設定できるのは空席だけです。</value>
+  </data>
+  <data name="lmb_sc_set_button" xml:space="preserve">
+    <value>筐体を席 {0} に設定</value>
+  </data>
+  <data name="lmb_pair_title" xml:space="preserve">
+    <value>リレーのコードでペアリング</value>
+  </data>
+  <data name="lmb_pair_help" xml:space="preserve">
+    <value>席の変更をオンにしてリレーを起動すると、ペアコードが表示されます（トークンファイルと同じ場所のseat-pair.codeにもあります）。リレー名（--relay-id）とコードを入力してください。この方法でペアリングしたカードだけが筐体の席を変更できます。</value>
+  </data>
+  <data name="lmb_pair_relay" xml:space="preserve">
+    <value>リレー名</value>
+  </data>
+  <data name="lmb_pair_code" xml:space="preserve">
+    <value>ペアコード</value>
+  </data>
+  <data name="lmb_pair_button" xml:space="preserve">
+    <value>ペアリング</value>
+  </data>
 </root>

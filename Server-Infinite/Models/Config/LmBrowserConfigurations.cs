@@ -53,6 +53,14 @@ public class LmBrowserConfigurations
     /// <summary>Random key for the card reference HMAC; created on first use (user-only file).</summary>
     public string PairSecretFile { get; set; } = "lm_pair_secret.txt";
 
+    /// <summary>Web seat change (exvs2-lm-standin relay 0.3.3+ with seat-control): a file holding the hub's control token
+    /// (the hub's --control-token-file; NOT the relay token). Empty = off: clicking a free seat only says which
+    /// TERMINAL No. to set in the test menu. Path only; the token is never read by the pages or logged.</summary>
+    public string SeatControlTokenFile { get; set; } = "";
+
+    /// <summary>Your relay's seat status (cab seat, setting on/off) is asked at most once per this many seconds.</summary>
+    public int SeatStatusSeconds { get; set; } = 8;
+
     /// <summary>Matchmaking server browser (the same list and /status data as the launcher's server browser).</summary>
     public ServerBrowserConfigurations ServerBrowser { get; set; } = new();
 }

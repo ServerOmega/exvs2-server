@@ -1,11 +1,17 @@
 @page "/ServerBrowser"
 @* exvs2-lobbies 2026-11-18: server browser (matchmaking servers, the same /status data as the launcher's server browser)
-   and the relay hub's public LMs with free / taken seats. Read-only: pick an LM for your own relay from your card's
-   menu (LM seats) or in the launcher. No hosts, IPs, codes or tokens are shown. *@
+   and the relay hub's public LMs with free / taken seats. Pick an LM for your own relay from your card's menu (LM
+   seats) or in the launcher. 2026-11-18 seat change: with a card logged in on this browser and a relay paired with its
+   pair code, clicking a free seat on your relay's LM sets your own cab's TERMINAL No. (your relay makes the change,
+   only if turned on there and only while the cab is closed). No hosts, IPs, codes or tokens are shown. *@
+@using WebUIInfinite.Shared.Dto.Request
 @using WebUIInfinite.Shared.Dto.Response
 @using WebUIInfinite.Client.Pages.Components.Lm
 @implements IDisposable
 @inject HttpClient Http
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
 
 <PageTitle>@localizer["lmb_browser_title"]</PageTitle>
 <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
@@ -86,6 +92,13 @@
             {
                 <MudAlert Severity="@(_lms.Success ? Severity.Warning : Severity.Error)" Class="mb-3">@_lms.Message</MudAlert>
             }
+            <MudPaper Outlined="true" Class="pa-3 mb-3">
+                <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudIcon Icon="@Icons.Material.Filled.EventSeat" Color="@(_lms.You?.SeatChange == "On" ? Color.Success : Color.Default)" />
+                    <MudText Typo="Typo.subtitle2">@localizer["lmb_sc_title"]</MudText>
+                    <MudText Typo="Typo.body2">@SeatLine()</MudText>
+                </MudStack>
+            </MudPaper>
             <LmLegend />
             @if (_lms.Success && _lms.Lms.Count == 0)
             {
@@ -94,7 +107,16 @@
             <MudGrid Spacing="3">
                 @foreach (var lm in _lms.Lms)
                 {
-                    <MudItem xs="12" md="6"><LmCard Lm="lm" /></MudItem>
+                    var l = lm;
+                    var mine = SeatLm(l);
+                    <MudItem xs="12" md="6">
+                        <LmCard Lm="l" Interactive="mine" OnSeatClick="@(s => SeatClicked(l, s))">
+                            @if (mine)
+                            {
+                                <MudText Typo="Typo.caption">@string.Format(localizer["lmb_sc_click_hint"], l.Name)</MudText>
+                            }
+                        </LmCard>
+                    </MudItem>
                 }
             </MudGrid>
             <MudText Typo="Typo.caption" Class="d-block">@localizer["lmb_pick_hint"]</MudText>
@@ -109,9 +131,16 @@
     private DateTime? _updated;
     private int _tab;
     private System.Threading.Timer? _timer;
+    private string _chipId = "", _accessCode = "";
 
     protected override async Task OnInitializedAsync()
     {
+        try
+        {
+            _chipId = await JS.InvokeAsync<string>("accessCode.currentChip") ?? "";
+            if (_chipId.Length > 0) _accessCode = await JS.InvokeAsync<string>("accessCode.get", _chipId) ?? "";
+        }
+        catch (Exception) { _chipId = _accessCode = ""; }
         await Load();
         var every = Math.Max(10, Math.Max(_servers?.RefreshSeconds ?? 15, _lms?.RefreshSeconds ?? 10));
         _timer = new System.Threading.Timer(_ => InvokeAsync(Load), null, TimeSpan.FromSeconds(every), TimeSpan.FromSeconds(every));
@@ -125,13 +154,22 @@
         try
         {
             var s = Http.GetAsync("ui/servers");
-            var l = Http.GetAsync("ui/lms");
+            var l = _accessCode.Length > 0
+                ? Http.PostAsJsonAsync("ui/lms/mine", new LmMineRequest { AccessCode = _accessCode, ChipId = _chipId })
+                : Http.GetAsync("ui/lms");
             var sr = await s;
             _serversEnabled = sr.StatusCode != System.Net.HttpStatusCode.NotFound;
             _servers = sr.IsSuccessStatusCode ? await sr.Content.ReadFromJsonAsync<ServerBrowserResponse>() : new ServerBrowserResponse();
             var lr = await l;
             _lmsEnabled = lr.StatusCode != System.Net.HttpStatusCode.NotFound;
             _lms = lr.IsSuccessStatusCode ? await lr.Content.ReadFromJsonAsync<LmListResponse>() : new LmListResponse { Message = _lmsEnabled ? localizer["lmb_unavailable"] : null };
+            if (_lms?.Status == "Invalid" && _accessCode.Length > 0)
+            {
+                // The saved login no longer matches a card here: show the public list instead.
+                _accessCode = "";
+                var pub = await Http.GetAsync("ui/lms");
+                _lms = pub.IsSuccessStatusCode ? await pub.Content.ReadFromJsonAsync<LmListResponse>() : new LmListResponse { Message = localizer["lmb_unavailable"] };
+            }
             _updated = DateTime.UtcNow;
         }
         catch (Exception)
@@ -144,6 +182,52 @@
             _busy = false;
             StateHasChanged();
         }
+    }
+
+    /// <summary>Seats on this LM are clickable: signed in, paired, and it's the LM your relay is on (or the hub didn't
+    /// say which, then the hub refuses a wrong LM).</summary>
+    private bool SeatLm(LmItem lm) =>
+        _accessCode.Length > 0 && _lms?.You is { Paired: true } y && (y.RelayLmId is null ? y.PlayingLmId is null || y.PlayingLmId == lm.Id : y.RelayLmId == lm.Id);
+
+    private string SeatLine()
+    {
+        if (_accessCode.Length == 0 || _lms?.You is null) return localizer["lmb_sc_signin"];
+        var y = _lms.You;
+        if (y.SeatChange == "On")
+            return string.Format(localizer[y.CabRunning ? "lmb_sc_state_On_running" : "lmb_sc_state_On"], y.CabSeat?.ToString() ?? "?");
+        return localizer[$"lmb_sc_state_{y.SeatChange}"];
+    }
+
+    private async Task SeatClicked(LmItem lm, LmSeatItem s)
+    {
+        if (s.Seat is not int seat) return;
+        if (s.State != "Free")
+        {
+            Snackbar.Add(s.State == "Yours" ? string.Format(localizer["lmb_tip_yours"], seat, s.SinceUtc?.ToLocalTime().ToString("HH:mm") ?? "") : localizer["lmb_sc_not_free"], Severity.Info);
+            return;
+        }
+        var y = _lms?.You;
+        if (y is null || y.SeatChange is not ("On" or "HubDown" or "RelayOffline"))
+        {
+            // Seat change isn't available for this relay: say which TERMINAL No. to set by hand, plus why.
+            Snackbar.Add(string.Format(localizer["lmb_sc_test_menu"], seat) + (y is null ? "" : " " + localizer[$"lmb_sc_state_{y.SeatChange}"]), Severity.Info);
+            return;
+        }
+        var yes = await DialogService.ShowMessageBox(localizer["lmb_sc_confirm_title"], string.Format(localizer["lmb_sc_confirm"], seat),
+            yesText: localizer["lmb_sc_confirm_yes"], cancelText: localizer["lmb_confirm_no"]);
+        if (yes != true) return;
+        _busy = true;
+        StateHasChanged();
+        try
+        {
+            var res = await Http.PostAsJsonAsync("ui/lms/seat", new LmSeatRequest { AccessCode = _accessCode, ChipId = _chipId, LmId = lm.Id, Seat = seat });
+            var r = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<LmSeatChangeResponse>() : null;
+            if (r is null) Snackbar.Add(localizer["lmb_unavailable"], Severity.Error);
+            else Snackbar.Add(r.Message ?? r.Status, r.Success ? Severity.Success : Severity.Warning);
+        }
+        catch (Exception) { Snackbar.Add(localizer["lmb_unavailable"], Severity.Error); }
+        finally { _busy = false; }
+        await Load();
     }
 
     private static string Num(int? n) => n?.ToString() ?? "—";

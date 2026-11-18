@@ -61,7 +61,12 @@
             if (!chipId || !value) { localStorage.removeItem('cardLogin'); return; }
             localStorage['cardLogin'] = JSON.stringify({ chipId: chipId, accessCode: value });
         },
-        clear: () => { localStorage.removeItem('accessCode'); localStorage.removeItem('cardLogin'); }
+        clear: () => { localStorage.removeItem('accessCode'); localStorage.removeItem('cardLogin'); },
+        // exvs2-lobbies 2026-11-18: the chip id of the card logged in on this browser ('' = none), for pages that
+        // aren't per-card (Server Browser seat change). The access code still comes from get(chipId).
+        currentChip: () => {
+            try { const saved = JSON.parse(localStorage['cardLogin'] || 'null'); return (saved && saved.chipId) || ''; } catch (e) { return ''; }
+        }
     };
 </script>
 </body>

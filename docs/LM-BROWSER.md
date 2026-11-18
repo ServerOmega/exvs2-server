@@ -130,6 +130,8 @@ same states and masked names.
 | `RefreshSeconds` / `PickFreshSeconds` / `TimeoutSeconds` | 10 / 2 / 15 | each refresh is one short tunnel connection, and a timed-out CLI is killed by its own process handle |
 | `AllowPrivate` | `true` | lets a player pick a private LM by id + code on the web (`Cli` source only) |
 | `PreferenceFile` / `PairSecretFile` | `lm_prefs.json` / `lm_pair_secret.txt` | written user-only. They hold card references, relay names and picks: no access codes, chip ids or join codes |
+| `SeatControlTokenFile` | `""` | the hub's **control** token (`hub --control-token-file`, not the relay token). Empty turns web seat change off. With it the card server runs `RelayProgram relay seat-control --hub HubAddress --control-token-file F ...` |
+| `SeatStatusSeconds` | 8 | how long a relay's seat status (cab seat, on/off) is cached |
 | `ServerBrowser.Enabled` | `true` | `/ui/servers` |
 | `ServerBrowser.Servers` | `[]` | `[{ "Name": "LA (Los Angeles)", "Url": "http://host:28090" }]`. The URL may be the base, `/match` or `/status` |
 | `ServerBrowser.IncludeConfiguredMatchmaker` | `true` | also lists `OnlineMatching.MatchUrl` as "This server's matchmaker" if it isn't in the list |
@@ -137,6 +139,31 @@ same states and masked names.
 
 The players can't change the card server's matchmaker from the web, because that's an operator setting. The launcher
 can still pick one for the player's own card server.
+
+## Web seat change (stand-in `feature/seat-config`)
+
+Clicking a free seat on the LM your relay is on (Server Browser → LMs, or "Set my cab to seat N" on LM Seats) asks
+**your own relay** to change your cab's TERMINAL No. (`.TestModeParam.game.networkId` in `testmode_pcb.json`), so the
+next boot takes that seat.
+
+Flow: page → `POST /ui/lms/seat` (card checked, 10 per minute per card) → `relay seat-control` with the control token
+→ hub (checks the relay is online and has seat control, the LM is the relay's LM, the seat is 1-16 and free, the LM
+isn't full) → only that relay → relay (seat change on, file configured, pair code right, cab closed) → backup, patch
+only that number, read back → hub holds the seat for that relay for 120 s (`name (reserved)` in the list; shown to
+others as Held, to you as Yours).
+
+Pairing for seat change needs the relay's **pair code** (shown on the relay console when `--allow-seat-change` is on,
+kept in `seat-pair.code` next to the token file). Pairing by name alone can't change seats. Web: LM Seats → "Pair
+with your relay" (`POST /ui/lms/pairweb {accessCode, chipId, relayName, pairCode}`; the code is checked against the
+relay before it's saved). Launcher: `/ui/lms/pair` gains `seatCode`. The code is stored with the pick in
+`PreferenceFile`, never sent back to the page, and handed to the CLI through a user-only temp file.
+
+`LmPairingInfo` gains `seatChange` (`Unavailable`, `NotPaired`, `NeedCode`, `On`, `Off`, `PairCodeWrong`,
+`RelayOffline`, `Unsupported`, `HubDown`), `cabSeat`, `cabRunning`, `relayLmId`. `POST /ui/lms/seat {accessCode,
+chipId, lmId, seat}` returns `{success, status, message, seat, holdSeconds, you}`; status is the relay/hub status
+(`Ok`, `CabRunning`, `SeatChangeOff`, `NotConfigured`, `PairCodeWrong`, `SeatTaken`, `SeatHeld`, `LmFull`,
+`WrongLm`, `RelayOffline`, `Unsupported`, `BadFile`, `WriteFailed`, `Timeout`) or `NotPaired`, `NeedCode`,
+`Unavailable`, `Invalid`.
 
 ## Hub changes (proposed, not made here)
 

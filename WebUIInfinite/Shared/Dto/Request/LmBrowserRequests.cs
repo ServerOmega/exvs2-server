@@ -35,4 +35,24 @@ public class LmPairRequest : BasicCardRequest
 {
     /// <summary>1-32 letters, digits, '-', '_' or '.' (the relay's --relay-id).</summary>
     public string RelayName { get; set; } = "";
+
+    /// <summary>Optional: the relay's pair code (its seat-pair.code file), so the web page may change this cab's
+    /// TERMINAL No. through the relay. Never logged or returned.</summary>
+    public string? SeatCode { get; set; }
+}
+
+/// <summary>POST ui/lms/pairweb: pair this card with your relay from the web page, using the pair code the relay shows.
+/// The code is checked with the relay (through the hub) before it is saved.</summary>
+public class LmWebPairRequest : BasicCardRequest
+{
+    public string RelayName { get; set; } = "";
+    public string PairCode { get; set; } = "";
+}
+
+/// <summary>POST ui/lms/seat: set your own cab's TERMINAL No. to a free seat on the LM your paired relay is on. Your
+/// relay makes the change (only if you turned it on there, and only while the cab is closed).</summary>
+public class LmSeatRequest : BasicCardRequest
+{
+    public string LmId { get; set; } = "";
+    public int Seat { get; set; }
 }

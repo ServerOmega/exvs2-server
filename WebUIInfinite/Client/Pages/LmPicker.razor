@@ -58,7 +58,27 @@
             {
                 <MudAlert Severity="Severity.Info" Dense="true">@localizer["lmb_not_paired"]</MudAlert>
             }
+            @if (_list.You is { } y2 && y2.SeatChange != "Unavailable")
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mt-2">
+                    <MudIcon Icon="@Icons.Material.Filled.EventSeat" Size="Size.Small" Color="@(y2.SeatChange == "On" ? Color.Success : Color.Default)" />
+                    <MudText Typo="Typo.body2">@SeatLine(y2)</MudText>
+                </MudStack>
+            }
         </MudPaper>
+
+        @if (_list.You is { } y3 && y3.SeatChange != "Unavailable")
+        {
+            <MudPaper Outlined="true" Class="pa-4 mb-3">
+                <MudText Typo="Typo.h6" Class="mb-2">@localizer["lmb_pair_title"]</MudText>
+                <MudText Typo="Typo.caption" Class="d-block mb-2">@localizer["lmb_pair_help"]</MudText>
+                <MudTextField T="string" @bind-Value="_pairRelay" Label="@localizer["lmb_pair_relay"]" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="32" Immediate="true" />
+                <MudTextField T="string" @bind-Value="_pairCode" Label="@localizer["lmb_pair_code"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                              MaxLength="20" Immediate="true" autocomplete="off" Class="mt-2" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-3" StartIcon="@Icons.Material.Filled.Link"
+                           Disabled="@(_busy || string.IsNullOrWhiteSpace(_pairRelay) || string.IsNullOrWhiteSpace(_pairCode))" OnClick="PairWithCode">@localizer["lmb_pair_button"]</MudButton>
+            </MudPaper>
+        }
 
         <MudPaper Outlined="true" Class="pa-4 mb-3">
             <MudText Typo="Typo.h6" Class="mb-2">@localizer["lmb_your_pick_title"]</MudText>
@@ -119,6 +139,11 @@
                 {
                     <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
                         <MudText Typo="Typo.caption">@(picked is int ps2 ? string.Format(localizer["lmb_terminal_hint"], ps2) : localizer["lmb_seat_click_hint"])</MudText>
+                        @if (picked is int ps3 && CanSetSeat(lm, ps3))
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="_busy" StartIcon="@Icons.Material.Filled.EventSeat"
+                                       OnClick="() => SetSeat(lm, ps3)">@string.Format(localizer["lmb_sc_set_button"], ps3)</MudButton>
+                        }
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || (lm.SeatsFree == 0 && !lm.YouAreHere))"
                                    StartIcon="@Icons.Material.Filled.Login" OnClick="() => Pick(lm.Id, picked, null, false)">
                             @(lm.IsYourPick ? localizer["lmb_update_pick"] : localizer["lmb_use_lm"])
@@ -140,6 +165,7 @@
     private bool _busy;
     private LmListResponse _list = new();
     private string _privId = "", _privCode = "";
+    private string _pairRelay = "", _pairCode = "";
     private int? _privSeat;
     private System.Threading.Timer? _timer;
 
@@ -173,6 +199,7 @@
             if (body is null) { Snackbar.Add(localizer["lmb_unavailable"], Severity.Error); return; }
             if (body.Status == "Invalid") { _errorMessage = localizer["invalid_user_login"]; return; }
             _list = body;
+            if (string.IsNullOrEmpty(_pairRelay) && body.You?.RelayName is { } rn) _pairRelay = rn;
             // Seat protection on refresh: a picked seat someone took in the meantime is dropped, with a note.
             foreach (var (lmId, seat) in _picked.ToList())
             {
@@ -233,6 +260,34 @@
             if (code is not null) { _privCode = ""; _privId = ""; _privSeat = null; }
         }
         else Snackbar.Add(r.Message ?? localizer["lmb_unavailable"], Severity.Warning);
+        await Load();
+    }
+
+    private string SeatLine(LmPairingInfo y) => y.SeatChange == "On"
+        ? string.Format(localizer[y.CabRunning ? "lmb_sc_state_On_running" : "lmb_sc_state_On"], y.CabSeat?.ToString() ?? "?")
+        : localizer[$"lmb_sc_state_{y.SeatChange}"];
+
+    /// <summary>A free seat on the LM your relay is on, with seat change on in your relay.</summary>
+    private bool CanSetSeat(LmItem lm, int seat) =>
+        _list.You is { SeatChange: "On" } y && (y.RelayLmId ?? y.PlayingLmId) == lm.Id
+        && lm.Seats.FirstOrDefault(s => s.Seat == seat)?.State == "Free";
+
+    private async Task SetSeat(LmItem lm, int seat)
+    {
+        var yes = await DialogService.ShowMessageBox(localizer["lmb_sc_confirm_title"], string.Format(localizer["lmb_sc_confirm"], seat),
+            yesText: localizer["lmb_sc_confirm_yes"], cancelText: localizer["lmb_confirm_no"]);
+        if (yes != true) return;
+        var r = await Post<LmSeatChangeResponse>("ui/lms/seat", new LmSeatRequest { AccessCode = _accessCode, ChipId = ChipId, LmId = lm.Id, Seat = seat });
+        if (r is not null) Snackbar.Add(r.Message ?? r.Status, r.Success ? Severity.Success : Severity.Warning);
+        if (r?.Success == true) _picked.Clear();
+        await Load();
+    }
+
+    private async Task PairWithCode()
+    {
+        var r = await Post<LmPickResponse>("ui/lms/pairweb", new LmWebPairRequest { AccessCode = _accessCode, ChipId = ChipId, RelayName = _pairRelay.Trim(), PairCode = _pairCode });
+        if (r is not null) Snackbar.Add(r.Message ?? r.Status, r.Success ? Severity.Success : Severity.Warning);
+        if (r?.Success == true) _pairCode = "";
         await Load();
     }
 

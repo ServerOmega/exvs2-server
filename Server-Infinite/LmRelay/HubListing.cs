@@ -8,15 +8,18 @@ namespace ServerInfinite.LmRelay;
 // line (Exvs2Launcher.Core.Relay.RelayJson); field names match. The hub never puts codes or IPs in it.
 
 /// <summary>One taken seat: 1-16 (null = cab on a non-standard port), the relay's name and since when.
-/// A seat held for a dropped relay has " (reconnecting)" after the name.</summary>
+/// A seat held for a dropped relay has " (reconnecting)" after the name; one kept after a web seat change " (reserved)".</summary>
 public sealed record HubSeat(
     [property: JsonPropertyName("seat")] int? Seat,
     [property: JsonPropertyName("relay")] string Relay,
     [property: JsonPropertyName("sinceUtc")] DateTime SinceUtc)
 {
     public const string ReconnectingSuffix = " (reconnecting)";
-    public bool IsHeld => (Relay ?? "").EndsWith(ReconnectingSuffix, StringComparison.Ordinal);
-    public string RelayName => IsHeld ? Relay[..^ReconnectingSuffix.Length] : (Relay ?? "");
+    /// <summary>Kept for that relay after a web seat change until its cab boots (stand-in 0.3.3+).</summary>
+    public const string ReservedSuffix = " (reserved)";
+    public bool IsReserved => (Relay ?? "").EndsWith(ReservedSuffix, StringComparison.Ordinal);
+    public bool IsHeld => IsReserved || (Relay ?? "").EndsWith(ReconnectingSuffix, StringComparison.Ordinal);
+    public string RelayName => IsReserved ? Relay[..^ReservedSuffix.Length] : IsHeld ? Relay[..^ReconnectingSuffix.Length] : (Relay ?? "");
 }
 
 /// <summary>One LM on the hub.</summary>

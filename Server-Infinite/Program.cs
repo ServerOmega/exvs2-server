@@ -161,6 +161,8 @@ try
             ServerInfinite.LmRelay.LmPreferenceStore.LoadOrCreateKey(keyFile));
     });
     builder.Services.AddSingleton<ServerInfinite.LmRelay.PrivateCodeLimiter>();
+    builder.Services.AddSingleton<ServerInfinite.LmRelay.ISeatControl>(sp =>
+        ServerInfinite.LmRelay.CliSeatControl.Create(sp.GetRequiredService<IOptions<CardServerConfig>>().Value.LmBrowser));
     builder.Services.AddSingleton(sp =>
     {
         var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;

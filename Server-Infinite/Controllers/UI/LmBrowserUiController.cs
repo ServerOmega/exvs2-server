@@ -48,6 +48,14 @@ public class LmBrowserUiController : BaseController<LmBrowserUiController>
     public async Task<ActionResult<LmPickResponse>> Clear([FromBody] LmClearRequest r, CancellationToken ct) =>
         _svc.Enabled ? await _svc.Clear(r, ct) : NotFound();
 
+    [HttpPost("lms/pairweb")]
+    public async Task<ActionResult<LmPickResponse>> PairWeb([FromBody] LmWebPairRequest r, CancellationToken ct) =>
+        _svc.Enabled ? await _svc.PairWeb(r, ct) : NotFound();
+
+    [HttpPost("lms/seat")]
+    public async Task<ActionResult<LmSeatChangeResponse>> Seat([FromBody] LmSeatRequest r, CancellationToken ct) =>
+        _svc.Enabled ? await _svc.SetSeat(r, ct) : NotFound();
+
     [HttpPost("lms/pair")]
     public ActionResult<LmPairResponse> Pair([FromBody] LmPairRequest r) =>
         _svc.Enabled ? _svc.Pair(r) : NotFound();

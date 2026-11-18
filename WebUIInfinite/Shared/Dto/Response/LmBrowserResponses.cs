@@ -103,6 +103,29 @@ public class LmPairingInfo
     /// <summary>Where your relay's cabs are seated right now (from the hub list).</summary>
     public string? PlayingLmId { get; set; }
     public List<int> PlayingSeats { get; set; } = new();
+
+    /// <summary>Web seat change for your relay: Unavailable (not set up on this server), NotPaired, NeedCode (paired
+    /// without the relay's pair code), On, Off (turned off in your relay), NotConfigured (relay doesn't know the cab's
+    /// settings file), PairCodeWrong, RelayOffline, Unsupported (relay too old), HubDown.</summary>
+    public string SeatChange { get; set; } = "Unavailable";
+    /// <summary>The TERMINAL No. your cab is set to (from your relay; only when seat change is On).</summary>
+    public int? CabSeat { get; set; }
+    public bool CabRunning { get; set; }
+    /// <summary>The LM your relay is on right now (seats you can click are on this LM).</summary>
+    public string? RelayLmId { get; set; }
+}
+
+/// <summary>POST ui/lms/seat.</summary>
+public class LmSeatChangeResponse
+{
+    public bool Success { get; set; }
+    /// <summary>Ok / Invalid / NotPaired / NeedCode / Unavailable / SeatChangeOff / NotConfigured / CabRunning /
+    /// PairCodeWrong / RelayOffline / Unsupported / WrongLm / SeatTaken / SeatHeld / LmFull / Timeout / HubDown / Failed.</summary>
+    public string Status { get; set; } = "";
+    public string? Message { get; set; }
+    public int? Seat { get; set; }
+    public int? HoldSeconds { get; set; }
+    public LmPairingInfo? You { get; set; }
 }
 
 /// <summary>POST ui/lms/prefer and ui/lms/clear.</summary>

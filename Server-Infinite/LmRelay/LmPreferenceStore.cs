@@ -15,6 +15,9 @@ public sealed class LmPreference
     public bool IsPrivate { get; set; }
     public bool ApplyWhenIdle { get; set; }
     public DateTime? PickUtc { get; set; }
+    /// <summary>The relay's pair code (web seat change). Proves the pairing came from that relay's PC; sent to the hub
+    /// with each seat command, never shown, logged or returned.</summary>
+    public string? SeatCode { get; set; }
 }
 
 /// <summary>
@@ -70,11 +73,15 @@ public sealed class LmPreferenceStore
         lock (_gate) return _byCard.TryGetValue(cardRef, out var p) ? Clone(p) : null;
     }
 
-    public LmPreference Pair(string cardRef, string relayName)
+    /// <param name="seatCode">The relay's pair code, or null to keep the one saved for this same relay (a different
+    /// relay name forgets it).</param>
+    public LmPreference Pair(string cardRef, string relayName, string? seatCode = null)
     {
         lock (_gate)
         {
             var p = _byCard.TryGetValue(cardRef, out var e) ? e : (_byCard[cardRef] = new LmPreference());
+            if (!string.Equals(p.RelayName, relayName, StringComparison.Ordinal)) p.SeatCode = null;
+            if (!string.IsNullOrEmpty(seatCode)) p.SeatCode = seatCode;
             p.RelayName = relayName;
             p.PairedUtc = UtcNow();
             Save();
@@ -111,7 +118,7 @@ public sealed class LmPreferenceStore
     private static LmPreference Clone(LmPreference p) => new()
     {
         RelayName = p.RelayName, PairedUtc = p.PairedUtc, LmId = p.LmId, LmName = p.LmName, Seat = p.Seat,
-        IsPrivate = p.IsPrivate, ApplyWhenIdle = p.ApplyWhenIdle, PickUtc = p.PickUtc,
+        IsPrivate = p.IsPrivate, ApplyWhenIdle = p.ApplyWhenIdle, PickUtc = p.PickUtc, SeatCode = p.SeatCode,
     };
 
     private void Load()
