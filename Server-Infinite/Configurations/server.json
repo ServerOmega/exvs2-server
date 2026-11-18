@@ -166,6 +166,8 @@
       "AllowPrivate": true,
       "PreferenceFile": "lm_prefs.json",
       "PairSecretFile": "lm_pair_secret.txt",
+      "SeatControlTokenFile": "",
+      "SeatStatusSeconds": 8,
       "ServerBrowser": {
         "Enabled": true,
         "Servers": [],
