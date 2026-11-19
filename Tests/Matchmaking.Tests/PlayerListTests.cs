@@ -1,0 +1,254 @@
+using System.Net;
+using System.Text.Json;
+using nue.protocol.mms;
+using ServerInfinite.Lobbies;
+using ServerInfinite.Matchmaking;
+using Xunit;
+
+namespace Matchmaking.Tests;
+
+// exvs2-lobbies 2026-11-18: GET /players. All data is fake (documentation IP ranges / made-up names).
+public class PlayerListTests
+{
+    private uint _node = 800;
+
+    private static readonly string[] Forbidden = {
+        "chipid", "chip_id", "accesscode", "access_code", "cardid", "card_id", "pilotid", "pilot_id",
+        "amid", "am_id", "banapassport", "banapassportamid", "pcbserial", "pcb_serial", "serial",
+        "nodeid", "node_id", "ip", "ipaddress", "ip_address", "globalip", "global_ip", "globalipaddress",
+        "localip", "local_ip", "localipaddress", "port", "globalport", "localport", "locid", "loc_id",
+        "prefcode", "pref_code", "prefecture", "nat", "natmapping", "natfiltering", "adapter", "ssid",
+        "mac", "macaddress", "rtt", "rttms", "pingms", "address", "secret", "token", "session",
+    };
+
+    private static Client Cl(uint node, string ip, string? serial = null)
+    {
+        var c = new Client
+        {
+            NodeId = node, PcbSerial = serial ?? $"P{node}", LocId = $"SHOP{node}", PrefCode = 13, GlobalIpaddress = ip,
+            NatMappingType = NatMappingType.NmEndpointIndependent, NatFilteringType = NatFilteringType.NfEndpointIndependent
+        };
+        c.Properties.Add(new Client.Property { PropertyId = 0, PropertyValue = "Y" });
+        return c;
+    }
+
+    private Request.EntryMatching Entry(uint world, string ip = "203.0.113.5", string? serial = null, uint? node = null, uint am = 0, long attr2 = 0)
+    {
+        var me = node ?? ++_node;
+        var e = new Request.EntryMatching
+        {
+            ApplyId = 1, Myclient = Cl(me, ip, serial), MatchingTimeout = 150,
+            Myplayer = new Player { BanapassportAmId = am != 0 ? am : me },
+            World = new World { MuchaGameId = "GIB1", Version = 1, WorldId = world }
+        };
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 1, parameter = 0 });
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 2, parameter = attr2 });
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 4, parameter = 0 });
+        return e;
+    }
+
+    private static Matchmaker New() => new(fillAfter: 30, allowPartial: true, softWait: 15, seed: 1) { StaleAfter = 1e6 };
+
+    private static void AssertPrivate(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        Walk(doc.RootElement, "");
+        Assert.DoesNotContain("203.0.113", json);
+        Assert.DoesNotContain("198.51.100", json);
+        Assert.DoesNotContain("PCB_SECRET", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SHOP", json);
+        Assert.DoesNotContain("1000001", json); // wire pilot id used in these tests
+    }
+
+    private static void Walk(JsonElement e, string path)
+    {
+        if (e.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in e.EnumerateObject())
+            {
+                var name = p.Name.ToLowerInvariant().Replace("-", "").Replace("_", "");
+                Assert.False(Forbidden.Select(f => f.Replace("_", "")).Contains(name),
+                    $"forbidden field '{p.Name}' at {path}");
+                Walk(p.Value, path + "/" + p.Name);
+            }
+        }
+        else if (e.ValueKind == JsonValueKind.Array)
+        {
+            var i = 0;
+            foreach (var c in e.EnumerateArray()) Walk(c, path + $"[{i++}]");
+        }
+    }
+
+    [Fact]
+    public void SearchingCabinetsAppearUnnamedWhenThereIsNoPresence()
+    {
+        var mm = New();
+        mm.Entry(Entry(23, ip: "203.0.113.77", serial: "PCB_SECRET1", am: 1000001), 0);
+        var store = new PlayerPresenceStore();
+        var list = store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5,
+            new DateTime(2026, 11, 18, 12, 0, 0, DateTimeKind.Utc));
+        Assert.Single(list.Players);
+        Assert.Null(list.Players[0].Name);
+        Assert.Equal("searching", list.Players[0].State);
+        Assert.Equal("mix-match", list.Players[0].Mode);
+        Assert.Equal("unknown", list.Players[0].Connection);
+        Assert.Equal("unknown", list.Players[0].Quality);
+        var json = JsonSerializer.Serialize(list);
+        AssertPrivate(json);
+        Assert.Equal(1, list.Searching);
+    }
+
+    [Fact]
+    public void PresenceAddsNameAndBadgesAndHiddenPlayersAreOmitted()
+    {
+        var mm = New();
+        mm.Entry(Entry(23, am: 1000001), 0);
+        mm.Entry(Entry(23, ip: "198.51.100.7", am: 1000002), 0);
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Alice", Connection = "wired", Quality = "stable" }, 1);
+        store.Upsert(new PresenceReport { PilotId = 1000002, Name = "Bob", Hidden = true, Connection = "wifi", Quality = "unstable" }, 1);
+        var list = store.Build(mm.GetStatusCounts(2), mm.GetLiveCabinets(2), 2, 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.Single(list.Players);
+        Assert.Equal("Alice", list.Players[0].Name);
+        Assert.Equal("wired", list.Players[0].Connection);
+        Assert.Equal("stable", list.Players[0].Quality);
+        Assert.DoesNotContain(list.Players, p => p.Name == "Bob");
+        AssertPrivate(JsonSerializer.Serialize(list));
+    }
+
+    [Fact]
+    public void IdlePresenceShowsWithoutASearchAndExpiresAfterTtl()
+    {
+        var mm = New();
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Carol", Connection = "wifi" }, 10);
+        var live = store.Build(mm.GetStatusCounts(20), mm.GetLiveCabinets(20), 20, ttl: 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.Single(live.Players);
+        Assert.Equal("Carol", live.Players[0].Name);
+        Assert.Equal("idle", live.Players[0].State);
+        var gone = store.Build(mm.GetStatusCounts(110), mm.GetLiveCabinets(110), 110, ttl: 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.Empty(gone.Players);
+    }
+
+    [Fact]
+    public void OldClientCompatibility_MissingFieldsDefaultToUnknown()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "  " }, 1); // blank name ignored
+        var mm = New();
+        mm.Entry(Entry(13, am: 1000001, attr2: 3), 0); // class-solo, Ace
+        var list = store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.Single(list.Players);
+        Assert.Null(list.Players[0].Name);
+        Assert.Equal("unknown", list.Players[0].Connection);
+        Assert.Equal("class-solo", list.Players[0].Mode);
+        Assert.Equal(3u, list.Players[0].ClassId);
+    }
+
+    [Fact]
+    public void SizeCapTruncatesSearchingFirstThenInMatchThenIdle()
+    {
+        var store = new PlayerPresenceStore();
+        for (uint i = 1; i <= 5; i++)
+            store.Upsert(new PresenceReport { PilotId = 2_000_000 + i, Name = "Idle" + i }, 1);
+        var mm = New();
+        mm.Entry(Entry(23, am: 1000001), 0);
+        var list = store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, maxPlayers: 3, "test", 5, DateTime.UtcNow);
+        Assert.Equal(3, list.Players.Count);
+        Assert.True(list.Truncated);
+        Assert.Equal("searching", list.Players[0].State);
+    }
+
+    [Fact]
+    public void ReplyIsCachedForCacheSeconds()
+    {
+        var calls = 0;
+        double clock = 100;
+        var store = new PlayerPresenceStore();
+        var st = new PlayerListStatus(_ =>
+        {
+            calls++;
+            return (new Matchmaker.StatusCounts(calls, 0, 0, 0), Array.Empty<LiveCabinet>());
+        }, store, () => clock, () => new DateTime(2026, 11, 18, 12, 0, 0, DateTimeKind.Utc), "v", 5);
+        Assert.Equal(1, st.Get().Online);
+        clock = 104;
+        Assert.Equal(1, st.Get().Online);
+        Assert.Equal(1, calls);
+        clock = 105.5;
+        Assert.Equal(2, st.Get().Online);
+    }
+
+    [Fact]
+    public void NamesAreCleanedAndConnectionValuesAreNormalized()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "A\nB\tCxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxEXTRA", Connection = "Wi-Fi", Quality = "STABLE" }, 1);
+        var list = store.Build(new Matchmaker.StatusCounts(1, 0, 0, 0), Array.Empty<LiveCabinet>(), 1, 90, 200, "t", 5, DateTime.UtcNow);
+        Assert.Equal("unknown", list.Players[0].Connection); // "Wi-Fi" is not exactly "wifi"
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Dana", Connection = "wifi", Quality = "unstable" }, 1);
+        list = store.Build(new Matchmaker.StatusCounts(1, 0, 0, 0), Array.Empty<LiveCabinet>(), 1, 90, 200, "t", 5, DateTime.UtcNow);
+        Assert.Equal("Dana", list.Players[0].Name);
+        Assert.Equal("wifi", list.Players[0].Connection);
+        Assert.Equal("unstable", list.Players[0].Quality);
+        Assert.True(list.Players[0].Name!.Length <= TagInviteStore.MaxNameLength);
+    }
+
+    [Theory]
+    [InlineData("/players", true)]
+    [InlineData("/PLAYERS", true)]
+    [InlineData("/players/", true)]
+    [InlineData("/players/x", false)]
+    [InlineData("/playersx", false)]
+    [InlineData("/", false)]
+    [InlineData("/ui", false)]
+    public void OnlyTheExactPlayersPathIsPublic(string path, bool allowed)
+    {
+        var internet = IPAddress.Parse("203.0.113.9");
+        Assert.Equal(allowed, NetworkAccess.IsAllowed(AccessMode.PublicMatchmaker, path, internet, null,
+            publicLeaderboard: true, publicStatus: true, publicPlayerList: true));
+        if (NetworkAccess.IsPlayersPath(path))
+            Assert.False(NetworkAccess.IsAllowed(AccessMode.PublicMatchmaker, path, internet, null, true, true, publicPlayerList: false));
+        Assert.False(NetworkAccess.IsAllowed(AccessMode.LanOnly, path, internet, null, true, true, true));
+        Assert.True(NetworkAccess.IsAllowed(AccessMode.LanOnly, path, IPAddress.Parse("192.168.1.72"), null, true, true, true));
+    }
+
+    [Fact]
+    public void PublicPlayerListOffIsNotPublicOnTheInternet()
+    {
+        var internet = IPAddress.Parse("203.0.113.9");
+        Assert.False(NetworkAccess.IsAllowed(AccessMode.PublicMatchmaker, "/players", internet));
+    }
+
+    [Fact]
+    public void RateLimiterMatchesTheStatusDefaults()
+    {
+        var lim = new IpRateLimiter(60, 20);
+        var ip = "203.0.113.9";
+        for (var i = 0; i < 20; i++) Assert.True(lim.TryAcquire(ip, 0));
+        Assert.False(lim.TryAcquire(ip, 0));
+        Assert.True(lim.TryAcquire(ip, 60)); // a minute later a token has refilled
+    }
+
+    [Fact]
+    public void InMatchCabinetsKeepTheirModeAndHiddenStillOmitsThem()
+    {
+        var mm = New();
+        var es = Enumerable.Range(0, 4).Select(_ => Entry(23, am: 1000001 + _node)).ToList();
+        // fix am ids explicitly
+        es.Clear();
+        for (uint i = 0; i < 4; i++)
+            es.Add(Entry(23, ip: $"203.0.113.{10 + i}", serial: $"S{i}", am: 1000001 + i));
+        es.ForEach(e => mm.Entry(e, 0));
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Ann", Connection = "wired" }, 2);
+        store.Upsert(new PresenceReport { PilotId = 1000002, Name = "Bea", Hidden = true }, 2);
+        var list = store.Build(mm.GetStatusCounts(2), mm.GetLiveCabinets(2), 2, 90, 200, "t", 5, DateTime.UtcNow);
+        Assert.Equal(0, list.Searching);
+        Assert.Equal(4, list.InMatch);
+        Assert.Equal(3, list.Players.Count); // one hidden
+        Assert.Contains(list.Players, p => p.Name == "Ann" && p.State == "inMatch");
+        Assert.Equal(2, list.Players.Count(p => p.Name is null && p.State == "inMatch"));
+        AssertPrivate(JsonSerializer.Serialize(list));
+    }
+}

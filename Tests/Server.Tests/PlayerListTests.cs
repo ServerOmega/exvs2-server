@@ -1,0 +1,149 @@
+using System.Text.Json;
+using ServerInfinite.Matchmaking;
+using ServerInfinite.PlayerList;
+using ServerInfinite.LmRelay;
+using ServerInfinite.Models.Config;
+using WebUIInfinite.Shared.Dto.PlayerList;
+using Xunit;
+
+namespace Server.Tests;
+
+// exvs2-lobbies 2026-11-18: card-server presence, hide switch, /players probe parsing. Fake data only.
+public class PlayerListCardTests
+{
+    [Fact]
+    public void HideSwitchPersistsAndIsIndependentOfTheDefault()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "pl-" + Guid.NewGuid().ToString("n"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "hidden.json");
+            var a = new PlayerListIdentity(path);
+            Assert.False(a.IsHidden(7));
+            a.SetHidden(7, true);
+            Assert.True(a.IsHidden(7));
+            var b = new PlayerListIdentity(path);
+            Assert.True(b.IsHidden(7));
+            Assert.False(b.IsHidden(8));
+            b.SetHidden(7, false);
+            var c = new PlayerListIdentity(path);
+            Assert.False(c.IsHidden(7));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void RelayLinkStatusReadsOnlyBadgesAndIgnoresSecrets()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "relay-link-" + Guid.NewGuid().ToString("n") + ".json");
+        File.WriteAllText(path, """
+            {"connection":"wifi","quality":"unstable","rttMs":12,"adapter":"Intel Wi-Fi","ssid":"HomeNet","ip":"192.168.1.8","mac":"aa:bb"}
+            """);
+        try
+        {
+            var s = RelayLinkStatus.Read(path);
+            Assert.Equal("wifi", s.Connection);
+            Assert.Equal("unstable", s.Quality);
+        }
+        finally { File.Delete(path); }
+        Assert.Equal("unknown", RelayLinkStatus.Read("/no/such/file").Connection);
+    }
+
+    [Fact]
+    public async Task PresenceSenderPostsNameHiddenAndBadgesWithoutIdsInTheRelayFile()
+    {
+        var seen = new List<PresenceReport>();
+        var client = new CaptureClient(seen);
+        var id = new PlayerListIdentity();
+        id.SetHidden(3, true);
+        var link = Path.Combine(Path.GetTempPath(), "rl-" + Guid.NewGuid().ToString("n") + ".json");
+        File.WriteAllText(link, """{"connection":"wired","quality":"stable"}""");
+        try
+        {
+            var sender = new PresenceSender(client, id, new PlayerListConfigurations { RelayStatusFile = link, HeartbeatSeconds = 30, IdleAfterSeconds = 600, PresenceTtlSeconds = 90 });
+            // Wire pilot id depends on ServerId; just check hidden + badges + name.
+            sender.Note(3, "Erin");
+            await Task.Delay(50);
+            Assert.Single(seen);
+            Assert.Equal("Erin", seen[0].Name);
+            Assert.True(seen[0].Hidden);
+            Assert.Equal("wired", seen[0].Connection);
+            Assert.Equal("stable", seen[0].Quality);
+            Assert.True(seen[0].PilotId != 0);
+        }
+        finally { File.Delete(link); }
+    }
+
+    [Fact]
+    public void ApplyPlayersDropsUnknownFieldsAndCapsRows()
+    {
+        var json = """
+            {"service":"exvs2-matchmaking","version":"test","online":2,"searching":1,"inMatch":1,"matches":1,
+             "updatedAt":"2026-11-18T12:00:00Z","cacheSeconds":5,"truncated":false,
+             "players":[
+               {"name":"Fay","state":"searching","mode":"mix-match","connection":"wired","quality":"stable","classId":2,"pilotId":1000001,"ip":"203.0.113.9"},
+               {"name":"TooLongName_0123456789_ABCDEFG","state":"nope","connection":"fiber","quality":"ok"}
+             ]}
+            """;
+        var list = ServerBrowserService.ApplyPlayers(json);
+        Assert.NotNull(list);
+        Assert.True(list!.Success);
+        Assert.Equal(2, list.Players.Count);
+        Assert.Equal("Fay", list.Players[0].Name);
+        Assert.Equal("searching", list.Players[0].State);
+        Assert.Equal("wired", list.Players[0].Connection);
+        Assert.Equal(2u, list.Players[0].ClassId);
+        Assert.Equal("idle", list.Players[1].State);
+        Assert.Equal("unknown", list.Players[1].Connection);
+        Assert.True(list.Players[1].Name!.Length <= 32);
+        var dumped = JsonSerializer.Serialize(list);
+        Assert.DoesNotContain("pilotId", dumped, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("203.0.113", dumped);
+        Assert.DoesNotContain("1000001", dumped);
+    }
+
+    [Fact]
+    public void EndpointUriRewritesToPlayersAndRejectsOddPaths()
+    {
+        var u = ServerBrowserService.PlayersUri("la.example.org:28090/match");
+        Assert.NotNull(u);
+        Assert.Equal("/players", u!.AbsolutePath);
+        Assert.Equal(28090, u.Port);
+        Assert.Null(ServerBrowserService.EndpointUri("http://x:28090", "/status/x"));
+        Assert.Null(ServerBrowserService.EndpointUri("http://x:28090", "/status?q=1"));
+        Assert.NotNull(ServerBrowserService.StatusUri("http://x:28090/players"));
+        Assert.Equal("/status", ServerBrowserService.StatusUri("http://x:28090/players")!.AbsolutePath);
+    }
+
+    [Fact]
+    public void SysfsWirelessHelperRejectsUnsafeNames()
+    {
+        Assert.False(ConnectionType.HasWirelessSysfs("../etc"));
+        Assert.False(ConnectionType.HasWirelessSysfs("wlan0/../../etc"));
+        Assert.False(ConnectionType.HasWirelessSysfs(""));
+        Assert.False(ConnectionType.HasWirelessSysfs(null));
+    }
+
+    [Fact]
+    public async Task InProcessPresenceClientWritesTheStore()
+    {
+        var store = new PlayerPresenceStore();
+        var client = new InProcessPresenceClient(store, () => 5);
+        await client.SendAsync(new PresenceReport { PilotId = 9, Name = "Gale" });
+        var list = store.Build(new Matchmaker.StatusCounts(1, 0, 0, 0), Array.Empty<LiveCabinet>(), 5, 90, 200, "t", 5, DateTime.UtcNow);
+        Assert.Equal("Gale", list.Players[0].Name);
+        Assert.Equal("idle", list.Players[0].State);
+    }
+
+    private sealed class CaptureClient : IPresenceClient
+    {
+        private readonly List<PresenceReport> _seen;
+        public CaptureClient(List<PresenceReport> seen) => _seen = seen;
+        public Task SendAsync(PresenceReport report, CancellationToken ct = default)
+        {
+            _seen.Add(report);
+            return Task.CompletedTask;
+        }
+    }
+}

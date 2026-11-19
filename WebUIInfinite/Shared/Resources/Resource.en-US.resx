@@ -2833,4 +2833,94 @@
   <data name="sb_mine_full" xml:space="preserve">
     <value>You can keep up to {0} servers.</value>
   </data>
+  <data name="playerlist_show_me" xml:space="preserve">
+    <value>Show me on the matchmaking player list</value>
+  </data>
+  <data name="playerlist_show_me_note" xml:space="preserve">
+    <value>When off, you are hidden from the public list on this matchmaking server. This is separate from the leaderboard name switch. Takes effect within about a minute.</value>
+  </data>
+  <data name="playerlist_shown" xml:space="preserve">
+    <value>You will appear on the player list.</value>
+  </data>
+  <data name="playerlist_hidden" xml:space="preserve">
+    <value>You are hidden from the player list.</value>
+  </data>
+  <data name="pl_expand" xml:space="preserve">
+    <value>Player list</value>
+  </data>
+  <data name="pl_hide" xml:space="preserve">
+    <value>Hide list</value>
+  </data>
+  <data name="pl_empty" xml:space="preserve">
+    <value>No one is on the list right now (they may be hidden, or this server is on an older build).</value>
+  </data>
+  <data name="pl_unavailable" xml:space="preserve">
+    <value>This server does not publish a player list.</value>
+  </data>
+  <data name="pl_col_name" xml:space="preserve">
+    <value>Player</value>
+  </data>
+  <data name="pl_col_state" xml:space="preserve">
+    <value>Status</value>
+  </data>
+  <data name="pl_col_mode" xml:space="preserve">
+    <value>Mode</value>
+  </data>
+  <data name="pl_col_connection" xml:space="preserve">
+    <value>Connection</value>
+  </data>
+  <data name="pl_col_quality" xml:space="preserve">
+    <value>Link</value>
+  </data>
+  <data name="pl_col_class" xml:space="preserve">
+    <value>Class</value>
+  </data>
+  <data name="pl_state_idle" xml:space="preserve">
+    <value>In</value>
+  </data>
+  <data name="pl_state_searching" xml:space="preserve">
+    <value>Searching</value>
+  </data>
+  <data name="pl_state_inMatch" xml:space="preserve">
+    <value>In a match</value>
+  </data>
+  <data name="pl_conn_wired" xml:space="preserve">
+    <value>Wired</value>
+  </data>
+  <data name="pl_conn_wifi" xml:space="preserve">
+    <value>Wi-Fi</value>
+  </data>
+  <data name="pl_conn_unknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="pl_qual_stable" xml:space="preserve">
+    <value>Stable</value>
+  </data>
+  <data name="pl_qual_unstable" xml:space="preserve">
+    <value>Unstable</value>
+  </data>
+  <data name="pl_qual_unknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="pl_class_1" xml:space="preserve">
+    <value>Pilot</value>
+  </data>
+  <data name="pl_class_2" xml:space="preserve">
+    <value>Valiant</value>
+  </data>
+  <data name="pl_class_3" xml:space="preserve">
+    <value>Ace</value>
+  </data>
+  <data name="pl_class_4" xml:space="preserve">
+    <value>Extreme</value>
+  </data>
+  <data name="pl_unnamed" xml:space="preserve">
+    <value>Player</value>
+  </data>
+  <data name="pl_truncated" xml:space="preserve">
+    <value>The list is truncated.</value>
+  </data>
+  <data name="pl_note" xml:space="preserve">
+    <value>Names and connection come from each player's card server or relay. Older servers show unnamed players when they are searching or in a match. Hidden players are not listed. Badges do not affect matchmaking.</value>
+  </data>
 </root>

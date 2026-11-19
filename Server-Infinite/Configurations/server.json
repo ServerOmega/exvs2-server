@@ -151,6 +151,19 @@
       "InMatchWindowSeconds": 480,
       "Version": ""
     },
+    "PlayerList": {
+      "PublicPlayerList": true,
+      "CacheSeconds": 5,
+      "RequestsPerMinute": 60,
+      "Burst": 20,
+      "PresenceTtlSeconds": 90,
+      "HeartbeatSeconds": 30,
+      "IdleAfterSeconds": 600,
+      "MaxPlayers": 200,
+      "Version": "",
+      "RelayStatusFile": "",
+      "HiddenFile": "playerlist_hidden.json"
+    },
     "LmBrowser": {
       "Enabled": false,
       "Source": "Cli",

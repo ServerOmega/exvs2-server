@@ -1,0 +1,157 @@
+using System.Text.Json.Serialization;
+
+namespace ServerInfinite.Matchmaking;
+
+/// <summary>
+/// [exvs2-lobbies 2026-11-18] A card server's presence report (POST /tag/presence). Pilot id is for joining
+/// to a cabinet on this matchmaker only; it is never copied into GET /players.
+/// </summary>
+public sealed class PresenceReport
+{
+    public uint PilotId { get; set; }
+    public string? Name { get; set; }
+    public bool Hidden { get; set; }
+    /// <summary>wired / wifi / unknown.</summary>
+    public string? Connection { get; set; }
+    /// <summary>stable / unstable / unknown.</summary>
+    public string? Quality { get; set; }
+    /// <summary>1 Pilot, 2 Valiant, 3 Ace, 4 Extreme (0 = unknown).</summary>
+    public uint ClassId { get; set; }
+}
+
+/// <summary>One public row of GET /players. No identifiers of any kind.</summary>
+public sealed record PlayerListRow(
+    [property: JsonPropertyName("name"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name,
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("mode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode,
+    [property: JsonPropertyName("connection")] string Connection,
+    [property: JsonPropertyName("quality")] string Quality,
+    [property: JsonPropertyName("classId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint ClassId = 0);
+
+/// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
+public sealed record PlayerListReply(
+    [property: JsonPropertyName("service")] string Service,
+    [property: JsonPropertyName("version")] string Version,
+    [property: JsonPropertyName("online")] int Online,
+    [property: JsonPropertyName("searching")] int Searching,
+    [property: JsonPropertyName("inMatch")] int InMatch,
+    [property: JsonPropertyName("matches")] int Matches,
+    [property: JsonPropertyName("updatedAt")] DateTime UpdatedAt,
+    [property: JsonPropertyName("cacheSeconds")] int CacheSeconds,
+    [property: JsonPropertyName("players")] IReadOnlyList<PlayerListRow> Players,
+    [property: JsonPropertyName("truncated"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Truncated = false);
+
+/// <summary>Live cabinet from the matchmaker queue / recent rooms (internal; not serialized).</summary>
+public readonly record struct LiveCabinet(uint AmId, string State, string WorldName, uint ClassId);
+
+/// <summary>
+/// [exvs2-lobbies 2026-11-18] In-memory presence (card-in heartbeats) plus the matchmaker's searching / in-match
+/// cabinets, assembled into a public list. Hidden reports are omitted entirely. Thread-safe.
+/// </summary>
+public sealed class PlayerPresenceStore
+{
+    public const int DefaultMaxPlayers = 200;
+    public const double DefaultTtl = 90;
+
+    private readonly object _gate = new();
+    private readonly Dictionary<uint, Held> _byPilot = new();
+
+    private sealed class Held
+    {
+        public string Name = "";
+        public bool Hidden;
+        public string Connection = "unknown";
+        public string Quality = "unknown";
+        public uint ClassId;
+        public double At;
+    }
+
+    public int Count
+    {
+        get { lock (_gate) return _byPilot.Count; }
+    }
+
+    public void Upsert(PresenceReport report, double now)
+    {
+        if (report.PilotId == 0) return;
+        lock (_gate)
+        {
+            if (!_byPilot.TryGetValue(report.PilotId, out var h))
+                _byPilot[report.PilotId] = h = new Held();
+            var name = TagInviteStore.CleanName(report.Name);
+            if (name.Length > 0) h.Name = name;
+            h.Hidden = report.Hidden;
+            h.Connection = NormBadge(report.Connection, "wired", "wifi", "unknown");
+            h.Quality = NormBadge(report.Quality, "stable", "unstable", "unknown");
+            if (report.ClassId is > 0 and <= 4) h.ClassId = report.ClassId;
+            h.At = now;
+        }
+    }
+
+    public static string NormBadge(string? value, string a, string b, string fallback)
+    {
+        var v = (value ?? "").Trim().ToLowerInvariant();
+        return v == a || v == b ? v : fallback;
+    }
+
+    public PlayerListReply Build(Matchmaker.StatusCounts counts, IReadOnlyList<LiveCabinet> live, double now,
+        double ttl, int maxPlayers, string version, int cacheSeconds, DateTime updatedAt)
+    {
+        if (ttl <= 0) ttl = DefaultTtl;
+        if (maxPlayers <= 0) maxPlayers = DefaultMaxPlayers;
+        List<PlayerListRow> rows;
+        bool truncated;
+        lock (_gate)
+        {
+            foreach (var id in _byPilot.Where(kv => now - kv.Value.At > ttl).Select(kv => kv.Key).ToList())
+                _byPilot.Remove(id);
+
+            var used = new HashSet<uint>();
+            var searching = new List<PlayerListRow>();
+            var inMatch = new List<PlayerListRow>();
+            var idle = new List<PlayerListRow>();
+
+            foreach (var cab in live)
+            {
+                Held? h = null;
+                if (cab.AmId != 0) _byPilot.TryGetValue(cab.AmId, out h);
+                if (h is { Hidden: true })
+                {
+                    if (cab.AmId != 0) used.Add(cab.AmId);
+                    continue;
+                }
+                if (cab.AmId != 0) used.Add(cab.AmId);
+                var row = ToRow(h, cab.State, string.IsNullOrEmpty(cab.WorldName) ? null : cab.WorldName,
+                    cab.ClassId);
+                if (cab.State == "searching") searching.Add(row);
+                else inMatch.Add(row);
+            }
+
+            foreach (var kv in _byPilot)
+            {
+                if (used.Contains(kv.Key) || kv.Value.Hidden) continue;
+                idle.Add(ToRow(kv.Value, "idle", null, 0));
+            }
+
+            var all = new List<PlayerListRow>(searching.Count + inMatch.Count + idle.Count);
+            all.AddRange(searching);
+            all.AddRange(inMatch);
+            all.AddRange(idle);
+            truncated = all.Count > maxPlayers;
+            rows = truncated ? all.Take(maxPlayers).ToList() : all;
+        }
+
+        return new PlayerListReply(MatchmakerStatus.ServiceName, version, counts.Online, counts.Searching,
+            counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated);
+    }
+
+    private static PlayerListRow ToRow(Held? h, string state, string? mode, uint liveClass)
+    {
+        var name = h is null || string.IsNullOrEmpty(h.Name) ? null : h.Name;
+        var connection = h?.Connection ?? "unknown";
+        var quality = h?.Quality ?? "unknown";
+        var classId = h is { ClassId: > 0 } ? h.ClassId : liveClass;
+        if (classId > 4) classId = 0;
+        return new PlayerListRow(name, state, mode, connection, quality, classId);
+    }
+}

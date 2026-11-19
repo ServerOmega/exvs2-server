@@ -21,7 +21,7 @@ public sealed class StatusProbe
 
     public enum Outcome { Ok, Invalid, Blocked, Offline, Unknown }
 
-    public sealed record Result(Outcome Outcome, string? Message, ServerBrowserItem? Item);
+    public sealed record Result(Outcome Outcome, string? Message, ServerBrowserItem? Item, string? Body = null);
 
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolve;
     private readonly Func<IReadOnlyList<IPAddress>, int, HttpMessageHandler> _handlerFor;
@@ -67,9 +67,12 @@ public sealed class StatusProbe
         return true;
     }
 
-    public async Task<Result> ProbeAsync(string? name, string? rawUrl, bool allowPrivate, CancellationToken ct)
+    public Task<Result> ProbeAsync(string? name, string? rawUrl, bool allowPrivate, CancellationToken ct) =>
+        ProbeAsync(name, rawUrl, allowPrivate, "/status", ct);
+
+    public async Task<Result> ProbeAsync(string? name, string? rawUrl, bool allowPrivate, string path, CancellationToken ct)
     {
-        var uri = ServerBrowserService.StatusUri(rawUrl);
+        var uri = ServerBrowserService.EndpointUri(rawUrl, path);
         if (uri is null) return new(Outcome.Invalid, "Enter the matchmaker's address, for example la.example.org:28090 or http://host:28090/match.", null);
         if (!allowPrivate && uri.Port < 1024 && uri.Port is not (80 or 443))
             return new(Outcome.Blocked, "That port isn't allowed. Matchmakers use ports like 28090.", null);
@@ -108,8 +111,15 @@ public sealed class StatusProbe
             if (!res.IsSuccessStatusCode) { item.Reachability = "Unknown"; return new(Outcome.Unknown, "It answered, but /status isn't there.", item); }
             var body = await ReadCapped(res, ct);
             if (body is null) { item.Reachability = "Unknown"; return new(Outcome.Unknown, "The reply is too large to be a matchmaker's /status.", item); }
-            if (ServerBrowserService.ApplyStatus(item, body) is null) { item.Reachability = "Unknown"; return new(Outcome.Unknown, "It answered, but not like a matchmaker.", item); }
-            return new(Outcome.Ok, null, item);
+            if (path == "/players")
+            {
+                if (ServerBrowserService.ApplyPlayers(body) is null)
+                { item.Reachability = "Unknown"; return new(Outcome.Unknown, "It answered, but not like a matchmaker player list.", item, body); }
+                ServerBrowserService.ApplyStatus(item, body);
+                return new(Outcome.Ok, null, item, body);
+            }
+            if (ServerBrowserService.ApplyStatus(item, body) is null) { item.Reachability = "Unknown"; return new(Outcome.Unknown, "It answered, but not like a matchmaker.", item, body); }
+            return new(Outcome.Ok, null, item, body);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or IOException or SocketException && !ct.IsCancellationRequested)
         {

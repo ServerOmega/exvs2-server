@@ -5,6 +5,7 @@ using ServerInfinite.LmRelay;
 using ServerInfinite.Models.Config;
 using WebUIInfinite.Shared.Dto.Request;
 using WebUIInfinite.Shared.Dto.Response;
+using WebUIInfinite.Shared.Dto.PlayerList;
 
 namespace ServerInfinite.Controllers.UI;
 
@@ -52,6 +53,40 @@ public class LmBrowserUiController : BaseController<LmBrowserUiController>
             res.Item.RegionCode = reg.code; res.Item.RegionLabel = reg.label;
         }
         return new ServerProbeResponse { Success = res.Outcome == StatusProbe.Outcome.Ok, Status = res.Outcome.ToString(), Message = res.Message, Item = res.Item };
+    }
+
+    /// <summary>[2026-11-18] Expand a server: fetch its GET /players through the same SSRF-safe probe as Add server.
+    /// Players may pass a URL (their own list); listed/in-use servers can be fetched by name only (this server already
+    /// has the address). Private / local addresses are blocked for players.</summary>
+    [HttpPost("servers/players")]
+    public async Task<ActionResult<PlayerListResponse>> Players([FromBody] ServerProbeRequest r, CancellationToken ct)
+    {
+        if (!_serverCfg.Enabled || _probe is null || _limiter is null)
+            return NotFound();
+        var remote = HttpContext.Connection.RemoteIpAddress;
+        var op = _access?.IsOperator(remote, Request.Headers[ServerInfinite.Operator.OperatorAccess.SessionHeader].FirstOrDefault()) == true;
+        if (!op && !_limiter.TryTake("players:" + (remote?.ToString() ?? "?"), _serverCfg.PlayerProbesPerMinute))
+            return StatusCode(429, new PlayerListResponse { Status = "RateLimited", Message = "Too many checks. Wait a minute." });
+        var url = r.Url;
+        if (string.IsNullOrWhiteSpace(url) && !string.IsNullOrWhiteSpace(r.Name))
+        {
+            var hit = _servers.Targets.FirstOrDefault(t => string.Equals(t.Name, r.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+            url = hit?.StatusUri?.GetLeftPart(UriPartial.Authority);
+        }
+        if (string.IsNullOrWhiteSpace(url))
+            return new PlayerListResponse { Status = "Invalid", Message = "That server isn't in this server's list." };
+        var res = await _probe.ProbeAsync(r.Name, url, allowPrivate: op, "/players", ct);
+        if (res.Outcome == StatusProbe.Outcome.Ok)
+        {
+            var list = ServerBrowserService.ApplyPlayers(res.Body);
+            if (list is not null) return list;
+        }
+        return new PlayerListResponse
+        {
+            Success = false,
+            Status = res.Outcome.ToString(),
+            Message = res.Message ?? "The player list isn't available on that server.",
+        };
     }
 
     [HttpGet("servers")]

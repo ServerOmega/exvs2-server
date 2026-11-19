@@ -359,6 +359,37 @@ try
             Boot = sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>().BootId,
         };
     });
+    // exvs2-lobbies 2026-11-18: public GET /players + card-server presence
+    builder.Services.AddSingleton<ServerInfinite.Matchmaking.PlayerPresenceStore>();
+    builder.Services.AddSingleton(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var st = cfg.Status;
+        var pl = cfg.PlayerList;
+        return new ServerInfinite.Matchmaking.PlayerListStatus(
+            sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>(),
+            sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>(),
+            () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
+            st.OnlineWindowSeconds, st.InMatchWindowSeconds, string.IsNullOrWhiteSpace(pl.Version) ? st.Version : pl.Version,
+            pl.CacheSeconds, pl.PresenceTtlSeconds, pl.MaxPlayers);
+    });
+    builder.Services.AddSingleton(sp =>
+    {
+        var path = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.HiddenFile;
+        return new ServerInfinite.PlayerList.PlayerListIdentity(string.IsNullOrWhiteSpace(path) ? "playerlist_hidden.json" : path);
+    });
+    builder.Services.AddHttpClient("presence");
+    builder.Services.AddSingleton<ServerInfinite.PlayerList.IPresenceClient>(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var url = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(cfg.OnlineTag.InviteUrl, cfg.OnlineMatching.MatchUrl);
+        if (string.IsNullOrEmpty(url))
+            return new ServerInfinite.PlayerList.InProcessPresenceClient(sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>());
+        var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("presence");
+        return new ServerInfinite.PlayerList.HttpPresenceClient(http, url + "/presence", cfg.OnlineTag.TagSecret);
+    });
+    builder.Services.AddSingleton<ServerInfinite.PlayerList.PresenceSender>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.PlayerList.PresenceSender>());
     // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic
     builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.MmsTrace
     {
@@ -405,6 +436,10 @@ try
     Log.Information("Status: PublicStatus={Public} cache {Cache}s rate {Rate}/min burst {Burst} windows online {Online}s / in match {InMatch}s",
         config.Status.PublicStatus, config.Status.CacheSeconds, config.Status.RequestsPerMinute, config.Status.Burst,
         config.Status.OnlineWindowSeconds, config.Status.InMatchWindowSeconds);
+    Log.Information("PlayerList: PublicPlayerList={Public} cache {Cache}s rate {Rate}/min burst {Burst} ttl {Ttl}s heartbeat {Beat}s idle {Idle}s max {Max}",
+        config.PlayerList.PublicPlayerList, config.PlayerList.CacheSeconds, config.PlayerList.RequestsPerMinute,
+        config.PlayerList.Burst, config.PlayerList.PresenceTtlSeconds, config.PlayerList.HeartbeatSeconds,
+        config.PlayerList.IdleAfterSeconds, config.PlayerList.MaxPlayers);
     Log.Information("Security: AccessMode={Mode} ExtraAllowedCidrs={Extra} rate /match={MatchRate}/min burst {MatchBurst}, " +
                     "/tag={TagRate}/min burst {TagBurst}, BindMatchNodesToSourceIp={Bind}, MaskNetworkInLog={Mask}, " +
                     "partner codes expire open {OpenDays}d / joined idle {JoinedDays}d",

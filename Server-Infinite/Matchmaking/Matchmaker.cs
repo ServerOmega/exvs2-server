@@ -539,6 +539,8 @@ public sealed class Matchmaker
     // cabinets placed in a room (until they search again or the in-match window passes). Never exposed one by one.
     private readonly Dictionary<string, double> _statusSeen = new();
     private readonly Dictionary<string, (uint Room, double At)> _statusInMatch = new();
+    // [exvs2-lobbies 2026-11-18] last known am_id / mode / class per cabinet key, for GET /players (never public as ids).
+    private readonly Dictionary<string, (uint AmId, string World, uint ClassId)> _statusMeta = new();
 
     // ---- [exvs2-lobbies 2026-11-17] structured match events (Lobbies/StructuredEvents.cs, docs EVENTS.md) ----
     /// <summary>Structured event sink (null = off). Called under the matchmaker lock; must not block (EventLogWriter only enqueues).</summary>
@@ -848,7 +850,7 @@ public sealed class Matchmaker
                 done.LastSeen = now;
                 return ErrorCode.Success;                              // next CheckMatching returns the same room
             }
-            foreach (var c in t.Humans) StatusContact(c, now, searching: true);
+            foreach (var c in t.Humans) StatusContact(c, now, searching: true, amId: AmOf(t, c), world: t.WorldName, classId: ClassOf(t));
             foreach (var n in t.NodeIds)
             {
                 _ended.Remove(n);
@@ -945,7 +947,7 @@ public sealed class Matchmaker
                 seen.LastSeen = now;                                        // before Sweep: the poller is alive
                 if (seen.NodeIds.Contains(nodeId)) seen.SeenByNode[nodeId] = now;
                 var me = seen.Humans.FirstOrDefault(c => c.NodeId == nodeId);
-                if (me != null) StatusContact(me, now, searching: false);
+                if (me != null) StatusContact(me, now, searching: false, amId: AmOf(seen, me), world: seen.WorldName, classId: ClassOf(seen));
             }
             Sweep(now);
             if (!_byNode.TryGetValue(nodeId, out var t))
@@ -1800,6 +1802,15 @@ public sealed class Matchmaker
                 var key = StatusKey(rc.Client);
                 _statusInMatch[key] = (room.RoomId, room.At);
                 _statusSeen[key] = Math.Max(room.At, _statusSeen.TryGetValue(key, out var was) ? was : 0);
+                var am = _statusMeta.TryGetValue(key, out var meta) ? meta.AmId : 0;
+                var cls = _statusMeta.TryGetValue(key, out var meta2) ? meta2.ClassId : 0;
+                // Prefer the unit that owns this client (team / solo) so am_id is right when several units share the room.
+                foreach (var unit in _queue)
+                    if (unit.Room == room)
+                        foreach (var h in unit.Humans)
+                            if (ReferenceEquals(h, rc.Client) || h.NodeId == rc.Client.NodeId)
+                            { am = AmOf(unit, h); if (ClassOf(unit) != 0) cls = ClassOf(unit); }
+                _statusMeta[key] = (am, u.WorldName, cls);
             }
         foreach (var rc in room.Clients)
             if (Unit.IsHuman(rc.Client)) _lastSideByNode[rc.Client.NodeId] = (room.RoomId, rc.GroupId, room.At);
@@ -2012,12 +2023,54 @@ public sealed class Matchmaker
     private static string StatusKey(Client c) =>
         (string.IsNullOrEmpty(c.PcbSerial) ? "node:" + c.NodeId : c.PcbSerial) + "|" + NetDiag.Norm(c.GlobalIpaddress);
 
+    private static uint AmOf(Unit t, Client c)
+    {
+        for (var i = 0; i < t.Clients.Count && i < t.Players.Count; i++)
+            if (t.Clients[i].NodeId == c.NodeId) return t.Players[i].BanapassportAmId;
+        return 0;
+    }
+
+    private static uint ClassOf(Unit t) => t.Ranked && t.Attr2 is > 0 and <= 4 ? (uint)t.Attr2 : 0;
+
+    /// <summary>
+    /// [exvs2-lobbies 2026-11-18] Cabinets currently searching or still counted in a match, for GET /players.
+    /// Returns wire pilot ids and mode names for joining to presence; callers must not put those ids in a public reply.
+    /// </summary>
+    public IReadOnlyList<LiveCabinet> GetLiveCabinets(double now, double onlineWindow = 600, double inMatchWindow = 480)
+    {
+        lock (_gate)
+        {
+            Sweep(now);
+            var searching = new Dictionary<string, LiveCabinet>();
+            foreach (var u in _queue)
+                if (u.Room == null)
+                    foreach (var c in u.Humans)
+                        searching[StatusKey(c)] = new LiveCabinet(AmOf(u, c), "searching", u.WorldName, ClassOf(u));
+            foreach (var k in _statusInMatch.Where(kv => now - kv.Value.At > inMatchWindow).Select(kv => kv.Key).ToList())
+                _statusInMatch.Remove(k);
+            var list = new List<LiveCabinet>();
+            foreach (var kv in searching) list.Add(kv.Value);
+            foreach (var kv in _statusInMatch)
+            {
+                if (searching.ContainsKey(kv.Key)) continue;
+                var meta = _statusMeta.TryGetValue(kv.Key, out var m) ? m : default;
+                list.Add(new LiveCabinet(meta.AmId, "inMatch", meta.World ?? "", meta.ClassId));
+            }
+            return list;
+        }
+    }
+
     /// <summary>Call under _gate. A search (EntryMatching) ends the cabinet's previous match.</summary>
-    private void StatusContact(Client c, double now, bool searching)
+    private void StatusContact(Client c, double now, bool searching, uint amId = 0, string? world = null, uint classId = 0)
     {
         var key = StatusKey(c);
         _statusSeen[key] = now;
         if (searching) _statusInMatch.Remove(key);
+        var prev = _statusMeta.TryGetValue(key, out var was) ? was : default;
+        _statusMeta[key] = (
+            amId != 0 ? amId : prev.AmId,
+            !string.IsNullOrEmpty(world) ? world : prev.World ?? "",
+            classId != 0 ? classId : prev.ClassId);
         if (_statusSeen.Count > StatusTrackMax)
             foreach (var k in _statusSeen.OrderBy(kv => kv.Value).Take(_statusSeen.Count - StatusTrackMax / 2)
                          .Select(kv => kv.Key).ToList())
@@ -2026,6 +2079,8 @@ public sealed class Matchmaker
             foreach (var k in _statusInMatch.OrderBy(kv => kv.Value.At).Take(_statusInMatch.Count - StatusTrackMax / 2)
                          .Select(kv => kv.Key).ToList())
                 _statusInMatch.Remove(k);
+        foreach (var k in _statusMeta.Keys.Where(k => !_statusSeen.ContainsKey(k) && !_statusInMatch.ContainsKey(k)).ToList())
+            _statusMeta.Remove(k);
     }
 
     /// <summary>
@@ -2048,6 +2103,8 @@ public sealed class Matchmaker
                 _statusInMatch.Remove(k);
             foreach (var k in _statusSeen.Where(kv => now - kv.Value > Math.Max(onlineWindow, inMatchWindow)).Select(kv => kv.Key).ToList())
                 _statusSeen.Remove(k);
+            foreach (var k in _statusMeta.Keys.Where(k => !_statusSeen.ContainsKey(k) && !_statusInMatch.ContainsKey(k)).ToList())
+                _statusMeta.Remove(k);
             var inMatch = _statusInMatch.Where(kv => !searching.Contains(kv.Key)).ToList();
             var online = new HashSet<string>(searching);
             foreach (var kv in _statusSeen)

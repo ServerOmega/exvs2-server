@@ -12,6 +12,7 @@ using ServerInfinite.Strategy.Team;
 using Microsoft.Extensions.Options;
 using ServerInfinite.Models.Config;
 using ServerInfinite.Common.TagInvites;
+using ServerInfinite.PlayerList;
 
 namespace ServerInfinite.Handlers.Game;
 
@@ -27,14 +28,17 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
     private readonly FriendsConfigurations _friendsCfg;
     private readonly ServerInfinite.Matchmaking.IFriendClient? _friends;
     private readonly ServerInfinite.Lobbies.FriendOutbox? _friendOutbox;
+    private readonly PresenceSender? _presence;
 
     public LoadCardQueryHandler(ILogger<LoadCardQueryHandler> logger, ServerDbContext context, ITrackerCatalog? trackerCatalog = null,
         IOptions<CardServerConfig>? options = null, ITagInviteClient? invites = null,
-        ServerInfinite.Matchmaking.IFriendClient? friends = null, ServerInfinite.Lobbies.FriendOutbox? friendOutbox = null)
+        ServerInfinite.Matchmaking.IFriendClient? friends = null, ServerInfinite.Lobbies.FriendOutbox? friendOutbox = null,
+        PresenceSender? presence = null)
     {
         _friendsCfg = options?.Value.Friends ?? new FriendsConfigurations();
         _friends = friends;
         _friendOutbox = friendOutbox;
+        _presence = presence;
         _logger = logger;
         _context = context;
         _trackerCatalog = trackerCatalog ?? TrackerCatalog.FromOutput();
@@ -156,6 +160,9 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
             pilot_data_group = pilotDataGroup,
             mobile_user_group = mobileUserGroup,
         };
+
+        try { _presence?.Note(cardProfile.Id, cardProfile.UserName); }
+        catch (Exception) { /* presence must never break LoadCard */ }
 
         return Task.FromResult(response);
     }

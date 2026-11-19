@@ -83,6 +83,12 @@ public static class NetworkAccess
         string.Equals(path, "/status", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(path, "/status/", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>[exvs2-lobbies 2026-11-18] The read-only player list (PlayerList.PublicPlayerList). Exactly
+    /// <c>/players</c> or <c>/players/</c>: sub-paths would reach the WebUI's index.html fallback, so they are not public.</summary>
+    public static bool IsPlayersPath(string? path) =>
+        string.Equals(path, "/players", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(path, "/players/", StringComparison.OrdinalIgnoreCase);
+
     private static bool Under(string? path, string prefix)
     {
         if (string.IsNullOrEmpty(path)) return false;
@@ -92,13 +98,13 @@ public static class NetworkAccess
 
     /// <summary>Whether a request from <paramref name="ip"/> to <paramref name="path"/> may be served at all.</summary>
     public static bool IsAllowed(AccessMode mode, string? path, IPAddress? ip, IReadOnlyList<IPNetwork>? extra = null,
-        bool publicLeaderboard = false, bool publicStatus = false)
+        bool publicLeaderboard = false, bool publicStatus = false, bool publicPlayerList = false)
     {
         if (mode == AccessMode.Open) return true;
         if (IsLan(ip, extra)) return true;
         return mode == AccessMode.PublicMatchmaker &&
                (IsMatchPath(path) || IsTagPath(path) || (publicLeaderboard && IsLeaderboardPath(path)) ||
-                (publicStatus && IsStatusPath(path)));
+                (publicStatus && IsStatusPath(path)) || (publicPlayerList && IsPlayersPath(path)));
     }
 
     /// <summary>

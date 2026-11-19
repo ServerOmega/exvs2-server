@@ -674,6 +674,41 @@ Both are untested on a cabinet. The cabinet's own formula has not been reverse e
   on A, HTML page, secret required, 413 / stale / 400s, WebUI proxy, hide / show name, and no access code / chip id /
   salt / key in A's public output, files or logs.
 
+## Public player list (2026-11-18, branch `feature/player-list`) — unit tests; not deployed
+
+`GET /players` on the matchmaker returns the same totals as `/status`, plus a privacy-safe list of players
+who have a card in (reported by their card server) or who are searching / in a match:
+
+```json
+{"service":"exvs2-matchmaking","version":"0.6.0-dev","online":4,"searching":1,"inMatch":2,"matches":1,
+ "updatedAt":"2026-11-18T18:00:00Z","cacheSeconds":5,
+ "players":[{"name":"Alice","state":"searching","mode":"mix-match","connection":"wired","quality":"stable"}]}
+```
+
+* **Who appears.** Card servers POST `/tag/presence` (same tag secret as the rest of `/tag`) on LoadCard and
+  every `PlayerList.HeartbeatSeconds` (30) while the card was seen in the last `IdleAfterSeconds` (600).
+  Searching / in-match cabinets from the matchmaker itself are also listed. Hidden players are omitted
+  entirely. Older card servers that do not send presence still appear as unnamed with connection/quality
+  `unknown` when they search or enter a match.
+* **Never in the reply:** card ids, access codes, chip ids, pilot ids, serials, node ids, IPs, ports,
+  loc_id, prefecture, NAT, adapter names, SSIDs, MACs, or exact RTT.
+* **Hide switch.** Separate from the leaderboard name switch: View Card → Stats, "Show me on the
+  matchmaking player list." Only the card's owner can change it (access code + chip id in a POST body).
+  Stored in `PlayerList.HiddenFile` (`playerlist_hidden.json`).
+* **Badges.** `connection` is `wired` / `wifi` / `unknown` from the adapter that has the route (on the
+  player's PC). `quality` is `stable` / `unstable` / `unknown` from the local relay's hub ping window
+  (jitter and missed pongs), written to `relay-link.json` (connection + quality only). Without a relay,
+  quality is `unknown`. Badges are display-only and do not affect matchmaking.
+* **Access.** With `Security.AccessMode = PublicMatchmaker` the internet may reach exactly `/players`
+  (and `/players/`) when `PlayerList.PublicPlayerList` is on (default). Sub-paths stay 403. Per-IP
+  token bucket (`RequestsPerMinute` 60, `Burst` 20). Cached `CacheSeconds` (5). Presence older than
+  `PresenceTtlSeconds` (90) is dropped. `MaxPlayers` (200) caps the list (`truncated: true`).
+* **Web UI.** Expand a server in the server browser: `POST ui/servers/players` uses the same SSRF-safe
+  probe as Add server, with the path always `/players`.
+* **VPS deploy (later).** Update the matchmaker first so `GET /players` and `POST /tag/presence` exist;
+  then card servers and relays. `PublicPlayerList` can be set to false to 404 the list. Existing
+  `/status` clients are unchanged.
+
 ## Public status endpoint (2026-11-16, branch `status-endpoint`) — unit + local e2e tests, not yet on a VPS
 
 `GET /status` on the matchmaker returns totals only, for launchers and status pages:

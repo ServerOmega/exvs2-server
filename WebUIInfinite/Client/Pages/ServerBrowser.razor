@@ -6,6 +6,7 @@
    only if turned on there and only while the cab is closed). No hosts, IPs, codes or tokens are shown. *@
 @using WebUIInfinite.Shared.Dto.Request
 @using WebUIInfinite.Shared.Dto.Response
+@using WebUIInfinite.Shared.Dto.PlayerList
 @using WebUIInfinite.Client.Pages.Components.Lm
 @using WebUIInfinite.Client.Pages.Dialogs
 @using WebUIInfinite.Client.Services
@@ -77,6 +78,8 @@
                         </MudTooltip>
                     </MudTd>
                     <MudTd DataLabel="@localizer["lmb_col_server"]">
+                        <MudIconButton Size="Size.Small" Icon="@(IsOpen(context.Name) ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)"
+                                       aria-label="@localizer["pl_expand"]" Disabled="@(context.Reachability != "Online")" OnClick="@(() => TogglePlayers(context))" />
                         @context.Name
                         @if (context.InUse) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Class="ml-1">@localizer["lmb_in_use"]</MudChip> }
                         @if (context.Mine)
@@ -98,6 +101,61 @@
                     <MudTd DataLabel="@localizer["lmb_col_matches"]">@Num(context.Matches)</MudTd>
                     <MudTd DataLabel="@localizer["lmb_col_version"]">@(context.Version ?? "—")</MudTd>
                 </RowTemplate>
+                <ChildRowContent>
+                    @if (IsOpen(context.Name))
+                    {
+                        <MudTr>
+                            <MudTd ColSpan="9">
+                                @{
+                                    var _n = context.Name;
+                                    var _loading = _loadingLists.Contains(_n) && !_lists.ContainsKey(_n);
+                                    var _list = _lists.TryGetValue(_n, out var _hit) ? _hit : null;
+                                }
+                                @if (_loading)
+                                {
+                                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                                }
+                                else if (_list is null || !_list.Success)
+                                {
+                                    <MudAlert Severity="Severity.Info">@(_list?.Message ?? localizer["pl_unavailable"])</MudAlert>
+                                }
+                                else if (_list.Players.Count == 0)
+                                {
+                                    <MudAlert Severity="Severity.Info">@localizer["pl_empty"]</MudAlert>
+                                }
+                                else
+                                {
+                                    <MudTable Items="_list.Players" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+                                        <HeaderContent>
+                                            <MudTh>@localizer["pl_col_name"]</MudTh>
+                                            <MudTh>@localizer["pl_col_state"]</MudTh>
+                                            <MudTh>@localizer["pl_col_mode"]</MudTh>
+                                            <MudTh>@localizer["pl_col_connection"]</MudTh>
+                                            <MudTh>@localizer["pl_col_quality"]</MudTh>
+                                            <MudTh>@localizer["pl_col_class"]</MudTh>
+                                        </HeaderContent>
+                                        <RowTemplate Context="player">
+                                            <MudTd DataLabel="@localizer["pl_col_name"]">@(string.IsNullOrEmpty(player.Name) ? localizer["pl_unnamed"] : player.Name)</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_state"]">
+                                                <MudChip T="string" Size="Size.Small" Color="@(player.State == "searching" ? Color.Info : player.State == "inMatch" ? Color.Success : Color.Default)" Variant="Variant.Text">@localizer[$"pl_state_{player.State}"]</MudChip>
+                                            </MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_mode"]">@(player.Mode ?? "—")</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_connection"]">
+                                                <MudChip T="string" Size="Size.Small" Color="@(player.Connection == "wifi" ? Color.Warning : player.Connection == "wired" ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[$"pl_conn_{player.Connection}"]</MudChip>
+                                            </MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_quality"]">
+                                                <MudChip T="string" Size="Size.Small" Color="@(player.Quality == "unstable" ? Color.Warning : player.Quality == "stable" ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[$"pl_qual_{player.Quality}"]</MudChip>
+                                            </MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_class"]">@(player.ClassId is >= 1 and <= 4 ? localizer[$"pl_class_{player.ClassId}"] : "—")</MudTd>
+                                        </RowTemplate>
+                                    </MudTable>
+                                    @if (_list.Truncated) { <MudText Typo="Typo.caption">@localizer["pl_truncated"]</MudText> }
+                                    <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["pl_note"]</MudText>
+                                }
+                            </MudTd>
+                        </MudTr>
+                    }
+                </ChildRowContent>
             </MudTable>
             }
             <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["lmb_servers_note"]</MudText>
@@ -168,7 +226,12 @@
     private sealed record MyServer(string Name, string Url, string Region);
     private List<MyServer> _mine = new();
     private readonly Dictionary<string, (ServerBrowserItem Item, DateTime At)> _mineProbe = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PlayerListResponse?> _lists = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _open = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _loadingLists = new(StringComparer.OrdinalIgnoreCase);
     private bool IsOperator => Operator.Status?.IsOperator == true;
+
+    private bool IsOpen(string name) => _open.Contains(name);
 
     private IEnumerable<ServerBrowserItem> Rows => (_servers?.Servers ?? new()).Concat(_mine.Select(MineRow));
 
@@ -372,6 +435,36 @@
         "Unknown" => Color.Warning,
         _ => Color.Default,
     };
+
+    private async Task TogglePlayers(ServerBrowserItem row)
+    {
+        if (row.Reachability != "Online") return;
+        if (_open.Contains(row.Name)) { _open.Remove(row.Name); return; }
+        _open.Add(row.Name);
+        await LoadPlayers(row);
+    }
+
+    private async Task LoadPlayers(ServerBrowserItem row)
+    {
+        if (_loadingLists.Contains(row.Name)) return;
+        _loadingLists.Add(row.Name);
+        try
+        {
+            var req = new ServerProbeRequest { Name = row.Name };
+            if (row.Mine)
+            {
+                var mine = _mine.FirstOrDefault(m => string.Equals(m.Name, row.Name, StringComparison.OrdinalIgnoreCase));
+                if (mine is not null) req.Url = mine.Url;
+            }
+            var r = await Operator.Send<PlayerListResponse>(HttpMethod.Post, "ui/servers/players", req);
+            _lists[row.Name] = r ?? new PlayerListResponse { Status = "Unknown", Message = localizer["pl_unavailable"] };
+        }
+        catch (Exception)
+        {
+            _lists[row.Name] = new PlayerListResponse { Status = "Unknown", Message = localizer["pl_unavailable"] };
+        }
+        finally { _loadingLists.Remove(row.Name); }
+    }
 
     public void Dispose() => _timer?.Dispose();
 }

@@ -64,16 +64,25 @@ public sealed class ServerBrowserService
         return list;
     }
 
-    /// <summary>http(s)://host[:port][/match|/status] → http(s)://host:port/status. Null if blank or not http(s).</summary>
-    public static Uri? StatusUri(string? url)
+    /// <summary>http(s)://host[:port][/match|/status|/players] → http(s)://host:port/<paramref name="path"/>.
+    /// <paramref name="path"/> must be a single segment such as /status or /players (set by this server, never from the browser).</summary>
+    public static Uri? EndpointUri(string? url, string path)
     {
         var u = (url ?? "").Trim();
         if (u.Length == 0) return null;
         if (!u.Contains("://", StringComparison.Ordinal)) u = "http://" + u;
         if (!Uri.TryCreate(u, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || string.IsNullOrEmpty(uri.Host))
             return null;
-        return new UriBuilder(uri.Scheme, uri.Host, uri.Port, "/status").Uri;
+        var p = (path ?? "").Trim();
+        if (p.Length == 0 || p[0] != '/' || p.Length > 32 || p.Count(c => c == '/') != 1 || p.IndexOfAny(['?', '#', '\\', ' ']) >= 0)
+            return null;
+        return new UriBuilder(uri.Scheme, uri.Host, uri.Port, p).Uri;
     }
+
+    /// <summary>http(s)://host[:port][/match|/status] → http(s)://host:port/status. Null if blank or not http(s).</summary>
+    public static Uri? StatusUri(string? url) => EndpointUri(url, "/status");
+
+    public static Uri? PlayersUri(string? url) => EndpointUri(url, "/players");
 
     private static bool SameEndpoint(Uri a, Uri b) =>
         a.Port == b.Port && string.Equals(a.Host.Trim('[', ']'), b.Host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase);
@@ -147,6 +156,54 @@ public sealed class ServerBrowserService
                     System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var at))
                 item.UpdatedAt = DateTime.SpecifyKind(at, DateTimeKind.Utc);
             return Math.Clamp(Int(r, "cacheSeconds") ?? 0, 0, 300);
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>Copies a /players reply into a web DTO. Null when the body isn't one. Forbidden identifier fields are dropped.</summary>
+    public static WebUIInfinite.Shared.Dto.PlayerList.PlayerListResponse? ApplyPlayers(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json.Length > 256 * 1024) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) return null;
+            if (Int(r, "online") is not int online || Int(r, "searching") is not int searching || Int(r, "inMatch") is not int inMatch)
+                return null;
+            if (!r.TryGetProperty("players", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+            var list = new List<WebUIInfinite.Shared.Dto.PlayerList.PlayerListRowDto>();
+            foreach (var p in arr.EnumerateArray())
+            {
+                if (p.ValueKind != JsonValueKind.Object) continue;
+                var state = Str(p, "state") ?? "";
+                if (state is not ("idle" or "searching" or "inMatch")) state = "idle";
+                var conn = Str(p, "connection") ?? "unknown";
+                if (conn is not ("wired" or "wifi" or "unknown")) conn = "unknown";
+                var quality = Str(p, "quality") ?? "unknown";
+                if (quality is not ("stable" or "unstable" or "unknown")) quality = "unknown";
+                var name = Str(p, "name");
+                if (name is { Length: > 32 }) name = name[..32];
+                var mode = Str(p, "mode");
+                if (mode is { Length: > 40 }) mode = mode[..40];
+                var classId = (uint)Math.Clamp(Int(p, "classId") ?? 0, 0, 4);
+                list.Add(new WebUIInfinite.Shared.Dto.PlayerList.PlayerListRowDto
+                {
+                    Name = name, State = state, Mode = mode, Connection = conn, Quality = quality, ClassId = classId,
+                });
+                if (list.Count >= 200) break;
+            }
+            DateTime? at = null;
+            if (r.TryGetProperty("updatedAt", out var u) && u.ValueKind == JsonValueKind.String && DateTime.TryParse(u.GetString(),
+                    System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+                at = DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
+            return new WebUIInfinite.Shared.Dto.PlayerList.PlayerListResponse
+            {
+                Success = true, Status = "Ok",
+                Online = online, Searching = searching, InMatch = inMatch, Matches = Int(r, "matches"),
+                Truncated = r.TryGetProperty("truncated", out var tr) && tr.ValueKind == JsonValueKind.True,
+                UpdatedAt = at, Players = list,
+            };
         }
         catch (JsonException) { return null; }
     }
