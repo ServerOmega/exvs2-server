@@ -68,6 +68,9 @@ public class CardServerConfig
     public string ServerName { get; set; } = "";
     public WebSetupConfigurations WebSetup { get; set; } = new();
 
+    /// <summary>[exvs2-lobbies 2026-11-19] Operator game folders editor (docs/WEBUI-LAUNCHER-PARITY.md).</summary>
+    public GameFoldersConfigurations GameFolders { get; set; } = new();
+
     public override string ToString()
     {
         var options = new JsonSerializerOptions

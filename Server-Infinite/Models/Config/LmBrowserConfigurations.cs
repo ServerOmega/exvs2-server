@@ -81,10 +81,17 @@ public class ServerBrowserConfigurations
     public int ProbeSeconds { get; set; } = 15;
 
     public int ProbeTimeoutMs { get; set; } = 3000;
+
+    /// <summary>[2026-11-19] "Add server" checks from players (their own list, kept in their browser): probes per
+    /// minute per source address. Players can't probe private / loopback / link-local addresses.</summary>
+    public int PlayerProbesPerMinute { get; set; } = 12;
 }
 
 public class ServerBrowserEntryConfig
 {
     public string Name { get; set; } = "";
     public string Url { get; set; } = "";
+
+    /// <summary>[2026-11-19] Region badge set by the operator (LA, NA, EU, JP, SEA, AU, LAN or short text); empty = from the name.</summary>
+    public string Region { get; set; } = "";
 }

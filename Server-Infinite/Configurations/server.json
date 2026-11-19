@@ -173,10 +173,15 @@
         "Servers": [],
         "IncludeConfiguredMatchmaker": true,
         "ProbeSeconds": 15,
-        "ProbeTimeoutMs": 3000
+        "ProbeTimeoutMs": 3000,
+        "PlayerProbesPerMinute": 12
       }
     },
     "ServerName": "",
+    "GameFolders": {
+      "Folders": [],
+      "AllowBrowse": true
+    },
     "WebSetup": {
       "Completed": false,
       "StepsDone": [],

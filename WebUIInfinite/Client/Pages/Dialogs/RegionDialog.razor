@@ -1,0 +1,24 @@
+@* exvs2-lobbies 2026-11-19: operator sets a shared server's region badge. *@
+<MudDialog>
+    <DialogContent>
+        <MudSelect T="string" Value="@(Value.Length == 0 ? "auto" : Value)" ValueChanged="@((string v) => Value = v == "auto" ? "" : v)" Label="@localizer["sb_add_region"]" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+            <MudSelectItem T="string" Value="@("auto")">@localizer["sb_region_auto"]</MudSelectItem>
+            @foreach (var r in Known) { <MudSelectItem T="string" Value="@r.Code">@r.Code — @r.Label</MudSelectItem> }
+            @if (Value.Length > 0 && Known.All(k => k.Code != Value)) { <MudSelectItem T="string" Value="@Value">@Value</MudSelectItem> }
+        </MudSelect>
+        <MudTextField T="string" @bind-Value="Value" Label="@localizer["sb_region_custom"]" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="20" Immediate="true" Class="mt-2" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">@localizer["op_cancel"]</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="() => Dialog.Close(DialogResult.Ok(Value.Trim()))">@localizer["op_save"]</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    public static readonly (string Code, string Label)[] Known =
+    {
+        ("LA", "Los Angeles"), ("NA", "North America"), ("EU", "Europe"), ("JP", "Japan"), ("SEA", "Southeast Asia"), ("AU", "Australia"), ("LAN", "Local network"),
+    };
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter] public string Value { get; set; } = "";
+}

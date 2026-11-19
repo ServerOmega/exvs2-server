@@ -34,6 +34,10 @@ public class ServerBrowserItem
     /// <summary>This card server's OnlineMatching.MatchUrl points here.</summary>
     public bool InUse { get; set; }
     public bool RateLimited { get; set; }
+    /// <summary>[2026-11-19] In the operator's shared list (Settings): the operator can edit it and its region.</summary>
+    public bool Listed { get; set; }
+    /// <summary>[2026-11-19] Set by the web page only: from this browser's own "My servers" list.</summary>
+    public bool Mine { get; set; }
 }
 
 /// <summary>GET ui/lms (public) and POST ui/lms/mine (signed-in card).</summary>

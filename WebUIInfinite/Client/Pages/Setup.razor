@@ -46,7 +46,7 @@
             <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@string.Format(localizer["op_restart_needed"], string.Join(", ", _view.RestartNeeded))</MudAlert>
         }
 
-        <MudPaper Outlined="true" Class="pa-4" Style="max-width:720px">
+        <MudPaper Outlined="true" Class="pa-4" Style="@(Steps[_step] == "games" ? "max-width:1100px" : "max-width:720px")">
             <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_step_" + Steps[_step]]</MudText>
             @switch (Steps[_step])
             {
@@ -69,6 +69,10 @@
                 case "images":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_img_step_help"]</MudText>
                     <ImagesPanel @bind-Folder="_images" LabelerAvailable="_view.LabelerAvailable" Saved="@(!string.IsNullOrWhiteSpace(_view.ImagesFolder))" />
+                    break;
+                case "games":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["gf_step_help"]</MudText>
+                    <GameFoldersPanel CountChanged="n => _gameCount = n" />
                     break;
                 case "password":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_pw_help"]</MudText>
@@ -117,13 +121,14 @@
 </OperatorGate>
 
 @code {
-    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "password", "finish" };
+    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "password", "finish" };
     private OperatorSettingsView? _view;
     private int _step;
     private bool _busy, _ok;
     private string? _message;
     private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "", _pw1 = "", _pw2 = "";
     private string? _mmServer;
+    private int _gameCount;
 
     private async Task Load()
     {
@@ -149,6 +154,7 @@
     {
         "tagsecret" => _tagSecret.Trim().Length > 0,
         "images" => _images.Trim().Length > 0,
+        "games" => _gameCount > 0,
         "password" => _pw1.Length > 0 && _pw1 == _pw2,
         "matchmaking" => _mmMode != "list" || !string.IsNullOrEmpty(_mmServer),
         _ => true,

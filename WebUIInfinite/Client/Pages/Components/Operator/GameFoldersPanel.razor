@@ -1,0 +1,414 @@
+@* exvs2-lobbies 2026-11-19: operator "Game folders" (Settings and the setup step). Each cab's folder on this PC, its card
+   server, TERMINAL No., battle mode and the display settings the launcher edits. Saves only while that cab is closed,
+   after a preview of exactly what changes; backups first; Undo puts the last save back. Serials and card codes are
+   never read out. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+@if (_list is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    @if (_list.Cabs.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@localizer["gf_empty"]</MudAlert>
+    }
+    @foreach (var cab in _list.Cabs)
+    {
+        var c = cab;
+        var e = Edit(c);
+        <MudPaper Outlined="true" Class="pa-3 mb-3">
+            <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+                <MudIcon Icon="@Icons.Material.Filled.SportsEsports" Color="@(c.Valid ? Color.Primary : Color.Default)" />
+                <MudText Typo="Typo.subtitle1"><b>@c.Name</b></MudText>
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(c.Valid ? Color.Success : Color.Error)">@localizer[c.Valid ? "gf_valid" : "gf_invalid"]</MudChip>
+                @if (c.Valid)
+                {
+                    <MudTooltip Text="@(c.Running ?? "")">
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(c.Running is null ? Color.Default : Color.Warning)" Icon="@(c.Running is null ? Icons.Material.Filled.StopCircle : Icons.Material.Filled.PlayCircle)">@localizer[c.Running is null ? "gf_closed" : "gf_running"]</MudChip>
+                    </MudTooltip>
+                }
+                <MudSpacer />
+                @if (c.Valid)
+                {
+                    <MudButton Size="Size.Small" Variant="@(e.Open ? Variant.Filled : Variant.Outlined)" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Tune" OnClick="() => Toggle(c)">@localizer["gf_settings"]</MudButton>
+                }
+                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" aria-label="@localizer["op_edit"]" OnClick="() => Rename(c)" />
+                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@localizer["op_remove"]" Disabled="_busy" OnClick="() => Remove(c)" />
+            </MudStack>
+            <MudText Typo="Typo.caption" Class="d-block" Style="word-break:break-all">@c.Path</MudText>
+            @foreach (var i in c.Issues)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@i</MudAlert>
+            }
+            @if (c.Valid && !e.Open)
+            {
+                <MudText Typo="Typo.body2" Class="mt-1">@Summary(c)</MudText>
+            }
+            @if (e.Open)
+            {
+                <MudDivider Class="my-3" />
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" md="6">
+                        <MudText Typo="Typo.subtitle2">@localizer["gf_card_server"]</MudText>
+                        <MudText Typo="Typo.caption" Class="d-block mb-1">@string.Format(localizer["gf_now"], Show(c.ClientServer, true))@(c.HasLmnfig ? " · LM " + Show(c.LmServer, true) : "")</MudText>
+                        <MudSelect T="string" @bind-Value="e.Mode" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+                            <MudSelectItem T="string" Value="@("keep")">@localizer["gf_keep"]</MudSelectItem>
+                            @foreach (var o in _list.CardServers)
+                            {
+                                <MudSelectItem T="string" Value="@o.Id">@o.Label (@Show(o.Value, true))@(c.CardServerMatch == o.Id ? " ✓" : "")</MudSelectItem>
+                            }
+                            <MudSelectItem T="string" Value="@("custom")">@localizer["gf_custom"]</MudSelectItem>
+                        </MudSelect>
+                        @if (e.Mode == "custom")
+                        {
+                            <MudTextField T="string" @bind-Value="e.Custom" Placeholder="192.168.1.10:28080" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2" Immediate="true"
+                                          InputType="@(ShowAddresses ? InputType.Text : InputType.Password)" autocomplete="off" />
+                        }
+                        @if (c.HasLmnfig)
+                        {
+                            <MudCheckBox T="bool" @bind-Value="e.AlsoLm" Color="Color.Primary" Dense="true" Label="@localizer["gf_also_lm"]" />
+                        }
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudText Typo="Typo.subtitle2">@localizer["gf_terminal"]</MudText>
+                        <MudText Typo="Typo.caption" Class="d-block mb-1">@(c.Terminal is int t ? string.Format(localizer["gf_now"], t) : c.HasPcb ? (c.PcbError ?? "—") : localizer["gf_no_pcb"])</MudText>
+                        <MudSelect T="int" @bind-Value="e.Terminal" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Disabled="@(c.Terminal is null)">
+                            <MudSelectItem T="int" Value="0">@localizer["gf_keep"]</MudSelectItem>
+                            @for (var n = 1; n <= 16; n++)
+                            {
+                                var nn = n;
+                                <MudSelectItem T="int" Value="@nn">@nn</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudText Typo="Typo.subtitle2" Class="mt-3">@localizer["gf_battle_mode"]</MudText>
+                        <MudText Typo="Typo.caption" Class="d-block">@BattleLine(c)</MudText>
+                        <MudCheckBox T="bool" @bind-Value="e.BattleOnline" Color="Color.Primary" Dense="true" Disabled="@(c.BattleModes.Count == 0 || c.BattleModes.All(b => b.Value == 0))" Label="@localizer["gf_battle_online"]" />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudText Typo="Typo.subtitle2" Class="mb-1">@localizer["gf_ips"]</MudText>
+                        <MudTextField T="string" @bind-Value="e.ClientIp" Label="@string.Format(localizer["gf_client_ip"], Show(c.ClientIp, true))" Placeholder="192.168.1.20" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="@(!c.HasConfig)"
+                                      InputType="@(ShowAddresses ? InputType.Text : InputType.Password)" autocomplete="off" />
+                        @if (c.HasLmnfig)
+                        {
+                            <MudTextField T="string" @bind-Value="e.LmIp" Label="@string.Format(localizer["gf_lm_ip"], Show(c.LmIp, true))" Placeholder="192.168.1.21" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Class="mt-2"
+                                          InputType="@(ShowAddresses ? InputType.Text : InputType.Password)" autocomplete="off" />
+                            @if (string.Equals(c.LmSocketHook?.Trim(), "True", StringComparison.OrdinalIgnoreCase))
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@localizer["gf_hook_warn"]</MudAlert>
+                                <MudCheckBox T="bool" @bind-Value="e.HookOn" Color="Color.Primary" Dense="true" Label="@localizer["gf_hook_fix"]" />
+                            }
+                        }
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudText Typo="Typo.subtitle2" Class="mb-1">@localizer["gf_display"]</MudText>
+                        <MudGrid Spacing="1">
+                            <MudItem xs="6">@Tri("Windowed", c.Windowed, v => e.Windowed = v, e.Windowed)</MudItem>
+                            <MudItem xs="6">@Tri("BorderlessWindow", c.Borderless, v => e.Borderless = v, e.Borderless)</MudItem>
+                            <MudItem xs="6">@Tri("FramerateLimit", c.FramerateLimit, v => e.FramerateLimit = v, e.FramerateLimit)</MudItem>
+                            <MudItem xs="6">
+                                <MudSelect T="string" @bind-Value="e.Resolution" Label="@($"Resolution ({c.Resolution ?? "—"})")" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Disabled="@(!c.HasConfig)">
+                                    <MudSelectItem T="string" Value="@("keep")">@localizer["gf_keep"]</MudSelectItem>
+                                    @foreach (var r in Resolutions) { <MudSelectItem T="string" Value="@r">@r</MudSelectItem> }
+                                </MudSelect>
+                            </MudItem>
+                            <MudItem xs="12">
+                                <MudSelect T="string" @bind-Value="e.Skip" Label="@($"OpeningScreenSkip ({c.OpeningScreenSkip ?? "—"})")" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Disabled="@(!c.HasConfig)">
+                                    <MudSelectItem T="string" Value="@("keep")">@localizer["gf_keep"]</MudSelectItem>
+                                    @foreach (var s in Skips) { <MudSelectItem T="string" Value="@s">@s</MudSelectItem> }
+                                </MudSelect>
+                            </MudItem>
+                        </MudGrid>
+                    </MudItem>
+                </MudGrid>
+                <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" AlignItems="AlignItems.Center" Class="mt-3">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Difference" Disabled="_busy" OnClick="() => Preview(c)">@localizer["gf_preview"]</MudButton>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Default" StartIcon="@Icons.Material.Filled.Undo" Disabled="@(_busy || !c.CanUndo)" OnClick="() => Undo(c)">@localizer["gf_undo"]</MudButton>
+                    @if (c.LastChange is DateTime lc)
+                    {
+                        <MudText Typo="Typo.caption">@string.Format(localizer["gf_last_change"], lc.ToString("yyyy-MM-dd HH:mm:ss"))</MudText>
+                    }
+                </MudStack>
+                @if (e.Result is { } res)
+                {
+                    <MudPaper Outlined="true" Class="pa-3 mt-3" Style="border-color: var(--mud-palette-primary)">
+                        <MudText Typo="Typo.subtitle2" Class="mb-2">@localizer[res.Status == "Ok" ? "gf_saved_title" : "gf_preview_title"]</MudText>
+                        @foreach (var m in res.Messages)
+                        {
+                            <MudAlert Severity="@(res.Status is "Ok" ? Severity.Success : res.Status is "Preview" or "Unchanged" ? Severity.Info : Severity.Warning)" Dense="true" Class="mb-2">@m</MudAlert>
+                        }
+                        @if (res.Changes.Count > 0)
+                        {
+                            <MudSimpleTable Dense="true" Elevation="0" Bordered="true">
+                                <thead><tr><th>@localizer["gf_col_file"]</th><th>@localizer["gf_col_setting"]</th><th>@localizer["gf_col_before"]</th><th></th><th>@localizer["gf_col_after"]</th></tr></thead>
+                                <tbody>
+                                    @foreach (var line in res.Changes)
+                                    {
+                                        <tr>
+                                            <td><code>@line.File</code></td>
+                                            <td><code>@line.Setting</code></td>
+                                            <td style="color: var(--mud-palette-error)"><code>@(Show(line.Before, line.Address) is { Length: > 0 } b ? b : "(none)")</code></td>
+                                            <td>→</td>
+                                            <td style="color: var(--mud-palette-success)"><code>@Show(line.After, line.Address)</code></td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </MudSimpleTable>
+                        }
+                        @if (res.Status == "Preview")
+                        {
+                            <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["gf_preview_note"]</MudText>
+                            <MudStack Row="true" Spacing="2" Class="mt-2">
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" Disabled="@(_busy || res.Running is not null)" OnClick="() => Apply(c)">@localizer["gf_confirm"]</MudButton>
+                                <MudButton Variant="Variant.Text" OnClick="() => e.Result = null">@localizer["op_cancel"]</MudButton>
+                            </MudStack>
+                        }
+                    </MudPaper>
+                }
+            }
+        </MudPaper>
+    }
+
+    <MudPaper Outlined="true" Class="pa-3">
+        <MudText Typo="Typo.subtitle2" Class="mb-2">@localizer["gf_add_title"]</MudText>
+        <MudGrid Spacing="2">
+            <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="_newName" Label="@localizer["gf_cab_name"]" Placeholder="Main, P2…" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="30" Immediate="true" /></MudItem>
+            <MudItem xs="12" sm="9">
+                <MudTextField T="string" @bind-Value="_newPath" Label="@localizer["gf_folder"]" Placeholder="E:\Games\EXVS2IB_V29" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                              Adornment="@(_list.AllowBrowse ? Adornment.End : Adornment.None)" AdornmentIcon="@Icons.Material.Filled.FolderOpen" OnAdornmentClick="() => OpenBrowse(_newPath)" AdornmentAriaLabel="@localizer["gf_browse"]" />
+            </MudItem>
+        </MudGrid>
+        @if (_browse is { } br)
+        {
+            <MudPaper Outlined="true" Class="pa-2 mt-2" Style="max-height:320px;overflow:auto">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mb-1">
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ArrowUpward" Disabled="@(br.Parent is null)" OnClick="() => OpenBrowse(br.Parent)" aria-label="@localizer["gf_up"]" />
+                    <MudText Typo="Typo.caption" Style="word-break:break-all">@(br.Path.Length == 0 ? localizer["gf_drives"] : br.Path)</MudText>
+                    <MudSpacer />
+                    @if (br.Path.Length > 0)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" OnClick="() => UseFolder(br.Path)">@localizer["gf_use_folder"]</MudButton>
+                    }
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" OnClick="() => _browse = null" aria-label="@localizer["op_cancel"]" />
+                </MudStack>
+                @if (br.Message is not null) { <MudText Typo="Typo.caption" Color="Color.Warning">@br.Message</MudText> }
+                <MudList T="string" Dense="true">
+                    @foreach (var en in br.Entries)
+                    {
+                        var x = en;
+                        <MudListItem T="string" Icon="@(x.LooksLikeGame ? Icons.Material.Filled.SportsEsports : Icons.Material.Filled.Folder)" OnClick="@(async () => { if (x.LooksLikeGame) UseFolder(x.Path); else await OpenBrowse(x.Path); })">
+                            @x.Name @if (x.LooksLikeGame) { <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">@localizer["gf_game_here"]</MudChip> }
+                        </MudListItem>
+                    }
+                </MudList>
+            </MudPaper>
+        }
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Class="mt-2" Disabled="@(_busy || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrWhiteSpace(_newPath))" OnClick="Add">@localizer["gf_add"]</MudButton>
+        <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["gf_add_help"]</MudText>
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public bool ShowAddresses { get; set; }
+    [Parameter] public EventCallback<int> CountChanged { get; set; }
+
+    private static readonly string[] Resolutions = { "720p", "900p", "1080p", "1440p", "2160p" };
+    private static readonly string[] Skips = { "None", "SkipReminder", "SkipBrand", "SkipAll" };
+
+    private GameFolderListResponse? _list;
+    private readonly Dictionary<string, CabEdit> _edits = new(StringComparer.OrdinalIgnoreCase);
+    private bool _busy;
+    private string _newName = "", _newPath = "";
+    private GameBrowseResponse? _browse;
+
+    private sealed class CabEdit
+    {
+        public bool Open;
+        public string Mode = "keep";
+        public string Custom = "";
+        public bool AlsoLm = true;
+        public string ClientIp = "", LmIp = "";
+        public int Terminal; // 0 = keep
+        public bool BattleOnline, HookOn;
+        public bool? Windowed, Borderless, FramerateLimit;
+        public string Resolution = "keep", Skip = "keep"; // "keep" (not "") so the select shows its label
+        public GameCabChangeResponse? Result;
+    }
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task Load()
+    {
+        _list = await Api.Send<GameFolderListResponse>(HttpMethod.Get, "ui/operator/games", null) ?? new GameFolderListResponse();
+        await CountChanged.InvokeAsync(_list.Cabs.Count);
+    }
+
+    private CabEdit Edit(GameCabView c)
+    {
+        if (!_edits.TryGetValue(c.Name, out var e)) _edits[c.Name] = e = new CabEdit();
+        return e;
+    }
+
+    private void Toggle(GameCabView c) { var e = Edit(c); e.Open = !e.Open; }
+
+    private string Show(string? value, bool address)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        if (!address || ShowAddresses) return value;
+        return value.Contains(':') ? OperatorApi.Mask(value) : MaskHost(value);
+    }
+
+    private static string MaskHost(string h) => h.Length <= 4 ? new string('•', h.Length) : h[..2] + "•••" + h[^2..];
+
+    private string Summary(GameCabView c)
+    {
+        var parts = new List<string>();
+        if (c.HasConfig) parts.Add(string.Format(localizer["gf_sum_server"], Show(c.ClientServer, true) is { Length: > 0 } s ? s : "—"));
+        if (c.Terminal is int t) parts.Add(string.Format(localizer["gf_sum_terminal"], t));
+        if (c.BattleModes.Count > 0) parts.Add(BattleLine(c));
+        return string.Join(" · ", parts);
+    }
+
+    private string BattleLine(GameCabView c)
+    {
+        if (c.BattleModes.Count == 0) return c.HasPcb ? (c.PcbError ?? localizer["gf_bm_none"]) : localizer["gf_no_pcb"];
+        var off = c.BattleModes.Count(b => b.Value != 0);
+        return off == 0 ? string.Format(localizer["gf_bm_all_online"], c.BattleModes.Count) : string.Format(localizer["gf_bm_some"], off, c.BattleModes.Count);
+    }
+
+    private RenderFragment Tri(string key, bool? now, Action<bool?> set, bool? value) => __builder =>
+    {
+        <MudSelect T="string" Value="@(value is null ? "keep" : value.Value ? "True" : "False")" ValueChanged="@(v => set(v == "keep" ? null : v == "True"))"
+                   Label="@($"{key} ({(now is null ? "—" : now.Value ? "True" : "False")})")" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+            <MudSelectItem T="string" Value="@("keep")">@localizer["gf_keep"]</MudSelectItem>
+            <MudSelectItem T="string" Value="@("True")">True</MudSelectItem>
+            <MudSelectItem T="string" Value="@("False")">False</MudSelectItem>
+        </MudSelect>
+    };
+
+    private GameCabChangeRequest Request(GameCabView c, string? fingerprint)
+    {
+        var e = Edit(c);
+        var r = new GameCabChangeRequest
+        {
+            Name = c.Name, AlsoLm = e.AlsoLm, Terminal = e.Terminal == 0 ? null : e.Terminal, BattleModeOnline = e.BattleOnline, LmSocketHookOn = e.HookOn,
+            ClientIp = string.IsNullOrWhiteSpace(e.ClientIp) ? null : e.ClientIp.Trim(),
+            LmIp = string.IsNullOrWhiteSpace(e.LmIp) ? null : e.LmIp.Trim(),
+            Windowed = e.Windowed, Borderless = e.Borderless, FramerateLimit = e.FramerateLimit,
+            Resolution = e.Resolution is "" or "keep" ? null : e.Resolution, OpeningScreenSkip = e.Skip is "" or "keep" ? null : e.Skip,
+            Fingerprint = fingerprint,
+        };
+        if (e.Mode == "keep") r.CardServerMode = "keep";
+        else if (e.Mode == "custom") { r.CardServerMode = "custom"; r.CardServerCustom = e.Custom; }
+        else if (e.Mode.StartsWith("list:", StringComparison.Ordinal)) { r.CardServerMode = "list"; r.CardServerList = e.Mode[5..]; }
+        else r.CardServerMode = e.Mode;
+        return r;
+    }
+
+    private async Task Preview(GameCabView c)
+    {
+        _busy = true;
+        var e = Edit(c);
+        e.Result = await Api.Send<GameCabChangeResponse>(HttpMethod.Post, "ui/operator/games/preview", Request(c, null))
+                   ?? new GameCabChangeResponse { Status = "Error", Messages = { localizer["op_error"] } };
+        Replace(e.Result.Cab);
+        _busy = false;
+    }
+
+    private async Task Apply(GameCabView c)
+    {
+        var e = Edit(c);
+        if (e.Result?.Fingerprint is not { } fp) return;
+        _busy = true;
+        var res = await Api.Send<GameCabChangeResponse>(HttpMethod.Post, "ui/operator/games/apply", Request(c, fp))
+                  ?? new GameCabChangeResponse { Status = "Error", Messages = { localizer["op_error"] } };
+        _busy = false;
+        Replace(res.Cab);
+        if (res.Success && res.Status == "Ok")
+        {
+            Snackbar.Add(res.Messages.FirstOrDefault() ?? localizer["gf_saved_title"], Severity.Success);
+            var keepOpen = e.Open;
+            _edits[c.Name] = new CabEdit { Open = keepOpen, Result = res };
+        }
+        else e.Result = res;
+    }
+
+    private async Task Undo(GameCabView c)
+    {
+        var yes = await DialogService.ShowMessageBox(localizer["gf_undo"], string.Format(localizer["gf_undo_confirm"], c.Name), yesText: localizer["gf_undo"], cancelText: localizer["op_cancel"]);
+        if (yes != true) return;
+        _busy = true;
+        var res = await Api.Send<GameCabChangeResponse>(HttpMethod.Post, "ui/operator/games/undo", new GameCabNameRequest { Name = c.Name });
+        _busy = false;
+        if (res is null) { Snackbar.Add(localizer["op_error"], Severity.Error); return; }
+        Replace(res.Cab);
+        Snackbar.Add(string.Join(" ", res.Messages), res.Success ? Severity.Success : Severity.Warning);
+        Edit(c).Result = null;
+    }
+
+    private void Replace(GameCabView? cab)
+    {
+        if (cab is null || _list is null) return;
+        var i = _list.Cabs.FindIndex(x => string.Equals(x.Name, cab.Name, StringComparison.OrdinalIgnoreCase));
+        if (i >= 0) _list.Cabs[i] = cab;
+    }
+
+    private async Task Folders(GameFolderEditRequest r)
+    {
+        _busy = true;
+        var res = await Api.Send<GameFolderListResponse>(HttpMethod.Post, "ui/operator/games/folders", r);
+        _busy = false;
+        if (res is null) { Snackbar.Add(localizer["op_error"], Severity.Error); return; }
+        if (res.Success)
+        {
+            _list = res;
+            await CountChanged.InvokeAsync(res.Cabs.Count);
+        }
+        Snackbar.Add(string.Join(" ", res.Messages), res.Success ? Severity.Success : Severity.Warning);
+    }
+
+    private async Task Add()
+    {
+        await Folders(new GameFolderEditRequest { Op = "add", Name = _newName.Trim(), Path = _newPath.Trim() });
+        if (_list?.Cabs.Any(x => string.Equals(x.Name, _newName.Trim(), StringComparison.OrdinalIgnoreCase)) == true) { _newName = ""; _newPath = ""; _browse = null; }
+    }
+
+    private async Task Remove(GameCabView c)
+    {
+        var yes = await DialogService.ShowMessageBox(localizer["op_remove"], string.Format(localizer["gf_remove_confirm"], c.Name), yesText: localizer["op_remove"], cancelText: localizer["op_cancel"]);
+        if (yes == true) await Folders(new GameFolderEditRequest { Op = "remove", Name = c.Name });
+    }
+
+    private async Task Rename(GameCabView c)
+    {
+        var parameters = new DialogParameters<RenameDialog> { { x => x.Value, c.Name }, { x => x.Title, localizer["gf_rename"].Value } };
+        var dlg = await DialogService.ShowAsync<RenameDialog>(localizer["gf_rename"], parameters);
+        var result = await dlg.Result;
+        if (result is { Canceled: false, Data: string nn } && nn.Trim().Length > 0 && nn.Trim() != c.Name)
+            await Folders(new GameFolderEditRequest { Op = "rename", Name = c.Name, NewName = nn.Trim() });
+    }
+
+    private async Task OpenBrowse(string? path)
+    {
+        _browse = await Api.Send<GameBrowseResponse>(HttpMethod.Get, "ui/operator/games/browse?path=" + Uri.EscapeDataString(path ?? ""), null)
+                  ?? new GameBrowseResponse { Message = localizer["op_error"], Path = "" };
+        if (!_browse.Success && _browse.Status == "Invalid") _browse = await Api.Send<GameBrowseResponse>(HttpMethod.Get, "ui/operator/games/browse?path=", null);
+    }
+
+    private void UseFolder(string path)
+    {
+        _newPath = path;
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            var leaf = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
+            _newName = leaf.EndsWith("_P2") ? "P2" : leaf.EndsWith("_P3") ? "P3" : leaf.EndsWith("_P4") ? "P4" : "Main";
+        }
+        _browse = null;
+    }
+}

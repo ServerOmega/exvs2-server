@@ -61,7 +61,7 @@
                     <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_sec_browser"]</MudText>
                     <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_browser_help"]</MudText>
                     <MudSimpleTable Dense="true" Hover="true" Elevation="0">
-                        <thead><tr><th>@localizer["op_col_name"]</th><th>@localizer["op_col_address"]</th><th></th></tr></thead>
+                        <thead><tr><th>@localizer["op_col_name"]</th><th>@localizer["op_col_address"]</th><th>@localizer["lmb_col_region"]</th><th></th></tr></thead>
                         <tbody>
                             @foreach (var s in _view.Servers)
                             {
@@ -71,6 +71,7 @@
                                     <tr>
                                         <td><MudTextField T="string" @bind-Value="_editName" Margin="Margin.Dense" Variant="Variant.Outlined" MaxLength="60" Immediate="true" /></td>
                                         <td><MudTextField T="string" @bind-Value="_editUrl" Margin="Margin.Dense" Variant="Variant.Outlined" Immediate="true" InputType="@(_showAddresses ? InputType.Text : InputType.Password)" autocomplete="off" /></td>
+                                        <td><MudTextField T="string" @bind-Value="_editRegion" Placeholder="LA, EU, JP…" Margin="Margin.Dense" Variant="Variant.Outlined" MaxLength="20" Immediate="true" /></td>
                                         <td style="white-space:nowrap">
                                             <MudIconButton Icon="@Icons.Material.Filled.Check" Color="Color.Primary" aria-label="@localizer["op_save"]" Disabled="_busy" OnClick="() => SaveEdit(srv)" />
                                             <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="@localizer["op_cancel"]" OnClick="() => _editing = null" />
@@ -82,6 +83,7 @@
                                     <tr>
                                         <td>@srv.Name @if (srv.Name == _view.MatchServerName) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">@localizer["op_in_use"]</MudChip> }</td>
                                         <td>@(_showAddresses ? srv.Url : OperatorApi.Mask(srv.Url))</td>
+                                        <td>@(string.IsNullOrEmpty(srv.Region) ? "—" : srv.Region)</td>
                                         <td style="white-space:nowrap">
                                             <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@localizer["op_edit"]" OnClick="() => StartEdit(srv)" />
                                             <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@localizer["op_remove"]" Disabled="_busy" OnClick="() => Remove(srv)" />
@@ -92,10 +94,19 @@
                             <tr>
                                 <td><MudTextField T="string" @bind-Value="_newName" Placeholder="@localizer["op_new_name"]" Margin="Margin.Dense" Variant="Variant.Outlined" MaxLength="60" Immediate="true" /></td>
                                 <td><MudTextField T="string" @bind-Value="_newUrl" Placeholder="http://host:28090" Margin="Margin.Dense" Variant="Variant.Outlined" Immediate="true" InputType="@(_showAddresses ? InputType.Text : InputType.Password)" autocomplete="off" /></td>
+                                <td><MudTextField T="string" @bind-Value="_newRegion" Placeholder="LA, EU, JP…" Margin="Margin.Dense" Variant="Variant.Outlined" MaxLength="20" Immediate="true" /></td>
                                 <td><MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Disabled="@(_busy || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrWhiteSpace(_newUrl))" OnClick="Add">@localizer["op_add"]</MudButton></td>
                             </tr>
                         </tbody>
                     </MudSimpleTable>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["gf_title"]</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["gf_help"]</MudText>
+                    <GameFoldersPanel ShowAddresses="_showAddresses" />
                 </MudPaper>
             </MudItem>
 
@@ -190,7 +201,7 @@
     private bool _busy, _showAddresses;
     private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "", _pw1 = "", _pw2 = "", _pwCur = "";
     private string? _mmServer, _editing;
-    private string _editName = "", _editUrl = "", _newName = "", _newUrl = "";
+    private string _editName = "", _editUrl = "", _newName = "", _newUrl = "", _editRegion = "", _newRegion = "";
     private uint _training, _rtt, _delay;
     private Dictionary<string, string> _fes = new();
 
@@ -255,16 +266,16 @@
 
     private async Task SignOut() { await Api.Logout(); _view = null; }
 
-    private void StartEdit(OperatorServerEntry s) { _editing = s.Name; _editName = s.Name; _editUrl = s.Url; }
+    private void StartEdit(OperatorServerEntry s) { _editing = s.Name; _editName = s.Name; _editUrl = s.Url; _editRegion = s.Region; }
 
     private async Task SaveEdit(OperatorServerEntry s)
     {
-        if (await Servers(new OperatorServerListRequest { Op = "update", Name = s.Name, NewName = _editName, Url = _editUrl })) _editing = null;
+        if (await Servers(new OperatorServerListRequest { Op = "update", Name = s.Name, NewName = _editName, Url = _editUrl, Region = _editRegion })) _editing = null;
     }
 
     private async Task Add()
     {
-        if (await Servers(new OperatorServerListRequest { Op = "add", Name = _newName, Url = _newUrl })) { _newName = ""; _newUrl = ""; }
+        if (await Servers(new OperatorServerListRequest { Op = "add", Name = _newName, Url = _newUrl, Region = _newRegion })) { _newName = ""; _newUrl = ""; _newRegion = ""; }
     }
 
     private async Task Remove(OperatorServerEntry s)

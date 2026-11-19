@@ -183,6 +183,16 @@ try
         sp.GetRequiredService<ServerInfinite.Operator.OperatorAccess>(), sp.GetRequiredService<ServerInfinite.Operator.IImageLabeler>(),
         sp.GetRequiredService<ILogger<ServerInfinite.Operator.OperatorSettingsService>>(),
         sp.GetRequiredService<ServerInfinite.LmRelay.ServerBrowserService>()));
+    // exvs2-lobbies 2026-11-19: operator game folders editor, and the server browser's "Add server" check
+    builder.Services.AddSingleton<ServerInfinite.GameFolders.ICabProcessCheck, ServerInfinite.GameFolders.CabProcessCheck>();
+    builder.Services.AddSingleton(sp => new ServerInfinite.GameFolders.GameFoldersService(
+        sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<IOptions<CardServerConfig>>(),
+        sp.GetRequiredService<ServerInfinite.GameFolders.ICabProcessCheck>(),
+        sp.GetRequiredService<ILogger<ServerInfinite.GameFolders.GameFoldersService>>(),
+        () => sp.GetService<Microsoft.AspNetCore.Hosting.Server.IServer>()?.Features
+            .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses));
+    builder.Services.AddSingleton(new ServerInfinite.LmRelay.StatusProbe());
+    builder.Services.AddSingleton(new ServerInfinite.LmRelay.PerMinuteLimiter());
     // exvs2-lobbies 2026-11-15: friend requests / block lists (store lives with /tag; card servers use /tag/friends)
     builder.Services.AddSingleton(sp =>
     {

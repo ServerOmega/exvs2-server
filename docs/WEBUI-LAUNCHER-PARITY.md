@@ -16,18 +16,20 @@ Status:
 | Launcher tab / window | Feature | Web status | Where in the web UI / notes |
 |---|---|---|---|
 | Wizard | Server parts: matchmaker, tag secret | **Built now** | `/setup` steps 2-3 |
-| Wizard | Game folder, card server path, IPs, controllers | Local agent | game files on the player's PC |
+| Wizard | Game folder, card server, IPs | **Built now** (cabs on this PC) | Setup step 5 "Game folders", Settings → Game folders. Cabs on other PCs: local agent |
+| Wizard | Card server path, controllers | Local agent | launching / local input config |
 | Card Server | Matchmaker (MatchUrl) + "Write server.json" | **Built now** | Setup step 2, Settings → Matchmaking server (restart needed) |
 | Card Server | Online tag secret | **Built now** | Setup step 3, Settings (write-only, restart needed) |
 | Card Server | Patched card server path, arguments, start/stop, "wait up to", LM → client delay | Local agent | launching processes |
 | Card Server | Card server updates (releases, swap, go back) | Local agent | replaces files on the PC |
-| Card Server | `config.ini` Game Server= | Local agent | local game config |
+| Card Server | `config.ini` Game Server= | **Built now** (cabs on this PC) | Settings → Game folders → card server: this server, the matchmaker's, a server-browser entry or an address (also `lmnfig.ini`) |
 | Profiles (top bar) | Profile name / rename | **Built now** (server name) | Settings → Server name; shown in the app bar. Per-cab profiles stay in the launcher |
 | Profiles | New / delete / export / import profiles | Local agent | per-PC game folders |
 | Play / All cabs | Start / stop card server, LM, client; start everything; multi-cab | Local agent | launching the game (design below) |
 | Play | Check port | Local agent | local sockets |
 | Matchmaking | Server browser (region, ping, players, queue, status, version) | Done | Server Browser → Matchmaking servers |
-| Matchmaking | Add server, manage list, edit (rename / address), remove | **Built now** | Settings → Server browser list |
+| Matchmaking | Add server, manage list, edit (rename / address), remove | **Built now** | Settings → Server browser list; Server Browser → "Add server" (operator: shared list after a /status check; players: "My servers" in their browser) |
+| Matchmaking | Region badge | **Built now** | operator sets it per entry (Add server dialog, region chip, Settings column); otherwise guessed from the name |
 | Matchmaking | Show addresses | **Built now** | Settings switch (addresses masked by default) |
 | Matchmaking | Use this server | **Built now** | Settings / Setup → "From the server browser" |
 | LM Seats | Live LM list and seat map, seat protection | Done | Server Browser → LMs, card menu → LM Seats |
@@ -36,8 +38,8 @@ Status:
 | LM Seats | Relay setup (program, hub, token, name, LAN IP), join / stop relay | Local agent | runs the relay process |
 | Cab | New serial, new card (`card.ini`) | Local agent | local files |
 | Cab | Controllers, keyboard | Local agent | local input config |
-| Cab | Graphics (display config), detect / write IPs, socket hook | Local agent | local game config |
-| Cab | Test-menu battle mode / TERMINAL No. | TERMINAL No.: Done via relay; battle mode: Local agent | `testmode_pcb.json` lives on the PC |
+| Cab | Graphics (display config), write IPs, socket hook | **Built now** (cabs on this PC) | Settings → Game folders: Windowed, BorderlessWindow, FramerateLimit, Resolution, OpeningScreenSkip, IpAddress, DisableSocketHook=False. IP detection: local agent |
+| Cab | Test-menu battle mode / TERMINAL No. | **Built now** (cabs on this PC); relay for other PCs | Settings → Game folders: TERMINAL No. and "all battle modes online" in `29\testmode_pcb.json` |
 | (server) | Test-menu style settings the server sends | **Built now** | Settings → Game settings: training time, event (Fes) per weekday, online RTT / delay limits (live) |
 | Cards | Load card stats | Done | card page → stats, history |
 | Cards | Back up / restore `card.ini` | Local agent | local file |
@@ -57,9 +59,9 @@ Status:
 | Settings | Queue notifications (sound / Windows) | Later | browser notifications from the matchmaker status |
 | Diagnostics, Troubleshooting | Diagnostics zip, guided checks | Local agent (zip) / Later (checks) | |
 | (new) | Images folder + bulk labeler | **Built now** (labeler is a STUB) | Setup step 4, Settings → Images. The hook (`IImageLabeler`) says "not built yet" and changes nothing |
-| (new) | Operator password | **Built now** | Setup step 5, Settings → Operator access |
+| (new) | Operator password | **Built now** | Setup step 6, Settings → Operator access |
 
-Summary (43 rows): 10 built now, 11 done before, 14 need the local agent, 6 later, 2 split (TERMINAL No. done via the relay, battle mode local; diagnostics zip local, guided checks later).
+Summary (45 rows): 15 built now, 11 done before, 12 need the local agent, 6 later, 1 split (diagnostics zip local, guided checks later). "Cabs on this PC" = game folders on the PC that runs this server; cabs on other PCs still need the local agent.
 
 ## Access rules (built now)
 
@@ -81,7 +83,7 @@ Summary (43 rows): 10 built now, 11 done before, 14 need the local agent, 6 late
   banner in the web UI. Steps: server name, matchmaking server (built-in `""`, a server-browser entry, or an address
   normalized to `http://host:28090/match` with `StunHost`), online tag secret (write-only: the page shows only
   set / not set; never returned or logged; saved to `OnlineTag.TagSecret` in server.json), images folder + labeler,
-  operator password. Every step can be skipped; `WebSetup.StepsDone` records it.
+  game folders, operator password. Every step can be skipped; `WebSetup.StepsDone` records it.
 - **Opens by itself** until setup is finished or skipped ("Skip all" counts as finished), upgraded installs included:
   - A browser page load from this PC (or a signed-in operator moving around the web app) goes to `/setup`. Only the
     web UI's pages redirect (GET/HEAD asking for HTML); never the cabs' card server (POST /), `/match`, `/status`,
@@ -100,8 +102,66 @@ Summary (43 rows): 10 built now, 11 done before, 14 need the local agent, 6 late
 - If the `CardServerConfig__OnlineTag__TagSecret` environment variable is set it wins; the page says so.
 
 Routes: `GET ui/operator/status` (public, no values), `POST ui/operator/login|logout`,
-`GET|POST ui/operator/settings`, `POST ui/operator/setup` (`step` = name, matchmaking, tagsecret, images, password,
+`GET|POST ui/operator/settings`, `POST ui/operator/setup` (`step` = name, matchmaking, tagsecret, images, games, password,
 finish; `skip`), `POST ui/operator/servers` (`op` = add, update, remove), `POST ui/operator/images/scan|label`.
+
+## Game folders (built now, operator only)
+
+Settings → **Game folders** and setup step 5 (skippable). For cab folders **on the PC that runs this server** (the
+server reads and writes the files itself). One entry per cab, e.g. `EXVS2IB_V29`, `_P2`, `_P3`, `_P4`.
+
+- **Adding a folder**: type the full path or use the folder browser (operator only; drives / folders only, no files,
+  hidden and `$` folders skipped, off with `GameFolders.AllowBrowse: false`). A folder counts as a game folder with
+  `vsac29_Release*.exe` plus `config.ini` and/or `29\testmode_pcb.json`. Network shares and relative paths are
+  refused. The list is saved in server.json `GameFolders.Folders` (name + path). Removing an entry never touches the
+  folder.
+- **Files and keys it edits** (nothing else; never exe / dll / `card.ini` / `SnowLauncher.ini`):
+
+  | File | Section / key | From the page |
+  |---|---|---|
+  | `config.ini` | `[config] Server` | card server: this server (`127.0.0.1:<port>`), the matchmaker's card server (MatchUrl host:port), a server-browser entry (its host:port) or a typed `host[:port]` (default 28080) |
+  | `config.ini` | `[config] IpAddress` | game IP (IPv4) |
+  | `config.ini` | `[config] Windowed`, `BorderlessWindow`, `OpeningScreenSkip` | display (True / False; None, SkipReminder, SkipBrand, SkipAll) |
+  | `config.ini` | `[display] Resolution`, `FramerateLimit` | display (`720p`…`2160p`; True / False) |
+  | `lmnfig.ini` | `[config] Server` | same card server (checkbox "also for the LM"; skipped when the folder has no lmnfig.ini) |
+  | `lmnfig.ini` | `[config] IpAddress` | LM IP (IPv4) |
+  | `lmnfig.ini` | `[config] DisableSocketHook` | only ever set to `False` (fix for an LM that won't reach the relay), like the launcher |
+  | `29\testmode_pcb.json` | `.TestModeParam.game.networkId` | TERMINAL No. 1-16 |
+  | `29\testmode_pcb.json` | every `….battleMode` | "set all to 0 (online)", like the launcher |
+
+- **INI edits** keep every other byte: BOM or not, CRLF / LF, comments (`# IpAddress=` stays a comment), key order
+  and spacing; a missing key is added after its section's last key. **testmode_pcb.json** is an svd1 container
+  (header, SHA-1, JSON body, trailing bytes): only the digits of the changed values are replaced, the SHA-1 is
+  recomputed, the trailing bytes are kept, and only svd1 version 1 with a correct checksum is changed.
+- **Safety**: preview first (a table of file / setting / before → after; addresses masked unless "Show addresses");
+  "Confirm and save" applies exactly that preview (a fingerprint of the three files; if anything changed since, the
+  save is refused as stale and a new preview is shown). Only while that cab's game is closed (a `vsac*` process
+  running from that folder; a sibling like `_P2` doesn't count; on Linux / Wine an exe whose folder can't be told
+  counts as running). Every file is backed up first to `<file>.bak-web-yyyyMMdd-HHmmss-fff` (last 20 kept), written
+  to a temp file and moved, read back and checked; if a check fails every file is put back. **Undo** restores the
+  latest save's backups (also only while closed; the state before the undo is kept as `.bak-preundo-…`; a second
+  Undo goes one save further back).
+- **Privacy**: the serial, `card.ini`, BootToken and access codes are never read out, shown or logged (the page only
+  says whether a serial is set). The log names the cab, files and keys, never values.
+- Routes (operator only, 403 otherwise): `GET ui/operator/games`, `POST ui/operator/games/folders` (`op` = add,
+  rename, remove), `POST ui/operator/games/preview|apply|undo`, `GET ui/operator/games/browse?path=`.
+- Not edited (launcher / local agent): serial and card (`card.ini`), keyboard / controllers, SnowLauncher.ini, IP
+  detection, starting / stopping the game.
+
+## Server browser: Add server (built now)
+
+- **Operator**: "Add server" (name, address, optional region) checks the matchmaker's `/status` first; if it doesn't
+  answer, "Add anyway" saves it. It goes to the shared list (`LmBrowser.ServerBrowser.Servers`, with `Region`). The
+  region chip of a listed server is clickable for the operator (known codes LA, NA, EU, JP, SEA, AU, LAN or own text).
+- **Players / remote visitors**: the same dialog saves to "My servers" in their own browser (localStorage, up to 20),
+  shown in the table with a "My server" chip and a remove button, checked at most once a minute each.
+- **Checks go through this server** (`POST ui/servers/probe`): http / https only; the path is always `/status`; no
+  redirects, no proxy, no cookies; 3 s timeout; at most 64 KiB read. For players the host is resolved and refused if
+  **any** address is private, loopback, link-local, CGNAT, multicast, reserved, documentation or a cloud metadata
+  address (IPv4, IPv6, IPv4-mapped, 6to4 and NAT64 included), and the connection goes only to the checked addresses
+  (no second lookup). Ports below 1024 other than 80 / 443 are refused for players. Players get
+  `ServerBrowser.PlayerProbesPerMinute` checks a minute per source (default 12, then 429); the operator isn't limited
+  and may check LAN addresses.
 
 ## Local agent design (not implemented)
 

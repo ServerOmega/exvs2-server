@@ -20,12 +20,38 @@ public class LmBrowserUiController : BaseController<LmBrowserUiController>
     private readonly LmBrowserUiService _svc;
     private readonly ServerBrowserService _servers;
     private readonly ServerBrowserConfigurations _serverCfg;
+    private readonly StatusProbe? _probe;
+    private readonly PerMinuteLimiter? _limiter;
+    private readonly ServerInfinite.Operator.OperatorAccess? _access;
 
-    public LmBrowserUiController(LmBrowserUiService svc, ServerBrowserService servers, IOptions<CardServerConfig> options)
+    public LmBrowserUiController(LmBrowserUiService svc, ServerBrowserService servers, IOptions<CardServerConfig> options,
+        StatusProbe? probe = null, PerMinuteLimiter? limiter = null, ServerInfinite.Operator.OperatorAccess? access = null)
     {
         _svc = svc;
         _servers = servers;
         _serverCfg = options.Value.LmBrowser.ServerBrowser;
+        _probe = probe;
+        _limiter = limiter;
+        _access = access;
+    }
+
+    /// <summary>[2026-11-19] "Add server": check one matchmaker's /status. Players (their own list, kept in their
+    /// browser) are rate-limited and can't reach private / local addresses; the operator can check LAN servers.</summary>
+    [HttpPost("servers/probe")]
+    public async Task<ActionResult<ServerProbeResponse>> Probe([FromBody] ServerProbeRequest r, CancellationToken ct)
+    {
+        if (!_serverCfg.Enabled || _probe is null || _limiter is null) return NotFound();
+        var remote = HttpContext.Connection.RemoteIpAddress;
+        var op = _access?.IsOperator(remote, Request.Headers[ServerInfinite.Operator.OperatorAccess.SessionHeader].FirstOrDefault()) == true;
+        if (!op && !_limiter.TryTake("probe:" + (remote?.ToString() ?? "?"), _serverCfg.PlayerProbesPerMinute))
+            return StatusCode(429, new ServerProbeResponse { Status = "RateLimited", Message = "Too many checks. Wait a minute." });
+        var res = await _probe.ProbeAsync(r.Name, r.Url, allowPrivate: op, ct);
+        if (res.Item is not null && !string.IsNullOrWhiteSpace(r.Region))
+        {
+            var reg = ServerBrowserService.RegionFromCode(r.Region.Length > 20 ? r.Region[..20] : r.Region);
+            res.Item.RegionCode = reg.code; res.Item.RegionLabel = reg.label;
+        }
+        return new ServerProbeResponse { Success = res.Outcome == StatusProbe.Outcome.Ok, Status = res.Outcome.ToString(), Message = res.Message, Item = res.Item };
     }
 
     [HttpGet("servers")]

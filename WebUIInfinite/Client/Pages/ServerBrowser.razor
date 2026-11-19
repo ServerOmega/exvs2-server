@@ -7,7 +7,10 @@
 @using WebUIInfinite.Shared.Dto.Request
 @using WebUIInfinite.Shared.Dto.Response
 @using WebUIInfinite.Client.Pages.Components.Lm
+@using WebUIInfinite.Client.Pages.Dialogs
+@using WebUIInfinite.Client.Services
 @implements IDisposable
+@inject OperatorApi Operator
 @inject HttpClient Http
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
@@ -36,13 +39,19 @@
         {
             <MudAlert Severity="Severity.Info">@localizer["lmb_servers_disabled"]</MudAlert>
         }
-        else if (_servers.Servers.Count == 0)
-        {
-            <MudAlert Severity="Severity.Info">@localizer["lmb_servers_empty"]</MudAlert>
-        }
         else
         {
-            <MudTable Items="_servers.Servers" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+            <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2">
+                <MudText Typo="Typo.body2">@localizer[IsOperator ? "sb_list_op" : "sb_list_player"]</MudText>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="AddServer">@localizer["sb_add_button"]</MudButton>
+            </MudStack>
+            @if (!Rows.Any())
+            {
+                <MudAlert Severity="Severity.Info">@localizer["lmb_servers_empty"]</MudAlert>
+            }
+            else
+            {
+            <MudTable Items="Rows" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
                 <HeaderContent>
                     <MudTh>@localizer["lmb_col_region"]</MudTh>
                     <MudTh>@localizer["lmb_col_server"]</MudTh>
@@ -55,12 +64,28 @@
                     <MudTh>@localizer["lmb_col_version"]</MudTh>
                 </HeaderContent>
                 <RowTemplate>
-                    <MudTd DataLabel="@localizer["lmb_col_region"]"><MudTooltip Text="@context.RegionLabel"><MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@context.RegionCode</MudChip></MudTooltip></MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_region"]">
+                        <MudTooltip Text="@(IsOperator && context.Listed ? context.RegionLabel + " · " + localizer["sb_region_edit"] : context.RegionLabel)">
+                            @if (IsOperator && context.Listed)
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Icon="@Icons.Material.Filled.Edit" OnClick="@(() => EditRegion(context))">@context.RegionCode</MudChip>
+                            }
+                            else
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@context.RegionCode</MudChip>
+                            }
+                        </MudTooltip>
+                    </MudTd>
                     <MudTd DataLabel="@localizer["lmb_col_server"]">
                         @context.Name
                         @if (context.InUse) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Class="ml-1">@localizer["lmb_in_use"]</MudChip> }
+                        @if (context.Mine)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Outlined" Class="ml-1">@localizer["sb_mine"]</MudChip>
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="@localizer["op_remove"]" OnClick="@(() => RemoveMine(context.Name))" />
+                        }
                     </MudTd>
-                    <MudTd DataLabel="@localizer["lmb_col_status"]"><MudChip T="string" Size="Size.Small" Color="@StatusColor(context)" Variant="Variant.Text">@localizer[$"lmb_reach_{context.Reachability}"]</MudChip></MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_status"]"><MudChip T="string" Size="Size.Small" Color="@StatusColor(context)" Variant="Variant.Text">@localizer[$"lmb_reach_{(context.Reachability.Length == 0 ? "Unknown" : context.Reachability)}"]</MudChip></MudTd>
                     <MudTd DataLabel="@localizer["lmb_col_ping"]">
                         <MudTooltip Text="@localizer["lmb_ping_note"]">
                             <span style="font-family: monospace; letter-spacing: -1px; color: @BarsColor(context.SignalBars)">@Bars(context.SignalBars)</span>
@@ -74,6 +99,7 @@
                     <MudTd DataLabel="@localizer["lmb_col_version"]">@(context.Version ?? "—")</MudTd>
                 </RowTemplate>
             </MudTable>
+            }
             <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["lmb_servers_note"]</MudText>
         }
     </MudTabPanel>
@@ -133,6 +159,99 @@
     private System.Threading.Timer? _timer;
     private string _chipId = "", _accessCode = "";
 
+    // 2026-11-19 "My servers": this browser's own list (localStorage), checked through this server at most once a minute each.
+    private const string MineKey = "exvs2.myServers";
+    private const int MaxMine = 20;
+    private sealed record MyServer(string Name, string Url, string Region);
+    private List<MyServer> _mine = new();
+    private readonly Dictionary<string, (ServerBrowserItem Item, DateTime At)> _mineProbe = new(StringComparer.OrdinalIgnoreCase);
+    private bool IsOperator => Operator.Status?.IsOperator == true;
+
+    private IEnumerable<ServerBrowserItem> Rows => (_servers?.Servers ?? new()).Concat(_mine.Select(MineRow));
+
+    private ServerBrowserItem MineRow(MyServer m)
+    {
+        if (_mineProbe.TryGetValue(m.Name, out var p)) { p.Item.Mine = true; p.Item.Name = m.Name; return p.Item; }
+        var (code, label) = RegionOf(m);
+        return new ServerBrowserItem { Name = m.Name, RegionCode = code, RegionLabel = label, Reachability = "Unknown", Mine = true };
+    }
+
+    private static (string, string) RegionOf(MyServer m)
+    {
+        var k = RegionDialog.Known.FirstOrDefault(x => x.Code == m.Region);
+        return k.Code is null ? ("\u2014", "Unknown") : (k.Code, k.Label);
+    }
+
+    private async Task LoadMine()
+    {
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("localStorage.getItem", MineKey);
+            _mine = string.IsNullOrEmpty(json) ? new() : (System.Text.Json.JsonSerializer.Deserialize<List<MyServer>>(json) ?? new()).Take(MaxMine).ToList();
+        }
+        catch (Exception) { _mine = new(); }
+    }
+
+    private async Task SaveMine()
+    {
+        try { await JS.InvokeVoidAsync("localStorage.setItem", MineKey, System.Text.Json.JsonSerializer.Serialize(_mine)); } catch (Exception) { }
+    }
+
+    private async Task RefreshMine()
+    {
+        foreach (var m in _mine.ToList())
+        {
+            if (_mineProbe.TryGetValue(m.Name, out var p) && DateTime.UtcNow - p.At < TimeSpan.FromSeconds(60)) continue;
+            var r = await Operator.Send<ServerProbeResponse>(HttpMethod.Post, "ui/servers/probe", new ServerProbeRequest { Name = m.Name, Url = m.Url, Region = m.Region });
+            if (r is null || r.Status == "RateLimited") break;
+            var item = r.Item ?? new ServerBrowserItem { Name = m.Name, Reachability = r.Status == "Blocked" ? "NoAddress" : "Unknown" };
+            if (r.Item is null) { var (code, label) = RegionOf(m); item.RegionCode = code; item.RegionLabel = label; }
+            _mineProbe[m.Name] = (item, DateTime.UtcNow);
+        }
+    }
+
+    private async Task AddServer()
+    {
+        var parameters = new DialogParameters<AddServerDialog> { { x => x.IsOperator, IsOperator } };
+        var dlg = await DialogService.ShowAsync<AddServerDialog>(localizer["sb_add_title"], parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        var result = await dlg.Result;
+        if (result is not { Canceled: false, Data: AddServerDialog.Added a }) return;
+        if (IsOperator)
+        {
+            var res = await Operator.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/servers", new OperatorServerListRequest { Op = "add", Name = a.Name, Url = a.Url, Region = a.Region });
+            Snackbar.Add(res is null ? localizer["op_error"] : string.Join(" ", res.Messages), res?.Success == true ? Severity.Success : Severity.Warning);
+        }
+        else
+        {
+            if (_mine.Count >= MaxMine) { Snackbar.Add(string.Format(localizer["sb_mine_full"], MaxMine), Severity.Warning); return; }
+            if (_mine.Any(m => string.Equals(m.Name, a.Name, StringComparison.OrdinalIgnoreCase))) { Snackbar.Add(localizer["sb_mine_dup"], Severity.Warning); return; }
+            _mine.Add(new MyServer(a.Name, a.Url, a.Region));
+            if (a.Item is not null) _mineProbe[a.Name] = (a.Item, DateTime.UtcNow);
+            await SaveMine();
+            Snackbar.Add(localizer["sb_mine_added"], Severity.Success);
+        }
+        await Reload();
+    }
+
+    private async Task RemoveMine(string name)
+    {
+        _mine.RemoveAll(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+        _mineProbe.Remove(name);
+        await SaveMine();
+    }
+
+    private async Task EditRegion(ServerBrowserItem item)
+    {
+        var current = RegionDialog.Known.Any(k => k.Code == item.RegionCode) ? item.RegionCode : item.RegionCode == "\u2014" ? "" : item.RegionLabel;
+        var parameters = new DialogParameters<RegionDialog> { { x => x.Value, current } };
+        var dlg = await DialogService.ShowAsync<RegionDialog>(string.Format(localizer["sb_region_title"], item.Name), parameters);
+        var result = await dlg.Result;
+        if (result is not { Canceled: false, Data: string region }) return;
+        var res = await Operator.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/servers", new OperatorServerListRequest { Op = "update", Name = item.Name, Region = region });
+        Snackbar.Add(res is null ? localizer["op_error"] : string.Join(" ", res.Messages), res?.Success == true ? Severity.Success : Severity.Warning);
+        await Reload();
+    }
+
     protected override async Task OnInitializedAsync()
     {
         try
@@ -141,9 +260,18 @@
             if (_chipId.Length > 0) _accessCode = await JS.InvokeAsync<string>("accessCode.get", _chipId) ?? "";
         }
         catch (Exception) { _chipId = _accessCode = ""; }
+        await LoadMine();
+        if (Operator.Status is null) await Operator.RefreshStatus();
         await Load();
         var every = Math.Max(10, Math.Max(_servers?.RefreshSeconds ?? 15, _lms?.RefreshSeconds ?? 10));
         _timer = new System.Threading.Timer(_ => InvokeAsync(Load), null, TimeSpan.FromSeconds(every), TimeSpan.FromSeconds(every));
+    }
+
+    /// <summary>After an add / region change: wait for a refresh already running, then load again.</summary>
+    private async Task Reload()
+    {
+        for (var i = 0; i < 50 && _busy; i++) await Task.Delay(100);
+        await Load();
     }
 
     private async Task Load()
@@ -170,6 +298,7 @@
                 var pub = await Http.GetAsync("ui/lms");
                 _lms = pub.IsSuccessStatusCode ? await pub.Content.ReadFromJsonAsync<LmListResponse>() : new LmListResponse { Message = localizer["lmb_unavailable"] };
             }
+            await RefreshMine();
             _updated = DateTime.UtcNow;
         }
         catch (Exception)

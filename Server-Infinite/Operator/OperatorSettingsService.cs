@@ -19,7 +19,7 @@ public sealed class OperatorSettingsService
 {
     public const string TagSecretEnvVar = "CardServerConfig__OnlineTag__TagSecret";
     public const int ServerNameMax = 40;
-    public static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "password" };
+    public static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "password" };
     public static readonly string[] Days = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
 
     // Names shown in RestartNeeded / Applied.
@@ -79,7 +79,7 @@ public sealed class OperatorSettingsService
             IsLoopback = isLoopback,
             SetupCompleted = f.WebSetup.Completed,
             StepsDone = f.WebSetup.StepsDone?.Distinct().ToList() ?? new(),
-            Servers = servers.Select(s => new OperatorServerEntry { Name = s.Name, Url = s.Url }).ToList(),
+            Servers = servers.Select(s => new OperatorServerEntry { Name = s.Name, Url = s.Url, Region = s.Region ?? "" }).ToList(),
             Game = new OperatorGameSettings
             {
                 TrainingMinutes = f.GameConfigurations.TrainingMinutes,
@@ -298,6 +298,10 @@ public sealed class OperatorSettingsService
                 case "images":
                     if (string.IsNullOrWhiteSpace(r.ImagesFolder)) return Fail("Invalid", "Enter the images folder, or skip this step.");
                     only.ImagesFolder = r.ImagesFolder; break;
+                case "games":
+                    // Folders are saved as they're added (ui/operator/games/folders); this step just records it.
+                    if (_live.GameFolders.Folders.Count == 0) return Fail("Invalid", "Add a game folder, or skip this step.");
+                    break;
                 case "password":
                     if (string.IsNullOrEmpty(r.NewPassword)) return Fail("Invalid", "Enter a password, or skip this step.");
                     only.NewPassword = r.NewPassword; only.CurrentPassword = r.CurrentPassword; break;
@@ -336,6 +340,7 @@ public sealed class OperatorSettingsService
             "remove" => existing < 0 ? "That server isn't in the list." : null,
             _ => "Unknown operation.",
         };
+        problem ??= op != "remove" && r.Region is not null ? RegionProblem(r.Region) : null;
         if (problem is not null) return Fail("Invalid", problem);
 
         var res = _store.Update(s =>
@@ -346,11 +351,16 @@ public sealed class OperatorSettingsService
             int Find() { for (var i = 0; i < arr.Count; i++) if (string.Equals(arr[i]?["Name"]?.GetValue<string>(), name, StringComparison.OrdinalIgnoreCase)) return i; return -1; }
             switch (op)
             {
-                case "add": arr.Add(new JsonObject { ["Name"] = name, ["Url"] = r.Url!.Trim() }); break;
+                case "add":
+                    var added = new JsonObject { ["Name"] = name, ["Url"] = r.Url!.Trim() };
+                    if (!string.IsNullOrWhiteSpace(r.Region)) added["Region"] = r.Region.Trim();
+                    arr.Add(added);
+                    break;
                 case "update":
                     var o = (JsonObject)arr[Find()]!;
                     if (r.NewName is not null) o["Name"] = r.NewName.Trim();
                     if (r.Url is not null) o["Url"] = r.Url.Trim();
+                    if (r.Region is not null) o["Region"] = r.Region.Trim();
                     break;
                 case "remove": arr.RemoveAt(Find()); break;
             }
@@ -369,6 +379,10 @@ public sealed class OperatorSettingsService
     private static string? NameProblem(string name) =>
         name.Length is < 1 or > 60 ? "Server names are 1-60 characters."
         : name.Any(char.IsControl) || name.IndexOfAny(new[] { '<', '>' }) >= 0 ? "Server names can't contain < > or control characters." : null;
+
+    private static string? RegionProblem(string region) =>
+        region.Trim().Length > 20 ? "A region is up to 20 characters (LA, NA, EU, JP, SEA, AU, LAN or your own)."
+        : region.Any(char.IsControl) || region.IndexOfAny(new[] { '<', '>' }) >= 0 ? "A region can't contain < > or control characters." : null;
 
     private static string? UrlProblem(string? url) =>
         ServerBrowserService.StatusUri(url) is null ? "Enter the matchmaker address (http://host:28090, its /match URL or host:port)." : null;

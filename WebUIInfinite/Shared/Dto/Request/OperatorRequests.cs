@@ -42,6 +42,8 @@ public class OperatorServerListRequest
     public string Name { get; set; } = "";
     public string? NewName { get; set; }
     public string? Url { get; set; }
+    /// <summary>[2026-11-19] Region badge (null = keep; "" = from the name).</summary>
+    public string? Region { get; set; }
 }
 
 public class OperatorImagesRequest

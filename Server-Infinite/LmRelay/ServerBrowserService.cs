@@ -15,7 +15,7 @@ public sealed class ServerBrowserService
 {
     public const int ExcellentMs = 50, GoodMs = 100, FairMs = 180;
 
-    public sealed record Target(string Name, Uri? StatusUri, bool InUse);
+    public sealed record Target(string Name, Uri? StatusUri, bool InUse, string Region = "", bool Listed = false);
 
     private readonly HttpClient _http;
     private ServerBrowserConfigurations _cfg;
@@ -25,6 +25,7 @@ public sealed class ServerBrowserService
     private ServerBrowserResponse? _cached;
     private DateTime _cachedAt;
     private TimeSpan _hold;
+    private int _version; // bumped by Reload: a probe round that started on the old list isn't cached
 
     public ServerBrowserService(HttpClient http, ServerBrowserConfigurations cfg, string? configuredMatchUrl, Func<DateTime>? utcNow = null)
     {
@@ -42,6 +43,7 @@ public sealed class ServerBrowserService
     {
         _cfg = cfg;
         _targets = BuildTargets(cfg, configuredMatchUrl);
+        Interlocked.Increment(ref _version);
         _cached = null;
     }
 
@@ -55,7 +57,7 @@ public sealed class ServerBrowserService
             var name = (s.Name ?? "").Trim();
             if (name.Length == 0 || list.Any(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
             var uri = StatusUri(s.Url);
-            list.Add(new Target(name.Length > 60 ? name[..60] : name, uri, uri is not null && inUse is not null && SameEndpoint(uri, inUse)));
+            list.Add(new Target(name.Length > 60 ? name[..60] : name, uri, uri is not null && inUse is not null && SameEndpoint(uri, inUse), (s.Region ?? "").Trim(), true));
         }
         if (cfg.IncludeConfiguredMatchmaker && inUse is not null && !list.Any(t => t.InUse))
             list.Insert(0, new Target("This server's matchmaker", inUse, true));
@@ -83,6 +85,7 @@ public sealed class ServerBrowserService
         try
         {
             if (_cached is not null && _utcNow() - _cachedAt < _hold) return _cached;
+            var version = Volatile.Read(ref _version);
             var rows = await Task.WhenAll(_targets.Select(t => ProbeAsync(t, ct)));
             var maxCache = rows.Select(r => r.cacheSeconds).DefaultIfEmpty(0).Max();
             _hold = TimeSpan.FromSeconds(Math.Max(Math.Max(5, _cfg.ProbeSeconds), maxCache));
@@ -92,15 +95,17 @@ public sealed class ServerBrowserService
                 Servers = rows.Select(r => r.item).ToList(),
             };
             _cachedAt = _utcNow();
-            return _cached;
+            var result = _cached;
+            if (version != Volatile.Read(ref _version)) _cached = null; // the list changed while probing
+            return result;
         }
         finally { _gate.Release(); }
     }
 
     private async Task<(ServerBrowserItem item, int cacheSeconds)> ProbeAsync(Target t, CancellationToken ct)
     {
-        var region = Region(t.Name);
-        var item = new ServerBrowserItem { Name = t.Name, RegionCode = region.code, RegionLabel = region.label, InUse = t.InUse };
+        var region = t.Region.Length > 0 ? RegionFromCode(t.Region) : Region(t.Name);
+        var item = new ServerBrowserItem { Name = t.Name, RegionCode = region.code, RegionLabel = region.label, InUse = t.InUse, Listed = t.Listed };
         if (t.StatusUri is null) { item.Reachability = "NoAddress"; return (item, 0); }
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(Math.Clamp(_cfg.ProbeTimeoutMs, 500, 15000));
@@ -179,6 +184,21 @@ public sealed class ServerBrowserService
         if (Has(n, "AUSTRALIA", "OCEANIA", "SYDNEY") || Token(n, "AU") || Token(n, "OC")) return ("AU", "Australia");
         if (Has(n, "LOCAL", "INTRANET") || Token(n, "LAN") || Token(n, "HOME") || Token(n, "PRIVATE")) return ("LAN", "Local network");
         return ("\u2014", "Unknown");
+    }
+
+    public static readonly (string code, string label)[] KnownRegions =
+    {
+        ("LA", "Los Angeles"), ("NA", "North America"), ("EU", "Europe"), ("JP", "Japan"), ("SEA", "Southeast Asia"), ("AU", "Australia"), ("LAN", "Local network"),
+    };
+
+    /// <summary>[2026-11-19] Region the operator set: a known code gets its label; other text is shown as it is.</summary>
+    public static (string code, string label) RegionFromCode(string? region)
+    {
+        var r = (region ?? "").Trim();
+        if (r.Length == 0) return ("\u2014", "Unknown");
+        foreach (var k in KnownRegions)
+            if (k.code.Equals(r, StringComparison.OrdinalIgnoreCase) || k.label.Equals(r, StringComparison.OrdinalIgnoreCase)) return k;
+        return (r.Length > 8 ? r[..8] : r, r);
     }
 
     private static bool Has(string name, params string[] needles)
