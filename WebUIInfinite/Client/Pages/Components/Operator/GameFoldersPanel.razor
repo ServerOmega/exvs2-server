@@ -5,6 +5,7 @@
 @using WebUIInfinite.Client.Pages.Components.Lm
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Validation
 @using WebUIInfinite.Shared.Dto.Response
 @inject OperatorApi Api
 @inject ISnackbar Snackbar
@@ -179,9 +180,9 @@ else
     <MudPaper Outlined="true" Class="pa-3">
         <MudText Typo="Typo.subtitle2" Class="mb-2">@localizer["gf_add_title"]</MudText>
         <MudGrid Spacing="2">
-            <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="_newName" Label="@localizer["gf_cab_name"]" Placeholder="Main, P2…" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="30" Immediate="true" /></MudItem>
+            <MudItem xs="12" sm="3"><MudTextField T="string" Value="_newName" ValueChanged="SetName" Label="@localizer["gf_cab_name"]" Placeholder="Main, P2…" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="30" Immediate="true" /></MudItem>
             <MudItem xs="12" sm="9">
-                <MudTextField T="string" @bind-Value="_newPath" Label="@localizer["gf_folder"]" Placeholder="E:\Games\EXVS2IB_V29" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                <MudTextField T="string" Value="_newPath" ValueChanged="SetPath" Label="@localizer["gf_folder"]" Placeholder="E:\Games\EXVS2IB_V29" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
                               Adornment="@(_list.AllowBrowse ? Adornment.End : Adornment.None)" AdornmentIcon="@Icons.Material.Filled.FolderOpen" OnAdornmentClick="() => OpenBrowse(_newPath)" AdornmentAriaLabel="@localizer["gf_browse"]" />
             </MudItem>
         </MudGrid>
@@ -211,13 +212,21 @@ else
             </MudPaper>
         }
         <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Class="mt-2" Disabled="@(_busy || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrWhiteSpace(_newPath))" OnClick="Add">@localizer["gf_add"]</MudButton>
+        @if (ShowSave)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2 ml-2" Disabled="@(_busy || !HasDraft)" OnClick="AddDraft">@localizer["op_save"]</MudButton>
+        }
         <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["gf_add_help"]</MudText>
     </MudPaper>
 }
 
 @code {
     [Parameter] public bool ShowAddresses { get; set; }
+    [Parameter] public bool ShowSave { get; set; }
     [Parameter] public EventCallback<int> CountChanged { get; set; }
+    [Parameter] public EventCallback<bool> DraftChanged { get; set; }
+
+    private bool HasDraft => GameFolderDraft.LooksLikePath(_newPath);
 
     private static readonly string[] Resolutions = { "720p", "900p", "1080p", "1440p", "2160p" };
     private static readonly string[] Skips = { "None", "SkipReminder", "SkipBrand", "SkipAll" };
@@ -377,8 +386,24 @@ else
     private async Task Add()
     {
         await Folders(new GameFolderEditRequest { Op = "add", Name = _newName.Trim(), Path = _newPath.Trim() });
-        if (_list?.Cabs.Any(x => string.Equals(x.Name, _newName.Trim(), StringComparison.OrdinalIgnoreCase)) == true) { _newName = ""; _newPath = ""; _browse = null; }
+        if (_list?.Cabs.Any(x => string.Equals(x.Name, _newName.Trim(), StringComparison.OrdinalIgnoreCase)) == true) { _newName = ""; _newPath = ""; _browse = null; await NotifyDraft(); }
     }
+
+    private Task SetName(string v) { _newName = v; return NotifyDraft(); }
+    private Task SetPath(string v) { _newPath = v; return NotifyDraft(); }
+    private Task NotifyDraft() => DraftChanged.InvokeAsync(HasDraft);
+
+    /// <summary>Add a typed folder with the same validation as Add folder. Used by Save / Save and continue.</summary>
+    public async Task<bool> TryAddDraftAsync()
+    {
+        if (!HasDraft) return _list?.Cabs.Count > 0;
+        if (string.IsNullOrWhiteSpace(_newName)) _newName = GameFolderDraft.DefaultCabName(_newPath);
+        var name = _newName.Trim();
+        await Add();
+        return _list?.Cabs.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) == true;
+    }
+
+    private Task AddDraft() => TryAddDraftAsync();
 
     private async Task Remove(GameCabView c)
     {

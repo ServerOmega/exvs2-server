@@ -72,7 +72,7 @@
                     break;
                 case "games":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["gf_step_help"]</MudText>
-                    <GameFoldersPanel CountChanged="n => _gameCount = n" />
+                    <GameFoldersPanel @ref="_games" CountChanged="n => _gameCount = n" DraftChanged="d => _gameDraft = d" />
                     break;
                 case "password":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_pw_help"]</MudText>
@@ -129,6 +129,8 @@
     private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "", _pw1 = "", _pw2 = "";
     private string? _mmServer;
     private int _gameCount;
+    private bool _gameDraft;
+    private GameFoldersPanel? _games;
 
     private async Task Load()
     {
@@ -154,7 +156,7 @@
     {
         "tagsecret" => _tagSecret.Trim().Length > 0,
         "images" => _images.Trim().Length > 0,
-        "games" => _gameCount > 0,
+        "games" => _gameCount > 0 || _gameDraft,
         "password" => _pw1.Length > 0 && _pw1 == _pw2,
         "matchmaking" => _mmMode != "list" || !string.IsNullOrEmpty(_mmServer),
         _ => true,
@@ -164,8 +166,13 @@
 
     private Task Skip() => Send(new OperatorSetupStepRequest { Step = Steps[_step], Skip = true });
 
-    private Task SaveStep()
+    private async Task SaveStep()
     {
+        if (Steps[_step] == "games")
+        {
+            if (_gameDraft && _games is not null && !await _games.TryAddDraftAsync()) return;
+            if (_gameCount == 0) return;
+        }
         var r = new OperatorSetupStepRequest { Step = Steps[_step] };
         switch (Steps[_step])
         {
@@ -175,7 +182,7 @@
             case "images": r.ImagesFolder = _images; break;
             case "password": r.NewPassword = _pw1; break;
         }
-        return Send(r);
+        await Send(r);
     }
 
     private async Task Send(OperatorSetupStepRequest r)

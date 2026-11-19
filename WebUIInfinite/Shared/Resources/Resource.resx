@@ -1591,7 +1591,7 @@
     <value>Point this server at your EXVS2 game folders (one per cabinet) and change the settings the launcher changes: card server, TERMINAL No., battle mode, IPs and display. Saving only works while that cab's game is closed. Every file is backed up first (last 20 kept) and you see a preview before anything is written.</value>
   </data>
   <data name="gf_step_help" xml:space="preserve">
-    <value>Add your game folders: one per cabinet (for example EXVS2IB_V29, _P2, _P3, _P4). You can change each cab's settings here or later in Settings. Skip if this server has no game cabinets.</value>
+    <value>Add your game folders: one per cabinet (for example EXVS2IB_V29, _P2, _P3, _P4). You can change each cab's settings here or later in Settings. Typing a path and pressing Save and continue adds that folder; you don't have to click Add folder first. Skip if this server has no game cabinets.</value>
   </data>
   <data name="gf_empty" xml:space="preserve">
     <value>No game folders yet. Add one below.</value>
@@ -1741,7 +1741,7 @@
     <value>Use this folder</value>
   </data>
   <data name="gf_add_help" xml:space="preserve">
-    <value>The folder that holds vsac29_Release.exe and config.ini. Remove only takes it off this list.</value>
+    <value>The folder that holds vsac29_Release.exe and config.ini. Save or Save and continue will add the path you've typed (same as Add folder). Remove only takes it off this list.</value>
   </data>
   <data name="sb_add_button" xml:space="preserve">
     <value>Add server</value>

@@ -11,6 +11,7 @@ using ServerInfinite.Models.Config;
 using ServerInfinite.Operator;
 using WebUIInfinite.Shared.Dto.Request;
 using WebUIInfinite.Shared.Dto.Response;
+using WebUIInfinite.Shared.Validation;
 using Xunit;
 
 namespace Server.Tests;
@@ -862,4 +863,43 @@ public class SetupGamesStepTests
         Assert.Contains("games", steps);
         Assert.True(Array.IndexOf(steps, "games") < Array.IndexOf(steps, "password"));
     }
+}
+
+/// <summary>Save / Save and continue should light up for a typed path, not only after Add folder.</summary>
+public sealed class GameFolderDraftTests
+{
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    [InlineData("foo", false)]
+    [InlineData("Games\\EXVS2", false)]
+    [InlineData("E:foo", false)]
+    [InlineData("E:", true)]
+    [InlineData(@"E:\Games\EXVS2IB_V29", true)]
+    [InlineData("E:/Games/EXVS2IB_V29", true)]
+    [InlineData("C:\\", true)]
+    [InlineData("\\\\nas\\games\\cab", true)]
+    [InlineData("//nas/games/cab", true)]
+    [InlineData("/home/games/EXVS2IB_V29", true)]
+    [InlineData("E:\\Games\\bad|path", false)]
+    public void LooksLikePath(string? path, bool ok) => Assert.Equal(ok, GameFolderDraft.LooksLikePath(path));
+
+    [Theory]
+    [InlineData(0, "", false)]
+    [InlineData(0, "foo", false)]
+    [InlineData(0, @"E:\Games\EXVS2IB_V29", true)]
+    [InlineData(1, "", true)]
+    [InlineData(1, "foo", true)]
+    public void CanSave_ListedOrTypedPath(int listed, string draft, bool ok) =>
+        Assert.Equal(ok, GameFolderDraft.CanSave(listed, draft));
+
+    [Theory]
+    [InlineData(@"E:\Games\EXVS2IB_V29", "Main")]
+    [InlineData(@"E:\Games\EXVS2IB_V29_P2", "P2")]
+    [InlineData(@"E:\Games\EXVS2IB_V29_P3\\", "P3")]
+    [InlineData("/home/games/EXVS2IB_V29_P4", "P4")]
+    [InlineData("", "Main")]
+    public void DefaultCabName_FromLeaf(string path, string name) =>
+        Assert.Equal(name, GameFolderDraft.DefaultCabName(path));
 }
