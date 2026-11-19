@@ -16,9 +16,12 @@ public static class BuildInfo
     /// <summary>Product tag this program puts in front of its version in presence reports.</summary>
     public const string Product = "server-infinite";
 
-    /// <summary>Game version sent when nothing better is known. Placeholder: Infinite Boost's exe is vsac29_Release.exe.
-    /// TODO(game-version): the game reports m_GameVersion (major/minor/micro) in replay/result data; use that once read.</summary>
-    public const string DefaultGameVersion = "v29";
+    /// <summary>Game version sent when nothing better is known: Infinite Boost 1.13, build 106547. That is what the test
+    /// menu's system info shows on the operator's cabs ("GIB113-1-ST-MPRO-A30 (Build:106547)", 2026-11-19). Written so it
+    /// survives <see cref="CleanVersion"/> (no spaces or brackets), so older matchmakers show it unchanged.
+    /// TODO(game-version): the game reports m_GameVersion (major/minor/micro) in replay/result data; check whether its
+    /// 13.x value maps to "1.13" and report that once read from a real match.</summary>
+    public const string DefaultGameVersion = "IB-1.13-b106547";
 
     public const int MaxVersionLength = 48;
 

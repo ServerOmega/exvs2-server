@@ -147,7 +147,7 @@ public class PlayerListCardTests
         Assert.Single(seen);
         Assert.Equal(BuildInfo.ClientVersion, seen[0].ClientVersion);
         Assert.StartsWith("server-infinite/" + BuildInfo.SemVer, seen[0].ClientVersion);
-        Assert.Equal("v29", seen[0].GameVersion);
+        Assert.Equal("IB-1.13-b106547", seen[0].GameVersion);
 
         var seen2 = new List<PresenceReport>();
         var custom = new PresenceSender(new CaptureClient(seen2), new PlayerListIdentity(), new PlayerListConfigurations { RelayStatusFile = "/no/such/file", GameVersion = "v30" });
@@ -187,6 +187,100 @@ public class PlayerListCardTests
         var list = store.Build(new Matchmaker.StatusCounts(1, 0, 0, 0), Array.Empty<LiveCabinet>(), 5, 90, 200, "t", 5, DateTime.UtcNow);
         Assert.Equal("Gale", list.Players[0].Name);
         Assert.Equal("idle", list.Players[0].State);
+    }
+
+    // ---- 2026-11-19 flair --------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task PresenceSenderSendsFlairAndKeepsItOnLaterNotes()
+    {
+        var seen = new List<PresenceReport>();
+        var sender = new PresenceSender(new CaptureClient(seen), new PlayerListIdentity(), new PlayerListConfigurations { RelayStatusFile = "/no/such/file" });
+        sender.Note(4, "Ivy", new CardFlair(1234, 12, 3, 4));
+        await Task.Delay(50);
+        Assert.Equal((1234u, 12u, 3u, 4u), (seen[0].FavMsId, seen[0].BadgeId, seen[0].ClassId, seen[0].Grade));
+        sender.Note(4, "Ivy");   // e.g. a hide/show toggle: no flair given, keep what LoadCard read
+        await Task.Delay(50);
+        Assert.Equal(1234u, seen[^1].FavMsId);
+        Assert.Equal(3u, seen[^1].ClassId);
+    }
+
+    [Fact]
+    public async Task PresenceSenderSendsNoFlairForAHiddenCard()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "flair-" + Guid.NewGuid().ToString("n"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var identity = new PlayerListIdentity(Path.Combine(dir, "hidden.json"));
+            identity.SetHidden(4, true);
+            var seen = new List<PresenceReport>();
+            var sender = new PresenceSender(new CaptureClient(seen), identity, new PlayerListConfigurations { RelayStatusFile = "/no/such/file" });
+            sender.Note(4, "Ivy", new CardFlair(1234, 12, 3, 4));
+            await Task.Delay(50);
+            Assert.True(seen[0].Hidden);
+            Assert.Equal((0u, 0u, 0u, 0u), (seen[0].FavMsId, seen[0].BadgeId, seen[0].ClassId, seen[0].Grade));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void CardFlairCleanDropsOutOfRange()
+    {
+        Assert.Equal(new CardFlair(0, 0, 0, 0), new CardFlair(5_000_000, 70_000, 7, 3).Clean());
+        Assert.Equal(new CardFlair(5, 6, 4, 0), new CardFlair(5, 6, 4, 11).Clean());
+    }
+
+    [Fact]
+    public void ApplyPlayersReadsFlairAndBlanksBadValues()
+    {
+        var json = """
+            {"online":2,"searching":0,"inMatch":0,"players":[
+              {"name":"Ann","state":"idle","classId":3,"grade":4,"favMsId":1234,"badgeId":12},
+              {"name":"Bad","state":"idle","classId":0,"grade":4,"favMsId":-3,"badgeId":99999999},
+              {"name":"Old","state":"idle"}]}
+            """;
+        var list = ServerBrowserService.ApplyPlayers(json)!;
+        Assert.Equal((3u, 4u, 1234u, 12u), (list.Players[0].ClassId, list.Players[0].Grade, list.Players[0].FavMsId, list.Players[0].BadgeId));
+        Assert.Equal((0u, 0u, 0u, 0u), (list.Players[1].ClassId, list.Players[1].Grade, list.Players[1].FavMsId, list.Players[1].BadgeId));
+        Assert.Equal((0u, 0u, 0u), (list.Players[2].Grade, list.Players[2].FavMsId, list.Players[2].BadgeId));
+    }
+
+    [Fact]
+    public void FlairLabelsComeFromTheOperatorFileThenFallbackThenId()
+    {
+        var labels = PlayerFlairLabels.Parse("""
+            {"suits":{"1234":"My Suit","0":"zero","x":"bad","7":"  \u0001 Ctl "},"badges":{"12":"Gold"}, }
+            """);
+        Assert.Equal("My Suit", labels.Suit(1234));
+        Assert.Equal("Ctl", labels.Suit(7));
+        Assert.Equal("Table name", labels.Suit(55, id => id == 55 ? "Table name" : null));
+        Assert.Equal("MS #56", labels.Suit(56, _ => "-"));
+        Assert.Equal("MS #99", labels.Suit(99));
+        Assert.Equal("—", labels.Suit(0));
+        Assert.Equal("Gold", labels.Badge(12));
+        Assert.Equal("Badge #13", labels.Badge(13));
+        Assert.Equal("—", labels.Badge(0));
+        Assert.Equal(0, PlayerFlairLabels.Parse("not json").SuitCount);
+        Assert.Equal("Ace 3", PlayerFlairLabels.ClassGrade(3, 3));
+        Assert.Equal("Extreme", PlayerFlairLabels.ClassGrade(4, 0));
+        Assert.Equal("—", PlayerFlairLabels.ClassGrade(0, 3));
+    }
+
+    [Fact]
+    public void ShippedLabelsFileIsEmptyAndParses()
+    {
+        var root = AppContext.BaseDirectory;
+        string? file = null;
+        for (var d = new DirectoryInfo(root); d is not null; d = d.Parent)
+        {
+            var f = Path.Combine(d.FullName, "WebUIInfinite", "Client", "wwwroot", "data", "playerlist-labels.json");
+            if (File.Exists(f)) { file = f; break; }
+        }
+        Assert.NotNull(file);
+        var l = PlayerFlairLabels.Parse(File.ReadAllText(file!));
+        Assert.Equal(0, l.SuitCount);
+        Assert.Equal(0, l.BadgeCount);
     }
 
     private sealed class CaptureClient : IPresenceClient

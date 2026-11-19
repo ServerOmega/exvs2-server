@@ -161,7 +161,12 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
             mobile_user_group = mobileUserGroup,
         };
 
-        try { _presence?.Note(cardProfile.Id, cardProfile.UserName); }
+        try
+        {
+            // [2026-11-19] + public flair (favorite suit, badge, class/grade) for the player list
+            if (_presence is not null)
+                _presence.Note(cardProfile.Id, cardProfile.UserName, ServerInfinite.PlayerList.CardFlair.Read(_context, cardProfile.Id));
+        }
         catch (Exception) { /* presence must never break LoadCard */ }
 
         return Task.FromResult(response);

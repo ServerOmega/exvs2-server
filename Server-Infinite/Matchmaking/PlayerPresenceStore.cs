@@ -20,9 +20,32 @@ public sealed class PresenceReport
     /// <summary>[2026-11-19] Optional: the reporting program and its version, e.g. "exvs2-client/0.1.0+abc1234".
     /// Old card servers don't send it (shown as "unknown").</summary>
     public string? ClientVersion { get; set; }
-    /// <summary>[2026-11-19] Optional: the game version at that cab, e.g. "v29" (placeholder until the game's own
+    /// <summary>[2026-11-19] Optional: the game version at that cab, e.g. "IB-1.13-b106547" (from the test menu until the game's own
     /// reported version is read). Old card servers don't send it (shown as "unknown").</summary>
     public string? GameVersion { get; set; }
+    /// <summary>[2026-11-19 flair] Optional: the card's default suit (first non-zero favorite slot; master suit id, 0 = none).
+    /// Not the LoadCard mst_mobile_suit_id (that is the Triad CPU partner).</summary>
+    public uint FavMsId { get; set; }
+    /// <summary>[2026-11-19 flair] Optional: the badge the card shows (master badge id, 0 = none).</summary>
+    public uint BadgeId { get; set; }
+    /// <summary>[2026-11-19 flair] Optional: grade inside <see cref="ClassId"/>, 10 (bottom) .. 1 (top); 0 = unknown.</summary>
+    public uint Grade { get; set; }
+}
+
+/// <summary>
+/// [2026-11-19] Bounds for the optional flair fields on presence and GET /players. Numbers only (master ids); names
+/// come from the viewer's own label table. Anything out of range is dropped (0 = blank), never clamped into a wrong id.
+/// </summary>
+public static class PresenceFlair
+{
+    public const uint MaxMsId = 999_999;
+    public const uint MaxBadgeId = 65_535;
+    public const uint MaxGrade = 10;
+
+    public static uint MsId(long v) => v is > 0 and <= MaxMsId ? (uint)v : 0;
+    public static uint BadgeId(long v) => v is > 0 and <= MaxBadgeId ? (uint)v : 0;
+    public static uint Grade(long v) => v is > 0 and <= MaxGrade ? (uint)v : 0;
+    public static uint ClassId(long v) => v is > 0 and <= 4 ? (uint)v : 0;
 }
 
 /// <summary>One public row of GET /players. No identifiers of any kind.</summary>
@@ -35,7 +58,11 @@ public sealed record PlayerListRow(
     [property: JsonPropertyName("classId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint ClassId = 0,
     // [2026-11-19] versions the player's card server reported ("unknown" when it didn't, e.g. an older card server)
     [property: JsonPropertyName("clientVersion")] string ClientVersion = PlayerPresenceStore.Unknown,
-    [property: JsonPropertyName("gameVersion")] string GameVersion = PlayerPresenceStore.Unknown);
+    [property: JsonPropertyName("gameVersion")] string GameVersion = PlayerPresenceStore.Unknown,
+    // [2026-11-19 flair] numbers only; left out when unknown (older card servers, or nothing set on the card)
+    [property: JsonPropertyName("grade"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint Grade = 0,
+    [property: JsonPropertyName("favMsId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint FavMsId = 0,
+    [property: JsonPropertyName("badgeId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint BadgeId = 0);
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
 public sealed record PlayerListReply(
@@ -75,6 +102,7 @@ public sealed class PlayerPresenceStore
         public uint ClassId;
         public string ClientVersion = Unknown;
         public string GameVersion = Unknown;
+        public uint Grade, FavMsId, BadgeId;
         public double At;
     }
 
@@ -96,6 +124,10 @@ public sealed class PlayerPresenceStore
             h.Connection = NormBadge(report.Connection, "wired", "wifi", "unknown");
             h.Quality = NormBadge(report.Quality, "stable", "unstable", "unknown");
             if (report.ClassId is > 0 and <= 4) h.ClassId = report.ClassId;
+            // [2026-11-19 flair] each report carries the card's current values; out-of-range numbers become blank
+            h.Grade = h.ClassId > 0 ? PresenceFlair.Grade(report.Grade) : 0;
+            h.FavMsId = PresenceFlair.MsId(report.FavMsId);
+            h.BadgeId = PresenceFlair.BadgeId(report.BadgeId);
             if (BuildInfo.CleanVersion(report.ClientVersion) is { } cv) h.ClientVersion = cv;
             if (BuildInfo.CleanVersion(report.GameVersion) is { } gv) h.GameVersion = gv;
             h.At = now;
@@ -164,9 +196,13 @@ public sealed class PlayerPresenceStore
         var name = h is null || string.IsNullOrEmpty(h.Name) ? null : h.Name;
         var connection = h?.Connection ?? "unknown";
         var quality = h?.Quality ?? "unknown";
-        var classId = h is { ClassId: > 0 } ? h.ClassId : liveClass;
-        if (classId > 4) classId = 0;
+        // [2026-11-19] the class the cab is searching / playing with wins (it is the mode being played); otherwise the
+        // card's own class from presence (so idle players show theirs too). Grade only goes with the card's class.
+        liveClass = PresenceFlair.ClassId(liveClass);
+        var cardClass = h?.ClassId ?? 0;
+        var classId = liveClass > 0 ? liveClass : cardClass;
+        var grade = h is not null && classId > 0 && classId == cardClass ? h.Grade : 0;
         return new PlayerListRow(name, state, mode, connection, quality, classId,
-            h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown);
+            h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0);
     }
 }

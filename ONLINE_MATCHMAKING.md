@@ -687,18 +687,45 @@ Servers and clients announce their version so the server browser and the player 
 
   ```json
   {"pilotId":1000001,"name":"Alice","connection":"wired","quality":"stable",
-   "clientVersion":"exvs2-client/0.1.0+abc1234","gameVersion":"v29"}
+   "clientVersion":"exvs2-client/0.1.0+abc1234","gameVersion":"IB-1.13-b106547"}
   ```
 
   Both are cleaned to letters, digits and `. + - _ /` (48 chars max). `GET /players` rows always carry
   `"clientVersion"` and `"gameVersion"`; a player whose card server didn't send them (older card servers, or a
   cabinet that only searched) shows `"unknown"`. Server-Infinite's own presence sends `server-infinite/<version>`
-  and `PlayerList.GameVersion` (empty = `v29`).
-* **Game version is a placeholder.** `v29` comes from Infinite Boost's exe name (`vsac29_Release.exe`). The game
-  itself reports `m_GameVersion` (major/minor/micro) with replay/result data; once that real value is read it
-  replaces the placeholder. No real version number is invented here.
+  and `PlayerList.GameVersion` (empty = `IB-1.13-b106547`).
+* **Game version.** The default `IB-1.13-b106547` is Infinite Boost 1.13, build 106547, as shown on the operator's
+  test menu system info (`GIB113-1-ST-MPRO-A30 (Build:106547)`). It has no spaces or brackets so older
+  matchmakers' version cleaning keeps it intact. `PlayerList.GameVersion` overrides it. TODO: the game itself
+  reports `m_GameVersion` (major/minor/micro) with replay/result data; check whether its 13.x value maps to 1.13
+  and report that once read from a real match.
 * **Compatibility.** Old card servers keep working (fields optional). Old WebUIs and clients ignore the new
   `/players` fields. Versions are display-only: nothing is refused or matched differently because of them.
+
+## Player flair on the list (2026-11-19, branch `feature/version-info`) — unit tests; not deployed
+
+Card servers may add three optional numbers to `POST /tag/presence`, and `classId` is now filled from the card
+(not only while searching):
+
+```json
+{"pilotId":1000001,"name":"Alice","classId":3,"grade":4,"favMsId":1234,"badgeId":12}
+```
+
+* **favMsId** – the card's default suit: the first non-zero favorite slot (save order). Not LoadCard's
+  `mst_mobile_suit_id`, which is the Triad CPU partner. 1..999999, else blank.
+* **badgeId** – the badge the card shows. 1..65535, else blank.
+* **classId + grade** – solo class match class (1 Pilot, 2 Valiant, 3 Ace, 4 Extreme; the team record only when
+  there is no solo one) and grade 10 (bottom) .. 1 (top). Grade without a class is dropped. While a cabinet is
+  searching / in a match, the class from its EntryMatching wins (it is the mode being played) and grade is shown
+  only when it belongs to that class.
+* `GET /players` rows carry `grade`, `favMsId` and `badgeId` only when known (left out = blank). Older card servers
+  keep working; older UIs ignore the fields.
+* **Privacy.** Hidden players are still omitted entirely, and Server-Infinite sends no flair for a hidden card.
+  Numbers only: never card / pilot ids, chip ids, access codes, serials, IPs or friend lists.
+* **Names.** The WebUI turns ids into names with the operator's `wwwroot/data/playerlist-labels.json`
+  (`{"suits":{"<id>":"name"},"badges":{"<id>":"name"}}`, empty by default), then the WebUI's existing suit table,
+  else `MS #<id>` / `Badge #<id>`. No pictures or Bandai art are bundled. Server-Infinite reads the flair at
+  LoadCard (a result that changes class or badge shows from the next card-in).
 
 ## Public player list (2026-11-18, branch `feature/player-list`) — unit tests; not deployed
 

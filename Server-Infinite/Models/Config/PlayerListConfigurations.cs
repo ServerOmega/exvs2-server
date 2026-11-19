@@ -33,8 +33,8 @@ public class PlayerListConfigurations
     /// <summary>Version text in the reply. Empty = the built-in matchmaker version.</summary>
     public string Version { get; set; } = "";
 
-    /// <summary>[2026-11-19] Game version this card server reports with presence. Empty = "v29" (placeholder: the
-    /// game's own m_GameVersion from replay/result data isn't read yet).</summary>
+    /// <summary>[2026-11-19] Game version this card server reports with presence. Empty = "IB-1.13-b106547" (IB 1.13
+    /// build 106547 from the test menu; the game's own m_GameVersion from replay/result data isn't read yet).</summary>
     public string GameVersion { get; set; } = "";
 
     /// <summary>Optional JSON file written by the local relay (connection + quality only). Empty = not used.</summary>

@@ -2897,7 +2897,13 @@
     <value>Link</value>
   </data>
   <data name="pl_col_class" xml:space="preserve">
-    <value>Class</value>
+    <value>Class/Grade</value>
+  </data>
+  <data name="pl_col_favsuit" xml:space="preserve">
+    <value>Favorite suit</value>
+  </data>
+  <data name="pl_col_badge" xml:space="preserve">
+    <value>Badge</value>
   </data>
   <data name="pl_col_client" xml:space="preserve">
     <value>Client</value>

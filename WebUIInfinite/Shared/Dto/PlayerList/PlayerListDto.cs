@@ -25,8 +25,14 @@ public class PlayerListRowDto
     public uint ClassId { get; set; }
     /// <summary>[2026-11-19] The player's card server program + version ("unknown" from older ones).</summary>
     public string ClientVersion { get; set; } = "unknown";
-    /// <summary>[2026-11-19] The player's game version ("v29" placeholder for now; "unknown" from older card servers).</summary>
+    /// <summary>[2026-11-19] The player's game version (e.g. "IB-1.13-b106547"; "unknown" from older card servers).</summary>
     public string GameVersion { get; set; } = "unknown";
+    /// <summary>[2026-11-19 flair] Grade inside the class, 10 (bottom) .. 1 (top); 0 = not reported.</summary>
+    public uint Grade { get; set; }
+    /// <summary>[2026-11-19 flair] Default suit (master id); 0 = not reported. Named from the viewer's label table.</summary>
+    public uint FavMsId { get; set; }
+    /// <summary>[2026-11-19 flair] Badge (master id); 0 = not reported.</summary>
+    public uint BadgeId { get; set; }
 }
 
 public class PlayerListResponse

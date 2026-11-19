@@ -26,6 +26,7 @@ public sealed class PresenceSender : IHostedService, IDisposable
     private sealed class Seen
     {
         public string Name = "";
+        public CardFlair Flair = CardFlair.None;
         public DateTime At;
     }
 
@@ -55,7 +56,9 @@ public sealed class PresenceSender : IHostedService, IDisposable
             OnlineMatching = new OnlineMatchingConfigurations { MatchUrl = matchUrl ?? "" },
         }), log, utcNow) { }
 
-    public void Note(int cardId, string? name)
+    /// <param name="flair">[2026-11-19] The card's public flair (favorite suit, badge, class/grade), read at LoadCard.
+    /// Null keeps what was noted before (e.g. a hide/show toggle from the WebUI).</param>
+    public void Note(int cardId, string? name, CardFlair? flair = null)
     {
         if (cardId <= 0 || _client is null) return;
         var clean = TagInviteStore.CleanName(name);
@@ -63,6 +66,7 @@ public sealed class PresenceSender : IHostedService, IDisposable
         {
             if (!_seen.TryGetValue(cardId, out var s)) _seen[cardId] = s = new Seen();
             if (clean.Length > 0) s.Name = clean;
+            if (flair is not null) s.Flair = flair.Clean();
             s.At = _utc();
         }
         _ = FlushOne(cardId);
@@ -110,22 +114,31 @@ public sealed class PresenceSender : IHostedService, IDisposable
     {
         if (_client is null) return;
         string name;
+        CardFlair flair;
         lock (_gate)
         {
             if (!_seen.TryGetValue(cardId, out var s)) return;
             name = s.Name;
+            flair = s.Flair;
         }
+        var hidden = _identity.IsHidden(cardId);
+        if (hidden) flair = CardFlair.None;   // hidden players are left off the list; send no flair for them at all
         var (connection, quality) = Badges();
         var report = new PresenceReport
         {
             PilotId = PilotId.Wire(cardId),
             Name = name,
-            Hidden = _identity.IsHidden(cardId),
+            Hidden = hidden,
             Connection = connection,
             Quality = quality,
             // [2026-11-19] version reporting (optional fields; older matchmakers ignore them)
             ClientVersion = BuildInfo.ClientVersion,
             GameVersion = BuildInfo.CleanVersion(_cfg.GameVersion) ?? BuildInfo.DefaultGameVersion,
+            // [2026-11-19] flair (optional fields; numbers only, no identifiers)
+            ClassId = flair.ClassId,
+            Grade = flair.Grade,
+            FavMsId = flair.FavMsId,
+            BadgeId = flair.BadgeId,
         };
         try { await _client.SendAsync(report); }
         catch (Exception ex)

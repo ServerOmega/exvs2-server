@@ -193,6 +193,10 @@ public sealed class ServerBrowserService
                     // [2026-11-19] missing on older matchmakers / card servers → "unknown"
                     ClientVersion = ServerInfinite.Matchmaking.BuildInfo.CleanVersion(Str(p, "clientVersion")) ?? "unknown",
                     GameVersion = ServerInfinite.Matchmaking.BuildInfo.CleanVersion(Str(p, "gameVersion")) ?? "unknown",
+                    // [2026-11-19 flair] numbers only; missing or out of range → 0 (blank)
+                    Grade = classId > 0 ? ServerInfinite.Matchmaking.PresenceFlair.Grade(Int(p, "grade") ?? 0) : 0,
+                    FavMsId = ServerInfinite.Matchmaking.PresenceFlair.MsId(Int(p, "favMsId") ?? 0),
+                    BadgeId = ServerInfinite.Matchmaking.PresenceFlair.BadgeId(Int(p, "badgeId") ?? 0),
                 });
                 if (list.Count >= 200) break;
             }

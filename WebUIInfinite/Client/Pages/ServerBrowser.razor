@@ -16,6 +16,7 @@
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
 @inject IDialogService DialogService
+@inject WebUIInfinite.Client.Services.MS.IMobileSuitDataService MobileSuits
 
 <PageTitle>@localizer["lmb_browser_title"]</PageTitle>
 <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
@@ -147,6 +148,8 @@
                                             <MudTh>@localizer["pl_col_mode"]</MudTh>
                                             <MudTh>@localizer["pl_col_connection"]</MudTh>
                                             <MudTh>@localizer["pl_col_quality"]</MudTh>
+                                            <MudTh>@localizer["pl_col_favsuit"]</MudTh>
+                                            <MudTh>@localizer["pl_col_badge"]</MudTh>
                                             <MudTh>@localizer["pl_col_class"]</MudTh>
                                             <MudTh>@localizer["pl_col_client"]</MudTh>
                                             <MudTh>@localizer["pl_col_game"]</MudTh>
@@ -167,7 +170,10 @@
                                             <MudTd DataLabel="@localizer["pl_col_quality"]">
                                                 <MudChip T="string" Size="Size.Small" Color="@(player.Quality == "unstable" ? Color.Warning : player.Quality == "stable" ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[$"pl_qual_{player.Quality}"]</MudChip>
                                             </MudTd>
-                                            <MudTd DataLabel="@localizer["pl_col_class"]">@(player.ClassId is >= 1 and <= 4 ? localizer[$"pl_class_{player.ClassId}"] : "—")</MudTd>
+                                            @* 2026-11-19 flair: numbers from the player's card server, named from the operator's labels file *@
+                                            <MudTd DataLabel="@localizer["pl_col_favsuit"]">@_labels.Suit(player.FavMsId, SuitFromTable)</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_badge"]">@_labels.Badge(player.BadgeId)</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_class"]">@(player.ClassId is >= 1 and <= 4 ? localizer[$"pl_class_{player.ClassId}"] + (player.Grade is >= 1 and <= 10 ? $" {player.Grade}" : "") : "—")</MudTd>
                                             <MudTd DataLabel="@localizer["pl_col_client"]"><MudText Typo="Typo.caption">@player.ClientVersion</MudText></MudTd>
                                             <MudTd DataLabel="@localizer["pl_col_game"]"><MudText Typo="Typo.caption">@player.GameVersion</MudText></MudTd>
                                         </RowTemplate>
@@ -421,8 +427,23 @@
         await Reload();
     }
 
+    // 2026-11-19 flair names: the operator's data/playerlist-labels.json first, then this WebUI's own suit table.
+    private PlayerFlairLabels _labels = PlayerFlairLabels.Empty;
+
+    private string? SuitFromTable(uint id)
+    {
+        try { return MobileSuits.GetMobileSuitById(id)?.Value; } catch (Exception) { return null; }
+    }
+
+    private async Task LoadLabels()
+    {
+        try { _labels = PlayerFlairLabels.Parse(await Http.GetStringAsync(PlayerFlairLabels.File)); }
+        catch (Exception) { _labels = PlayerFlairLabels.Empty; }
+    }
+
     protected override async Task OnInitializedAsync()
     {
+        await LoadLabels();
         try
         {
             _chipId = await JS.InvokeAsync<string>("accessCode.currentChip") ?? "";

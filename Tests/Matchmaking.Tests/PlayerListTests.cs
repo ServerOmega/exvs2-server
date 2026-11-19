@@ -251,4 +251,103 @@ public class PlayerListTests
         Assert.Equal(2, list.Players.Count(p => p.Name is null && p.State == "inMatch"));
         AssertPrivate(JsonSerializer.Serialize(list));
     }
+
+    // ---- 2026-11-19 flair: favorite suit, badge, class/grade -------------------------------------------------
+
+    [Fact]
+    public void Flair_IdlePlayersShowCardClassGradeSuitAndBadge()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Ann", ClassId = 3, Grade = 4, FavMsId = 1234, BadgeId = 12 }, 1);
+        var mm = New();
+        var list = store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow);
+        var r = Assert.Single(list.Players);
+        Assert.Equal("idle", r.State);
+        Assert.Equal(3u, r.ClassId);
+        Assert.Equal(4u, r.Grade);
+        Assert.Equal(1234u, r.FavMsId);
+        Assert.Equal(12u, r.BadgeId);
+        var json = JsonSerializer.Serialize(list);
+        Assert.Contains("\"favMsId\":1234", json);
+        Assert.Contains("\"badgeId\":12", json);
+        Assert.Contains("\"grade\":4", json);
+        AssertPrivate(json);
+    }
+
+    [Fact]
+    public void Flair_OutOfRangeValuesAreBlankAndGradeNeedsAClass()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Bo", ClassId = 9, Grade = 4, FavMsId = 5_000_000, BadgeId = 70_000 }, 1);
+        store.Upsert(new PresenceReport { PilotId = 1000002, Name = "Cy", ClassId = 2, Grade = 11 }, 1);
+        var mm = New();
+        var list = store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow);
+        var bo = list.Players.Single(p => p.Name == "Bo");
+        Assert.Equal(0u, bo.ClassId);
+        Assert.Equal(0u, bo.Grade);
+        Assert.Equal(0u, bo.FavMsId);
+        Assert.Equal(0u, bo.BadgeId);
+        var cy = list.Players.Single(p => p.Name == "Cy");
+        Assert.Equal(2u, cy.ClassId);
+        Assert.Equal(0u, cy.Grade);
+        var json = JsonSerializer.Serialize(list);
+        Assert.DoesNotContain("favMsId", json);   // unknown = left out
+        Assert.DoesNotContain("badgeId", json);
+        Assert.DoesNotContain("grade", json);
+    }
+
+    [Fact]
+    public void Flair_HiddenPlayersStayOmittedEntirely()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Secret", Hidden = true, ClassId = 4, Grade = 1, FavMsId = 77, BadgeId = 5 }, 1);
+        var mm = New();
+        mm.Entry(Entry(13, am: 1000001, attr2: 4), 0);
+        var list = store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.Empty(list.Players);
+        Assert.DoesNotContain("Secret", JsonSerializer.Serialize(list));
+    }
+
+    [Fact]
+    public void Flair_SearchingClassWinsAndGradeOnlyWhenItMatchesTheCard()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Dee", ClassId = 3, Grade = 4, FavMsId = 1 }, 1);
+        var mm = New();
+        mm.Entry(Entry(13, am: 1000001, attr2: 2), 0);   // searching with Valiant (e.g. team record)
+        var list = store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow);
+        var r = Assert.Single(list.Players);
+        Assert.Equal("searching", r.State);
+        Assert.Equal(2u, r.ClassId);
+        Assert.Equal(0u, r.Grade);
+        Assert.Equal(1u, r.FavMsId);
+
+        var same = new PlayerPresenceStore();
+        same.Upsert(new PresenceReport { PilotId = 1000001, Name = "Dee", ClassId = 3, Grade = 4 }, 1);
+        var mm2 = New();
+        mm2.Entry(Entry(13, am: 1000001, attr2: 3), 0);
+        var r2 = Assert.Single(same.Build(mm2.GetStatusCounts(1), mm2.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow).Players);
+        Assert.Equal(3u, r2.ClassId);
+        Assert.Equal(4u, r2.Grade);
+    }
+
+    [Fact]
+    public void Flair_OldCardServerReportWithoutFieldsStillWorks()
+    {
+        var n = JsonSerializer.Deserialize<PresenceReport>("""{"pilotId":5,"name":"Old"}""",
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Equal(0u, n.FavMsId);
+        Assert.Equal(0u, n.BadgeId);
+        Assert.Equal(0u, n.Grade);
+        var withFlair = JsonSerializer.Deserialize<PresenceReport>("""{"pilotId":5,"classId":1,"grade":10,"favMsId":42,"badgeId":3}""",
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Equal((1u, 10u, 42u, 3u), (withFlair.ClassId, withFlair.Grade, withFlair.FavMsId, withFlair.BadgeId));
+    }
+
+    [Fact]
+    public void Flair_DefaultGameVersionIsIb113()
+    {
+        Assert.Equal("IB-1.13-b106547", BuildInfo.DefaultGameVersion);
+        Assert.Equal(BuildInfo.DefaultGameVersion, BuildInfo.CleanVersion(BuildInfo.DefaultGameVersion));
+    }
 }
