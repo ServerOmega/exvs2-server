@@ -141,7 +141,11 @@
                                             </MudTd>
                                             <MudTd DataLabel="@localizer["pl_col_mode"]">@(player.Mode ?? "—")</MudTd>
                                             <MudTd DataLabel="@localizer["pl_col_connection"]">
-                                                <MudChip T="string" Size="Size.Small" Color="@(player.Connection == "wifi" ? Color.Warning : player.Connection == "wired" ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[$"pl_conn_{player.Connection}"]</MudChip>
+                                                <MudTooltip Text="@ConnLabel(player.Connection)">
+                                                    <span tabindex="0" role="img" aria-label="@ConnLabel(player.Connection)">
+                                                        <MudIcon Icon="@ConnIcon(player.Connection)" Color="@ConnColor(player.Connection)" Size="Size.Small" />
+                                                    </span>
+                                                </MudTooltip>
                                             </MudTd>
                                             <MudTd DataLabel="@localizer["pl_col_quality"]">
                                                 <MudChip T="string" Size="Size.Small" Color="@(player.Quality == "unstable" ? Color.Warning : player.Quality == "stable" ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[$"pl_qual_{player.Quality}"]</MudChip>
@@ -434,6 +438,28 @@
         "Offline" => Color.Error,
         "Unknown" => Color.Warning,
         _ => Color.Default,
+    };
+
+    // Connection badges: Ethernet / Wi-Fi icons (muted help for unknown). Tooltip and aria-label keep the text.
+    private static string ConnIcon(string? c) => c switch
+    {
+        "wired" => Icons.Material.Filled.SettingsEthernet,
+        "wifi" => Icons.Material.Filled.Wifi,
+        _ => Icons.Material.Filled.HelpOutline,
+    };
+
+    private static Color ConnColor(string? c) => c switch
+    {
+        "wired" => Color.Success,
+        "wifi" => Color.Warning,
+        _ => Color.Default,
+    };
+
+    private string ConnLabel(string? c) => c switch
+    {
+        "wired" => localizer["pl_conn_wired"],
+        "wifi" => localizer["pl_conn_wifi"],
+        _ => localizer["pl_conn_unknown"],
     };
 
     private async Task TogglePlayers(ServerBrowserItem row)

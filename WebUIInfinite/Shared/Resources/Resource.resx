@@ -1867,13 +1867,13 @@
     <value>In a match</value>
   </data>
   <data name="pl_conn_wired" xml:space="preserve">
-    <value>Wired</value>
+    <value>Wired (Ethernet)</value>
   </data>
   <data name="pl_conn_wifi" xml:space="preserve">
     <value>Wi-Fi</value>
   </data>
   <data name="pl_conn_unknown" xml:space="preserve">
-    <value>Unknown</value>
+    <value>Connection unknown</value>
   </data>
   <data name="pl_qual_stable" xml:space="preserve">
     <value>Stable</value>
