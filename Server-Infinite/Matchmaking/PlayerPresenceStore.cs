@@ -17,6 +17,12 @@ public sealed class PresenceReport
     public string? Quality { get; set; }
     /// <summary>1 Pilot, 2 Valiant, 3 Ace, 4 Extreme (0 = unknown).</summary>
     public uint ClassId { get; set; }
+    /// <summary>[2026-11-19] Optional: the reporting program and its version, e.g. "exvs2-client/0.1.0+abc1234".
+    /// Old card servers don't send it (shown as "unknown").</summary>
+    public string? ClientVersion { get; set; }
+    /// <summary>[2026-11-19] Optional: the game version at that cab, e.g. "v29" (placeholder until the game's own
+    /// reported version is read). Old card servers don't send it (shown as "unknown").</summary>
+    public string? GameVersion { get; set; }
 }
 
 /// <summary>One public row of GET /players. No identifiers of any kind.</summary>
@@ -26,7 +32,10 @@ public sealed record PlayerListRow(
     [property: JsonPropertyName("mode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode,
     [property: JsonPropertyName("connection")] string Connection,
     [property: JsonPropertyName("quality")] string Quality,
-    [property: JsonPropertyName("classId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint ClassId = 0);
+    [property: JsonPropertyName("classId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint ClassId = 0,
+    // [2026-11-19] versions the player's card server reported ("unknown" when it didn't, e.g. an older card server)
+    [property: JsonPropertyName("clientVersion")] string ClientVersion = PlayerPresenceStore.Unknown,
+    [property: JsonPropertyName("gameVersion")] string GameVersion = PlayerPresenceStore.Unknown);
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
 public sealed record PlayerListReply(
@@ -52,6 +61,7 @@ public sealed class PlayerPresenceStore
 {
     public const int DefaultMaxPlayers = 200;
     public const double DefaultTtl = 90;
+    public const string Unknown = "unknown";
 
     private readonly object _gate = new();
     private readonly Dictionary<uint, Held> _byPilot = new();
@@ -63,6 +73,8 @@ public sealed class PlayerPresenceStore
         public string Connection = "unknown";
         public string Quality = "unknown";
         public uint ClassId;
+        public string ClientVersion = Unknown;
+        public string GameVersion = Unknown;
         public double At;
     }
 
@@ -84,6 +96,8 @@ public sealed class PlayerPresenceStore
             h.Connection = NormBadge(report.Connection, "wired", "wifi", "unknown");
             h.Quality = NormBadge(report.Quality, "stable", "unstable", "unknown");
             if (report.ClassId is > 0 and <= 4) h.ClassId = report.ClassId;
+            if (BuildInfo.CleanVersion(report.ClientVersion) is { } cv) h.ClientVersion = cv;
+            if (BuildInfo.CleanVersion(report.GameVersion) is { } gv) h.GameVersion = gv;
             h.At = now;
         }
     }
@@ -152,6 +166,7 @@ public sealed class PlayerPresenceStore
         var quality = h?.Quality ?? "unknown";
         var classId = h is { ClassId: > 0 } ? h.ClassId : liveClass;
         if (classId > 4) classId = 0;
-        return new PlayerListRow(name, state, mode, connection, quality, classId);
+        return new PlayerListRow(name, state, mode, connection, quality, classId,
+            h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown);
     }
 }

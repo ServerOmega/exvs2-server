@@ -243,6 +243,7 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.Empty(r.RestartNeeded);
         Assert.NotNull(r.Backup);
         Assert.Equal("Omega's Arcade", _svc.Status(IPAddress.Parse("192.168.1.9"), null).ServerName);
+        Assert.Equal(ServerInfinite.Matchmaking.BuildInfo.Version, _svc.Status(IPAddress.Parse("192.168.1.9"), null).ServerVersion);
         Assert.False(_svc.Save(new OperatorSettingsRequest { ServerName = new string('x', 41) }, true).Success);
         Assert.False(_svc.Save(new OperatorSettingsRequest { ServerName = "<script>" }, true).Success);
         Assert.Equal("Omega's Arcade", _live.ServerName);

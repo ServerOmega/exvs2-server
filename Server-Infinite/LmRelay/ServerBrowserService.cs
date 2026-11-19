@@ -151,7 +151,7 @@ public sealed class ServerBrowserService
             if (r.ValueKind != JsonValueKind.Object) return null;
             if (Int(r, "online") is not int online || Int(r, "searching") is not int searching || Int(r, "inMatch") is not int inMatch) return null;
             item.Online = online; item.Searching = searching; item.InMatch = inMatch; item.Matches = Int(r, "matches");
-            item.Version = Str(r, "version"); item.Service = Str(r, "service");
+            item.Version = ServerInfinite.Matchmaking.BuildInfo.CleanVersion(Str(r, "version")); item.Service = Str(r, "service");
             if (r.TryGetProperty("updatedAt", out var u) && u.ValueKind == JsonValueKind.String && DateTime.TryParse(u.GetString(),
                     System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var at))
                 item.UpdatedAt = DateTime.SpecifyKind(at, DateTimeKind.Utc);
@@ -190,6 +190,9 @@ public sealed class ServerBrowserService
                 list.Add(new WebUIInfinite.Shared.Dto.PlayerList.PlayerListRowDto
                 {
                     Name = name, State = state, Mode = mode, Connection = conn, Quality = quality, ClassId = classId,
+                    // [2026-11-19] missing on older matchmakers / card servers → "unknown"
+                    ClientVersion = ServerInfinite.Matchmaking.BuildInfo.CleanVersion(Str(p, "clientVersion")) ?? "unknown",
+                    GameVersion = ServerInfinite.Matchmaking.BuildInfo.CleanVersion(Str(p, "gameVersion")) ?? "unknown",
                 });
                 if (list.Count >= 200) break;
             }

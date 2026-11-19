@@ -674,6 +674,32 @@ Both are untested on a cabinet. The cabinet's own formula has not been reverse e
   on A, HTML page, secret required, 413 / stale / 400s, WebUI proxy, hide / show name, and no access code / chip id /
   salt / key in A's public output, files or logs.
 
+## Version reporting (2026-11-19, branch `feature/version-info`) — unit tests; not deployed
+
+Servers and clients announce their version so the server browser and the player list can show who runs what.
+
+* **Matchmaker / Server-Infinite.** `BuildInfo.SemVer` (`0.7.0`) plus the short git commit: `"version":"0.7.0+0f850d1"`
+  in `GET /status` and `GET /players`. The commit comes from the assembly's InformationalVersion (the .NET SDK adds
+  `+<sha>` when built from a git checkout) or the `BUILD_COMMIT` file `tools/vps/deploy.sh` writes. A non-empty
+  `Status.Version` / `PlayerList.Version` in server.json still overrides it. The WebUI shows it under the nav menu
+  ("Server version …") and in the server browser's Version column for every listed matchmaker.
+* **Presence.** `POST /tag/presence` accepts two optional fields:
+
+  ```json
+  {"pilotId":1000001,"name":"Alice","connection":"wired","quality":"stable",
+   "clientVersion":"exvs2-client/0.1.0+abc1234","gameVersion":"v29"}
+  ```
+
+  Both are cleaned to letters, digits and `. + - _ /` (48 chars max). `GET /players` rows always carry
+  `"clientVersion"` and `"gameVersion"`; a player whose card server didn't send them (older card servers, or a
+  cabinet that only searched) shows `"unknown"`. Server-Infinite's own presence sends `server-infinite/<version>`
+  and `PlayerList.GameVersion` (empty = `v29`).
+* **Game version is a placeholder.** `v29` comes from Infinite Boost's exe name (`vsac29_Release.exe`). The game
+  itself reports `m_GameVersion` (major/minor/micro) with replay/result data; once that real value is read it
+  replaces the placeholder. No real version number is invented here.
+* **Compatibility.** Old card servers keep working (fields optional). Old WebUIs and clients ignore the new
+  `/players` fields. Versions are display-only: nothing is refused or matched differently because of them.
+
 ## Public player list (2026-11-18, branch `feature/player-list`) — unit tests; not deployed
 
 `GET /players` on the matchmaker returns the same totals as `/status`, plus a privacy-safe list of players

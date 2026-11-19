@@ -23,6 +23,10 @@ public class PlayerListRowDto
     public string Connection { get; set; } = "unknown";
     public string Quality { get; set; } = "unknown";
     public uint ClassId { get; set; }
+    /// <summary>[2026-11-19] The player's card server program + version ("unknown" from older ones).</summary>
+    public string ClientVersion { get; set; } = "unknown";
+    /// <summary>[2026-11-19] The player's game version ("v29" placeholder for now; "unknown" from older card servers).</summary>
+    public string GameVersion { get; set; } = "unknown";
 }
 
 public class PlayerListResponse

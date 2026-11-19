@@ -8,6 +8,8 @@ public class OperatorStatusResponse
     public bool PasswordSet { get; set; }
     public bool SetupCompleted { get; set; }
     public string ServerName { get; set; } = "";
+    /// <summary>[2026-11-19] This server's version, e.g. "0.7.0+0f850d1".</summary>
+    public string ServerVersion { get; set; } = "";
 }
 
 public class OperatorLoginResponse

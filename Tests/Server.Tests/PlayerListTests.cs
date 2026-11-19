@@ -104,6 +104,59 @@ public class PlayerListCardTests
     }
 
     [Fact]
+    public void ApplyPlayersReadsVersionsAndOldMatchmakersShowUnknown()
+    {
+        var json = """
+            {"service":"exvs2-matchmaking","version":"0.7.0+e2715a0","online":2,"searching":0,"inMatch":0,"matches":0,
+             "players":[
+               {"name":"New","state":"idle","connection":"wired","quality":"stable","clientVersion":"exvs2-client/0.1.0+abc1234","gameVersion":"v29"},
+               {"name":"Old","state":"idle","connection":"wired","quality":"stable"},
+               {"name":"Bad","state":"idle","clientVersion":"<img src=x>","gameVersion":"v29 \u0000"}
+             ]}
+            """;
+        var list = ServerBrowserService.ApplyPlayers(json)!;
+        Assert.Equal("exvs2-client/0.1.0+abc1234", list.Players[0].ClientVersion);
+        Assert.Equal("v29", list.Players[0].GameVersion);
+        Assert.Equal("unknown", list.Players[1].ClientVersion);
+        Assert.Equal("unknown", list.Players[1].GameVersion);
+        Assert.Equal("imgsrcx", list.Players[2].ClientVersion);
+        Assert.Equal("v29", list.Players[2].GameVersion);
+    }
+
+    [Fact]
+    public void ApplyStatusKeepsTheServerVersion()
+    {
+        var item = new WebUIInfinite.Shared.Dto.Response.ServerBrowserItem();
+        ServerBrowserService.ApplyStatus(item, """{"service":"exvs2-matchmaking","version":"0.7.0+e2715a0","online":1,"searching":0,"inMatch":0}""");
+        Assert.Equal("0.7.0+e2715a0", item.Version);
+        var old = new WebUIInfinite.Shared.Dto.Response.ServerBrowserItem();
+        ServerBrowserService.ApplyStatus(old, """{"service":"exvs2-matchmaking","version":"0.6.0-dev","online":1,"searching":0,"inMatch":0}""");
+        Assert.Equal("0.6.0-dev", old.Version);
+        var none = new WebUIInfinite.Shared.Dto.Response.ServerBrowserItem();
+        ServerBrowserService.ApplyStatus(none, """{"online":1,"searching":0,"inMatch":0}""");
+        Assert.Null(none.Version);
+    }
+
+    [Fact]
+    public async Task PresenceSenderReportsItsVersionAndTheGameVersion()
+    {
+        var seen = new List<PresenceReport>();
+        var sender = new PresenceSender(new CaptureClient(seen), new PlayerListIdentity(), new PlayerListConfigurations { RelayStatusFile = "/no/such/file" });
+        sender.Note(4, "Ivy");
+        await Task.Delay(50);
+        Assert.Single(seen);
+        Assert.Equal(BuildInfo.ClientVersion, seen[0].ClientVersion);
+        Assert.StartsWith("server-infinite/" + BuildInfo.SemVer, seen[0].ClientVersion);
+        Assert.Equal("v29", seen[0].GameVersion);
+
+        var seen2 = new List<PresenceReport>();
+        var custom = new PresenceSender(new CaptureClient(seen2), new PlayerListIdentity(), new PlayerListConfigurations { RelayStatusFile = "/no/such/file", GameVersion = "v30" });
+        custom.Note(4, "Ivy");
+        await Task.Delay(50);
+        Assert.Equal("v30", seen2[0].GameVersion);
+    }
+
+    [Fact]
     public void EndpointUriRewritesToPlayersAndRejectsOddPaths()
     {
         var u = ServerBrowserService.PlayersUri("la.example.org:28090/match");

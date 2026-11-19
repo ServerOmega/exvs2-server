@@ -123,6 +123,9 @@ public sealed class PresenceSender : IHostedService, IDisposable
             Hidden = _identity.IsHidden(cardId),
             Connection = connection,
             Quality = quality,
+            // [2026-11-19] version reporting (optional fields; older matchmakers ignore them)
+            ClientVersion = BuildInfo.ClientVersion,
+            GameVersion = BuildInfo.CleanVersion(_cfg.GameVersion) ?? BuildInfo.DefaultGameVersion,
         };
         try { await _client.SendAsync(report); }
         catch (Exception ex)

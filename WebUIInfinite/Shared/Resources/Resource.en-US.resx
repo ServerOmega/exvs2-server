@@ -2899,6 +2899,15 @@
   <data name="pl_col_class" xml:space="preserve">
     <value>Class</value>
   </data>
+  <data name="pl_col_client" xml:space="preserve">
+    <value>Client</value>
+  </data>
+  <data name="pl_col_game" xml:space="preserve">
+    <value>Game</value>
+  </data>
+  <data name="ver_server" xml:space="preserve">
+    <value>Server version</value>
+  </data>
   <data name="pl_state_idle" xml:space="preserve">
     <value>In</value>
   </data>

@@ -148,6 +148,8 @@
                                             <MudTh>@localizer["pl_col_connection"]</MudTh>
                                             <MudTh>@localizer["pl_col_quality"]</MudTh>
                                             <MudTh>@localizer["pl_col_class"]</MudTh>
+                                            <MudTh>@localizer["pl_col_client"]</MudTh>
+                                            <MudTh>@localizer["pl_col_game"]</MudTh>
                                         </HeaderContent>
                                         <RowTemplate Context="player">
                                             <MudTd DataLabel="@localizer["pl_col_name"]">@(string.IsNullOrEmpty(player.Name) ? localizer["pl_unnamed"] : player.Name)</MudTd>
@@ -166,6 +168,8 @@
                                                 <MudChip T="string" Size="Size.Small" Color="@(player.Quality == "unstable" ? Color.Warning : player.Quality == "stable" ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[$"pl_qual_{player.Quality}"]</MudChip>
                                             </MudTd>
                                             <MudTd DataLabel="@localizer["pl_col_class"]">@(player.ClassId is >= 1 and <= 4 ? localizer[$"pl_class_{player.ClassId}"] : "—")</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_client"]"><MudText Typo="Typo.caption">@player.ClientVersion</MudText></MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_game"]"><MudText Typo="Typo.caption">@player.GameVersion</MudText></MudTd>
                                         </RowTemplate>
                                     </MudTable>
                                     @if (_list.Truncated) { <MudText Typo="Typo.caption">@localizer["pl_truncated"]</MudText> }

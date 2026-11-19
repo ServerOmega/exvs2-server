@@ -57,6 +57,7 @@ public sealed class OperatorSettingsService
         PasswordSet = _access.PasswordSet,
         SetupCompleted = _live.WebSetup.Completed,
         ServerName = _live.ServerName ?? "",
+        ServerVersion = ServerInfinite.Matchmaking.BuildInfo.Version,
     };
 
     public OperatorSettingsView View(bool isLoopback)

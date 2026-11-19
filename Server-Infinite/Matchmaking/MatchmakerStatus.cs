@@ -24,8 +24,8 @@ public sealed record MatchmakerStatusReply(
 /// </summary>
 public sealed class MatchmakerStatus
 {
-    /// <summary>Matchmaker add-on version reported when Status.Version is empty.</summary>
-    public const string BuiltInVersion = "0.6.0-dev";
+    /// <summary>Matchmaker version reported when Status.Version is empty: "0.7.0+&lt;commit&gt;" (see <see cref="BuildInfo"/>).</summary>
+    public static string BuiltInVersion => BuildInfo.Version;
     public const string ServiceName = "exvs2-matchmaking";
 
     private readonly object _gate = new();
