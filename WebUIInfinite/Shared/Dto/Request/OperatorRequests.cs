@@ -11,6 +11,10 @@ public class OperatorSettingsRequest
     /// <summary>Write-only. Non-empty sets it; never returned or logged.</summary>
     public string? TagSecret { get; set; }
     public bool ClearTagSecret { get; set; }
+    /// <summary>Save or clear the tag secret for this listed server without switching to it.</summary>
+    public string? TagSecretServerName { get; set; }
+    /// <summary>Save or clear the tag secret for this matchmaker address (unlisted / "My servers").</summary>
+    public string? TagSecretUrl { get; set; }
     public string? ImagesFolder { get; set; }
     public string? NewPassword { get; set; }
     public string? CurrentPassword { get; set; }
@@ -50,4 +54,16 @@ public class OperatorImagesRequest
 {
     /// <summary>Folder to scan; null = the saved ImagesFolder.</summary>
     public string? Folder { get; set; }
+}
+
+/// <summary>[exvs2-lobbies 2026-11-18] Switch this card server to a matchmaking server from the server browser.</summary>
+public class OperatorUseServerRequest
+{
+    /// <summary>Listed server name, or the name to add when using an unlisted / "My servers" address.</summary>
+    public string? Name { get; set; }
+    /// <summary>Required when Name is not already in the shared list (the address of a "My servers" row).</summary>
+    public string? Url { get; set; }
+    public string? Region { get; set; }
+    /// <summary>Optional write-only secret saved for this server and used after the switch.</summary>
+    public string? TagSecret { get; set; }
 }

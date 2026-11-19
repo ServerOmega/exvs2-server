@@ -63,10 +63,27 @@ public class OnlineTagConfigurations
     [JsonIgnore]
     public string TagSecret { get; set; } = "";
 
+    /// <summary>
+    /// Write-only secrets per matchmaker (origin = scheme://host:port, or "builtin"), so switching back reuses
+    /// the same secret. The active matchmaker's secret is also in <see cref="TagSecret"/>. Never returned or logged
+    /// (this list is omitted from JSON dumps).
+    /// </summary>
+    [JsonIgnore]
+    public List<OnlineTagSecretEntry> TagSecrets { get; set; } = new();
+
     /// <summary>An unjoined partner code expires this many days after it was created or last shown (0 = never).</summary>
     public double OpenCodeExpiryDays { get; set; } = 7;
 
     /// <summary>A joined (team) code expires after this many days with no use: no LoadCard registration, Teams tab
     /// refresh or settings save from either partner (0 = never).</summary>
     public double JoinedCodeExpiryDays { get; set; } = 90;
+}
+
+/// <summary>One stored online tag secret. Secret is [JsonIgnore] so config dumps never include it;
+/// configuration binding still reads it from server.json.</summary>
+public class OnlineTagSecretEntry
+{
+    public string Origin { get; set; } = "";
+    [JsonIgnore]
+    public string Secret { get; set; } = "";
 }

@@ -66,6 +66,9 @@ public class OperatorController : BaseController<OperatorController>
     [HttpPost("servers")]
     public ActionResult<OperatorSaveResponse> Servers([FromBody] OperatorServerListRequest r) => IsOperator ? _svc.Servers(r, IsLoopback) : NotOperator();
 
+    [HttpPost("use-server")]
+    public ActionResult<OperatorSaveResponse> UseServer([FromBody] OperatorUseServerRequest r) => IsOperator ? _svc.UseServer(r, IsLoopback) : NotOperator();
+
     [HttpPost("images/scan")]
     public ActionResult<OperatorImagesResponse> Scan([FromBody] OperatorImagesRequest r) => IsOperator ? _svc.ScanImages(r.Folder) : NotOperator();
 

@@ -23,6 +23,8 @@ public class OperatorServerEntry
     public string Name { get; set; } = "";
     public string Url { get; set; } = "";
     public string Region { get; set; } = "";
+    /// <summary>A write-only online tag secret is stored for this server. The secret itself is never here.</summary>
+    public bool TagSecretSet { get; set; }
 }
 
 public class OperatorGameSettings
@@ -51,6 +53,8 @@ public class OperatorSettingsView
     public bool SetupCompleted { get; set; }
     public List<string> StepsDone { get; set; } = new();
     public List<OperatorServerEntry> Servers { get; set; } = new();
+    /// <summary>Origins (scheme://host:port or "builtin") that have a stored secret. Operator only; no secret values.</summary>
+    public List<string> TagSecretOrigins { get; set; } = new();
     public OperatorGameSettings Game { get; set; } = new();
     /// <summary>Saved settings the running server picks up only after a restart (e.g. "Matchmaking server").</summary>
     public List<string> RestartNeeded { get; set; } = new();

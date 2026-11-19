@@ -79,7 +79,12 @@ public sealed class OperatorSettingsService
             IsLoopback = isLoopback,
             SetupCompleted = f.WebSetup.Completed,
             StepsDone = f.WebSetup.StepsDone?.Distinct().ToList() ?? new(),
-            Servers = servers.Select(s => new OperatorServerEntry { Name = s.Name, Url = s.Url, Region = s.Region ?? "" }).ToList(),
+            Servers = servers.Select(s => new OperatorServerEntry
+            {
+                Name = s.Name, Url = s.Url, Region = s.Region ?? "",
+                TagSecretSet = SecretSetFor(f, OriginKeyOrBuiltin(s.Url)),
+            }).ToList(),
+            TagSecretOrigins = SecretOrigins(f),
             Game = new OperatorGameSettings
             {
                 TrainingMinutes = f.GameConfigurations.TrainingMinutes,
@@ -122,15 +127,31 @@ public sealed class OperatorSettingsService
             if (match is { } mm)
             {
                 var om = ServerJsonStore.Obj(s, "OnlineMatching");
+                var oldUrl = om["MatchUrl"]?.GetValue<string>() ?? "";
+                var oldSecret = ServerJsonStore.Obj(s, "OnlineTag")["TagSecret"]?.GetValue<string>() ?? "";
+                if (!string.IsNullOrEmpty(oldSecret)) SetMappedSecret(s, OriginKeyOrBuiltin(oldUrl), oldSecret);
                 om["MatchUrl"] = mm.url;
                 if (mm.url.Length > 0)
                 {
                     om["Enabled"] = true;
                     if (mm.stun is not null) om["StunHost"] = mm.stun;
                 }
+                // Use the secret stored for the new matchmaker (or clear). A TagSecret in this request is applied after.
+                if (string.IsNullOrEmpty(r.TagSecret) && !r.ClearTagSecret)
+                    ServerJsonStore.Obj(s, "OnlineTag")["TagSecret"] = MappedSecret(s, OriginKeyOrBuiltin(mm.url));
             }
-            if (r.ClearTagSecret) ServerJsonStore.Obj(s, "OnlineTag")["TagSecret"] = "";
-            else if (!string.IsNullOrEmpty(r.TagSecret)) ServerJsonStore.Obj(s, "OnlineTag")["TagSecret"] = r.TagSecret.Trim();
+            var secretOrigin = SecretOrigin(s, r, match?.url);
+            if (r.ClearTagSecret)
+            {
+                SetMappedSecret(s, secretOrigin, "");
+                if (SameOrigin(s, secretOrigin)) ServerJsonStore.Obj(s, "OnlineTag")["TagSecret"] = "";
+            }
+            else if (!string.IsNullOrEmpty(r.TagSecret))
+            {
+                var secret = r.TagSecret.Trim();
+                SetMappedSecret(s, secretOrigin, secret);
+                if (SameOrigin(s, secretOrigin)) ServerJsonStore.Obj(s, "OnlineTag")["TagSecret"] = secret;
+            }
             var ws = ServerJsonStore.Obj(s, "WebSetup");
             if (r.ImagesFolder is not null) ws["ImagesFolder"] = r.ImagesFolder.Trim();
             if (passwordHash is not null) ws["OperatorPasswordHash"] = passwordHash;
@@ -149,6 +170,10 @@ public sealed class OperatorSettingsService
             if (markStep is not null) MarkStep(s, markStep);
         });
         if (!res.Ok) return Fail("WriteFailed", res.Error!);
+
+        // InUse on the server browser follows the *saved* matchmaker (a restart is still needed for /tag clients).
+        if (match is not null)
+            _browser?.Reload(res.Config!.LmBrowser.ServerBrowser, res.Config.OnlineMatching.MatchUrl);
 
         // Live where the running server reads the value per request.
         if (r.ServerName is not null) { _live.ServerName = r.ServerName.Trim(); applied.Add("Server name"); }
@@ -172,6 +197,10 @@ public sealed class OperatorSettingsService
         if (match?.warn is { } w) msgs.Add(w);
         if (r.ClearTagSecret) msgs.Add("Online tag secret cleared.");
         else if (!string.IsNullOrEmpty(r.TagSecret)) msgs.Add("Online tag secret saved. It is never shown again.");
+        else if (match is not null)
+            msgs.Add(string.IsNullOrEmpty(res.Config!.OnlineTag.TagSecret)
+                ? "No online tag secret is stored for this server yet."
+                : "The stored online tag secret for this server will be used after a restart.");
         if (!string.IsNullOrEmpty(r.TagSecret) || r.ClearTagSecret)
             if (TagSecretFromEnvironment) msgs.Add($"Note: the {TagSecretEnvVar} environment variable is set and wins over server.json.");
 
@@ -207,11 +236,22 @@ public sealed class OperatorSettingsService
             else if (TryMatchUrl(r.MatchUrl, out var u, out var stun, out var err)) match = (u!, stun, PortWarning(u!));
             else return err;
         }
+        if (!string.IsNullOrWhiteSpace(r.TagSecretServerName))
+        {
+            var entry = (_store.ReadConfig().LmBrowser.ServerBrowser.Servers ?? new())
+                .FirstOrDefault(s => string.Equals(s.Name, r.TagSecretServerName.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (entry is null) return "That server isn't in the server browser list.";
+        }
+        else if (!string.IsNullOrWhiteSpace(r.TagSecretUrl) && !TryMatchUrl(r.TagSecretUrl, out _, out _, out var tagUrlErr))
+            return tagUrlErr;
         if (!r.ClearTagSecret && !string.IsNullOrEmpty(r.TagSecret))
         {
             var t = r.TagSecret.Trim();
             if (t.Length < 8 || t.Length > 256 || t.Any(char.IsControl)) return "The online tag secret must be 8-256 characters with no line breaks (paste it exactly as the matchmaker's operator gave it).";
         }
+        if (!r.ClearTagSecret && string.IsNullOrEmpty(r.TagSecret)
+            && (!string.IsNullOrWhiteSpace(r.TagSecretServerName) || !string.IsNullOrWhiteSpace(r.TagSecretUrl)))
+            return "Paste the online tag secret, or clear it.";
         if (r.ImagesFolder is { } folder && folder.Trim().Length > 0)
         {
             var problem = FolderProblem(folder);
@@ -457,6 +497,115 @@ public sealed class OperatorSettingsService
         var x = ServerBrowserService.StatusUri(a);
         var y = ServerBrowserService.StatusUri(b);
         return x is not null && y is not null && x.Port == y.Port && string.Equals(x.Host, y.Host, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>scheme://host:port of a matchmaker URL, or "builtin" when this server is the matchmaker.</summary>
+    public static string OriginKeyOrBuiltin(string? matchUrl)
+    {
+        if (string.IsNullOrWhiteSpace(matchUrl)) return "builtin";
+        if (TryMatchUrl(matchUrl, out var u, out _, out _) && ServerBrowserService.StatusUri(u) is { } a)
+            return a.GetLeftPart(UriPartial.Authority);
+        return ServerBrowserService.StatusUri(matchUrl)?.GetLeftPart(UriPartial.Authority) ?? "builtin";
+    }
+
+    /// <summary>Switch this card server to a listed server, or add an unlisted / "My servers" address and switch to it.
+    /// The stored online tag secret for that matchmaker is applied automatically.</summary>
+    public OperatorSaveResponse UseServer(OperatorUseServerRequest r, bool isLoopback)
+    {
+        var name = (r.Name ?? "").Trim();
+        var url = (r.Url ?? "").Trim();
+        var list = _store.ReadConfig().LmBrowser.ServerBrowser.Servers ?? new();
+        var listed = list.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (listed is not null)
+            return Save(new OperatorSettingsRequest { MatchServerName = listed.Name, TagSecret = r.TagSecret }, isLoopback);
+        if (url.Length == 0)
+            return Fail("Invalid", name.Length > 0
+                ? "That server isn't in the server browser list. Send its address to use it."
+                : "Pick a server.");
+        if (UrlProblem(url) is { } err) return Fail("Invalid", err);
+        if (name.Length > 0)
+        {
+            if (NameProblem(name) is { } np) return Fail("Invalid", np);
+            if (r.Region is not null && RegionProblem(r.Region) is { } rp) return Fail("Invalid", rp);
+            var add = Servers(new OperatorServerListRequest { Op = "add", Name = name, Url = url, Region = r.Region }, isLoopback);
+            if (!add.Success) return add;
+            var used = Save(new OperatorSettingsRequest { MatchServerName = name, TagSecret = r.TagSecret }, isLoopback);
+            if (used.Success) used.Messages.Insert(0, "Added to the server list.");
+            return used;
+        }
+        return Save(new OperatorSettingsRequest { MatchUrl = url, TagSecret = r.TagSecret }, isLoopback);
+    }
+
+    private static bool SecretSetFor(CardServerConfig f, string origin)
+    {
+        if (f.OnlineTag.TagSecrets?.Any(e => string.Equals(e.Origin, origin, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(e.Secret)) == true)
+            return true;
+        return string.Equals(OriginKeyOrBuiltin(f.OnlineMatching.MatchUrl), origin, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrEmpty(f.OnlineTag.TagSecret);
+    }
+
+    private static List<string> SecretOrigins(CardServerConfig f)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in f.OnlineTag.TagSecrets ?? new())
+            if (!string.IsNullOrEmpty(e.Secret) && !string.IsNullOrEmpty(e.Origin)) set.Add(e.Origin);
+        if (!string.IsNullOrEmpty(f.OnlineTag.TagSecret)) set.Add(OriginKeyOrBuiltin(f.OnlineMatching.MatchUrl));
+        return set.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static string SecretOrigin(JsonObject s, OperatorSettingsRequest r, string? newMatchUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(r.TagSecretServerName))
+        {
+            var arr = ServerJsonStore.Obj(ServerJsonStore.Obj(s, "LmBrowser"), "ServerBrowser")["Servers"] as JsonArray;
+            if (arr is not null)
+                foreach (var n in arr)
+                    if (string.Equals(n?["Name"]?.GetValue<string>(), r.TagSecretServerName.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return OriginKeyOrBuiltin(n?["Url"]?.GetValue<string>());
+        }
+        if (!string.IsNullOrWhiteSpace(r.TagSecretUrl))
+            return OriginKeyOrBuiltin(r.TagSecretUrl);
+        var url = newMatchUrl ?? ServerJsonStore.Obj(s, "OnlineMatching")["MatchUrl"]?.GetValue<string>();
+        return OriginKeyOrBuiltin(url);
+    }
+
+    private static bool SameOrigin(JsonObject s, string origin) =>
+        string.Equals(OriginKeyOrBuiltin(ServerJsonStore.Obj(s, "OnlineMatching")["MatchUrl"]?.GetValue<string>()), origin, StringComparison.OrdinalIgnoreCase);
+
+    private static JsonArray SecretsArr(JsonObject s)
+    {
+        var ot = ServerJsonStore.Obj(s, "OnlineTag");
+        if (ot["TagSecrets"] is JsonArray a) return a;
+        var n = new JsonArray();
+        ot["TagSecrets"] = n;
+        return n;
+    }
+
+    private static int FindSecret(JsonArray a, string origin)
+    {
+        for (var i = 0; i < a.Count; i++)
+            if (string.Equals(a[i]?["Origin"]?.GetValue<string>(), origin, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    private static void SetMappedSecret(JsonObject s, string origin, string secret)
+    {
+        var a = SecretsArr(s);
+        var i = FindSecret(a, origin);
+        if (string.IsNullOrEmpty(secret))
+        {
+            if (i >= 0) a.RemoveAt(i);
+            return;
+        }
+        if (i >= 0) ((JsonObject)a[i]!)["Secret"] = secret;
+        else a.Add(new JsonObject { ["Origin"] = origin, ["Secret"] = secret });
+    }
+
+    private static string MappedSecret(JsonObject s, string origin)
+    {
+        if (ServerJsonStore.Obj(s, "OnlineTag")["TagSecrets"] is not JsonArray a) return "";
+        var i = FindSecret(a, origin);
+        return i < 0 ? "" : a[i]?["Secret"]?.GetValue<string>() ?? "";
     }
 
     private static string? CanonDay(string day) => Days.FirstOrDefault(d => string.Equals(d, day?.Trim(), StringComparison.OrdinalIgnoreCase));

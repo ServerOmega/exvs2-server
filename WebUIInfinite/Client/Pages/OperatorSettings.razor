@@ -85,6 +85,11 @@
                                         <td>@(_showAddresses ? srv.Url : OperatorApi.Mask(srv.Url))</td>
                                         <td>@(string.IsNullOrEmpty(srv.Region) ? "—" : srv.Region)</td>
                                         <td style="white-space:nowrap">
+                                            <MudChip T="string" Size="Size.Small" Color="@(srv.TagSecretSet ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[srv.TagSecretSet ? "op_tag_set" : "op_tag_not_set"]</MudChip>
+                                            @if (srv.Name != _view.MatchServerName)
+                                            {
+                                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Class="ml-1" Disabled="_busy" OnClick="() => UseListed(srv)">@localizer["sb_use"]</MudButton>
+                                            }
                                             <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@localizer["op_edit"]" OnClick="() => StartEdit(srv)" />
                                             <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@localizer["op_remove"]" Disabled="_busy" OnClick="() => Remove(srv)" />
                                         </td>
@@ -117,6 +122,7 @@
                         <MudChip T="string" Size="Size.Small" Color="@(_view.TagSecretSet ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[_view.TagSecretSet ? "op_tag_set" : "op_tag_not_set"]</MudChip>
                     </MudStack>
                     <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_tag_help"]</MudText>
+                    <MudText Typo="Typo.caption" Class="d-block mb-2">@string.Format(localizer["op_tag_for"], CurrentMatchmakerName)</MudText>
                     @if (_view.TagSecretFromEnvironment)
                     {
                         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@localizer["op_tag_env"]</MudAlert>
@@ -226,8 +232,12 @@
         _fes = new Dictionary<string, string>(v.Game.Fes);
     }
 
-    private string CurrentMatchmaker => _view is null ? "" : string.Format(localizer["op_mm_current"],
-        _view.MatchIsBuiltin ? localizer["op_mm_builtin"] : _view.MatchServerName ?? (_showAddresses ? _view.MatchUrl : OperatorApi.Mask(_view.MatchUrl)));
+    private string CurrentMatchmakerName => _view is null ? "" :
+        _view.MatchIsBuiltin ? localizer["op_mm_builtin"] : _view.MatchServerName ?? (_showAddresses ? _view.MatchUrl : OperatorApi.Mask(_view.MatchUrl));
+
+    private string CurrentMatchmaker => _view is null ? "" : string.Format(localizer["op_mm_current"], CurrentMatchmakerName);
+
+    private Task UseListed(OperatorServerEntry s) => Save(new OperatorSettingsRequest { MatchServerName = s.Name });
 
     private Task SaveName() => Save(new OperatorSettingsRequest { ServerName = _name }, refreshStatus: true);
 

@@ -19,7 +19,7 @@ Status:
 | Wizard | Game folder, card server, IPs | **Built now** (cabs on this PC) | Setup step 5 "Game folders", Settings → Game folders. Cabs on other PCs: local agent |
 | Wizard | Card server path, controllers | Local agent | launching / local input config |
 | Card Server | Matchmaker (MatchUrl) + "Write server.json" | **Built now** | Setup step 2, Settings → Matchmaking server (restart needed) |
-| Card Server | Online tag secret | **Built now** | Setup step 3, Settings (write-only, restart needed) |
+| Card Server | Online tag secret | **Built now** | Setup step 3, Settings, and a write-only field per row in the Server Browser. Stored per matchmaker (`OnlineTag.TagSecrets`) so switching back reuses it; never returned or logged. The matching secret is applied automatically after a switch. Restart needed. |
 | Card Server | Patched card server path, arguments, start/stop, "wait up to", LM → client delay | Local agent | launching processes |
 | Card Server | Card server updates (releases, swap, go back) | Local agent | replaces files on the PC |
 | Card Server | `config.ini` Game Server= | **Built now** (cabs on this PC) | Settings → Game folders → card server: this server, the matchmaker's, a server-browser entry or an address (also `lmnfig.ini`) |
@@ -31,7 +31,7 @@ Status:
 | Matchmaking | Add server, manage list, edit (rename / address), remove | **Built now** | Settings → Server browser list; Server Browser → "Add server" (operator: shared list after a /status check; players: "My servers" in their browser) |
 | Matchmaking | Region badge | **Built now** | operator sets it per entry (Add server dialog, region chip, Settings column); otherwise guessed from the name |
 | Matchmaking | Show addresses | **Built now** | Settings switch (addresses masked by default) |
-| Matchmaking | Use this server | **Built now** | Settings / Setup → "From the server browser" |
+| Matchmaking | Use this server | **Built now** | Server Browser per-row "Use this server" (operator only; players see it disabled with a hint). Settings / Setup still have "From the server browser". Restart needed for /tag clients. |
 | LM Seats | Live LM list and seat map, seat protection | Done | Server Browser → LMs, card menu → LM Seats |
 | LM Seats | Pick LM and seat, private LMs | Done | LM Seats |
 | LM Seats | Set my cab's TERMINAL No. from a seat click | Done (seat-config) | relay `--allow-seat-change`, pairing by pair code |
@@ -82,7 +82,8 @@ Summary (45 rows): 15 built now, 11 done before, 12 need the local agent, 6 late
 - Until `WebSetup.Completed`, the console prints one line: `Open http://localhost:PORT/setup`, and the operator sees a
   banner in the web UI. Steps: server name, matchmaking server (built-in `""`, a server-browser entry, or an address
   normalized to `http://host:28090/match` with `StunHost`), online tag secret (write-only: the page shows only
-  set / not set; never returned or logged; saved to `OnlineTag.TagSecret` in server.json), images folder + labeler,
+  set / not set; never returned or logged; saved to `OnlineTag.TagSecret` and `OnlineTag.TagSecrets` per matchmaker
+  origin so switching back reuses it), images folder + labeler,
   game folders, operator password. Every step can be skipped; `WebSetup.StepsDone` records it.
 - **Opens by itself** until setup is finished or skipped ("Skip all" counts as finished), upgraded installs included:
   - A browser page load from this PC (or a signed-in operator moving around the web app) goes to `/setup`. Only the
@@ -103,7 +104,8 @@ Summary (45 rows): 15 built now, 11 done before, 12 need the local agent, 6 late
 
 Routes: `GET ui/operator/status` (public, no values), `POST ui/operator/login|logout`,
 `GET|POST ui/operator/settings`, `POST ui/operator/setup` (`step` = name, matchmaking, tagsecret, images, games, password,
-finish; `skip`), `POST ui/operator/servers` (`op` = add, update, remove), `POST ui/operator/images/scan|label`.
+finish; `skip`), `POST ui/operator/servers` (`op` = add, update, remove), `POST ui/operator/use-server` (switch the active matchmaker;
+applies that server's stored tag secret), `POST ui/operator/images/scan|label`.
 
 ## Game folders (built now, operator only)
 

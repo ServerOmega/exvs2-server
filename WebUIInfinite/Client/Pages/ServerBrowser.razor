@@ -46,6 +46,10 @@
                 <MudText Typo="Typo.body2">@localizer[IsOperator ? "sb_list_op" : "sb_list_player"]</MudText>
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="AddServer">@localizer["sb_add_button"]</MudButton>
             </MudStack>
+            @if (IsOperator && _settings?.RestartNeeded.Count > 0)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@string.Format(localizer["op_restart_needed"], string.Join(", ", _settings.RestartNeeded))</MudAlert>
+            }
             @if (!Rows.Any())
             {
                 <MudAlert Severity="Severity.Info">@localizer["lmb_servers_empty"]</MudAlert>
@@ -86,6 +90,17 @@
                         {
                             <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Outlined" Class="ml-1">@localizer["sb_mine"]</MudChip>
                             <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="@localizer["op_remove"]" OnClick="@(() => RemoveMine(context.Name))" />
+                        }
+                        <MudTooltip Text="@UseHint(context)">
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Class="ml-2"
+                                       Disabled="@(!IsOperator || context.InUse || _busy)" OnClick="@(() => UseServer(context))">@localizer["sb_use"]</MudButton>
+                        </MudTooltip>
+                        @if (IsOperator)
+                        {
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.VpnKey" Class="ml-1"
+                                           Color="@(SecretSet(context) ? Color.Success : Color.Default)"
+                                           aria-label="@string.Format(localizer["sb_tag_aria"], context.Name)"
+                                           Disabled="_busy" OnClick="@(() => OpenTagSecret(context))" />
                         }
                     </MudTd>
                     <MudTd DataLabel="@localizer["lmb_col_status"]"><MudChip T="string" Size="Size.Small" Color="@StatusColor(context)" Variant="Variant.Text">@localizer[$"lmb_reach_{(context.Reachability.Length == 0 ? "Unknown" : context.Reachability)}"]</MudChip></MudTd>
@@ -234,6 +249,7 @@
     private readonly HashSet<string> _open = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _loadingLists = new(StringComparer.OrdinalIgnoreCase);
     private bool IsOperator => Operator.Status?.IsOperator == true;
+    private OperatorSettingsView? _settings;
 
     private bool IsOpen(string name) => _open.Contains(name);
 
@@ -278,6 +294,85 @@
             if (r.Item is null) { var (code, label) = RegionOf(m); item.RegionCode = code; item.RegionLabel = label; }
             _mineProbe[m.Name] = (item, DateTime.UtcNow);
         }
+    }
+
+    private async Task LoadOperatorSettings()
+    {
+        _settings = IsOperator ? await Operator.Settings() : null;
+    }
+
+    private string UseHint(ServerBrowserItem row)
+    {
+        if (!IsOperator) return localizer["sb_use_hint"];
+        if (!row.InUse) return localizer["sb_use"];
+        return _settings?.RestartNeeded.Contains("Matchmaking server") == true ? localizer["sb_use_saved"] : localizer["sb_use_current"];
+    }
+
+    private bool SecretSet(ServerBrowserItem row)
+    {
+        if (_settings is null) return false;
+        var listed = _settings.Servers.FirstOrDefault(s => string.Equals(s.Name, row.Name, StringComparison.OrdinalIgnoreCase));
+        if (listed is not null) return listed.TagSecretSet;
+        var url = MineUrl(row.Name);
+        return url is not null && _settings.TagSecretOrigins.Any(o => OriginLooksLike(o, url));
+    }
+
+    private string? MineUrl(string name) =>
+        _mine.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase))?.Url;
+
+    private static bool OriginLooksLike(string origin, string url)
+    {
+        var u = (url ?? "").Trim();
+        if (u.Length == 0) return false;
+        if (!u.Contains("://", StringComparison.Ordinal)) u = "http://" + u;
+        if (!Uri.TryCreate(u, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host)) return false;
+        var port = uri.IsDefaultPort ? 28090 : uri.Port;
+        var key = $"{uri.Scheme}://{uri.Host}:{port}";
+        return string.Equals(origin, key, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(origin, uri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ShowSave(OperatorSaveResponse? res)
+    {
+        if (res is null) { Snackbar.Add(localizer["op_error"], Severity.Error); return; }
+        if (res.Settings is not null) _settings = res.Settings;
+        var text = string.Join(" ", res.Messages);
+        if (res.Success)
+        {
+            if (res.RestartNeeded.Count > 0) text = (text + " " + string.Format(localizer["op_restart_needed"], string.Join(", ", res.RestartNeeded))).Trim();
+            Snackbar.Add(text.Length > 0 ? text : localizer["op_saved"], res.RestartNeeded.Count > 0 ? Severity.Warning : Severity.Success);
+        }
+        else Snackbar.Add(text.Length > 0 ? text : res.Status, Severity.Warning);
+    }
+
+    private async Task UseServer(ServerBrowserItem row)
+    {
+        if (!IsOperator || row.InUse || _busy) return;
+        _busy = true;
+        var res = await Operator.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/use-server",
+            new OperatorUseServerRequest { Name = row.Name, Url = row.Mine ? MineUrl(row.Name) : null });
+        _busy = false;
+        ShowSave(res);
+        if (res is { Success: true } && row.Mine) await RemoveMine(row.Name);
+        if (res is { Success: true }) await Reload();
+    }
+
+    private async Task OpenTagSecret(ServerBrowserItem row)
+    {
+        if (!IsOperator) return;
+        var parameters = new DialogParameters<TagSecretDialog>
+        {
+            { x => x.Name, row.Name },
+            { x => x.Url, row.Mine ? MineUrl(row.Name) : null },
+            { x => x.Listed, !row.Mine },
+            { x => x.TagSecretSet, SecretSet(row) },
+            { x => x.FromEnvironment, _settings?.TagSecretFromEnvironment == true && row.InUse },
+        };
+        var dlg = await DialogService.ShowAsync<TagSecretDialog>(localizer["sb_tag"], parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        var result = await dlg.Result;
+        if (result is not { Canceled: false, Data: OperatorSaveResponse res }) return;
+        ShowSave(res);
+        StateHasChanged();
     }
 
     private async Task AddServer()
@@ -332,6 +427,7 @@
         catch (Exception) { _chipId = _accessCode = ""; }
         await LoadMine();
         if (Operator.Status is null) await Operator.RefreshStatus();
+        await LoadOperatorSettings();
         await Load();
         var every = Math.Max(10, Math.Max(_servers?.RefreshSeconds ?? 15, _lms?.RefreshSeconds ?? 10));
         _timer = new System.Threading.Timer(_ => InvokeAsync(Load), null, TimeSpan.FromSeconds(every), TimeSpan.FromSeconds(every));

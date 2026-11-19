@@ -2381,7 +2381,7 @@
     <value>Server</value>
   </data>
   <data name="op_mm_list_help" xml:space="preserve">
-    <value>The servers in the Server Browser list. Add more in Settings.</value>
+    <value>The servers in the Server Browser list. You can also pick one there with Use this server.</value>
   </data>
   <data name="op_mm_address" xml:space="preserve">
     <value>Matchmaker address</value>
@@ -2390,13 +2390,13 @@
     <value>From the matchmaker's operator, for example host:28090 or http://host:28090/match.</value>
   </data>
   <data name="op_mm_more" xml:space="preserve">
-    <value>Changing the matchmaker needs a restart of this server.</value>
+    <value>You can also switch from the Server Browser with Use this server. Changing the matchmaker needs a restart of this server.</value>
   </data>
   <data name="op_mm_current" xml:space="preserve">
     <value>Now: {0}</value>
   </data>
   <data name="op_tag_help" xml:space="preserve">
-    <value>The shared secret for online tag, friends, rooms and leaderboards on the matchmaker. Get it from the matchmaker's operator.</value>
+    <value>The shared secret for online tag, friends, rooms and leaderboards. Each matchmaking server has its own; switching back reuses the one you saved. Get it from the matchmaker's operator.</value>
   </data>
   <data name="op_tag_set" xml:space="preserve">
     <value>Set</value>
@@ -2816,7 +2816,31 @@
     <value>It didn't answer right now. You can still add it.</value>
   </data>
   <data name="sb_list_op" xml:space="preserve">
-    <value>Shared list for this server. You can add servers and change their region.</value>
+    <value>Shared list for this server. Use this server to switch the matchmaker, and save each server's online tag secret.</value>
+  </data>
+  <data name="sb_use" xml:space="preserve">
+    <value>Use this server</value>
+  </data>
+  <data name="sb_use_hint" xml:space="preserve">
+    <value>Only the operator can change this card server's matchmaker.</value>
+  </data>
+  <data name="sb_use_current" xml:space="preserve">
+    <value>This is the matchmaker this card server is set to use.</value>
+  </data>
+  <data name="sb_use_saved" xml:space="preserve">
+    <value>This card server will use this matchmaker after you restart it.</value>
+  </data>
+  <data name="sb_tag" xml:space="preserve">
+    <value>Online tag secret</value>
+  </data>
+  <data name="sb_tag_help" xml:space="preserve">
+    <value>Saved for this matchmaker only. Switching back reuses it. It is never shown again or written to the log.</value>
+  </data>
+  <data name="sb_tag_aria" xml:space="preserve">
+    <value>Online tag secret for {0}</value>
+  </data>
+  <data name="op_tag_for" xml:space="preserve">
+    <value>For {0}</value>
   </data>
   <data name="sb_list_player" xml:space="preserve">
     <value>Servers from this server's list, plus your own.</value>

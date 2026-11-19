@@ -284,7 +284,7 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.True(b.Success);
         Assert.Equal("", File_().OnlineMatching.MatchUrl);
         Assert.True(b.Settings!.MatchIsBuiltin);
-        Assert.Contains("28080", _svc.Save(new OperatorSettingsRequest { MatchUrl = "mm.example.org:28080" }, true).Messages.Last());
+        Assert.Contains("28080", string.Join(" ", _svc.Save(new OperatorSettingsRequest { MatchUrl = "mm.example.org:28080" }, true).Messages));
         Assert.False(_svc.Save(new OperatorSettingsRequest { MatchUrl = "ftp://x" }, true).Success);
     }
 
@@ -296,6 +296,7 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.True(r.Success, string.Join(" ", r.Messages));
         Assert.Equal("http://mm.example.org:28090/match", File_().OnlineMatching.MatchUrl);
         Assert.Equal("LA (Los Angeles)", r.Settings!.MatchServerName);
+        Assert.Contains(_browser.Targets, x => x.Name == "LA (Los Angeles)" && x.InUse);
         Assert.False(_svc.Save(new OperatorSettingsRequest { MatchServerName = "Nowhere" }, true).Success);
     }
 
@@ -317,6 +318,77 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.True(c.Success);
         Assert.Equal("", File_().OnlineTag.TagSecret);
         Assert.False(c.Settings!.TagSecretSet);
+        Assert.DoesNotContain(_svc.View(true).Servers, o => o.TagSecretSet);
+    }
+
+    [Fact]
+    public void UseServer_SwitchesListedAndUnlisted_InUseFollowsSaved()
+    {
+        Assert.True(_svc.Servers(new OperatorServerListRequest { Op = "add", Name = "Pacific Hub", Url = "http://la.example.org:28090" }, true).Success);
+        var use = _svc.UseServer(new OperatorUseServerRequest { Name = "Pacific Hub" }, true);
+        Assert.True(use.Success, string.Join(" ", use.Messages));
+        Assert.Equal("http://la.example.org:28090/match", File_().OnlineMatching.MatchUrl);
+        Assert.Equal("Pacific Hub", use.Settings!.MatchServerName);
+        Assert.Contains(OperatorSettingsService.RMatchmaker, use.RestartNeeded);
+        Assert.Contains(_browser.Targets, x => x.Name == "Pacific Hub" && x.InUse);
+        Assert.Contains("No online tag secret", string.Join(" ", use.Messages));
+
+        var mine = _svc.UseServer(new OperatorUseServerRequest { Name = "Taiwan Test", Url = "http://tw.example.org:28090", Region = "TW" }, true);
+        Assert.True(mine.Success, string.Join(" ", mine.Messages));
+        Assert.Equal("http://tw.example.org:28090/match", File_().OnlineMatching.MatchUrl);
+        Assert.Equal("Taiwan Test", mine.Settings!.MatchServerName);
+        Assert.Contains(mine.Settings.Servers, s => s.Name == "Taiwan Test" && s.Region == "TW");
+        Assert.Contains(_browser.Targets, x => x.Name == "Taiwan Test" && x.InUse);
+        Assert.Contains(use.Settings.Servers, s => s.Name == "Pacific Hub"); // still listed
+        Assert.False(_svc.UseServer(new OperatorUseServerRequest { Name = "Missing" }, true).Success);
+        Assert.False(_svc.UseServer(new OperatorUseServerRequest { Url = "ftp://x" }, true).Success);
+    }
+
+    [Fact]
+    public void TagSecret_IsStoredPerMatchmaker_RestoredOnSwitchBack_NeverReturned()
+    {
+        const string laSecret = "LA-TagSecret-Value-123456";
+        const string twSecret = "TW-TagSecret-Value-654321";
+        Assert.True(_svc.Servers(new OperatorServerListRequest { Op = "add", Name = "LA", Url = "http://la.example.org:28090" }, true).Success);
+        Assert.True(_svc.Servers(new OperatorServerListRequest { Op = "add", Name = "TW", Url = "http://tw.example.org:28090" }, true).Success);
+        Assert.True(_svc.Save(new OperatorSettingsRequest { MatchServerName = "LA", TagSecret = laSecret }, true).Success);
+        Assert.Equal(laSecret, File_().OnlineTag.TagSecret);
+
+        // Secret for TW while LA is still the active matchmaker: stored only for TW.
+        var stored = _svc.Save(new OperatorSettingsRequest { TagSecretServerName = "TW", TagSecret = twSecret }, true);
+        Assert.True(stored.Success, string.Join(" ", stored.Messages));
+        Assert.Equal(laSecret, File_().OnlineTag.TagSecret);
+        // RestartNeeded lists saved-vs-startup, so the earlier LA secret still needs a restart; this write did not change the active secret.
+        var view = stored.Settings!;
+        Assert.Contains(view.Servers, s => s.Name == "LA" && s.TagSecretSet);
+        Assert.Contains(view.Servers, s => s.Name == "TW" && s.TagSecretSet);
+        Assert.Contains("http://tw.example.org:28090", view.TagSecretOrigins);
+        Assert.DoesNotContain(laSecret, JsonSerializer.Serialize(view) + JsonSerializer.Serialize(stored));
+        Assert.DoesNotContain(twSecret, JsonSerializer.Serialize(view) + string.Join("\n", _log.Lines));
+
+        var toTw = _svc.UseServer(new OperatorUseServerRequest { Name = "TW" }, true);
+        Assert.True(toTw.Success, string.Join(" ", toTw.Messages));
+        Assert.Equal(twSecret, File_().OnlineTag.TagSecret);
+        Assert.Equal("TW", toTw.Settings!.MatchServerName);
+        Assert.Contains(OperatorSettingsService.RTagSecret, toTw.RestartNeeded);
+        Assert.Contains("stored online tag secret", string.Join(" ", toTw.Messages));
+        Assert.DoesNotContain(twSecret, JsonSerializer.Serialize(toTw));
+
+        var back = _svc.UseServer(new OperatorUseServerRequest { Name = "LA" }, true);
+        Assert.True(back.Success);
+        Assert.Equal(laSecret, File_().OnlineTag.TagSecret);
+        Assert.Equal("LA", back.Settings!.MatchServerName);
+
+        var cleared = _svc.Save(new OperatorSettingsRequest { TagSecretServerName = "LA", ClearTagSecret = true }, true);
+        Assert.True(cleared.Success);
+        Assert.Equal("", File_().OnlineTag.TagSecret);
+        Assert.False(cleared.Settings!.Servers.First(s => s.Name == "LA").TagSecretSet);
+        Assert.True(cleared.Settings.Servers.First(s => s.Name == "TW").TagSecretSet);
+
+        // Logging never includes either secret.
+        var logs = string.Join("\n", _log.Lines);
+        Assert.DoesNotContain(laSecret, logs);
+        Assert.DoesNotContain(twSecret, logs);
     }
 
     [Fact]
