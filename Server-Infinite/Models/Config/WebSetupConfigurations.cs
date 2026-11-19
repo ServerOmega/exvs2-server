@@ -28,6 +28,10 @@ public class WebSetupConfigurations
     /// <summary>Folder the operator fills with suit and pilot images (never bundled or downloaded).</summary>
     public string ImagesFolder { get; set; } = "";
 
+    /// <summary>While setup is incomplete, open the setup page in this PC's default browser at start (Windows; Linux
+    /// with a desktop session). The --no-browser flag turns it off for one start.</summary>
+    public bool OpenSetupInBrowser { get; set; } = true;
+
     /// <summary>How long an operator password sign-in lasts.</summary>
     public int SessionHours { get; set; } = 12;
 }

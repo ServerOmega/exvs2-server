@@ -33,7 +33,9 @@ try
 #endif
     SQLitePCL.Batteries_V2.Init();
     
-    var builder = WebApplication.CreateBuilder(args);
+    // exvs2-lobbies 2026-11-18: --no-browser (don't open /setup in the browser) isn't a configuration key.
+    var (cliArgs, noBrowserFlag) = ServerInfinite.Operator.SetupBrowser.StripFlag(args);
+    var builder = WebApplication.CreateBuilder(cliArgs);
     
     const string configurationsDirectory = "Configurations";
     builder.Configuration.AddJsonFile($"{configurationsDirectory}/kestrel.json", optional: false)
@@ -437,6 +439,8 @@ try
             "Database migration failed; continuing to serve requests. Database operations may fail until migration succeeds");
     }
 
+    // exvs2-lobbies 2026-11-18: operator's first page load while setup is incomplete → /setup (pages only).
+    app.UseMiddleware<ServerInfinite.Operator.SetupRedirectMiddleware>();
     app.UseBlazorFrameworkFiles();
 	app.MapControllers();
     app.UseStaticFiles();
@@ -464,6 +468,19 @@ try
         var addresses = app.Services.GetService<Microsoft.AspNetCore.Hosting.Server.IServer>()?
             .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses;
         Log.Information("{SetupLine}", ServerInfinite.Operator.SetupUrl.Line(addresses));
+        try
+        {
+            var action = ServerInfinite.Operator.SetupBrowser.DecideForThisMachine(config.WebSetup.Completed, config.WebSetup.OpenSetupInBrowser, noBrowserFlag);
+            if (action == ServerInfinite.Operator.SetupBrowserAction.None) return;
+            var xdg = OperatingSystem.IsLinux() ? ServerInfinite.Operator.SetupBrowser.FindXdgOpen(Environment.GetEnvironmentVariable("PATH")) : null;
+            var why = ServerInfinite.Operator.SetupBrowser.TryOpen(ServerInfinite.Operator.SetupUrl.Url(addresses), action, xdg);
+            if (why is null) Log.Information("Opened the setup page in your browser");
+            else Log.Information("Couldn't open a browser ({Reason}); open the address above yourself", why);
+        }
+        catch (Exception ex)
+        {
+            Log.Information("Couldn't open a browser ({Reason}); open the address above yourself", ex.Message);
+        }
     });
     app.Run();
 }

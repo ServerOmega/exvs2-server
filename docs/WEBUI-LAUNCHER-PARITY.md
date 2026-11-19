@@ -82,6 +82,14 @@ Summary (43 rows): 10 built now, 11 done before, 14 need the local agent, 6 late
   normalized to `http://host:28090/match` with `StunHost`), online tag secret (write-only: the page shows only
   set / not set; never returned or logged; saved to `OnlineTag.TagSecret` in server.json), images folder + labeler,
   operator password. Every step can be skipped; `WebSetup.StepsDone` records it.
+- **Opens by itself** until setup is finished or skipped ("Skip all" counts as finished), upgraded installs included:
+  - A browser page load from this PC (or a signed-in operator moving around the web app) goes to `/setup`. Only the
+    web UI's pages redirect (GET/HEAD asking for HTML); never the cabs' card server (POST /), `/match`, `/status`,
+    `/tag`, the `/ui/*` JSON APIs, `_framework` or other static files. Players and remote visitors see the normal
+    pages with a "server isn't set up yet" banner.
+  - At start the server opens the setup page in this PC's default browser: Windows through the shell, Linux with
+    `xdg-open` only when DISPLAY or WAYLAND_DISPLAY is set and the process is interactive; otherwise it only prints the
+    line. Off with `WebSetup.OpenSetupInBrowser: false` or the `--no-browser` flag. It never stops startup.
 - `/settings` edits the same items plus the server browser list and game settings.
 - Every write: validate (bound like startup: types and MiniValidation), back up `server.json` to
   `server.json.bak-web-yyyyMMdd-HHmmss-fff` (last 20, user-only on Linux), write a temp file and move it over.

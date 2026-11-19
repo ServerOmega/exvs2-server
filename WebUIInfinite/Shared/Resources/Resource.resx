@@ -1566,4 +1566,13 @@
   <data name="op_day_Sunday" xml:space="preserve">
     <value>Sunday</value>
   </data>
+  <data name="op_skip_all" xml:space="preserve">
+    <value>Skip all</value>
+  </data>
+  <data name="op_skip_all_help" xml:space="preserve">
+    <value>Finish setup now and change things later in Settings.</value>
+  </data>
+  <data name="op_setup_banner_player" xml:space="preserve">
+    <value>This server isn't set up yet. Its operator can finish setup on the server's PC.</value>
+  </data>
 </root>

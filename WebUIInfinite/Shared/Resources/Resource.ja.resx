@@ -2068,4 +2068,13 @@
   <data name="op_settings_title" xml:space="preserve">
     <value>サーバー設定</value>
   </data>
+  <data name="op_skip_all" xml:space="preserve">
+    <value>すべてスキップ</value>
+  </data>
+  <data name="op_skip_all_help" xml:space="preserve">
+    <value>今は設定せず、あとで「サーバー設定」から変更します。</value>
+  </data>
+  <data name="op_setup_banner_player" xml:space="preserve">
+    <value>このサーバーはまだ初期設定が終わっていません。管理者がサーバーのPCで設定できます。</value>
+  </data>
 </root>

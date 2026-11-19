@@ -33,6 +33,14 @@
             }
         </MudStack>
 
+        @if (!_view.SetupCompleted)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-3">
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="SkipAll" StartIcon="@Icons.Material.Filled.FastForward">@localizer["op_skip_all"]</MudButton>
+                <MudText Typo="Typo.caption">@localizer["op_skip_all_help"]</MudText>
+            </MudStack>
+        }
+
         @if (_view.RestartNeeded.Count > 0)
         {
             <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@string.Format(localizer["op_restart_needed"], string.Join(", ", _view.RestartNeeded))</MudAlert>
@@ -179,6 +187,13 @@
         _message = res.Messages.Count > 0 ? string.Join(" ", res.Messages) : null;
         Go(_step + 1);
         if (res.Messages.Count > 0) _message = string.Join(" ", res.Messages);
+    }
+
+    // "Skip all" counts as done: no more redirects to /setup; everything stays in Settings.
+    private async Task SkipAll()
+    {
+        await Send(new OperatorSetupStepRequest { Step = "finish" });
+        if (_ok) { await Api.RefreshStatus(); Nav.NavigateTo(""); }
     }
 
     private async Task Finish()

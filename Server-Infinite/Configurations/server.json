@@ -183,6 +183,7 @@
       "OperatorPasswordHash": "",
       "LoopbackIsOperator": true,
       "ImagesFolder": "",
+      "OpenSetupInBrowser": true,
       "SessionHours": 12
     }
   }

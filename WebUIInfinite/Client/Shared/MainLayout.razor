@@ -36,6 +36,10 @@
             {
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@localizer["op_setup_banner"] <MudLink Href="setup">@localizer["op_open_setup"]</MudLink></MudAlert>
             }
+            else if (Operator.Status is { IsOperator: false, SetupCompleted: false })
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@localizer["op_setup_banner_player"]</MudAlert>
+            }
             @Body
         </MudContainer>
     </MudMainContent>
@@ -46,8 +50,20 @@
     bool _darkTheme = false;
     string _darkThemeStr { get; set; }
 
-    private void OperatorChanged() => InvokeAsync(StateHasChanged);
-    private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
+    private void OperatorChanged() => InvokeAsync(() => { if (!RedirectToSetup()) StateHasChanged(); });
+    private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => InvokeAsync(() => { if (!RedirectToSetup()) StateHasChanged(); });
+
+    // exvs2-lobbies 2026-11-18: until setup is finished or skipped, the operator (this PC or signed in) goes to /setup.
+    // Same rules as the server's SetupRedirectMiddleware; players and remote visitors only see the banner.
+    private bool RedirectToSetup()
+    {
+        var s = Operator.Status;
+        if (s is null) return false;
+        var path = "/" + Nav.ToBaseRelativePath(Nav.Uri);
+        if (!WebUIInfinite.Shared.Setup.SetupRedirectRules.ShouldRedirect(path, s.IsOperator, s.SetupCompleted)) return false;
+        Nav.NavigateTo("setup", replace: true);
+        return true;
+    }
 
     public void Dispose()
     {
@@ -59,6 +75,7 @@
     {
         Operator.Changed += OperatorChanged;
         Nav.LocationChanged += LocationChanged;
+        if (Operator.Status is null) await Operator.RefreshStatus(); else RedirectToSetup();
         var js = (IJSInProcessRuntime)JSRuntime;
         _darkTheme = Convert.ToBoolean(await js.InvokeAsync<string>("blazorDarkTheme.get"));
 
