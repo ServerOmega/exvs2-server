@@ -1083,6 +1083,9 @@
   <data name="lmb_seat_Picked" xml:space="preserve">
     <value>PICKED</value>
   </data>
+  <data name="lmb_seat_label" xml:space="preserve">
+    <value>Seat {0} · PCB_{1:00}</value>
+  </data>
   <data name="lmb_legend_Free" xml:space="preserve">
     <value>Nobody on it: you can pick it.</value>
   </data>
@@ -1099,19 +1102,19 @@
     <value>Free, but the LM has no room for another cab.</value>
   </data>
   <data name="lmb_tip_free" xml:space="preserve">
-    <value>Seat {0} is free.</value>
+    <value>{0} is free.</value>
   </data>
   <data name="lmb_tip_taken" xml:space="preserve">
-    <value>Seat {0} is in use by {1} since {2}. The cab already playing keeps its seat.</value>
+    <value>{0} is in use by {1} since {2}. The cab already playing keeps its seat.</value>
   </data>
   <data name="lmb_tip_held" xml:space="preserve">
-    <value>Seat {0} is held for {1}, whose relay is reconnecting.</value>
+    <value>{0} is held for {1}, whose relay is reconnecting.</value>
   </data>
   <data name="lmb_tip_yours" xml:space="preserve">
-    <value>Seat {0}: your cab (since {1}).</value>
+    <value>{0}: your cab (since {1}).</value>
   </data>
   <data name="lmb_tip_full" xml:space="preserve">
-    <value>Seat {0} is free, but the LM is full.</value>
+    <value>{0} is free, but the LM is full.</value>
   </data>
   <data name="lmb_picker_title" xml:space="preserve">
     <value>LM Seats</value>
@@ -1126,7 +1129,7 @@
     <value>Paired: relay '{0}'</value>
   </data>
   <data name="lmb_playing_on" xml:space="preserve">
-    <value>Playing on {0}, seat {1}</value>
+    <value>Playing on {0}, {1}</value>
   </data>
   <data name="lmb_no_cab" xml:space="preserve">
     <value>None of your cabs is on an LM right now.</value>
@@ -1138,7 +1141,7 @@
     <value>Your pick</value>
   </data>
   <data name="lmb_pick_seat" xml:space="preserve">
-    <value>Seat {0}: set your cab's TERMINAL No. to this in the test menu.</value>
+    <value>{0}: set your cab's TERMINAL No. to this in the test menu.</value>
   </data>
   <data name="lmb_when_idle" xml:space="preserve">
     <value>Your cab was playing elsewhere: the launcher switches after it leaves.</value>
@@ -1170,8 +1173,11 @@
   <data name="lmb_seat_click_hint" xml:space="preserve">
     <value>Click a free seat to plan your cab's seat (optional).</value>
   </data>
+  <data name="lmb_seat_restart_hint" xml:space="preserve">
+    <value>After changing TERMINAL No. in the test menu, restart the cab so the seat takes effect.</value>
+  </data>
   <data name="lmb_terminal_hint" xml:space="preserve">
-    <value>Seat {0}: set your cab's TERMINAL No. to {0}.</value>
+    <value>{0}: set your cab's TERMINAL No. to this.</value>
   </data>
   <data name="lmb_use_lm" xml:space="preserve">
     <value>Use this LM</value>
@@ -1180,7 +1186,7 @@
     <value>Update pick</value>
   </data>
   <data name="lmb_pick_lost" xml:space="preserve">
-    <value>Seat {0} was taken in the meantime; pick another one.</value>
+    <value>{0} was taken in the meantime; pick another one.</value>
   </data>
   <data name="lmb_confirm_title" xml:space="preserve">
     <value>Your cab is playing</value>
@@ -1201,10 +1207,10 @@
     <value>Sign in with your card (Cards) to set your cab's seat by clicking a free seat on your relay's LM.</value>
   </data>
   <data name="lmb_sc_state_On" xml:space="preserve">
-    <value>Seat change is on. Your cab is set to seat {0}.</value>
+    <value>Seat change is on. Your cab is set to {0}.</value>
   </data>
   <data name="lmb_sc_state_On_running" xml:space="preserve">
-    <value>Seat change is on. Your cab is set to seat {0} and is running: close it before changing seats.</value>
+    <value>Seat change is on. Your cab is set to {0} and is running: close it before changing seats.</value>
   </data>
   <data name="lmb_sc_state_Off" xml:space="preserve">
     <value>Seat change is off in your relay. Click a free seat to see which TERMINAL No. to set in the test menu.</value>
@@ -1243,19 +1249,19 @@
     <value>Set your cab's seat?</value>
   </data>
   <data name="lmb_sc_confirm" xml:space="preserve">
-    <value>Set your cab's TERMINAL No. to {0}? Your relay changes only that setting, makes a backup first, and only while your cab is closed. Your next boot takes seat {0}.</value>
+    <value>Set your cab's TERMINAL No. to {0}? Your relay changes only that setting, makes a backup first, and only while your cab is closed. Your next boot takes {0}.</value>
   </data>
   <data name="lmb_sc_confirm_yes" xml:space="preserve">
     <value>Set seat</value>
   </data>
   <data name="lmb_sc_test_menu" xml:space="preserve">
-    <value>Set your cab to seat {0} in the test menu (TERMINAL No.).</value>
+    <value>Set your cab to {0} in the test menu (TERMINAL No.).</value>
   </data>
   <data name="lmb_sc_not_free" xml:space="preserve">
     <value>Only free seats can be set.</value>
   </data>
   <data name="lmb_sc_set_button" xml:space="preserve">
-    <value>Set my cab to seat {0}</value>
+    <value>Set my cab to {0}</value>
   </data>
   <data name="lmb_pair_title" xml:space="preserve">
     <value>Pair with your relay's code</value>

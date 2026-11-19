@@ -11,7 +11,7 @@
             <MudPaper Outlined="true" Class="@($"pa-1 lm-seat {(Interactive && seat.CanPick ? "lm-seat-pick" : "")}")"
                       Style="@TileStyle(seat, picked)" title="@Tooltip(seat)" @onclick="() => Click(seat)">
                     <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                        <MudText Typo="Typo.caption" Style="font-weight: 600">@seat.Seat?.ToString("00")</MudText>
+                        <MudText Typo="Typo.caption" Style="font-weight: 600; line-height: 1.2; font-size: .7rem">@(seat.Seat is int n ? LmSeatLabel.Format(localizer, n) : "")</MudText>
                         <MudText Typo="Typo.caption" Style="@($"color: {Color(seat.State)}; font-weight: 700; letter-spacing: .04em")">
                             @(picked && seat.State == "Free" ? localizer["lmb_seat_Picked"] : localizer[$"lmb_seat_{seat.State}"])
                         </MudText>
@@ -61,13 +61,14 @@
     private string Tooltip(LmSeatItem s)
     {
         var since = s.SinceUtc is DateTime t ? t.ToLocalTime().ToString("HH:mm") : "";
+        var name = s.Seat is int n ? LmSeatLabel.Format(localizer, n) : "";
         return s.State switch
         {
-            "Free" => string.Format(localizer["lmb_tip_free"], s.Seat),
-            "Taken" => string.Format(localizer["lmb_tip_taken"], s.Seat, s.Who, since),
-            "Held" => string.Format(localizer["lmb_tip_held"], s.Seat, s.Who),
-            "Yours" => string.Format(localizer["lmb_tip_yours"], s.Seat, since),
-            _ => string.Format(localizer["lmb_tip_full"], s.Seat),
+            "Free" => string.Format(localizer["lmb_tip_free"], name),
+            "Taken" => string.Format(localizer["lmb_tip_taken"], name, s.Who, since),
+            "Held" => string.Format(localizer["lmb_tip_held"], name, s.Who),
+            "Yours" => string.Format(localizer["lmb_tip_yours"], name, since),
+            _ => string.Format(localizer["lmb_tip_full"], name),
         };
     }
 }

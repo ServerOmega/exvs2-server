@@ -139,7 +139,10 @@
                         <LmCard Lm="l" Interactive="mine" OnSeatClick="@(s => SeatClicked(l, s))">
                             @if (mine)
                             {
-                                <MudText Typo="Typo.caption">@string.Format(localizer["lmb_sc_click_hint"], l.Name)</MudText>
+                                <MudStack Spacing="0">
+                                    <MudText Typo="Typo.caption">@string.Format(localizer["lmb_sc_click_hint"], l.Name)</MudText>
+                                    <MudText Typo="Typo.caption">@localizer["lmb_seat_restart_hint"]</MudText>
+                                </MudStack>
                             }
                         </LmCard>
                     </MudItem>
@@ -323,7 +326,7 @@
         if (_accessCode.Length == 0 || _lms?.You is null) return localizer["lmb_sc_signin"];
         var y = _lms.You;
         if (y.SeatChange == "On")
-            return string.Format(localizer[y.CabRunning ? "lmb_sc_state_On_running" : "lmb_sc_state_On"], y.CabSeat?.ToString() ?? "?");
+            return string.Format(localizer[y.CabRunning ? "lmb_sc_state_On_running" : "lmb_sc_state_On"], y.CabSeat is int cs ? LmSeatLabel.Format(localizer, cs) : "?");
         return localizer[$"lmb_sc_state_{y.SeatChange}"];
     }
 
@@ -332,17 +335,17 @@
         if (s.Seat is not int seat) return;
         if (s.State != "Free")
         {
-            Snackbar.Add(s.State == "Yours" ? string.Format(localizer["lmb_tip_yours"], seat, s.SinceUtc?.ToLocalTime().ToString("HH:mm") ?? "") : localizer["lmb_sc_not_free"], Severity.Info);
+            Snackbar.Add(s.State == "Yours" ? string.Format(localizer["lmb_tip_yours"], LmSeatLabel.Format(localizer, seat), s.SinceUtc?.ToLocalTime().ToString("HH:mm") ?? "") : localizer["lmb_sc_not_free"], Severity.Info);
             return;
         }
         var y = _lms?.You;
         if (y is null || y.SeatChange is not ("On" or "HubDown" or "RelayOffline"))
         {
             // Seat change isn't available for this relay: say which TERMINAL No. to set by hand, plus why.
-            Snackbar.Add(string.Format(localizer["lmb_sc_test_menu"], seat) + (y is null ? "" : " " + localizer[$"lmb_sc_state_{y.SeatChange}"]), Severity.Info);
+            Snackbar.Add(string.Format(localizer["lmb_sc_test_menu"], LmSeatLabel.Format(localizer, seat)) + (y is null ? "" : " " + localizer[$"lmb_sc_state_{y.SeatChange}"]), Severity.Info);
             return;
         }
-        var yes = await DialogService.ShowMessageBox(localizer["lmb_sc_confirm_title"], string.Format(localizer["lmb_sc_confirm"], seat),
+        var yes = await DialogService.ShowMessageBox(localizer["lmb_sc_confirm_title"], string.Format(localizer["lmb_sc_confirm"], LmSeatLabel.Format(localizer, seat)),
             yesText: localizer["lmb_sc_confirm_yes"], cancelText: localizer["lmb_confirm_no"]);
         if (yes != true) return;
         _busy = true;

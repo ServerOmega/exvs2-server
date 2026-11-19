@@ -47,7 +47,7 @@
                 </MudStack>
                 @if (you.PlayingLmId is not null)
                 {
-                    <MudText Typo="Typo.body2" Class="mt-1">@string.Format(localizer["lmb_playing_on"], LmName(you.PlayingLmId), you.PlayingSeats.Count == 0 ? "?" : string.Join(", ", you.PlayingSeats))</MudText>
+                    <MudText Typo="Typo.body2" Class="mt-1">@string.Format(localizer["lmb_playing_on"], LmName(you.PlayingLmId), you.PlayingSeats.Count == 0 ? "?" : string.Join(", ", you.PlayingSeats.Select(s => LmSeatLabel.Format(localizer, s))))</MudText>
                 }
                 else
                 {
@@ -90,7 +90,7 @@
                 </MudText>
                 @if (_list.You.PickSeat is int ps)
                 {
-                    <MudText Typo="Typo.body2">@string.Format(localizer["lmb_pick_seat"], ps)</MudText>
+                    <MudText Typo="Typo.body2">@string.Format(localizer["lmb_pick_seat"], LmSeatLabel.Format(localizer, ps))</MudText>
                 }
                 @if (_list.You.ApplyWhenIdle)
                 {
@@ -138,11 +138,14 @@
                 @if (!lm.IsPrivate)
                 {
                     <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-                        <MudText Typo="Typo.caption">@(picked is int ps2 ? string.Format(localizer["lmb_terminal_hint"], ps2) : localizer["lmb_seat_click_hint"])</MudText>
+                        <MudStack Spacing="0">
+                            <MudText Typo="Typo.caption">@(picked is int ps2 ? string.Format(localizer["lmb_terminal_hint"], LmSeatLabel.Format(localizer, ps2)) : localizer["lmb_seat_click_hint"])</MudText>
+                            <MudText Typo="Typo.caption">@localizer["lmb_seat_restart_hint"]</MudText>
+                        </MudStack>
                         @if (picked is int ps3 && CanSetSeat(lm, ps3))
                         {
                             <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="_busy" StartIcon="@Icons.Material.Filled.EventSeat"
-                                       OnClick="() => SetSeat(lm, ps3)">@string.Format(localizer["lmb_sc_set_button"], ps3)</MudButton>
+                                       OnClick="() => SetSeat(lm, ps3)">@string.Format(localizer["lmb_sc_set_button"], LmSeatLabel.Format(localizer, ps3))</MudButton>
                         }
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || (lm.SeatsFree == 0 && !lm.YouAreHere))"
                                    StartIcon="@Icons.Material.Filled.Login" OnClick="() => Pick(lm.Id, picked, null, false)">
@@ -208,7 +211,7 @@
                 if (seat is not null && (cell is null || !cell.CanPick))
                 {
                     _picked.Remove(lmId);
-                    Snackbar.Add(string.Format(localizer["lmb_pick_lost"], seat), Severity.Info);
+                    Snackbar.Add(string.Format(localizer["lmb_pick_lost"], LmSeatLabel.Format(localizer, seat.Value)), Severity.Info);
                 }
             }
         }
@@ -227,11 +230,12 @@
     {
         if (!s.CanPick)
         {
+            var name = s.Seat is int n ? LmSeatLabel.Format(localizer, n) : "";
             Snackbar.Add(s.State switch
             {
-                "Taken" => string.Format(localizer["lmb_tip_taken"], s.Seat, s.Who, s.SinceUtc?.ToLocalTime().ToString("HH:mm") ?? ""),
-                "Held" => string.Format(localizer["lmb_tip_held"], s.Seat, s.Who),
-                _ => string.Format(localizer["lmb_tip_full"], s.Seat),
+                "Taken" => string.Format(localizer["lmb_tip_taken"], name, s.Who, s.SinceUtc?.ToLocalTime().ToString("HH:mm") ?? ""),
+                "Held" => string.Format(localizer["lmb_tip_held"], name, s.Who),
+                _ => string.Format(localizer["lmb_tip_full"], name),
             }, Severity.Warning);
             return;
         }
@@ -264,7 +268,7 @@
     }
 
     private string SeatLine(LmPairingInfo y) => y.SeatChange == "On"
-        ? string.Format(localizer[y.CabRunning ? "lmb_sc_state_On_running" : "lmb_sc_state_On"], y.CabSeat?.ToString() ?? "?")
+        ? string.Format(localizer[y.CabRunning ? "lmb_sc_state_On_running" : "lmb_sc_state_On"], y.CabSeat is int cs ? LmSeatLabel.Format(localizer, cs) : "?")
         : localizer[$"lmb_sc_state_{y.SeatChange}"];
 
     /// <summary>A free seat on the LM your relay is on, with seat change on in your relay.</summary>
@@ -274,7 +278,7 @@
 
     private async Task SetSeat(LmItem lm, int seat)
     {
-        var yes = await DialogService.ShowMessageBox(localizer["lmb_sc_confirm_title"], string.Format(localizer["lmb_sc_confirm"], seat),
+        var yes = await DialogService.ShowMessageBox(localizer["lmb_sc_confirm_title"], string.Format(localizer["lmb_sc_confirm"], LmSeatLabel.Format(localizer, seat)),
             yesText: localizer["lmb_sc_confirm_yes"], cancelText: localizer["lmb_confirm_no"]);
         if (yes != true) return;
         var r = await Post<LmSeatChangeResponse>("ui/lms/seat", new LmSeatRequest { AccessCode = _accessCode, ChipId = ChipId, LmId = lm.Id, Seat = seat });

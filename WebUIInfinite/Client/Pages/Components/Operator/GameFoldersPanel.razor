@@ -2,6 +2,7 @@
    server, TERMINAL No., battle mode and the display settings the launcher edits. Saves only while that cab is closed,
    after a preview of exactly what changes; backups first; Undo puts the last save back. Serials and card codes are
    never read out. *@
+@using WebUIInfinite.Client.Pages.Components.Lm
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Shared.Dto.Request
 @using WebUIInfinite.Shared.Dto.Response
@@ -78,13 +79,13 @@ else
                     </MudItem>
                     <MudItem xs="12" md="6">
                         <MudText Typo="Typo.subtitle2">@localizer["gf_terminal"]</MudText>
-                        <MudText Typo="Typo.caption" Class="d-block mb-1">@(c.Terminal is int t ? string.Format(localizer["gf_now"], t) : c.HasPcb ? (c.PcbError ?? "—") : localizer["gf_no_pcb"])</MudText>
+                        <MudText Typo="Typo.caption" Class="d-block mb-1">@(c.Terminal is int t ? string.Format(localizer["gf_now"], LmSeatLabel.Format(localizer, t)) : c.HasPcb ? (c.PcbError ?? "—") : localizer["gf_no_pcb"])</MudText>
                         <MudSelect T="int" @bind-Value="e.Terminal" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Disabled="@(c.Terminal is null)">
                             <MudSelectItem T="int" Value="0">@localizer["gf_keep"]</MudSelectItem>
                             @for (var n = 1; n <= 16; n++)
                             {
                                 var nn = n;
-                                <MudSelectItem T="int" Value="@nn">@nn</MudSelectItem>
+                                <MudSelectItem T="int" Value="@nn">@LmSeatLabel.Format(localizer, nn)</MudSelectItem>
                             }
                         </MudSelect>
                         <MudText Typo="Typo.subtitle2" Class="mt-3">@localizer["gf_battle_mode"]</MudText>
@@ -270,7 +271,7 @@ else
     {
         var parts = new List<string>();
         if (c.HasConfig) parts.Add(string.Format(localizer["gf_sum_server"], Show(c.ClientServer, true) is { Length: > 0 } s ? s : "—"));
-        if (c.Terminal is int t) parts.Add(string.Format(localizer["gf_sum_terminal"], t));
+        if (c.Terminal is int t) parts.Add(string.Format(localizer["gf_sum_terminal"], LmSeatLabel.Format(localizer, t)));
         if (c.BattleModes.Count > 0) parts.Add(BattleLine(c));
         return string.Join(" · ", parts);
     }
