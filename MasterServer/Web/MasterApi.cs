@@ -1,0 +1,174 @@
+using System.Net;
+using System.Text.Json;
+using Exvs2.Master.Auth;
+using Exvs2.Master.Protocol;
+using Exvs2.Master.Registry;
+using Microsoft.Extensions.Options;
+
+namespace Exvs2.Master.Web;
+
+/// <summary>Rate limiters shared by the endpoints (rebuilt only at startup).</summary>
+public sealed class MasterLimiters
+{
+    public MasterLimiters(IOptions<MasterOptions> opt, IClock clock)
+    {
+        var o = opt.Value;
+        Func<DateTime> now = () => clock.UtcNow;
+        List = new TokenBucketLimiter(o.ListRequestsPerMinute, o.ListBurst, now);
+        SignedPerIp = new TokenBucketLimiter(o.SignedRequestsPerMinutePerIp, o.SignedBurstPerIp, now);
+        PerServer = new TokenBucketLimiter(o.HeartbeatsPerMinutePerServer, o.HeartbeatBurstPerServer, now);
+        AuthFailures = new TokenBucketLimiter(o.AuthFailuresPerMinutePerIp, o.AuthFailuresPerMinutePerIp, now);
+        Login = new TokenBucketLimiter(5, 5, now);
+    }
+
+    public TokenBucketLimiter List { get; }
+    public TokenBucketLimiter SignedPerIp { get; }
+    public TokenBucketLimiter PerServer { get; }
+    public TokenBucketLimiter AuthFailures { get; }
+    public TokenBucketLimiter Login { get; }
+}
+
+/// <summary>Short-lived cache of public list replies keyed by the normalized query.</summary>
+public sealed class ListCache
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, (DateTime At, ServerListReply Reply)> _c = new(StringComparer.Ordinal);
+
+    public ServerListReply Get(string key, DateTime now, int seconds, Func<ServerListReply> build)
+    {
+        lock (_gate)
+        {
+            if (seconds > 0 && _c.TryGetValue(key, out var hit) && (now - hit.At).TotalSeconds < seconds) return hit.Reply;
+            if (_c.Count > 256) _c.Clear();
+            var r = build();
+            _c[key] = (now, r);
+            return r;
+        }
+    }
+
+    public void Clear() { lock (_gate) _c.Clear(); }
+}
+
+public static class MasterApi
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public static string ClientAddress(HttpContext h, MasterOptions o)
+    {
+        var ip = h.Connection.RemoteIpAddress;
+        if (o.TrustForwardedFor && ip is not null && IPAddress.IsLoopback(ip)
+            && h.Request.Headers["X-Forwarded-For"].FirstOrDefault() is { Length: > 0 } fwd
+            && IPAddress.TryParse(fwd.Split(',')[0].Trim(), out var real))
+            ip = real;
+        if (ip is { IsIPv4MappedToIPv6: true }) ip = ip.MapToIPv4();
+        return ip?.ToString() ?? "unknown";
+    }
+
+    private static IResult Error(int status, string error) => Results.Json(new HeartbeatReply { Ok = false, Error = error }, Json, statusCode: status);
+
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/healthz", () => Results.Json(new { service = MasterSigning.ServiceName, ok = true }));
+
+        // ---------- public list ----------
+        app.MapGet(MasterSigning.ListPath, (HttpContext h, ServerRegistry reg, KeyStore keys, MasterLimiters lim, ListCache cache,
+            IOptionsMonitor<MasterOptions> opt, IClock clock) =>
+        {
+            var o = opt.CurrentValue;
+            h.Response.Headers.AccessControlAllowOrigin = "*";
+            if (!lim.List.TryTake(ClientAddress(h, o))) { h.Response.Headers.RetryAfter = "10"; return Results.StatusCode(429); }
+            var q = h.Request.Query;
+            var f = new ListFilter
+            {
+                Region = q["region"], GameVersion = q["gameVersion"], Version = q["version"], Q = q["q"], Sort = q["sort"],
+                MinOnline = int.TryParse(q["minOnline"], out var mo) ? mo : 0,
+                HasLms = q["hasLms"] == "1" || string.Equals(q["hasLms"], "true", StringComparison.OrdinalIgnoreCase),
+                VerifiedOnly = q["verified"] == "1" || string.Equals(q["verified"], "true", StringComparison.OrdinalIgnoreCase),
+                Limit = int.TryParse(q["limit"], out var li) ? li : 200,
+            };
+            var key = string.Join("&", q.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value));
+            var now = clock.UtcNow;
+            var reply = cache.Get(key, now, o.ListCacheSeconds, () =>
+            {
+                var rows = reg.Query(f, id => keys.Find(id)?.Enabled == true);
+                return new ServerListReply { UpdatedAt = new DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc), Count = rows.Count, Servers = rows };
+            });
+            h.Response.Headers.CacheControl = $"public, max-age={Math.Max(0, o.ListCacheSeconds)}";
+            return Results.Json(reply, Json);
+        });
+
+        app.MapGet(MasterSigning.ListPath + "/{id}", (HttpContext h, string id, ServerRegistry reg, KeyStore keys, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
+        {
+            var o = opt.CurrentValue;
+            h.Response.Headers.AccessControlAllowOrigin = "*";
+            if (!lim.List.TryTake(ClientAddress(h, o))) return Results.StatusCode(429);
+            var e = reg.All().FirstOrDefault(x => x.Id == id);
+            if (e is null || !e.Data.Listed || reg.IsStale(e) || keys.Find(id)?.Enabled != true || (o.RequireVerified && !e.Verified)) return Results.NotFound();
+            return Results.Json(ServerRegistry.ToPublic(e), Json);
+        });
+
+        // ---------- signed server calls ----------
+        app.MapPost(MasterSigning.HeartbeatPath, async (HttpContext h, ServerRegistry reg, SignatureVerifier sig, MasterLimiters lim, ListCache cache,
+            IOptionsMonitor<MasterOptions> opt, ILoggerFactory lf) =>
+        {
+            var o = opt.CurrentValue;
+            var (fail, body, check) = await Authenticate(h, sig, lim, o);
+            if (fail is not null) return fail;
+            if (!lim.PerServer.TryTake(check!.ServerId!)) { h.Response.Headers.RetryAfter = "10"; return Error(429, "heartbeats too often"); }
+            HeartbeatRequest? req;
+            try { req = JsonSerializer.Deserialize<HeartbeatRequest>(body, Json); }
+            catch (JsonException) { req = null; }
+            if (req is null) return Error(400, "bad heartbeat");
+            var res = reg.Upsert(check.ServerId!, check.Key!.Label, req, ClientAddress(h, o));
+            if (!res.Ok) return Error(res.Error!.Contains("another", StringComparison.Ordinal) ? 409 : res.Error.Contains("full", StringComparison.Ordinal) ? 503 : 400, res.Error!);
+            cache.Clear();
+            return Results.Json(new HeartbeatReply
+            {
+                Ok = true, ServerId = check.ServerId!, Listed = res.Listed, HeartbeatSeconds = Math.Clamp(o.HeartbeatSeconds, 10, 300), Warnings = res.Warnings,
+                LatestServerVersion = o.LatestServerVersion is { Length: > 0 } sv ? sv : null,
+                LatestGameDataVersion = o.LatestGameDataVersion is { Length: > 0 } gv ? gv : null,
+            }, Json);
+        });
+
+        app.MapPost(MasterSigning.DeregisterPath, async (HttpContext h, ServerRegistry reg, SignatureVerifier sig, MasterLimiters lim, ListCache cache, IOptionsMonitor<MasterOptions> opt) =>
+        {
+            var (fail, _, check) = await Authenticate(h, sig, lim, opt.CurrentValue);
+            if (fail is not null) return fail;
+            reg.Remove(check!.ServerId!);
+            cache.Clear();
+            return Results.Json(new HeartbeatReply { Ok = true, ServerId = check.ServerId!, Listed = false }, Json);
+        });
+
+        OperatorApi.Map(app);
+    }
+
+    private static async Task<(IResult? Fail, byte[] Body, SignatureVerifier.Result? Check)> Authenticate(HttpContext h, SignatureVerifier sig, MasterLimiters lim, MasterOptions o)
+    {
+        var ip = ClientAddress(h, o);
+        if (lim.AuthFailures.IsEmpty(ip)) { h.Response.Headers.RetryAfter = "60"; return (Error(429, "too many failed requests"), Array.Empty<byte>(), null); }
+        if (!lim.SignedPerIp.TryTake(ip)) { h.Response.Headers.RetryAfter = "10"; return (Error(429, "too many requests"), Array.Empty<byte>(), null); }
+        var max = Math.Clamp(o.MaxBodyBytes, 1024, 1 << 20);
+        if (h.Request.ContentLength > max) return (Error(413, "body too large"), Array.Empty<byte>(), null);
+        using var ms = new MemoryStream();
+        var buf = new byte[8192];
+        int n;
+        while ((n = await h.Request.Body.ReadAsync(buf, h.RequestAborted)) > 0)
+        {
+            ms.Write(buf, 0, n);
+            if (ms.Length > max) return (Error(413, "body too large"), Array.Empty<byte>(), null);
+        }
+        var body = ms.ToArray();
+        var hd = h.Request.Headers;
+        var r = sig.Verify(h.Request.Method, h.Request.Path.Value ?? "", hd[MasterSigning.HeaderServer], hd[MasterSigning.HeaderTimestamp],
+            hd[MasterSigning.HeaderNonce], hd[MasterSigning.HeaderSignature], body);
+        if (r.Ok) return (null, body, r);
+        lim.AuthFailures.TryTake(ip);
+        return (r.Error switch
+        {
+            "disabled" => Error(403, "this server key is disabled"),
+            "clock" => Error(401, "clock: timestamp too far from the master's time"),
+            "replay" => Error(401, "replayed request"),
+            _ => Error(401, "unauthorized"),
+        }, body, r);
+    }
+}

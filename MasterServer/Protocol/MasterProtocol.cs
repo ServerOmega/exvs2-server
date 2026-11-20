@@ -1,0 +1,160 @@
+// exvs2-lobbies 2026-11-19: EXVS2 master server wire protocol (docs/MASTER-SERVER.md). Shared source: this file is
+// compiled into MasterServer and linked into Server-Infinite, so both sides sign and read the same way.
+// No dependencies beyond the BCL.
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Serialization;
+
+namespace Exvs2.Master.Protocol;
+
+/// <summary>One heartbeat from a matchmaking server (POST /api/v1/heartbeat, signed). Totals only: never card ids,
+/// names of players, access codes, serials, join codes or tokens.</summary>
+public sealed class HeartbeatRequest
+{
+    /// <summary>Display name in the server browser.</summary>
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    /// <summary>Free-form region label, e.g. "US-West", "JP", "EU".</summary>
+    [JsonPropertyName("region")] public string Region { get; set; } = "";
+    [JsonPropertyName("description")] public string Description { get; set; } = "";
+    /// <summary>Public base URL players add to their server browser, e.g. "http://mm.example.net:28080". The master
+    /// derives /status, /players and /match from it.</summary>
+    [JsonPropertyName("endpoint")] public string Endpoint { get; set; } = "";
+    /// <summary>Server program version ("0.7.0+abc1234").</summary>
+    [JsonPropertyName("version")] public string Version { get; set; } = "";
+    /// <summary>Game version the server targets ("IB-1.13-b106547").</summary>
+    [JsonPropertyName("gameVersion")] public string GameVersion { get; set; } = "";
+    [JsonPropertyName("online")] public int Online { get; set; }
+    [JsonPropertyName("searching")] public int Searching { get; set; }
+    [JsonPropertyName("inMatch")] public int InMatch { get; set; }
+    [JsonPropertyName("matches")] public int Matches { get; set; }
+    /// <summary>Public LMs only (summary). Private LMs and join codes are never sent.</summary>
+    [JsonPropertyName("lms")] public List<LmSummary> Lms { get; set; } = new();
+    /// <summary>Opt-in: false = keep the registration alive but leave this server off the public list.</summary>
+    [JsonPropertyName("listed")] public bool Listed { get; set; } = true;
+    /// <summary>Phase 2 hint (not used yet): the server would join shared queues if the master offered them.</summary>
+    [JsonPropertyName("sharedQueues")] public bool SharedQueues { get; set; }
+    /// <summary>The server's run id (changes on restart).</summary>
+    [JsonPropertyName("boot")] public string? Boot { get; set; }
+}
+
+public sealed class LmSummary
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("maxCabs")] public int MaxCabs { get; set; }
+    [JsonPropertyName("group")] public string? Group { get; set; }
+}
+
+public sealed class HeartbeatReply
+{
+    [JsonPropertyName("ok")] public bool Ok { get; set; }
+    [JsonPropertyName("serverId")] public string ServerId { get; set; } = "";
+    [JsonPropertyName("listed")] public bool Listed { get; set; }
+    /// <summary>How often the master wants heartbeats (seconds).</summary>
+    [JsonPropertyName("heartbeatSeconds")] public int HeartbeatSeconds { get; set; }
+    [JsonPropertyName("error")] public string? Error { get; set; }
+    [JsonPropertyName("warnings")] public List<string> Warnings { get; set; } = new();
+    /// <summary>Phase 3/4 hooks: newest versions the master knows about (empty until those phases ship).</summary>
+    [JsonPropertyName("latestServerVersion")] public string? LatestServerVersion { get; set; }
+    [JsonPropertyName("latestGameDataVersion")] public string? LatestGameDataVersion { get; set; }
+}
+
+/// <summary>One row of the public list (GET /api/v1/servers).</summary>
+public sealed class ServerListEntry
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("region")] public string Region { get; set; } = "";
+    [JsonPropertyName("description")] public string Description { get; set; } = "";
+    [JsonPropertyName("endpoint")] public string Endpoint { get; set; } = "";
+    [JsonPropertyName("matchUrl")] public string MatchUrl { get; set; } = "";
+    [JsonPropertyName("version")] public string Version { get; set; } = "";
+    [JsonPropertyName("gameVersion")] public string GameVersion { get; set; } = "";
+    [JsonPropertyName("online")] public int Online { get; set; }
+    [JsonPropertyName("searching")] public int Searching { get; set; }
+    [JsonPropertyName("inMatch")] public int InMatch { get; set; }
+    [JsonPropertyName("matches")] public int Matches { get; set; }
+    [JsonPropertyName("lms")] public List<LmSummary> Lms { get; set; } = new();
+    [JsonPropertyName("firstSeen")] public DateTime FirstSeen { get; set; }
+    [JsonPropertyName("lastSeen")] public DateTime LastSeen { get; set; }
+    /// <summary>True once the master reached the endpoint's /status itself (when endpoint checks are on).</summary>
+    [JsonPropertyName("verified")] public bool Verified { get; set; }
+}
+
+public sealed class ServerListReply
+{
+    [JsonPropertyName("service")] public string Service { get; set; } = MasterSigning.ServiceName;
+    [JsonPropertyName("updatedAt")] public DateTime UpdatedAt { get; set; }
+    [JsonPropertyName("count")] public int Count { get; set; }
+    [JsonPropertyName("servers")] public List<ServerListEntry> Servers { get; set; } = new();
+}
+
+/// <summary>
+/// Request signing for server -> master calls. Each server has an id and a secret key issued by the master operator.
+/// Headers: X-Master-Server (id), X-Master-Timestamp (unix seconds), X-Master-Nonce (random, 16-64 chars [A-Za-z0-9_-]),
+/// X-Master-Signature = base64url(HMAC-SHA256(key, "exvs2-master-v1\n{METHOD}\n{path}\n{timestamp}\n{nonce}\n{sha256hex(body)}")).
+/// The master refuses old timestamps and reused nonces, so a captured request cannot be replayed.
+/// </summary>
+public static class MasterSigning
+{
+    public const string ServiceName = "exvs2-master";
+    public const string Scheme = "exvs2-master-v1";
+    public const string HeaderServer = "X-Master-Server";
+    public const string HeaderTimestamp = "X-Master-Timestamp";
+    public const string HeaderNonce = "X-Master-Nonce";
+    public const string HeaderSignature = "X-Master-Signature";
+    public const string HeartbeatPath = "/api/v1/heartbeat";
+    public const string DeregisterPath = "/api/v1/deregister";
+    public const string ListPath = "/api/v1/servers";
+
+    public static string BodyHash(ReadOnlySpan<byte> body) => Convert.ToHexString(SHA256.HashData(body)).ToLowerInvariant();
+
+    public static string Canonical(string method, string path, long timestamp, string nonce, string bodyHash) =>
+        $"{Scheme}\n{method.ToUpperInvariant()}\n{path}\n{timestamp}\n{nonce}\n{bodyHash}";
+
+    public static string Sign(byte[] key, string method, string path, long timestamp, string nonce, ReadOnlySpan<byte> body)
+    {
+        var mac = HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(Canonical(method, path, timestamp, nonce, BodyHash(body))));
+        return Base64Url(mac);
+    }
+
+    public static bool Verify(byte[] key, string method, string path, long timestamp, string nonce, ReadOnlySpan<byte> body, string signature)
+    {
+        var expected = Encoding.ASCII.GetBytes(Sign(key, method, path, timestamp, nonce, body));
+        var given = Encoding.ASCII.GetBytes(signature ?? "");
+        return CryptographicOperations.FixedTimeEquals(expected, given);
+    }
+
+    public static string NewNonce() => Base64Url(RandomNumberGenerator.GetBytes(18));
+
+    public static string Base64Url(ReadOnlySpan<byte> b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    public static byte[]? FromBase64Url(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return null;
+        var t = s.Trim().Replace('-', '+').Replace('_', '/');
+        t = t.PadRight(t.Length + (4 - t.Length % 4) % 4, '=');
+        try { return Convert.FromBase64String(t); } catch (FormatException) { return null; }
+    }
+
+    public static bool IsNonce(string? n) =>
+        n is { Length: >= 16 and <= 64 } && n.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    /// <summary>The credential file a server keeps (written by the master's "keys add"): "serverId:key" on one line.</summary>
+    public static bool TryParseCredential(string? text, out string serverId, out byte[] key)
+    {
+        serverId = ""; key = Array.Empty<byte>();
+        var line = (text ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#'));
+        if (line is null) return false;
+        var i = line.IndexOf(':');
+        if (i <= 0) return false;
+        var id = line[..i].Trim();
+        var k = FromBase64Url(line[(i + 1)..]);
+        if (!IsServerId(id) || k is null || k.Length < 16) return false;
+        serverId = id; key = k;
+        return true;
+    }
+
+    public static bool IsServerId(string? id) =>
+        id is { Length: >= 3 and <= 40 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+}

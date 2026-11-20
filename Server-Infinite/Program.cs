@@ -419,6 +419,21 @@ try
         };
     });
     builder.Services.AddHostedService<ServerInfinite.Matchmaking.LinkProbeServer>();
+    // exvs2-lobbies 2026-11-19: opt-in master server publishing (MasterServer.*, off by default; docs/MASTER-SERVER.md)
+    builder.Services.AddHttpClient("master").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+    builder.Services.AddSingleton<ServerInfinite.MasterList.IMasterHeartbeatSource>(sp => new ServerInfinite.MasterList.MasterHeartbeatSource(
+        sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<IOptions<CardServerConfig>>().Value,
+        sp.GetRequiredService<ServerInfinite.Matchmaking.MatchmakerStatus>(),
+        () => sp.GetRequiredService<ServerInfinite.LmHubAdmin.LmHubService>()));
+    builder.Services.AddSingleton(sp => new ServerInfinite.MasterList.MasterPublisher(
+        sp.GetRequiredService<ServerInfinite.MasterList.IMasterHeartbeatSource>(),
+        sp.GetRequiredService<IHttpClientFactory>().CreateClient("master"), builder.Environment.ContentRootPath,
+        sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterPublisher>>()));
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>());
+    builder.Services.AddSingleton(sp => new ServerInfinite.MasterList.MasterServerService(
+        sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<ServerInfinite.MasterList.IMasterHeartbeatSource>(),
+        sp.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>(), builder.Environment.ContentRootPath,
+        sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterServerService>>()));
     builder.Services.AddSingleton<ServerInfinite.PlayerList.PresenceSender>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.PlayerList.PresenceSender>());
     // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic

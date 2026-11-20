@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EXVS2 master - operator</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><h1>EXVS2 MASTER</h1><span class="sub">Operator</span>
+  <div class="right"><span class="muted" id="who"></span><a class="muted" href="/">Public list</a><button id="logout" class="small hidden">Sign out</button></div></header>
+<main>
+<section id="login" class="hidden">
+  <h2>Sign in</h2>
+  <p class="muted" id="loginhelp">Enter the operator password (set it on the master with <code>set-password</code>).</p>
+  <div class="row"><input id="pw" type="password" placeholder="Operator password"><button id="signin">Sign in</button><span id="loginerr" class="chip bad hidden"></span></div>
+</section>
+<div id="app" class="hidden">
+<section>
+  <h2>Overview</h2>
+  <div id="stats"></div>
+  <p class="muted" id="settings"></p>
+</section>
+<section>
+  <h2>Registered servers</h2>
+  <table><thead><tr><th>Name / key</th><th>Region</th><th>Endpoint</th><th class="num">Online</th><th class="num">Search</th><th class="num">Match</th><th>LMs</th><th>Version</th><th>Status</th><th>Last heartbeat</th><th></th></tr></thead>
+  <tbody id="servers"></tbody></table>
+  <p class="muted hidden" id="noservers">No server has sent a heartbeat yet.</p>
+</section>
+<section>
+  <h2>Server keys</h2>
+  <p class="muted">Each matchmaking server that may publish to this master needs its own key. The credential is shown once: paste it into that server's MasterServer key file. Disabling a key hides its server and refuses its heartbeats at once.</p>
+  <div class="row"><input id="label" placeholder="Label, e.g. LA matchmaker" maxlength="40"><button id="addkey">Issue key</button></div>
+  <div id="issued" class="credential hidden"></div>
+  <table style="margin-top:12px"><thead><tr><th>Key id</th><th>Label</th><th>State</th><th>Created</th><th>Last heartbeat</th><th></th></tr></thead><tbody id="keys"></tbody></table>
+</section>
+</div>
+</main>
+<script src="/dom.js"></script>
+<script src="/operator.js"></script>
+</body></html>

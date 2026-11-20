@@ -3205,4 +3205,100 @@
   <data name="lmh_file_missing" xml:space="preserve">
     <value>File not found.</value>
   </data>
+  <data name="op_step_master" xml:space="preserve">
+    <value>Master server</value>
+  </data>
+  <data name="ms_title" xml:space="preserve">
+    <value>Master server (optional)</value>
+  </data>
+  <data name="ms_help" xml:space="preserve">
+    <value>Publish this matchmaking server to an EXVS2 master server so players can find it in their Client's server browser. Off by default; you can switch it off at any time.</value>
+  </data>
+  <data name="ms_benefit" xml:space="preserve">
+    <value>Joining the master server lists your server in every Client's server browser, so more players can find and join it. Later, linked servers can share queues, which gives you a bigger player pool and faster matches. Off by default; your stats stay on your server.</value>
+  </data>
+  <data name="ms_step_help" xml:space="preserve">
+    <value>Optional. You need the master server's address and a server key from its operator. You can skip this and set it up later in Settings.</value>
+  </data>
+  <data name="ms_enable" xml:space="preserve">
+    <value>Publish this server to the master server</value>
+  </data>
+  <data name="ms_url" xml:space="preserve">
+    <value>Master server address</value>
+  </data>
+  <data name="ms_url_help" xml:space="preserve">
+    <value>Given by the master server's operator.</value>
+  </data>
+  <data name="ms_key" xml:space="preserve">
+    <value>Server key</value>
+  </data>
+  <data name="ms_key_help" xml:space="preserve">
+    <value>Paste the key the master server's operator gave you (srv-…:…). It is stored on this PC only and never shown again.</value>
+  </data>
+  <data name="ms_key_set" xml:space="preserve">
+    <value>Key set ({0}). Paste a new key to replace it.</value>
+  </data>
+  <data name="ms_endpoint" xml:space="preserve">
+    <value>This server's public address</value>
+  </data>
+  <data name="ms_endpoint_help" xml:space="preserve">
+    <value>What players add to their Client, e.g. http://your-host:28080. Must be reachable from the internet.</value>
+  </data>
+  <data name="ms_name" xml:space="preserve">
+    <value>Name in the server list</value>
+  </data>
+  <data name="ms_name_help" xml:space="preserve">
+    <value>Empty = this server's name.</value>
+  </data>
+  <data name="ms_region" xml:space="preserve">
+    <value>Region</value>
+  </data>
+  <data name="ms_description" xml:space="preserve">
+    <value>Short description</value>
+  </data>
+  <data name="ms_listed" xml:space="preserve">
+    <value>Show in the public server list</value>
+  </data>
+  <data name="ms_share_lms" xml:space="preserve">
+    <value>Show my public LMs ({0}) in the list</value>
+  </data>
+  <data name="ms_shared_queues" xml:space="preserve">
+    <value>Join shared queues when available</value>
+  </data>
+  <data name="ms_shared_queues_help" xml:space="preserve">
+    <value>Coming in a later update: linked servers match players together for a bigger player pool. Nothing changes until then.</value>
+  </data>
+  <data name="ms_heartbeat" xml:space="preserve">
+    <value>Heartbeat (seconds)</value>
+  </data>
+  <data name="ms_privacy" xml:space="preserve">
+    <value>Only totals are sent: this server's name, region, address, version and how many players are online, searching and in a match, plus your public LMs' names and seat counts. No cards, player names, codes or secrets ever leave this server.</value>
+  </data>
+  <data name="ms_publish_now" xml:space="preserve">
+    <value>Send heartbeat now</value>
+  </data>
+  <data name="ms_clear_key" xml:space="preserve">
+    <value>Remove key</value>
+  </data>
+  <data name="ms_last_ok" xml:space="preserve">
+    <value>Last heartbeat {0}</value>
+  </data>
+  <data name="ms_newer_version" xml:space="preserve">
+    <value>The master server reports a newer server version ({0}); you run {1}.</value>
+  </data>
+  <data name="ms_phase_off" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="ms_phase_listed" xml:space="preserve">
+    <value>Listed on the master server</value>
+  </data>
+  <data name="ms_phase_unlisted" xml:space="preserve">
+    <value>Registered (not in the public list)</value>
+  </data>
+  <data name="ms_phase_error" xml:space="preserve">
+    <value>Can't publish</value>
+  </data>
+  <data name="ms_phase_incomplete" xml:space="preserve">
+    <value>Settings incomplete</value>
+  </data>
 </root>

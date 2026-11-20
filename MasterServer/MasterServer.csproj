@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- exvs2-lobbies 2026-11-19: optional EXVS2 master server (docs/MASTER-SERVER.md). Plain net9.0 so it builds and runs
+       on Linux and Windows: dotnet run -project MasterServer, or publish with -r linux-x64 / -r win-x64. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Exvs2.Master</RootNamespace>
+    <AssemblyName>Exvs2MasterServer</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="MasterServer.Tests" />
+  </ItemGroup>
+</Project>

@@ -207,6 +207,20 @@
       "RestartCommand": [],
       "KeepBackups": 20
     },
+    "MasterServer": {
+      "Enabled": false,
+      "Url": "",
+      "KeyFile": "master_server.key",
+      "PublicName": "",
+      "Region": "",
+      "Description": "",
+      "PublicEndpoint": "",
+      "Listed": true,
+      "ShareLms": true,
+      "SharedQueues": false,
+      "HeartbeatSeconds": 30,
+      "TimeoutSeconds": 10
+    },
     "ServerName": "",
     "GameFolders": {
       "Folders": [],
