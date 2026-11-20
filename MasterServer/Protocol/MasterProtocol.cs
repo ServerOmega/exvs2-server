@@ -38,6 +38,22 @@ public sealed class HeartbeatRequest
     /// <summary>[2026-11-20] Whether this server enforces players' wired / Wi-Fi filters (server policy only: never a
     /// player's adapter, link stats or filter choice). Null = older server that doesn't say.</summary>
     [JsonPropertyName("connFilter")] public ConnFilterInfo? ConnFilter { get; set; }
+    /// <summary>[2026-11-20 region] Fixed region tag (RegionCodes: NA, EU, JP, ...); "" = not set. Players of this
+    /// server show it next to their name.</summary>
+    [JsonPropertyName("regionCode")] public string? RegionCode { get; set; }
+    /// <summary>[2026-11-20 F1] Federation capabilities (docs/FEDERATION.md), e.g. "multi-master-v1". Unknown ones are
+    /// dropped by the master.</summary>
+    [JsonPropertyName("caps")] public List<string>? Caps { get; set; }
+}
+
+/// <summary>[2026-11-20 F1] Capability tokens a server may announce (docs/FEDERATION.md section 12).</summary>
+public static class FedCaps
+{
+    /// <summary>Publishes to several masters (MasterServer.Urls) and is safe to list on all of them.</summary>
+    public const string MultiMaster = "multi-master-v1";
+    public static readonly string[] Known = { MultiMaster };
+    public static List<string> Clean(IEnumerable<string>? caps) =>
+        (caps ?? Array.Empty<string>()).Where(c => Known.Contains(c, StringComparer.Ordinal)).Distinct().ToList();
 }
 
 /// <summary>[2026-11-20] A server's connection-filter policy (ONLINE_MATCHMAKING.md "Connection filter").</summary>
@@ -115,6 +131,10 @@ public sealed class ServerListEntry
     [JsonPropertyName("verified")] public bool Verified { get; set; }
     /// <summary>[2026-11-20] Connection-filter policy (null = the server didn't say).</summary>
     [JsonPropertyName("connFilter")] public ConnFilterInfo? ConnFilter { get; set; }
+    /// <summary>[2026-11-20 region] Fixed region tag or "" (free-form label stays in <c>region</c>).</summary>
+    [JsonPropertyName("regionCode")] public string RegionCode { get; set; } = "";
+    /// <summary>[2026-11-20 F1] Capability tokens (FedCaps).</summary>
+    [JsonPropertyName("caps")] public List<string> Caps { get; set; } = new();
 }
 
 public sealed class ServerListReply

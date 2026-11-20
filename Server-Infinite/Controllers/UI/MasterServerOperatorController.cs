@@ -16,10 +16,16 @@ public class MasterServerOperatorController : BaseController<MasterServerOperato
     private readonly OperatorAccess _access;
     private readonly MasterServerService _svc;
 
-    public MasterServerOperatorController(OperatorAccess access, MasterServerService svc)
+    private readonly IHttpClientFactory _http;
+    private readonly Microsoft.Extensions.Options.IOptions<ServerInfinite.Models.Config.CardServerConfig> _cfg;
+
+    public MasterServerOperatorController(OperatorAccess access, MasterServerService svc, IHttpClientFactory http,
+        Microsoft.Extensions.Options.IOptions<ServerInfinite.Models.Config.CardServerConfig> cfg)
     {
         _access = access;
         _svc = svc;
+        _http = http;
+        _cfg = cfg;
     }
 
     private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
@@ -38,6 +44,16 @@ public class MasterServerOperatorController : BaseController<MasterServerOperato
 
     [HttpPost]
     public ActionResult<MasterServerSaveResponse> Save([FromBody] MasterServerSettingsRequest r) => IsOperator ? _svc.Save(r, IsLoopback) : NotOperator();
+
+    /// <summary>[2026-11-20 region] Operator clicked "Look up": one request from this server to the lookup URL, which
+    /// sees only this server's own address. Never automatic, never a player's address. Saves nothing.</summary>
+    [HttpPost("region-lookup")]
+    public async Task<ActionResult<RegionLookupResponse>> RegionLookup(CancellationToken ct)
+    {
+        if (!IsOperator) return StatusCode(403, new RegionLookupResponse { Error = "Operator only." });
+        var (code, country, error) = await RegionSuggest.LookupAsync(_http.CreateClient("region-lookup"), _cfg.Value.RegionLookupUrl, ct);
+        return new RegionLookupResponse { Success = error is null, Code = code, Country = country, Error = error };
+    }
 
     [HttpPost("publish")]
     public ActionResult<MasterServerSaveResponse> Publish() => IsOperator ? _svc.PublishNow(IsLoopback) : NotOperator();

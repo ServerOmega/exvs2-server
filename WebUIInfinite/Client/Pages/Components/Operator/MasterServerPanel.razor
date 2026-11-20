@@ -38,6 +38,25 @@ else
     {
         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@string.Format(localizer["ms_newer_version"], _v.LatestServerVersion, _v.ServerVersion)</MudAlert>
     }
+    <MudText Typo="Typo.caption" Class="mb-1 d-block">@(string.IsNullOrEmpty(_v.RegionCode) ? localizer["ms_region_code_none"] : string.Format(localizer["ms_region_code"], _v.RegionCode))</MudText>
+    @if (_v.Masters.Count > 0)
+    {
+        @* [2026-11-20 F1] several masters (MasterServer.Urls in server.json) *@
+        <MudText Typo="Typo.body2" Class="mt-1">@string.Format(localizer["ms_masters_title"], _v.Masters.Count)</MudText>
+        <MudSimpleTable Dense="true" Class="mb-2">
+            <tbody>
+            @foreach (var row in _v.Masters)
+            {
+                <tr>
+                    <td>@(ShowAddresses ? row.Url : MaskUrl(row.Url))</td>
+                    <td><MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@RowColor(row.Phase)">@RowText(row)</MudChip></td>
+                    <td>@(row.LastOkUtc is { } rok ? string.Format(localizer["ms_last_ok"], rok.ToLocalTime().ToString("T")) : "")</td>
+                    <td>@(row.KeySet ? (row.LastError ?? "") : localizer["ms_master_nokey"])@(row.KeyFile is { } kf ? " (" + kf + ")" : "")</td>
+                </tr>
+            }
+            </tbody>
+        </MudSimpleTable>
+    }
 
     <MudGrid Spacing="2" Class="mt-1">
         <MudItem xs="12" sm="6">
@@ -108,6 +127,16 @@ else
     }
 
     private string KeyHelp => _v is { KeySet: true } ? string.Format(localizer["ms_key_set"], _v.KeyServerId) : localizer["ms_key_help"];
+
+    private static Color RowColor(string phase) => phase switch { "ok" => Color.Success, "error" => Color.Error, "incomplete" => Color.Warning, _ => Color.Default };
+    private string RowText(MasterServerView.MasterRow r) => r.Phase switch
+    {
+        "ok" => localizer[r.Listed ? "ms_phase_listed" : "ms_phase_unlisted"],
+        "error" => localizer["ms_phase_error"],
+        "incomplete" => localizer["ms_phase_incomplete"],
+        _ => localizer["ms_phase_off"],
+    };
+    private static string MaskUrl(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Scheme + "://" + new string('•', 6) + (u.IsDefaultPort ? "" : ":" + u.Port) : "••••••";
 
     private Color PhaseColor => _v?.Phase switch { "ok" => Color.Success, "error" => Color.Error, "incomplete" => Color.Warning, _ => Color.Default };
     private string PhaseText => _v?.Phase switch

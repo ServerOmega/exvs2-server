@@ -38,6 +38,10 @@ public sealed class MasterPublisher : IHostedService, IDisposable
         public string? LatestServerVersion { get; set; }
         public string? LatestGameDataVersion { get; set; }
         public int Sent { get; set; }
+        /// <summary>[2026-11-20 F1] Master address this state is for (per-master list only).</summary>
+        public string? Url { get; set; }
+        /// <summary>[2026-11-20 F1] One entry per master when publishing to several (the fields above = the first).</summary>
+        public List<State> Masters { get; set; } = new();
     }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -46,14 +50,14 @@ public sealed class MasterPublisher : IHostedService, IDisposable
     private readonly ILogger<MasterPublisher>? _log;
     private readonly Func<DateTime> _utc;
     private readonly string _baseDir;
-    private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly object _gate = new();
     private State _state = new();
     private CancellationTokenSource? _stop;
     private Task? _loop;
-    /// <summary>Master + credential we last registered with (deregister goes there after a switch-off).</summary>
-    private (string Url, string Id, byte[] Key)? _registered;
-    private int _askedSeconds;
+    /// <summary>Masters + credentials we registered with (deregister goes there after a switch-off or removal).</summary>
+    private readonly Dictionary<string, (string Id, byte[] Key)> _registered = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _asked = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, State> _per = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _wake = new(0, 1);
 
     public MasterPublisher(IMasterHeartbeatSource src, HttpClient http, string baseDir, ILogger<MasterPublisher>? log = null, Func<DateTime>? utcNow = null)
@@ -71,24 +75,64 @@ public sealed class MasterPublisher : IHostedService, IDisposable
     {
         Phase = s.Phase, LastOkUtc = s.LastOkUtc, LastAttemptUtc = s.LastAttemptUtc, LastError = s.LastError, Listed = s.Listed, ServerId = s.ServerId,
         Warnings = s.Warnings.ToList(), LatestServerVersion = s.LatestServerVersion, LatestGameDataVersion = s.LatestGameDataVersion, Sent = s.Sent,
+        Url = s.Url, Masters = s.Masters.Select(Clone).ToList(),
     };
 
     public static string KeyPath(string baseDir, MasterServerConfigurations m) =>
-        Path.GetFullPath(Path.Combine(baseDir, string.IsNullOrWhiteSpace(m.KeyFile) ? "master_server.key" : m.KeyFile.Trim()));
+        KeyPath(baseDir, Targets(m).FirstOrDefault()?.KeyFile ?? (string.IsNullOrWhiteSpace(m.KeyFile) ? "master_server.key" : m.KeyFile.Trim()));
 
-    /// <summary>Why publishing can't run with these settings (null = ready).</summary>
-    public static string? Problem(MasterServerConfigurations m, string baseDir, out (string Id, byte[] Key)? cred)
+    /// <summary>[2026-11-20 F1] One master to publish to and the key file for it (each master issues its own key).</summary>
+    public sealed record Target(string Url, string KeyFile);
+
+    public const int MaxMasters = 5;
+
+    /// <summary>[2026-11-20 F1] Masters to publish to: the old single <c>Url</c> (with <c>KeyFile</c>) first, then
+    /// <c>Urls</c> with the key file at the same index in <c>KeyFiles</c> (default master_server.N.key, N = 2, 3, ...).
+    /// Same master twice = once; at most MaxMasters.</summary>
+    public static List<Target> Targets(MasterServerConfigurations m)
+    {
+        var list = new List<Target>();
+        void Add(string? url, string? keyFile)
+        {
+            if (list.Count >= MaxMasters || !TryMasterUri(url, out var u)) return;
+            var norm = u.ToString().TrimEnd('/');
+            if (list.Any(t => string.Equals(t.Url, norm, StringComparison.OrdinalIgnoreCase))) return;
+            list.Add(new Target(norm, string.IsNullOrWhiteSpace(keyFile) ? "master_server.key" : keyFile.Trim()));
+        }
+        Add(m.Url, m.KeyFile);
+        var urls = m.Urls ?? new();
+        for (var i = 0; i < urls.Count; i++)
+        {
+            var kf = m.KeyFiles is { } k && i < k.Count && !string.IsNullOrWhiteSpace(k[i]) ? k[i] : null;
+            // With no old Url, the first Urls entry keeps the old KeyFile so a one-master setup moved into Urls still works.
+            kf ??= list.Count == 0 ? m.KeyFile : $"master_server.{list.Count + 1}.key";
+            Add(urls[i], kf);
+        }
+        return list;
+    }
+
+    public static string KeyPath(string baseDir, string keyFile) => Path.GetFullPath(Path.Combine(baseDir, keyFile));
+
+    public static string? ReadCredential(string baseDir, string keyFile, out (string Id, byte[] Key)? cred)
     {
         cred = null;
-        if (!TryMasterUri(m.Url, out _)) return "Set the master server address (http:// or https://).";
-        if (string.IsNullOrWhiteSpace(m.PublicEndpoint)) return "Set this server's public address (what players add, e.g. http://your-host:28080).";
-        var path = KeyPath(baseDir, m);
         string text;
-        try { text = File.Exists(path) ? File.ReadAllText(path) : ""; }
+        try { var path = KeyPath(baseDir, keyFile); text = File.Exists(path) ? File.ReadAllText(path) : ""; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "The master server key file can't be read."; }
         if (!MasterSigning.TryParseCredential(text, out var id, out var key)) return "Paste the server key you got from the master server's operator.";
         cred = (id, key);
         return null;
+    }
+
+    /// <summary>Why publishing can't run with these settings (null = ready). Checks the first master; others are
+    /// checked per pass and reported per master.</summary>
+    public static string? Problem(MasterServerConfigurations m, string baseDir, out (string Id, byte[] Key)? cred)
+    {
+        cred = null;
+        var targets = Targets(m);
+        if (targets.Count == 0) return "Set the master server address (http:// or https://).";
+        if (string.IsNullOrWhiteSpace(m.PublicEndpoint)) return "Set this server's public address (what players add, e.g. http://your-host:28080).";
+        return ReadCredential(baseDir, targets[0].KeyFile, out cred);
     }
 
     public static bool TryMasterUri(string? url, out Uri uri)
@@ -115,7 +159,7 @@ public sealed class MasterPublisher : IHostedService, IDisposable
         await Deregister(cts.Token);
     }
 
-    public void Dispose() { _stop?.Dispose(); _sendGate.Dispose(); _wake.Dispose(); }
+    public void Dispose() { _stop?.Dispose(); _wake.Dispose(); }
 
     /// <summary>Settings changed or "Publish now": run a pass right away.</summary>
     public void Wake() { try { if (_wake.CurrentCount == 0) _wake.Release(); } catch (SemaphoreFullException) { } }
@@ -133,7 +177,7 @@ public sealed class MasterPublisher : IHostedService, IDisposable
         }
     }
 
-    /// <summary>One pass. Returns seconds until the next one.</summary>
+    /// <summary>One pass (all masters in parallel). Returns seconds until the next one.</summary>
     public async Task<int> RunOnce(CancellationToken ct)
     {
         var cfg = _src.Config();
@@ -141,46 +185,91 @@ public sealed class MasterPublisher : IHostedService, IDisposable
         if (!m.Enabled)
         {
             await Deregister(ct);
-            Set(s => { s.Phase = "off"; s.LastError = null; s.Warnings.Clear(); s.Listed = false; });
+            lock (_gate) _per.Clear();
+            Set(s => { s.Phase = "off"; s.LastError = null; s.Warnings.Clear(); s.Listed = false; s.Masters.Clear(); });
             return 30;
         }
-        var problem = Problem(m, _baseDir, out var cred);
+        var problem = Problem(m, _baseDir, out _);
         if (problem is not null)
         {
             await Deregister(ct);
-            Set(s => { s.Phase = "incomplete"; s.LastError = problem; s.Listed = false; });
+            lock (_gate) _per.Clear();
+            Set(s => { s.Phase = "incomplete"; s.LastError = problem; s.Listed = false; s.Masters.Clear(); });
             return 30;
         }
-        TryMasterUri(m.Url, out var master);
-        var masterUrl = master.ToString().TrimEnd('/');
-        // Switched to another master or key: leave the old one first.
-        if (_registered is { } r && (r.Url != masterUrl || r.Id != cred!.Value.Id)) await Deregister(ct);
+        var targets = Targets(m);
+        // Masters that were removed, or whose key changed: leave them first.
+        var creds = new Dictionary<string, (string Id, byte[] Key)?>(StringComparer.OrdinalIgnoreCase);
+        var credProblems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var t in targets)
+        {
+            var p = ReadCredential(_baseDir, t.KeyFile, out var c);
+            creds[t.Url] = c;
+            if (p is not null) credProblems[t.Url] = p;
+        }
+        List<(string Url, string Id, byte[] Key)> leave;
+        lock (_gate)
+            leave = _registered.Where(r => !creds.TryGetValue(r.Key, out var c) || c is null || c.Value.Id != r.Value.Id)
+                .Select(r => (r.Key, r.Value.Id, r.Value.Key)).ToList();
+        foreach (var l in leave) await DeregisterOne(l.Url, l.Id, l.Key, ct);
+        lock (_gate) foreach (var u in _per.Keys.Where(u => !creds.ContainsKey(u)).ToList()) _per.Remove(u);
 
         var hb = Build(cfg);
-        var (ok, reply, error) = await Send(masterUrl, MasterSigning.HeartbeatPath, cred!.Value.Id, cred.Value.Key, hb, m.TimeoutSeconds, ct);
+        var waits = await Task.WhenAll(targets.Select(t => OneMaster(t, creds[t.Url], credProblems.GetValueOrDefault(t.Url), hb, m, ct)));
+        lock (_gate)
+        {
+            var states = targets.Select(t => _per.TryGetValue(t.Url, out var st) ? Clone(st) : new State { Url = t.Url }).ToList();
+            var first = states[0];
+            _state = Clone(first);
+            _state.Masters = targets.Count > 1 ? states : new();
+        }
+        return waits.Min();
+    }
+
+    private async Task<int> OneMaster(Target t, (string Id, byte[] Key)? cred, string? credProblem, HeartbeatRequest hb, MasterServerConfigurations m, CancellationToken ct)
+    {
         var now = _utc();
+        if (cred is null)
+        {
+            Per(t.Url, s => { s.Phase = "incomplete"; s.LastError = credProblem ?? "No key for this master."; s.Listed = false; });
+            return 30;
+        }
+        var (ok, reply, error) = await Send(t.Url, MasterSigning.HeartbeatPath, cred.Value.Id, cred.Value.Key, hb, m.TimeoutSeconds, ct);
+        now = _utc();
+        int asked;
         if (ok && reply is not null)
         {
-            _registered = (masterUrl, cred.Value.Id, cred.Value.Key);
-            _askedSeconds = reply.HeartbeatSeconds;
-            Set(s =>
+            lock (_gate) { _registered[t.Url] = cred.Value; _asked[t.Url] = reply.HeartbeatSeconds; }
+            Per(t.Url, s =>
             {
                 var first = s.Phase != "ok";
                 s.Phase = "ok"; s.LastOkUtc = now; s.LastAttemptUtc = now; s.LastError = null; s.Listed = reply.Listed; s.ServerId = reply.ServerId;
                 s.Warnings = reply.Warnings ?? new(); s.LatestServerVersion = reply.LatestServerVersion; s.LatestGameDataVersion = reply.LatestGameDataVersion; s.Sent++;
-                if (first) _log?.LogInformation("master server: published as {Id} ({Listed})", reply.ServerId, reply.Listed ? "listed" : "unlisted");
+                if (first) _log?.LogInformation("master server: published to {Master} as {Id} ({Listed})", Host(t.Url), reply.ServerId, reply.Listed ? "listed" : "unlisted");
             });
         }
         else
         {
-            Set(s =>
+            Per(t.Url, s =>
             {
-                if (s.LastError != error) _log?.LogWarning("master server: heartbeat failed: {Error}", error);
+                if (s.LastError != error) _log?.LogWarning("master server: heartbeat to {Master} failed: {Error}", Host(t.Url), error);
                 s.Phase = "error"; s.LastAttemptUtc = now; s.LastError = error;
             });
         }
-        var every = _askedSeconds > 0 ? _askedSeconds : m.HeartbeatSeconds;
+        lock (_gate) asked = _asked.GetValueOrDefault(t.Url);
+        var every = asked > 0 ? asked : m.HeartbeatSeconds;
         return ok ? Math.Clamp(every, 10, 300) : Math.Clamp(every * 2, 20, 120);
+    }
+
+    private static string Host(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Authority : url;
+
+    private void Per(string url, Action<State> edit)
+    {
+        lock (_gate)
+        {
+            if (!_per.TryGetValue(url, out var st)) _per[url] = st = new State { Url = url };
+            edit(st);
+        }
     }
 
     public HeartbeatRequest Build(CardServerConfig cfg)
@@ -201,21 +290,28 @@ public sealed class MasterPublisher : IHostedService, IDisposable
             SharedQueues = m.SharedQueues,
             Boot = st.Boot,
             ConnFilter = _src.ConnFilter(),
+            RegionCode = RegionCodes.Clean(cfg.RegionCode),
+            Caps = new() { FedCaps.MultiMaster },
         };
     }
 
     private async Task Deregister(CancellationToken ct)
     {
-        if (_registered is not { } r) return;
-        _registered = null;
-        var (ok, _, error) = await Send(r.Url, MasterSigning.DeregisterPath, r.Id, r.Key, new { }, 5, ct);
-        if (ok) _log?.LogInformation("master server: left the master list");
-        else _log?.LogDebug("master server: deregister failed: {Error}", error);
+        List<(string Url, string Id, byte[] Key)> all;
+        lock (_gate) all = _registered.Select(r => (r.Key, r.Value.Id, r.Value.Key)).ToList();
+        await Task.WhenAll(all.Select(r => DeregisterOne(r.Url, r.Id, r.Key, ct)));
+    }
+
+    private async Task DeregisterOne(string url, string id, byte[] key, CancellationToken ct)
+    {
+        lock (_gate) { _registered.Remove(url); _asked.Remove(url); }
+        var (ok, _, error) = await Send(url, MasterSigning.DeregisterPath, id, key, new { }, 5, ct);
+        if (ok) _log?.LogInformation("master server: left the list on {Master}", Host(url));
+        else _log?.LogDebug("master server: deregister on {Master} failed: {Error}", Host(url), error);
     }
 
     private async Task<(bool Ok, HeartbeatReply? Reply, string? Error)> Send(string masterUrl, string path, string id, byte[] key, object body, int timeoutSeconds, CancellationToken ct)
     {
-        await _sendGate.WaitAsync(ct);
         try
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(body, Json);
@@ -248,7 +344,6 @@ public sealed class MasterPublisher : IHostedService, IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return (false, null, "The master server didn't answer in time."); }
         catch (HttpRequestException ex) { return (false, null, "Can't reach the master server: " + ex.Message); }
-        finally { _sendGate.Release(); }
     }
 
     private void Set(Action<State> edit) { lock (_gate) edit(_state); }

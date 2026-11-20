@@ -222,6 +222,7 @@
       "TimeoutSeconds": 10
     },
     "ServerName": "",
+    "RegionCode": "",
     "GameFolders": {
       "Folders": [],
       "AllowBrowse": true

@@ -33,6 +33,22 @@ public class MasterServerView
     public string? Problem { get; set; }
     public int PublicLmCount { get; set; }
     public string ServerVersion { get; set; } = "";
+    /// <summary>[2026-11-20 region] The region code sent with heartbeats ("" = none; set under Settings, Server name).</summary>
+    public string RegionCode { get; set; } = "";
+    /// <summary>[2026-11-20 F1] One row per master when publishing to several (MasterServer.Urls); empty = one master.</summary>
+    public List<MasterRow> Masters { get; set; } = new();
+
+    public class MasterRow
+    {
+        public string Url { get; set; } = "";
+        public bool KeySet { get; set; }
+        /// <summary>Only for a browser on the server's PC.</summary>
+        public string? KeyFile { get; set; }
+        public string Phase { get; set; } = "off";
+        public DateTime? LastOkUtc { get; set; }
+        public string? LastError { get; set; }
+        public bool Listed { get; set; }
+    }
 }
 
 public class MasterServerSaveResponse

@@ -6,6 +6,8 @@ namespace Exvs2.Master.Registry;
 public sealed class ListFilter
 {
     public string? Region { get; set; }
+    /// <summary>[2026-11-20 region] Exact region code (NA, EU, ...).</summary>
+    public string? RegionCode { get; set; }
     public string? GameVersion { get; set; }
     /// <summary>Server version prefix, e.g. "0.7" or "0.7.0+abc1234".</summary>
     public string? Version { get; set; }
@@ -94,6 +96,8 @@ public sealed class ServerRegistry
             Online = Count(req.Online), Searching = Count(req.Searching), InMatch = Count(req.InMatch), Matches = Count(req.Matches),
             Lms = lms, Listed = req.Listed, SharedQueues = req.SharedQueues, Boot = CleanVersion(req.Boot) is { Length: > 0 } b ? b : null,
             ConnFilter = req.ConnFilter?.Cleaned(),
+            RegionCode = RegionCodes.Clean(req.RegionCode),
+            Caps = FedCaps.Clean(req.Caps),
         };
         var now = _clock.UtcNow;
         lock (_gate)
@@ -174,6 +178,7 @@ public sealed class ServerRegistry
         lock (_gate) rows = _entries.Values.Where(e => e.Data.Listed && !IsStale(e, now, o) && keyEnabled(e.Id)).Select(Clone).ToList();
         if (o.RequireVerified || f.VerifiedOnly) rows = rows.Where(e => e.Verified);
         if (!string.IsNullOrWhiteSpace(f.Region)) rows = rows.Where(e => e.Data.Region.Equals(f.Region.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(f.RegionCode)) { var rc = RegionCodes.Clean(f.RegionCode); rows = rows.Where(e => rc.Length > 0 && e.Data.RegionCode == rc); }
         if (!string.IsNullOrWhiteSpace(f.GameVersion)) rows = rows.Where(e => e.Data.GameVersion.Equals(f.GameVersion.Trim(), StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(f.Version)) rows = rows.Where(e => e.Data.Version.StartsWith(f.Version.Trim(), StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(f.Q))
@@ -202,5 +207,7 @@ public sealed class ServerRegistry
         Matches = e.Data.Matches, Lms = e.Data.Lms.Select(l => new LmSummary { Id = l.Id, Name = l.Name, MaxCabs = l.MaxCabs, Group = l.Group }).ToList(),
         FirstSeen = e.FirstSeen, LastSeen = e.LastSeen, Verified = e.Verified,
         ConnFilter = e.Data.ConnFilter?.Cleaned(),
+        RegionCode = RegionCodes.Clean(e.Data.RegionCode),
+        Caps = FedCaps.Clean(e.Data.Caps),
     };
 }

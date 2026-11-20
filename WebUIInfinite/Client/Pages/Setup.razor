@@ -53,6 +53,7 @@
                 case "name":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_name_help"]</MudText>
                     <MudTextField T="string" @bind-Value="_name" Label="@localizer["op_name"]" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="40" Immediate="true" Counter="40" />
+                    <RegionPicker View="_view" @bind-Value="_region" />
                     break;
                 case "matchmaking":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_mm_help"]</MudText>
@@ -95,6 +96,7 @@
                     <MudSimpleTable Dense="true" Elevation="0" Class="mb-2">
                         <tbody>
                             <tr><td>@localizer["op_name"]</td><td>@(string.IsNullOrEmpty(_view.ServerName) ? "—" : _view.ServerName)</td></tr>
+                            <tr><td>@localizer["rg_label"]</td><td>@(string.IsNullOrEmpty(_view.RegionCode) ? "—" : _view.RegionCode)</td></tr>
                             <tr><td>@localizer["op_step_matchmaking"]</td><td>@(_view.MatchIsBuiltin ? localizer["op_mm_builtin"] : _view.MatchServerName ?? OperatorApi.Mask(_view.MatchUrl))</td></tr>
                             <tr><td>@localizer["op_step_tagsecret"]</td><td>@localizer[_view.TagSecretSet ? "op_tag_set" : "op_tag_not_set"]</td></tr>
                             <tr><td>@localizer["op_img_folder"]</td><td>@(string.IsNullOrEmpty(_view.ImagesFolder) ? "—" : _view.ImagesFolder)</td></tr>
@@ -134,6 +136,7 @@
     private int _step;
     private bool _busy, _ok;
     private string? _message;
+    private string _region = "";
     private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "", _pw1 = "", _pw2 = "";
     private string? _mmServer;
     private int _gameCount;
@@ -155,6 +158,8 @@
     private void Fill(OperatorSettingsView v)
     {
         _name = v.ServerName;
+        // Pre-fill with the saved tag, else the time-zone guess; saving the step confirms it.
+        _region = !string.IsNullOrEmpty(v.RegionCode) ? v.RegionCode : v.RegionSuggestion;
         _mmMode = v.MatchIsBuiltin ? "builtin" : v.MatchServerName is not null ? "list" : "custom";
         _mmServer = v.MatchServerName ?? v.Servers.FirstOrDefault()?.Name;
         _mmCustom = v.MatchIsBuiltin || v.MatchServerName is not null ? "" : v.MatchUrl;
@@ -186,7 +191,7 @@
         var r = new OperatorSetupStepRequest { Step = Steps[_step] };
         switch (Steps[_step])
         {
-            case "name": r.ServerName = _name; break;
+            case "name": r.ServerName = _name; r.RegionCode = _region; break;
             case "matchmaking": (r.MatchUrl, r.MatchServerName) = MatchmakingChoice.ToRequest(_mmMode, _mmServer, _mmCustom); break;
             case "tagsecret": r.TagSecret = _tagSecret; break;
             case "images": r.ImagesFolder = _images; break;

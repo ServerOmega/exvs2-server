@@ -242,6 +242,24 @@ public class RegistryTests
     }
 
     [Fact]
+    public void Region_code_and_caps_are_cleaned_listed_and_filterable()
+    {
+        var r = Reg();
+        var a = Hb("A", "a.example.net"); a.RegionCode = "na"; a.Caps = new() { "multi-master-v1", "evil-cap", "multi-master-v1" };
+        var b = Hb("B", "b.example.net"); b.RegionCode = "Mars";
+        var c = Hb("C", "c.example.net");   // older server
+        Assert.True(r.Upsert("srv-a", "a", a, "x").Ok); Assert.True(r.Upsert("srv-b", "b", b, "x").Ok); Assert.True(r.Upsert("srv-c", "c", c, "x").Ok);
+        var rows = r.Query(new ListFilter(), _ => true).ToDictionary(x => x.Name);
+        Assert.Equal("NA", rows["A"].RegionCode);
+        Assert.Equal(new[] { "multi-master-v1" }, rows["A"].Caps);
+        Assert.Equal("", rows["B"].RegionCode);
+        Assert.Equal("", rows["C"].RegionCode);
+        Assert.Empty(rows["C"].Caps);
+        Assert.Equal("A", Assert.Single(r.Query(new ListFilter { RegionCode = "na" }, _ => true)).Name);
+        Assert.Empty(r.Query(new ListFilter { RegionCode = "Mars" }, _ => true));
+    }
+
+    [Fact]
     public void Connection_filter_policy_is_listed_and_filterable()
     {
         var r = Reg();

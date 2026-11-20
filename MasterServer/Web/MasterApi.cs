@@ -82,7 +82,7 @@ public static class MasterApi
             var q = h.Request.Query;
             var f = new ListFilter
             {
-                Region = q["region"], GameVersion = q["gameVersion"], Version = q["version"], Q = q["q"], Sort = q["sort"],
+                Region = q["region"], RegionCode = q["regionCode"], GameVersion = q["gameVersion"], Version = q["version"], Q = q["q"], Sort = q["sort"],
                 MinOnline = int.TryParse(q["minOnline"], out var mo) ? mo : 0,
                 HasLms = q["hasLms"] == "1" || string.Equals(q["hasLms"], "true", StringComparison.OrdinalIgnoreCase),
                 ConnFilterOnly = q["connFilter"] == "1" || string.Equals(q["connFilter"], "true", StringComparison.OrdinalIgnoreCase),

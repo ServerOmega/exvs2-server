@@ -52,6 +52,9 @@ public sealed class OperatorSettingsService
 
     public bool SetupCompleted => _live.WebSetup.Completed;
 
+    private static ServerInfinite.MasterList.RegionSuggest.Suggestion Suggest(CardServerConfig f) =>
+        ServerInfinite.MasterList.RegionSuggest.Offline(f, ServerInfinite.MasterList.RegionSuggest.SystemZone());
+
     public OperatorStatusResponse Status(IPAddress? remote, string? session) => new()
     {
         IsOperator = _access.IsOperator(remote, session),
@@ -98,6 +101,11 @@ public sealed class OperatorSettingsService
             },
             ConnFilter = ConnView(f),
             RestartNeeded = RestartNeeded(f),
+            RegionCode = Exvs2.Master.Protocol.RegionCodes.Clean(f.RegionCode),
+            RegionSuggestion = Suggest(f).Code,
+            RegionSuggestionSource = Suggest(f).Source,
+            RegionSuggestionDetail = Suggest(f).Detail,
+            Regions = Exvs2.Master.Protocol.RegionCodes.All.Select(x => new OperatorRegionOption { Code = x.Code, Name = x.Name, Covers = x.Covers }).ToList(),
             LabelerAvailable = _labeler.Available,
         };
     }
@@ -154,6 +162,7 @@ public sealed class OperatorSettingsService
         var res = _store.Update(s =>
         {
             if (r.ServerName is not null) s["ServerName"] = r.ServerName.Trim();
+            if (r.RegionCode is not null) s["RegionCode"] = Exvs2.Master.Protocol.RegionCodes.Clean(r.RegionCode);
             if (match is { } mm)
             {
                 var om = ServerJsonStore.Obj(s, "OnlineMatching");
@@ -223,6 +232,7 @@ public sealed class OperatorSettingsService
 
         // Live where the running server reads the value per request.
         if (r.ServerName is not null) { _live.ServerName = r.ServerName.Trim(); applied.Add("Server name"); }
+        if (r.RegionCode is not null) { _live.RegionCode = Exvs2.Master.Protocol.RegionCodes.Clean(r.RegionCode); applied.Add("Region"); }
         if (r.ImagesFolder is not null) { _live.WebSetup.ImagesFolder = r.ImagesFolder.Trim(); applied.Add("Images folder"); }
         if (passwordHash is not null)
         {
@@ -263,6 +273,8 @@ public sealed class OperatorSettingsService
         match = null;
         passwordHash = null;
         if (r.ConnFilter is { } cfv && ConnFilterProblem(cfv) is { } cfp) return cfp;
+        if (!string.IsNullOrWhiteSpace(r.RegionCode) && Exvs2.Master.Protocol.RegionCodes.Clean(r.RegionCode).Length == 0)
+            return "Pick a region from the list (docs/REGIONS.md).";
         if (r.ServerName is { } n)
         {
             var t = n.Trim();
@@ -377,7 +389,7 @@ public sealed class OperatorSettingsService
             var only = new OperatorSettingsRequest();
             switch (step)
             {
-                case "name": only.ServerName = r.ServerName ?? ""; break;
+                case "name": only.ServerName = r.ServerName ?? ""; only.RegionCode = r.RegionCode; break;
                 case "matchmaking": only.MatchServerName = r.MatchServerName; only.MatchUrl = r.MatchUrl ?? (string.IsNullOrWhiteSpace(r.MatchServerName) ? "" : null); break;
                 case "tagsecret":
                     if (string.IsNullOrEmpty(r.TagSecret)) return Fail("Invalid", "Paste the online tag secret, or skip this step.");

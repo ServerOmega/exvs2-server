@@ -382,7 +382,11 @@ try
         };
     });
     // exvs2-lobbies 2026-11-18: public GET /players + card-server presence
-    builder.Services.AddSingleton<ServerInfinite.Matchmaking.PlayerPresenceStore>();
+    // [2026-11-20 region] the live config object: a region saved in Settings shows on /players at once
+    builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.PlayerPresenceStore
+    {
+        RegionCode = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.RegionCode,
+    });
     builder.Services.AddSingleton(sp =>
     {
         var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
@@ -422,6 +426,7 @@ try
     });
     builder.Services.AddHostedService<ServerInfinite.Matchmaking.LinkProbeServer>();
     // exvs2-lobbies 2026-11-19: opt-in master server publishing (MasterServer.*, off by default; docs/MASTER-SERVER.md)
+    builder.Services.AddHttpClient("region-lookup").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
     builder.Services.AddHttpClient("master").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
     builder.Services.AddSingleton<ServerInfinite.MasterList.IMasterHeartbeatSource>(sp => new ServerInfinite.MasterList.MasterHeartbeatSource(
         sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<IOptions<CardServerConfig>>().Value,

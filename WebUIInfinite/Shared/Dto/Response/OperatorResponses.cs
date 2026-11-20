@@ -63,6 +63,31 @@ public class OperatorSettingsView
     /// <summary>Saved settings the running server picks up only after a restart (e.g. "Matchmaking server").</summary>
     public List<string> RestartNeeded { get; set; } = new();
     public bool LabelerAvailable { get; set; }
+    /// <summary>[2026-11-20 region] Saved region tag ("" = none).</summary>
+    public string RegionCode { get; set; } = "";
+    /// <summary>[2026-11-20 region] Offline guess from the time zone ("" = none); the operator confirms it.</summary>
+    public string RegionSuggestion { get; set; } = "";
+    /// <summary>roomTimeZone | systemTimeZone | none</summary>
+    public string RegionSuggestionSource { get; set; } = "none";
+    /// <summary>The time zone the guess came from (not secret).</summary>
+    public string? RegionSuggestionDetail { get; set; }
+    public List<OperatorRegionOption> Regions { get; set; } = new();
+}
+
+public class OperatorRegionOption
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Covers { get; set; } = "";
+}
+
+/// <summary>[2026-11-20 region] Result of the operator-clicked lookup of the server's own country.</summary>
+public class RegionLookupResponse
+{
+    public bool Success { get; set; }
+    public string Code { get; set; } = "";
+    public string? Country { get; set; }
+    public string? Error { get; set; }
 }
 
 public class OperatorSaveResponse

@@ -51,6 +51,18 @@ public sealed class MasterServerService
             LastError = m.Enabled ? st.LastError : null, ListedOnMaster = m.Enabled && st.Phase == "ok" && st.Listed, Warnings = st.Warnings,
             LatestServerVersion = st.LatestServerVersion, LatestGameDataVersion = st.LatestGameDataVersion,
             Problem = problem, PublicLmCount = m.ShareLms ? _src.PublicLms().Count : 0, ServerVersion = BuildInfo.Version,
+            RegionCode = RegionCodes.Clean(cfg.RegionCode),
+            Masters = MasterPublisher.Targets(m).Count > 1 ? MasterPublisher.Targets(m).Select(t =>
+            {
+                var ps = st.Masters.FirstOrDefault(x => string.Equals(x.Url, t.Url, StringComparison.OrdinalIgnoreCase));
+                return new MasterServerView.MasterRow
+                {
+                    Url = t.Url, KeySet = MasterPublisher.ReadCredential(_baseDir, t.KeyFile, out _) is null,
+                    KeyFile = isLoopback ? MasterPublisher.KeyPath(_baseDir, t.KeyFile) : null,
+                    Phase = m.Enabled ? ps?.Phase ?? "pending" : "off", LastOkUtc = ps?.LastOkUtc,
+                    LastError = m.Enabled ? ps?.LastError : null, Listed = ps is { Phase: "ok", Listed: true },
+                };
+            }).ToList() : new(),
         };
     }
 
@@ -122,6 +134,7 @@ public sealed class MasterServerService
         var next = new MasterServerConfigurations
         {
             Enabled = r.Enabled ?? before.Enabled, Url = r.Url?.Trim() ?? before.Url, KeyFile = before.KeyFile,
+            Urls = before.Urls, KeyFiles = before.KeyFiles,
             PublicEndpoint = r.PublicEndpoint?.Trim() ?? before.PublicEndpoint,
         };
         var turningOn = r.Enabled == true && !before.Enabled;

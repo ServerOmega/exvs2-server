@@ -75,7 +75,9 @@ public sealed record PlayerListRow(
     [property: JsonPropertyName("favMsId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint FavMsId = 0,
     [property: JsonPropertyName("badgeId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint BadgeId = 0,
     // [2026-11-20 quality] connection bars 1-5 measured by this server (null = not measured / bars off; never raw numbers)
-    [property: JsonPropertyName("bars"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Bars = null);
+    [property: JsonPropertyName("bars"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Bars = null,
+    // [2026-11-20 region] the player's home region tag (this server's RegionCode, docs/REGIONS.md); left out when unset
+    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null);
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
 public sealed record PlayerListReply(
@@ -88,7 +90,8 @@ public sealed record PlayerListReply(
     [property: JsonPropertyName("updatedAt")] DateTime UpdatedAt,
     [property: JsonPropertyName("cacheSeconds")] int CacheSeconds,
     [property: JsonPropertyName("players")] IReadOnlyList<PlayerListRow> Players,
-    [property: JsonPropertyName("truncated"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Truncated = false);
+    [property: JsonPropertyName("truncated"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Truncated = false,
+    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null);
 
 /// <summary>Live cabinet from the matchmaker queue / recent rooms (internal; not serialized).</summary>
 public readonly record struct LiveCabinet(uint AmId, string State, string WorldName, uint ClassId);
@@ -185,6 +188,10 @@ public sealed class PlayerPresenceStore
     /// matchmaker filters on and the bars (0 = not measured). Null = show what the card server reported (probes off).</summary>
     public Func<uint, double, (string Link, int Bars)?>? MeasuredLink { get; set; }
 
+    /// <summary>[2026-11-20 region] This server's region code (operator setting, read per build so a change in Settings
+    /// shows at once). Every player listed here gets it: the home server's region, not anything the player reports.</summary>
+    public Func<string?>? RegionCode { get; set; }
+
     public static string NormBadge(string? value, string a, string b, string fallback)
     {
         var v = (value ?? "").Trim().ToLowerInvariant();
@@ -198,6 +205,8 @@ public sealed class PlayerPresenceStore
         if (maxPlayers <= 0) maxPlayers = DefaultMaxPlayers;
         List<PlayerListRow> rows;
         bool truncated;
+        string? region = null;
+        try { region = Exvs2.Master.Protocol.RegionCodes.Clean(RegionCode?.Invoke()) is { Length: > 0 } rc ? rc : null; } catch (Exception) { }
         lock (_gate)
         {
             foreach (var id in _byPilot.Where(kv => now - kv.Value.At > ttl).Select(kv => kv.Key).ToList())
@@ -219,7 +228,7 @@ public sealed class PlayerPresenceStore
                 }
                 if (cab.AmId != 0) used.Add(cab.AmId);
                 var row = ToRow(h, cab.State, string.IsNullOrEmpty(cab.WorldName) ? null : cab.WorldName,
-                    cab.ClassId, Measured(cab.AmId, h, now));
+                    cab.ClassId, Measured(cab.AmId, h, now), region);
                 if (cab.State == "searching") searching.Add(row);
                 else inMatch.Add(row);
             }
@@ -227,7 +236,7 @@ public sealed class PlayerPresenceStore
             foreach (var kv in _byPilot)
             {
                 if (used.Contains(kv.Key) || kv.Value.Hidden) continue;
-                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now)));
+                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), region));
             }
 
             var all = new List<PlayerListRow>(searching.Count + inMatch.Count + idle.Count);
@@ -239,7 +248,7 @@ public sealed class PlayerPresenceStore
         }
 
         return new PlayerListReply(MatchmakerStatus.ServiceName, version, counts.Online, counts.Searching,
-            counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated);
+            counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated, region);
     }
 
     private (string Link, int Bars)? Measured(uint pilot, Held? h, double now)
@@ -248,7 +257,7 @@ public sealed class PlayerPresenceStore
         try { return MeasuredLink(pilot, now); } catch (Exception) { return null; }
     }
 
-    private static PlayerListRow ToRow(Held? h, string state, string? mode, uint liveClass, (string Link, int Bars)? measured = null)
+    private static PlayerListRow ToRow(Held? h, string state, string? mode, uint liveClass, (string Link, int Bars)? measured = null, string? region = null)
     {
         var name = h is null || string.IsNullOrEmpty(h.Name) ? null : h.Name;
         // [2026-11-20 quality] with probes on, the list shows the server's own word, not the card server's badge
@@ -261,6 +270,6 @@ public sealed class PlayerPresenceStore
         var classId = liveClass > 0 ? liveClass : cardClass;
         var grade = h is not null && classId > 0 && classId == cardClass ? h.Grade : 0;
         return new PlayerListRow(name, state, mode, connection, quality, classId,
-            h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0, measured?.Bars);
+            h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0, measured?.Bars, region);
     }
 }

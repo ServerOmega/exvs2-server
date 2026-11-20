@@ -43,6 +43,7 @@
                     <MudText Typo="Typo.h6" Class="mb-2">@localizer["op_sec_server"]</MudText>
                     <MudTextField T="string" @bind-Value="_name" Label="@localizer["op_name"]" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="40" Counter="40" Immediate="true" />
                     <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_name_help"]</MudText>
+                    <RegionPicker View="_view" @bind-Value="_region" />
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="_busy" OnClick="SaveName">@localizer["op_save"]</MudButton>
                 </MudPaper>
             </MudItem>
@@ -229,6 +230,7 @@
 @code {
     private OperatorSettingsView? _view;
     private bool _busy, _showAddresses;
+    private string _region = "";
     private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "", _pw1 = "", _pw2 = "", _pwCur = "";
     private string? _mmServer, _editing;
     private string _editName = "", _editUrl = "", _newName = "", _newUrl = "", _editRegion = "", _newRegion = "";
@@ -249,6 +251,7 @@
     {
         _view = v;
         _name = v.ServerName;
+        _region = v.RegionCode;
         _conn = v.ConnFilter;
         _mmMode = v.MatchIsBuiltin ? "builtin" : v.MatchServerName is not null ? "list" : "custom";
         _mmServer = v.MatchServerName ?? v.Servers.FirstOrDefault()?.Name;
@@ -267,7 +270,7 @@
 
     private Task UseListed(OperatorServerEntry s) => Save(new OperatorSettingsRequest { MatchServerName = s.Name });
 
-    private Task SaveName() => Save(new OperatorSettingsRequest { ServerName = _name }, refreshStatus: true);
+    private Task SaveName() => Save(new OperatorSettingsRequest { ServerName = _name, RegionCode = _region }, refreshStatus: true);
 
     private Task SaveMatchmaker()
     {

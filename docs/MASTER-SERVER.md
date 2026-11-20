@@ -89,7 +89,7 @@ after a master restart, servers re-appear with their next heartbeat.
 - `GET /api/v1/servers` → `{"service":"exvs2-master","updatedAt","count","servers":[{id,name,region,description,
   endpoint,matchUrl,version,gameVersion,online,searching,inMatch,matches,lms:[{id,name,maxCabs,group}],firstSeen,
   lastSeen,verified}]}`. Filters: `region`, `gameVersion`, `version` (prefix), `q` (name/description/region),
-  `minOnline`, `hasLms=1`, `verified=1`, `sort=players|name|region|newest`, `limit` (≤ 500). CORS `*`, cached
+  `regionCode` (exact code, docs/REGIONS.md), `minOnline`, `hasLms=1`, `verified=1`, `sort=players|name|region|newest`, `limit` (≤ 500). CORS `*`, cached
   `ListCacheSeconds`.
 - `GET /api/v1/servers/{id}`, `GET /healthz`.
 - Signed: `POST /api/v1/heartbeat` (body = heartbeat JSON), `POST /api/v1/deregister`.
@@ -168,3 +168,10 @@ Goal: servers that opt in (`SharedQueues`) can match players across each other w
 - Next: Stable/Beta channels from GitHub releases (same scheme as the Client's signed, checksummed updater), applied
   only when no match is running, with a way back to the previous version; the master can mark a minimum version for listing so host and Client
   versions stay matched.
+
+
+## 2026-11-20: region tag and several masters
+
+- Heartbeats may carry `regionCode` (fixed list, docs/REGIONS.md) and `caps` (e.g. `multi-master-v1`). List rows carry
+  `regionCode` ("" when not set) and `caps`. Older servers send neither and are listed as before.
+- Server-Infinite can publish to several masters (`MasterServer.Urls`, docs/FEDERATION.md "F1 as built").

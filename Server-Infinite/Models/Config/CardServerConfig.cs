@@ -78,6 +78,12 @@ public class CardServerConfig
     // exvs2-lobbies: first-run web setup and operator settings (launcher parity), 2026-11-18
     /// <summary>This server's display name (web page title, /setup step 1). Like the launcher's profile name.</summary>
     public string ServerName { get; set; } = "";
+    /// <summary>[2026-11-20 region] This server's region tag (docs/REGIONS.md: NA, EU, JP, ...). Every player on this
+    /// server shows it next to their name; also sent to the master. Empty = not set (setup suggests one).</summary>
+    public string RegionCode { get; set; } = "";
+    /// <summary>[2026-11-20 region] Used only when the operator clicks "Look up" in Settings: an https URL that answers
+    /// with this server's own country code ("US"). Empty = https://ipinfo.io/country.</summary>
+    public string RegionLookupUrl { get; set; } = "";
     public WebSetupConfigurations WebSetup { get; set; } = new();
 
     /// <summary>[exvs2-lobbies 2026-11-19] Operator game folders editor (docs/WEBUI-LAUNCHER-PARITY.md).</summary>

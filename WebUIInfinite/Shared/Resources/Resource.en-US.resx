@@ -3349,4 +3349,46 @@
   <data name="cf_off" xml:space="preserve">
     <value>Off</value>
   </data>
+  <data name="ms_masters_title" xml:space="preserve">
+    <value>Masters ({0}): heartbeats go to each one with its own key.</value>
+  </data>
+  <data name="ms_master_nokey" xml:space="preserve">
+    <value>no key file</value>
+  </data>
+  <data name="ms_region_code" xml:space="preserve">
+    <value>Region tag: {0}</value>
+  </data>
+  <data name="ms_region_code_none" xml:space="preserve">
+    <value>Region tag: not set (Settings, Server name)</value>
+  </data>
+  <data name="rg_label" xml:space="preserve">
+    <value>Region tag</value>
+  </data>
+  <data name="rg_none" xml:space="preserve">
+    <value>— none —</value>
+  </data>
+  <data name="rg_suggest_room" xml:space="preserve">
+    <value>Suggested: {0} (from the custom-room time zone {1})</value>
+  </data>
+  <data name="rg_suggest_system" xml:space="preserve">
+    <value>Suggested: {0} (from this PC's time zone {1})</value>
+  </data>
+  <data name="rg_suggest_none" xml:space="preserve">
+    <value>No suggestion from the time zone. Pick one, or look it up.</value>
+  </data>
+  <data name="rg_use" xml:space="preserve">
+    <value>Use</value>
+  </data>
+  <data name="rg_lookup" xml:space="preserve">
+    <value>Look up from this server's address</value>
+  </data>
+  <data name="rg_lookup_ok" xml:space="preserve">
+    <value>This server's address is in {0}: {1}. Save to keep it.</value>
+  </data>
+  <data name="rg_lookup_fail" xml:space="preserve">
+    <value>Lookup failed ({0}). Pick a region from the list.</value>
+  </data>
+  <data name="rg_help" xml:space="preserve">
+    <value>Shown next to your players' names in player lists and the master list. The lookup asks one outside service for this server's own country; players' addresses are never sent.</value>
+  </data>
 </root>

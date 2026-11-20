@@ -233,6 +233,38 @@ public sealed class OperatorSettingsServiceTests : IDisposable
     private string AllText() => string.Join("\n", Directory.GetFiles(_dir).Where(f => !f.Contains(".bak-web-")).Select(File.ReadAllText));
 
     [Fact]
+    public void RegionCode_IsLive_Validated_AndPartOfTheNameStep()
+    {
+        var v = _svc.View(true);
+        Assert.Equal("", v.RegionCode);                                     // never set automatically
+        Assert.Contains(v.Regions, r => r.Code == "NA");
+        Assert.Contains(v.Regions, r => r.Code == "EU");
+        var r = _svc.Save(new OperatorSettingsRequest { RegionCode = "eu" }, true);
+        Assert.True(r.Success, string.Join(" ", r.Messages));
+        Assert.Equal("EU", _live.RegionCode);
+        Assert.Equal("EU", File_().RegionCode);
+        Assert.Contains("Region", r.Applied);
+        Assert.False(_svc.Save(new OperatorSettingsRequest { RegionCode = "Mars" }, true).Success);
+        Assert.Equal("EU", _live.RegionCode);
+        Assert.True(_svc.Save(new OperatorSettingsRequest { RegionCode = "" }, true).Success);   // clear
+        Assert.Equal("", File_().RegionCode);
+        Assert.True(_svc.SetupStep(new OperatorSetupStepRequest { Step = "name", ServerName = "Home", RegionCode = "JP" }, true).Success);
+        Assert.Equal("JP", File_().RegionCode);
+        Assert.Equal("Home", File_().ServerName);
+    }
+
+    [Fact]
+    public void Region_suggestion_comes_from_the_room_time_zone()
+    {
+        var store = new ServerJsonStore(_path);
+        store.Update(s => ServerJsonStore.Obj(s, "CustomRooms")["TimeZone"] = "Europe/Paris");
+        var v = _svc.View(true);
+        Assert.Equal("EU", v.RegionSuggestion);
+        Assert.Equal("roomTimeZone", v.RegionSuggestionSource);
+        Assert.Equal("", v.RegionCode);                                     // the owner confirms; nothing saved
+    }
+
+    [Fact]
     public void ServerName_IsLive_AndValidated()
     {
         var r = _svc.Save(new OperatorSettingsRequest { ServerName = "  Omega's Arcade  " }, true);

@@ -4,6 +4,8 @@ namespace WebUIInfinite.Shared.Dto.Request;
 public class OperatorSettingsRequest
 {
     public string? ServerName { get; set; }
+    /// <summary>[2026-11-20 region] Region tag (NA, EU, JP, ...; docs/REGIONS.md). "" = none.</summary>
+    public string? RegionCode { get; set; }
     /// <summary>"" = built-in (this server is the matchmaker); otherwise a URL or host[:port] (port 28090, path /match).</summary>
     public string? MatchUrl { get; set; }
     /// <summary>Use the matchmaker of this server-browser entry (wins over MatchUrl).</summary>

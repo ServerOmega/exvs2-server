@@ -389,6 +389,10 @@ Reuses the import lessons from `exvs2-card-server` (`Migration/OldDbImport.cs`):
 
 ## 14. Phased rollout
 
+**Status 2026-11-20: F1 implemented (branch `feature/region-f1` here; `feature/f1-multimaster` in exvs2-card-server).**
+Off by default (`Urls` unset means the old single `Url`; the Client keeps the single master it had). See "F1 as built"
+below.
+
 | Milestone | Scope | Tests / simulations | Exit criteria |
 |---|---|---|---|
 | F0 **[exists]** | Phase 1: one master, HMAC keys, Client one master | 58 master tests, +23 Server tests, box e2e | Done locally |
@@ -402,3 +406,30 @@ Reuses the import lessons from `exvs2-card-server` (`Migration/OldDbImport.cs`):
 | F8 | Live pilot LA <-> France (with operator OK and idle cabs) | Real cabs, both sides | One week, no stat anomalies |
 
 Each milestone ships off by default, behind its own setting, with its own operator-page switch.
+
+
+## F1 as built (2026-11-20)
+
+Server-Infinite:
+- `MasterServer.Urls: []` and `MasterServer.KeyFiles: []`. Targets are the old `Url` (with `KeyFile`) first, then each
+  `Urls[i]` with `KeyFiles[i]` (default `master_server.N.key`, N = 2, 3, ...). With no `Url`, the first `Urls` entry keeps
+  `KeyFile`. The same master listed twice counts once, up to 5 masters.
+- One heartbeat pass sends to every master in parallel, each signed with its own phase-1 key. A master that is down, or
+  has no key file, affects only its own row. Removing a master from the list, or a key change, deregisters from it.
+  Switching off deregisters from all of them.
+- Heartbeats carry `caps: ["multi-master-v1"]` and `regionCode`. The master keeps only known caps.
+- The Settings "Master server" panel shows one row per master (state, last OK, error, and the key-file path on
+  loopback) when more than one is configured. Extra masters' keys are files next to server.json for now (no paste
+  box yet).
+
+Client (exvs2-card-server `ClientMasterList`):
+- `data/master_list.json` gets `masters: []`. An old file with a single `url` is migrated to `masters: [url]` on first
+  read and keeps working.
+- Each master is fetched in parallel with a 3 s timeout. Rows are merged by **matchUrl** (normalised: lowercase host,
+  default port 28090, path `/match`), because phase-1 ids are per master. The `id` values seen across masters become
+  `aliases`. The kept row is the one with the highest `seq` (F2 descriptors; 0 when absent), then the newest
+  `lastSeen`. Totals are never summed. `sources` lists how many masters returned the row.
+- `data/masterlist.cache.json` is written after every fetch where at least one master answered. When every master
+  fails, the cache is served with `stale: true` and `cachedAt`, and the page says "Master list offline: showing the
+  list from N min ago". It is never empty while a cache exists.
+- F3 (master-to-master gossip) is not part of F1.
