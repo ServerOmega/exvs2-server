@@ -54,8 +54,10 @@ public class LinkProbeConfigurations
     public int MinLostForVerdict { get; set; } = 3;
 
     /// <summary>[2026-11-20] HELLO must come from the IP address that reported the presence (the Client itself), so a
-    /// helper machine on another network can't answer the probes for a Wi-Fi player. false = any source with the token.</summary>
-    public bool RequireSameIp { get; set; } = true;
+    /// helper machine on another network can't answer the probes for a Wi-Fi player. false (default) = any source with the
+    /// token. Off by default: networks with several egress IPs (cloud NAT pools, some CGNAT / multi-WAN) send TCP and UDP
+    /// from different addresses, and then a real wired player could never verify (seen from the test box on LA).</summary>
+    public bool RequireSameIp { get; set; } = false;
 
     /// <summary>A session with no hello for this long stops being probed and is forgotten.</summary>
     public double SessionIdleSeconds { get; set; } = 60;

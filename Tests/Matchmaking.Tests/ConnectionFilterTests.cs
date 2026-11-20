@@ -248,7 +248,7 @@ public class ConnectionFilterTests
     {
         // [live fix 2026-11-20] a helper machine elsewhere holding the token can't answer the probes for a Wi-Fi player
         var presence = new PlayerPresenceStore();
-        var svc = new ConnectionFilterService(presence, new ConnectionFilterConfigurations { Enabled = true, Probe = new LinkProbeConfigurations { MinSamples = 20 } }, clock: () => 0);
+        var svc = new ConnectionFilterService(presence, new ConnectionFilterConfigurations { Enabled = true, Probe = new LinkProbeConfigurations { MinSamples = 20, RequireSameIp = true } }, clock: () => 0);
         presence.Upsert(new PresenceReport { PilotId = 21, Connection = "wired" }, 0);
         var s = svc.BindSession(21, null, 0, IPAddress.Parse("198.51.100.7"))!;
         var helper = new IPEndPoint(IPAddress.Parse("203.0.113.50"), 40000);
@@ -266,12 +266,27 @@ public class ConnectionFilterTests
     public void SessionsAreNotSharedAcrossPilotsOrIps()
     {
         var presence = new PlayerPresenceStore();
-        var svc = new ConnectionFilterService(presence, new ConnectionFilterConfigurations { Enabled = true }, clock: () => 0);
+        var svc = new ConnectionFilterService(presence, new ConnectionFilterConfigurations { Enabled = true, Probe = new() { RequireSameIp = true } }, clock: () => 0);
         var ip = IPAddress.Parse("198.51.100.7");
         var a = svc.BindSession(31, null, 0, ip)!;
         Assert.Equal(a, svc.BindSession(31, a, 1, ip));                                   // same pilot, same IP: kept
         Assert.NotEqual(a, svc.BindSession(32, a, 1, ip));                                // another pilot asking for it: new one
         Assert.NotEqual(a, svc.BindSession(31, a, 2, IPAddress.Parse("203.0.113.9")));    // moved network: fresh session
+    }
+
+    [Fact]
+    public void DefaultAcceptsProbesFromAnotherEgressIp()
+    {
+        // [live fix 2026-11-20] some networks send TCP (presence) and UDP (probes) from different public IPs
+        Assert.False(new LinkProbeConfigurations().RequireSameIp);
+        var presence = new PlayerPresenceStore();
+        var svc = new ConnectionFilterService(presence, new ConnectionFilterConfigurations { Enabled = true, Probe = new LinkProbeConfigurations { MinSamples = 20 } }, clock: () => 0);
+        presence.Upsert(new PresenceReport { PilotId = 41, Connection = "wired" }, 0);
+        var s = svc.BindSession(41, null, 0, IPAddress.Parse("198.51.100.7"))!;
+        Drive(svc.Probes, s, new IPEndPoint(IPAddress.Parse("203.0.113.50"), 40000), 0, 10, _ => 20);
+        Assert.Equal(LinkKind.Wired, svc.Lookup(41, 10).Kind);
+        Assert.Equal(s, svc.BindSession(41, s, 11, IPAddress.Parse("203.0.113.99")));   // TCP egress changed: same session
+        Assert.NotEqual(s, svc.BindSession(42, s, 11, IPAddress.Parse("198.51.100.7")));  // still never shared across pilots
     }
 
     [Fact]

@@ -239,7 +239,7 @@ async Task<bool> Run(List<U> units, uint world, int timeoutS, bool alreadyPresen
                 u.Room = r.check_matching.RoomId; u.MatchedAt = sw.Elapsed.TotalSeconds;
                 rooms[u.Room] = r.check_matching.Clients.Select(c => c.Client.NodeId).ToList();
             }
-            else if (r.Code != ErrorCode.Success && u != dropMidQueue) { Console.WriteLine($"  {u.Label}: check {r.Code}"); }
+            else if (r.Code != ErrorCode.Success && u != dropMidQueue) { Console.WriteLine($"  {u.Label}: check {r.Code} (stops searching; the game would re-enter)"); u.Room = uint.MaxValue; }
         }
         await Task.Delay(units.Count > 20 ? 200 : 1000);
     }
@@ -258,11 +258,11 @@ async Task<bool> Run(List<U> units, uint world, int timeoutS, bool alreadyPresen
         if (foreign > 0 && nodes.Any(n => !byNode.ContainsKey(n) && n < 4000000000)) Console.WriteLine("    (note: room includes a node not created by this sim)");
     }
     // unmatched units: was an allowed human opponent available (also unmatched / CPU-roomed)?
-    var lonely = units.Where(u => u != dropMidQueue && (u.Room == 0 || u.HumanPeers == 0)).ToList();
+    var lonely = units.Where(u => u != dropMidQueue && (u.Room == 0 || u.Room == uint.MaxValue || u.HumanPeers == 0)).ToList();
     foreach (var u in lonely)
     {
         var could = lonely.Where(v => v != u && Rules.PairAllowed(u.Conn(), v.Conn())).Select(v => v.Label).ToList();
-        Console.WriteLine($"  no human opponent: {u.Label} [{u.Conn().Kind}/{u.Conn().Pref}]{(u.Room > 0 ? " (got a solo/CPU room)" : "")}{(could.Count > 0 ? " — compatible but also alone: " + string.Join(",", could.Take(5)) : "")}");
+        Console.WriteLine($"  no human opponent: {u.Label} [{u.Conn().Kind}/{u.Conn().Pref}]{(u.Room == uint.MaxValue ? " (server ended the search, e.g. team vs CPU)" : u.Room > 0 ? " (got a solo/CPU room)" : "")}{(could.Count > 0 ? " — compatible but also alone: " + string.Join(",", could.Take(5)) : "")}");
     }
     var matched = units.Where(u => u.HumanPeers > 0).ToList();
     if (matched.Count > 0) Console.WriteLine($"  matched {matched.Count}/{units.Count} units, time to room p50 {Pct(matched.Select(u => u.MatchedAt - u.EnteredAt), 0.5):0.0}s p95 {Pct(matched.Select(u => u.MatchedAt - u.EnteredAt), 0.95):0.0}s");
