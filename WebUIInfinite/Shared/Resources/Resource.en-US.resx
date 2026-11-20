@@ -2962,4 +2962,247 @@
   <data name="pl_note" xml:space="preserve">
     <value>Names and connection come from each player's card server or relay. Older servers show unnamed players when they are searching or in a match. Hidden players are not listed. Badges do not affect matchmaking.</value>
   </data>
+  <data name="lmh_title" xml:space="preserve">
+    <value>LM hub &amp; LMs</value>
+  </data>
+  <data name="lmh_help" xml:space="preserve">
+    <value>The LMs your relay hub hosts (its lms.json): add, change, switch off or remove LMs, pick the default one and apply the list to the hub. Join codes and serials are write-only. The LM browser and hub settings are below.</value>
+  </data>
+  <data name="lmh_hub_running" xml:space="preserve">
+    <value>Hub running (pid {0})</value>
+  </data>
+  <data name="lmh_hub_stopped" xml:space="preserve">
+    <value>Hub stopped</value>
+  </data>
+  <data name="lmh_hub_standalone" xml:space="preserve">
+    <value>Hub runs as its own service</value>
+  </data>
+  <data name="lmh_start" xml:space="preserve">
+    <value>Start hub</value>
+  </data>
+  <data name="lmh_restart" xml:space="preserve">
+    <value>Restart hub</value>
+  </data>
+  <data name="lmh_stop" xml:space="preserve">
+    <value>Stop hub</value>
+  </data>
+  <data name="lmh_stop_confirm" xml:space="preserve">
+    <value>Stop the hub? Relays can't reach any LM until it starts again.</value>
+  </data>
+  <data name="lmh_apply" xml:space="preserve">
+    <value>Apply to hub</value>
+  </data>
+  <data name="lmh_apply_now" xml:space="preserve">
+    <value>Apply to the hub after saving (connected relays reconnect)</value>
+  </data>
+  <data name="lmh_pending" xml:space="preserve">
+    <value>The LM list was changed after the hub started: apply it (restart the hub) to use it.</value>
+  </data>
+  <data name="lmh_pending_manual" xml:space="preserve">
+    <value>The LM list was changed: restart the hub service (for example systemctl restart exvs2-hub-seat) to use it.</value>
+  </data>
+  <data name="lmh_not_configured" xml:space="preserve">
+    <value>No LM list file is set yet. Open the settings below and set the LM list file (the hub's --lms-file).</value>
+  </data>
+  <data name="lmh_no_file" xml:space="preserve">
+    <value>The LM list file doesn't exist yet.</value>
+  </data>
+  <data name="lmh_create_file" xml:space="preserve">
+    <value>Create it</value>
+  </data>
+  <data name="lmh_col_id" xml:space="preserve">
+    <value>Id</value>
+  </data>
+  <data name="lmh_col_access" xml:space="preserve">
+    <value>Access</value>
+  </data>
+  <data name="lmh_col_cabs" xml:space="preserve">
+    <value>Max cabs</value>
+  </data>
+  <data name="lmh_col_sharing" xml:space="preserve">
+    <value>Sharing</value>
+  </data>
+  <data name="lmh_col_on" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="lmh_default" xml:space="preserve">
+    <value>Default</value>
+  </data>
+  <data name="lmh_make_default" xml:space="preserve">
+    <value>Make default</value>
+  </data>
+  <data name="lmh_vis_public" xml:space="preserve">
+    <value>Public</value>
+  </data>
+  <data name="lmh_vis_private" xml:space="preserve">
+    <value>Private</value>
+  </data>
+  <data name="lmh_code_set" xml:space="preserve">
+    <value>Code set</value>
+  </data>
+  <data name="lmh_code_missing" xml:space="preserve">
+    <value>No code</value>
+  </data>
+  <data name="lmh_code" xml:space="preserve">
+    <value>Join code</value>
+  </data>
+  <data name="lmh_code_replace" xml:space="preserve">
+    <value>Replace join code (blank = keep)</value>
+  </data>
+  <data name="lmh_serial" xml:space="preserve">
+    <value>LM serial (optional)</value>
+  </data>
+  <data name="lmh_serial_replace" xml:space="preserve">
+    <value>Replace LM serial (blank = keep)</value>
+  </data>
+  <data name="lmh_serial_clear" xml:space="preserve">
+    <value>Remove the serial</value>
+  </data>
+  <data name="lmh_group" xml:space="preserve">
+    <value>Group</value>
+  </data>
+  <data name="lmh_group_bad" xml:space="preserve">
+    <value>The group must be a number (0-255) or empty.</value>
+  </data>
+  <data name="lmh_seat_conflict" xml:space="preserve">
+    <value>Seat conflict</value>
+  </data>
+  <data name="lmh_description" xml:space="preserve">
+    <value>Description</value>
+  </data>
+  <data name="lmh_add_title" xml:space="preserve">
+    <value>Add an LM</value>
+  </data>
+  <data name="lmh_edit_title" xml:space="preserve">
+    <value>Edit LM {0}</value>
+  </data>
+  <data name="lmh_remove_confirm" xml:space="preserve">
+    <value>Remove the LM {0} from the hub's list? Relays on it move to the default LM after the hub restarts.</value>
+  </data>
+  <data name="lmh_secret_note" xml:space="preserve">
+    <value>Join codes and serials are saved to their own files next to lms.json (user-only) and are never shown again.</value>
+  </data>
+  <data name="lmh_hub_log" xml:space="preserve">
+    <value>Hub output</value>
+  </data>
+  <data name="lmh_settings" xml:space="preserve">
+    <value>LM browser &amp; hub settings</value>
+  </data>
+  <data name="lmh_sec_hub" xml:space="preserve">
+    <value>Relay hub</value>
+  </data>
+  <data name="lmh_lms_file" xml:space="preserve">
+    <value>LM list file (lms.json)</value>
+  </data>
+  <data name="lmh_managed" xml:space="preserve">
+    <value>Run the hub from this server</value>
+  </data>
+  <data name="lmh_hub_program" xml:space="preserve">
+    <value>Hub program (Exvs2LmStandin.Host; empty = LM browser program)</value>
+  </data>
+  <data name="lmh_programs_local" xml:space="preserve">
+    <value>Only changeable on the PC running the server.</value>
+  </data>
+  <data name="lmh_listen" xml:space="preserve">
+    <value>Listen (IP:PORT)</value>
+  </data>
+  <data name="lmh_max_relays" xml:space="preserve">
+    <value>Max relays</value>
+  </data>
+  <data name="lmh_hub_token_file" xml:space="preserve">
+    <value>Hub token file (empty = LM browser token file)</value>
+  </data>
+  <data name="lmh_relays_file" xml:space="preserve">
+    <value>Relays file (instead of one token)</value>
+  </data>
+  <data name="lmh_control_token_file" xml:space="preserve">
+    <value>Control token file (web seat changes; none = off)</value>
+  </data>
+  <data name="lmh_seat_hold" xml:space="preserve">
+    <value>Seat hold (s)</value>
+  </data>
+  <data name="lmh_restart_delay" xml:space="preserve">
+    <value>Restart after exit (s)</value>
+  </data>
+  <data name="lmh_seat_state" xml:space="preserve">
+    <value>Seat state file (empty = next to lms.json)</value>
+  </data>
+  <data name="lmh_log_dir" xml:space="preserve">
+    <value>Hub log folder (empty = next to lms.json)</value>
+  </data>
+  <data name="lmh_restart_on_save" xml:space="preserve">
+    <value>Restart the hub after every LM list change</value>
+  </data>
+  <data name="lmh_sec_browser" xml:space="preserve">
+    <value>LM browser (players' LM list and seat map)</value>
+  </data>
+  <data name="lmh_browser_on" xml:space="preserve">
+    <value>LM browser on</value>
+  </data>
+  <data name="lmh_source" xml:space="preserve">
+    <value>Source</value>
+  </data>
+  <data name="lmh_allow_private" xml:space="preserve">
+    <value>Allow private LMs (by join code)</value>
+  </data>
+  <data name="lmh_relay_program" xml:space="preserve">
+    <value>Relay program (Exvs2LmStandin.Host)</value>
+  </data>
+  <data name="lmh_hub_address" xml:space="preserve">
+    <value>Hub address (HOST:PORT)</value>
+  </data>
+  <data name="lmh_from_managed" xml:space="preserve">
+    <value>empty = the managed hub</value>
+  </data>
+  <data name="lmh_token_file" xml:space="preserve">
+    <value>Relay token file</value>
+  </data>
+  <data name="lmh_seat_token_file" xml:space="preserve">
+    <value>Seat control token file</value>
+  </data>
+  <data name="lmh_list_relay_id" xml:space="preserve">
+    <value>List as relay</value>
+  </data>
+  <data name="lmh_http_url" xml:space="preserve">
+    <value>Hub list URL (Http)</value>
+  </data>
+  <data name="lmh_file_path" xml:space="preserve">
+    <value>List file (File)</value>
+  </data>
+  <data name="lmh_refresh" xml:space="preserve">
+    <value>Refresh (s)</value>
+  </data>
+  <data name="lmh_pick_fresh" xml:space="preserve">
+    <value>Pick freshness (s)</value>
+  </data>
+  <data name="lmh_timeout" xml:space="preserve">
+    <value>Timeout (s)</value>
+  </data>
+  <data name="lmh_seat_status" xml:space="preserve">
+    <value>Seat status (s)</value>
+  </data>
+  <data name="lmh_sec_server_browser" xml:space="preserve">
+    <value>Server browser</value>
+  </data>
+  <data name="lmh_sb_on" xml:space="preserve">
+    <value>Server browser on</value>
+  </data>
+  <data name="lmh_sb_include" xml:space="preserve">
+    <value>Also list this server's matchmaker</value>
+  </data>
+  <data name="lmh_sb_probe" xml:space="preserve">
+    <value>Probe every (s)</value>
+  </data>
+  <data name="lmh_sb_timeout" xml:space="preserve">
+    <value>Probe timeout (ms)</value>
+  </data>
+  <data name="lmh_sb_player_probes" xml:space="preserve">
+    <value>Player checks / min</value>
+  </data>
+  <data name="lmh_file_found" xml:space="preserve">
+    <value>File found (contents never shown).</value>
+  </data>
+  <data name="lmh_file_missing" xml:space="preserve">
+    <value>File not found.</value>
+  </data>
 </root>

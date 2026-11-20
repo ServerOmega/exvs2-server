@@ -190,6 +190,23 @@
         "PlayerProbesPerMinute": 12
       }
     },
+    "LmHub": {
+      "LmsFile": "",
+      "Managed": false,
+      "Program": "",
+      "Listen": "0.0.0.0:48100",
+      "TokenFile": "",
+      "RelaysFile": "",
+      "ControlTokenFile": "",
+      "SeatHoldSeconds": 120,
+      "MaxRelays": 64,
+      "SeatStateFile": "",
+      "LogDir": "",
+      "RestartOnSave": true,
+      "RestartDelaySeconds": 5,
+      "RestartCommand": [],
+      "KeepBackups": 20
+    },
     "ServerName": "",
     "GameFolders": {
       "Folders": [],

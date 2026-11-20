@@ -147,11 +147,17 @@ try
         return new ServerInfinite.Common.CustomRooms.HttpCustomRoomClient(http, url, cfg.OnlineTag.TagSecret);
     });
     // exvs2-lobbies 2026-11-18: WebUI server browser, LM list with seats and LM picker for the LM relay hub
+    // [2026-11-19] With a managed hub (LmHub.Managed), empty LmBrowser hub fields use the managed hub's (LmBrowserDefaults).
+    ServerInfinite.Models.Config.LmBrowserConfigurations EffectiveLmBrowser(IServiceProvider sp)
+    {
+        var c = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        return ServerInfinite.LmHubAdmin.LmBrowserDefaults.Effective(c.LmBrowser, c.LmHub, builder.Environment.ContentRootPath);
+    }
     builder.Services.AddHttpClient("lm-hub");
     builder.Services.AddHttpClient("server-browser");
     builder.Services.AddSingleton(sp =>
     {
-        var lb = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.LmBrowser;
+        var lb = EffectiveLmBrowser(sp);
         var source = ServerInfinite.LmRelay.LmHubSourceFactory.Create(lb,
             () => sp.GetRequiredService<IHttpClientFactory>().CreateClient("lm-hub"));
         return new ServerInfinite.LmRelay.LmDirectory(source, TimeSpan.FromSeconds(Math.Clamp(lb.RefreshSeconds, 3, 300)));
@@ -165,7 +171,7 @@ try
     });
     builder.Services.AddSingleton<ServerInfinite.LmRelay.PrivateCodeLimiter>();
     builder.Services.AddSingleton<ServerInfinite.LmRelay.ISeatControl>(sp =>
-        ServerInfinite.LmRelay.CliSeatControl.Create(sp.GetRequiredService<IOptions<CardServerConfig>>().Value.LmBrowser));
+        ServerInfinite.LmRelay.CliSeatControl.Create(EffectiveLmBrowser(sp)));
     builder.Services.AddSingleton(sp =>
     {
         var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
@@ -174,6 +180,16 @@ try
             cfg.OnlineMatching.Enabled ? cfg.OnlineMatching.MatchUrl : null);
     });
     builder.Services.AddScoped<ServerInfinite.Handlers.UI.LmBrowser.LmBrowserUiService>();
+    // exvs2-lobbies 2026-11-19: the relay hub's LM catalog (lms.json) editor and the optional managed hub (docs/LM-HUB.md)
+    builder.Services.AddSingleton(sp => new ServerInfinite.LmHubAdmin.LmHubProcess(
+        () => sp.GetRequiredService<ServerInfinite.LmHubAdmin.LmHubService>().HubConfig,
+        () => sp.GetRequiredService<ServerInfinite.LmHubAdmin.LmHubService>().BrowserConfig,
+        builder.Environment.ContentRootPath, sp.GetRequiredService<ILogger<ServerInfinite.LmHubAdmin.LmHubProcess>>()));
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.LmHubAdmin.LmHubProcess>());
+    builder.Services.AddSingleton(sp => new ServerInfinite.LmHubAdmin.LmHubService(
+        sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<IOptions<CardServerConfig>>(),
+        sp.GetRequiredService<ServerInfinite.LmHubAdmin.LmHubProcess>(), builder.Environment.ContentRootPath,
+        sp.GetRequiredService<ILogger<ServerInfinite.LmHubAdmin.LmHubService>>()));
     // exvs2-lobbies 2026-11-18: first-run web setup and operator Settings (docs/WEBUI-LAUNCHER-PARITY.md)
     var serverJsonPath = Path.Combine(builder.Environment.ContentRootPath, configurationsDirectory, "server.json");
     builder.Services.AddSingleton(new ServerInfinite.Operator.ServerJsonStore(serverJsonPath));
