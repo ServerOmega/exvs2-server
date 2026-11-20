@@ -224,6 +224,7 @@ async Task<bool> Policy()
 {
     // the presence reply carries the policy; /players shows bars + the measured word only (no raw numbers)
     var p = NewP("pol", "wired", "anyone", Link.Delay, delay: 5, minBars: 3);
+    p.Visible = O("visible-policy", "0") == "1";   // local only: show this fake on /players to check its bars
     await StartPresence(new List<P> { p });
     var j = await PresenceRaw(p);
     var cf = j?["connFilter"];
@@ -243,6 +244,12 @@ async Task<bool> Policy()
         if (text.Contains(bad, StringComparison.OrdinalIgnoreCase)) { bugs.Add($"policy: /players contains '{bad}'"); ok = false; }
     var withBars = (pl["players"] as JsonArray)?.Count(r => r?["bars"] is not null) ?? 0;
     Console.WriteLine($"  /players rows: {(pl["players"] as JsonArray)?.Count ?? 0}, with bars: {withBars}");
+    if (p.Visible)
+    {
+        var row = (pl["players"] as JsonArray)?.FirstOrDefault(r => r?["name"]?.ToString() == p.Name);
+        Console.WriteLine($"  visible fake row: {row?.ToJsonString()}");
+        if (row?["bars"]?.GetValue<int>() != p.Bars || row?["connection"]?.ToString() != "wired") { bugs.Add("policy: /players row lacks the measured bars / connection"); ok = false; }
+    }
     StopAll(new List<P> { p });
     return ok && p.Bars >= 1;
 }
@@ -254,10 +261,12 @@ async Task<bool> BarsScenario()
     var b = NewP("b4", "wired", "anyone", Link.Delay, delay: 60);
     var ps = new List<P> { a, b };
     var units = ps.Select(p => new U(p)).ToList();
-    var ok = await Run(units, world1, 25);
-    // 5-only vs 4 bars: kept apart for the first 60 s
-    if (units.All(u => u.HumanPeers > 0)) { bugs.Add("bars: 5-only matched a 4-bar player before widening"); ok = false; }
-    else Console.WriteLine("  5-only vs 4 bars: kept apart for 25 s (OK)");
+    var ok = await Run(units, world1, 90, stopEarly: true);
+    var first = widenSteps.FirstOrDefault(60);
+    // 5-only vs 4 bars: kept apart until the first widening step (5 only -> 4+)
+    var t = units[0].HumanPeers > 0 ? units[0].MatchedAt - units[0].EnteredAt : -1;
+    Console.WriteLine($"  5-only vs 4 bars matched after {t:0.0}s (first step {first}s)");
+    if (t >= 0 && t < first - 1) { bugs.Add($"bars: 5-only matched a 4-bar player after {t:0.0}s, before widening"); ok = false; }
     var c = NewP("b4min4", "wired", "anyone", Link.Delay, delay: 2, minBars: 4);
     var d = NewP("b4b", "wired", "anyone", Link.Delay, delay: 60);
     var u2 = new List<U> { new(c), new(d) };
@@ -308,13 +317,13 @@ async Task<bool> QTeams()
 async Task<JsonNode> PresenceRaw(P p)
 {
     await tagBucket.Take();
-    var resp = await http.PostAsJsonAsync("tag/presence", new { pilotId = p.Pilot, name = p.Name, hidden = true, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden });
+    var resp = await http.PostAsJsonAsync("tag/presence", new { pilotId = p.Pilot, name = p.Name, hidden = !p.Visible, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden });
     return JsonNode.Parse(await resp.Content.ReadAsStringAsync());
 }
 
 // ---------------- engine ----------------
 
-async Task<bool> Run(List<U> units, uint world, int timeoutS, bool alreadyPresent = false, U dropMidQueue = null)
+async Task<bool> Run(List<U> units, uint world, int timeoutS, bool alreadyPresent = false, U dropMidQueue = null, bool stopEarly = false)
 {
     var ps = units.SelectMany(u => u.Members).ToList();
     if (!alreadyPresent) { await StartPresence(ps); await Task.Delay(TimeSpan.FromSeconds(settle)); }
@@ -397,7 +406,7 @@ async Task PresenceOnce(P p)
     if (p.Kind == Kind.NoPresence) return;
     object body = p.Kind == Kind.OldPresence
         ? new { pilotId = p.Pilot, name = p.Name, hidden = true, connection = p.Conn, quality = "unknown" }
-        : new { pilotId = p.Pilot, name = p.Name, hidden = true, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden };
+        : new { pilotId = p.Pilot, name = p.Name, hidden = !p.Visible, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden };
     for (var attempt = 0; attempt < 4; attempt++)
     {
         await tagBucket.Take();
@@ -410,6 +419,7 @@ async Task PresenceOnce(P p)
             if (p.Kind == Kind.New) p.Session = j?["probe"]?["session"]?.GetValue<string>() ?? p.Session;
             // like the Client: the probe port comes from the presence reply (--probe-port is only the fallback)
             if (j?["probe"]?["port"] is JsonValue pv && pv.TryGetValue<int>(out var pp) && pp > 0 && pp != probeEp.Port) { probeEp = new IPEndPoint(probeEp.Address, pp); Console.WriteLine($"  probe port from presence reply: {pp}"); }
+            if (j?["connFilter"]?["widenSteps"] is JsonArray wsa) widenSteps = wsa.Select(x => x!.GetValue<double>()).ToArray();
             var c = j?["connection"];
             p.Effective = c?["effective"]?.ToString() ?? "unknown"; p.Pref = c?["pref"]?.ToString() ?? "anyone"; p.Probe = c?["probe"]?.ToString() ?? "-";
             p.Jitter = c?["jitterMs"]?.ToString(); p.Spike = c?["spikeMs"]?.ToString(); p.Loss = c?["lossPercent"]?.ToString(); p.Samples = c?["samples"]?.ToString();
@@ -492,7 +502,7 @@ sealed class P
 {
     public string Name, Conn, Filter, Session, Effective = "unknown", Pref = "anyone", Probe = "-", Jitter, Spike, Loss, Samples;
     public uint Pilot; public Link Link; public Kind Kind; public int JitterMs; public double LossPct;
-    public int DelayMs, MinBars, Bars; public bool NoWiden; public string Rtt;
+    public int DelayMs, MinBars, Bars; public bool NoWiden, Visible; public string Rtt;
     public CancellationTokenSource Stop = new();
     public Task Refresh;
     private CancellationTokenSource _echo; private UdpClient _udp; private IPEndPoint _to;
