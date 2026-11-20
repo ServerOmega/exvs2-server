@@ -54,7 +54,7 @@ foreach (var s in scen)
             "mixed" => await Mixed(), "old" => await Old(), "teams" => await Teams(), "rejoin" => await Rejoin(),
             "spoof" => await Spoof(), "loss" => await Loss(), "load" => await Load(),
             "bars" => await BarsScenario(), "widen" => await Widen(), "qteams" => await QTeams(), "policy" => await Policy(),
-            "region" => await RegionScenario(),
+            "region" => await RegionScenario(), "status" => await StatusScenario(),
             _ => throw new ArgumentException(s),
         };
         results.Add($"{s}: {(ok ? "PASS" : "FAIL")}");
@@ -327,6 +327,71 @@ async Task<bool> RegionScenario()
     return ok;
 }
 
+// [2026-11-20 status] /status follows the real state: a cancelled search stops counting at once, a reported result
+// ends "in match", and a card whose presence stops leaves the counts after the presence TTL. Deltas against a baseline
+// so real players on a live server don't break it.
+async Task<bool> StatusScenario()
+{
+    var ok = true;
+    async Task<JsonNode> St() { await Task.Delay(TimeSpan.FromSeconds(6)); return JsonNode.Parse(await http.GetStringAsync("status"))!; }
+    int N(JsonNode j, string k) => j[k]!.GetValue<int>();
+    var b0 = await St();
+    Console.WriteLine($"  baseline online={N(b0, "online")} searching={N(b0, "searching")} inMatch={N(b0, "inMatch")} region={b0["region"]?.ToString() ?? "(none)"}");
+    if (b0["region"] is null) { bugs.Add("status: no region on /status"); ok = false; }
+
+    // 1) a search that is cancelled stops counting at once
+    var a = NewP("st-cancel", "wired", "anyone", Link.Stable);
+    var ua = new U(a);
+    await StartPresence(new List<P> { a });
+    await Issue(new List<U> { ua });
+    await Enter(ua, 23);   // a 2v2 world: alone it stays searching
+    var s1 = await St();
+    Console.WriteLine($"  searching: online={N(s1, "online")} searching={N(s1, "searching")}");
+    if (N(s1, "searching") < N(b0, "searching") + 1) { bugs.Add("status: a search wasn't counted"); ok = false; }
+    await Cancel(ua);
+    var s2 = await St();
+    Console.WriteLine($"  after cancel: online={N(s2, "online")} searching={N(s2, "searching")} (baseline {N(b0, "online")})");
+    if (N(s2, "online") > N(b0, "online")) { bugs.Add("status: a cancelled search still counts as online"); ok = false; }
+    StopAll(new List<P> { a });
+
+    // 2) a 1v1 match: in match, then the result is reported -> not in match, still online
+    var x = NewP("st-x", "wired", "anyone", Link.Stable); var y = NewP("st-y", "wired", "anyone", Link.Stable);
+    var us = new List<U> { new(x), new(y) };
+    await StartPresence(new List<P> { x, y });
+    await Issue(us);
+    foreach (var u in us) await Enter(u, world1);
+    for (var i = 0; i < 30 && us.Any(u => u.Room == 0); i++)
+    {
+        foreach (var u in us.Where(u => u.Room == 0))
+        {
+            var r = await Mms(new Request { Type = MethodType.CheckMatching, RequestId = "c" + u.Nodes[0], check_matching = new Request.CheckMatching { NodeId = u.Nodes[0], CheckAt = Now() } });
+            if (r?.Code == ErrorCode.Success && r.check_matching?.RoomId > 0) u.Room = r.check_matching.RoomId;
+        }
+        await Task.Delay(1000);
+    }
+    if (us.Any(u => u.Room == 0)) { bugs.Add("status: the 1v1 didn't match"); ok = false; }
+    var m1 = await St();
+    Console.WriteLine($"  in match: online={N(m1, "online")} inMatch={N(m1, "inMatch")} matches={N(m1, "matches")}");
+    if (N(m1, "inMatch") < N(b0, "inMatch") + 2) { bugs.Add("status: the match wasn't counted"); ok = false; }
+    x.MatchesDone = 1; y.MatchesDone = 1;
+    await PresenceOnce(x); await PresenceOnce(y);
+    var m2 = await St();
+    Console.WriteLine($"  result reported: online={N(m2, "online")} inMatch={N(m2, "inMatch")} matches={N(m2, "matches")}");
+    if (N(m2, "inMatch") > N(b0, "inMatch")) { bugs.Add("status: still in match after the result was reported"); ok = false; }
+    if (N(m2, "online") < N(b0, "online") + 2) { bugs.Add("status: players at the results screen dropped from online"); ok = false; }
+
+    // 3) the cards go out (presence stops): gone after the presence TTL
+    StopAll(new List<P> { x, y });
+    var ttl = double.Parse(O("presence-ttl", "90"));
+    Console.WriteLine($"  cards out: waiting {ttl:0}s (presence TTL) ...");
+    await Task.Delay(TimeSpan.FromSeconds(ttl + 2));
+    var g = await St();
+    Console.WriteLine($"  after TTL: online={N(g, "online")} inMatch={N(g, "inMatch")} (baseline {N(b0, "online")})");
+    if (N(g, "online") > N(b0, "online")) { bugs.Add("status: players whose cards went out still count as online"); ok = false; }
+    foreach (var u in us) await Cancel(u);
+    return ok;
+}
+
 async Task<bool> Widen()
 {
     // wired-only vs unknown (old presence): match after the first step; wired-only vs wifi: after the last; never-widen: never
@@ -458,7 +523,7 @@ async Task PresenceOnce(P p)
     if (p.Kind == Kind.NoPresence) return;
     object body = p.Kind == Kind.OldPresence
         ? new { pilotId = p.Pilot, name = p.Name, hidden = true, connection = p.Conn, quality = "unknown" }
-        : new { pilotId = p.Pilot, name = p.Name, hidden = !p.Visible, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden, region = p.Region, regionFilter = p.SameRegion ? "same" : "any" };
+        : new { pilotId = p.Pilot, name = p.Name, hidden = !p.Visible, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden, region = p.Region, regionFilter = p.SameRegion ? "same" : "any", matchesDone = p.MatchesDone };
     for (var attempt = 0; attempt < 4; attempt++)
     {
         await tagBucket.Take();
@@ -555,7 +620,8 @@ sealed class P
     public string Name, Conn, Filter, Session, Effective = "unknown", Pref = "anyone", Probe = "-", Jitter, Spike, Loss, Samples;
     public uint Pilot; public Link Link; public Kind Kind; public int JitterMs; public double LossPct;
     public int DelayMs, MinBars, Bars; public bool NoWiden, Visible; public string Rtt;
-    public string Region; public bool SameRegion;   // [2026-11-20 player region] null = old Client (field not sent)
+    public string Region; public bool SameRegion;
+    public int MatchesDone;   // [2026-11-20 status] online results "saved" (rising = the match ended)   // [2026-11-20 player region] null = old Client (field not sent)
     public CancellationTokenSource Stop = new();
     public Task Refresh;
     private CancellationTokenSource _echo; private UdpClient _udp; private IPEndPoint _to;

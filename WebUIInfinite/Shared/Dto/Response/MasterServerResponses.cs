@@ -37,6 +37,15 @@ public class MasterServerView
     public string RegionCode { get; set; } = "";
     /// <summary>[2026-11-20 F1] One row per master when publishing to several (MasterServer.Urls); empty = one master.</summary>
     public List<MasterRow> Masters { get; set; } = new();
+    /// <summary>[2026-11-20 F1] MasterServer.Urls as saved (the extra masters), for the Settings editor. Keys are never sent.</summary>
+    public List<ExtraMasterRow> ExtraMasters { get; set; } = new();
+
+    public class ExtraMasterRow
+    {
+        public string Url { get; set; } = "";
+        public bool KeySet { get; set; }
+        public string? KeyServerId { get; set; }
+    }
 
     public class MasterRow
     {

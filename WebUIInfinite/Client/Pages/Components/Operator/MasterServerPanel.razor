@@ -92,6 +92,33 @@ else
             <MudItem xs="12" sm="6"><MudNumericField T="int" @bind-Value="_heartbeat" Label="@localizer["ms_heartbeat"]" Min="10" Max="300" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
         }
     </MudGrid>
+    @if (!Compact)
+    {
+        @* [2026-11-20 F1] extra masters (MasterServer.Urls): paste each one's address and the key it issued (write-only) *@
+        <MudText Typo="Typo.body2" Class="mt-3">@localizer["ms_extra_title"]</MudText>
+        <MudText Typo="Typo.caption" Class="d-block mb-1">@localizer["ms_extra_help"]</MudText>
+        @for (var i = 0; i < _extra.Count; i++)
+        {
+            var row = _extra[i];
+            <MudGrid Spacing="2" Class="mb-1" id="@($"ms-extra-{i}")">
+                <MudItem xs="12" sm="5">
+                    <MudTextField T="string" @bind-Value="row.Url" Label="@localizer["ms_url"]" Placeholder="https://master2.example.net" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Immediate="true" InputType="@(ShowAddresses ? InputType.Text : InputType.Password)" autocomplete="off" />
+                </MudItem>
+                <MudItem xs="12" sm="5">
+                    <MudTextField T="string" @bind-Value="row.Credential" Label="@localizer["ms_key"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Immediate="true" autocomplete="off" HelperText="@(row.KeySet ? string.Format(localizer["ms_key_set"], row.KeyServerId) : localizer["ms_key_help"])" />
+                </MudItem>
+                <MudItem xs="12" sm="2" Class="d-flex align-center">
+                    <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="@(() => _extra.Remove(row))">@localizer["ms_extra_remove"]</MudButton>
+                </MudItem>
+            </MudGrid>
+        }
+        @if (_extra.Count < 4)
+        {
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="@(() => _extra.Add(new ExtraRow()))">@localizer["ms_extra_add"]</MudButton>
+        }
+    }
     <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["ms_privacy"]</MudText>
     <MudStack Row="true" Spacing="2" Class="mt-3">
         <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="Save">@localizer["op_save"]</MudButton>
@@ -115,6 +142,8 @@ else
     private bool _busy, _enabled, _listed = true, _shareLms = true, _sharedQueues;
     private string _url = "", _credential = "", _endpoint = "", _name = "", _region = "", _description = "";
     private int _heartbeat = 30;
+    private sealed class ExtraRow { public string Url { get; set; } = ""; public string Credential { get; set; } = ""; public bool KeySet; public string? KeyServerId; }
+    private List<ExtraRow> _extra = new();
 
     protected override async Task OnInitializedAsync() => Fill(await Api.Send<MasterServerView>(HttpMethod.Get, "ui/operator/master", null));
 
@@ -124,6 +153,7 @@ else
         _v = v;
         _enabled = v.Enabled; _url = v.Url; _endpoint = v.PublicEndpoint; _name = v.PublicName; _region = v.Region; _description = v.Description;
         _listed = v.Listed; _shareLms = v.ShareLms; _sharedQueues = v.SharedQueues; _heartbeat = v.HeartbeatSeconds;
+        _extra = v.ExtraMasters.Select(x => new ExtraRow { Url = x.Url, KeySet = x.KeySet, KeyServerId = x.KeyServerId }).ToList();
     }
 
     private string KeyHelp => _v is { KeySet: true } ? string.Format(localizer["ms_key_set"], _v.KeyServerId) : localizer["ms_key_help"];
@@ -152,6 +182,7 @@ else
         Enabled = _enabled, Url = _url, PublicEndpoint = _endpoint, PublicName = _name, Region = _region, Description = _description,
         Listed = _listed, ShareLms = _shareLms, SharedQueues = _sharedQueues, HeartbeatSeconds = Compact ? null : _heartbeat,
         Credential = _credential.Trim().Length > 0 ? _credential.Trim() : null,
+        ExtraMasters = Compact ? null : _extra.Select(x => new ExtraMasterEdit { Url = x.Url.Trim(), Credential = x.Credential.Trim().Length > 0 ? x.Credential.Trim() : null }).ToList(),
     });
 
     private Task ClearKey() => Post("ui/operator/master", new MasterServerSettingsRequest { ClearCredential = true });

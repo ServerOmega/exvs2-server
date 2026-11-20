@@ -17,4 +17,14 @@ public class MasterServerSettingsRequest
     /// <summary>"serverId:key" from the master operator.</summary>
     public string? Credential { get; set; }
     public bool ClearCredential { get; set; }
+    /// <summary>[2026-11-20 F1] The extra masters (MasterServer.Urls), in order; null = leave as is, empty = none.
+    /// Each one's key is write-only like <see cref="Credential"/>: null / empty keeps the key already saved for that URL.</summary>
+    public List<ExtraMasterEdit>? ExtraMasters { get; set; }
+}
+
+/// <summary>[2026-11-20 F1] One extra master: its URL and, optionally, the "serverId:key" it issued.</summary>
+public class ExtraMasterEdit
+{
+    public string Url { get; set; } = "";
+    public string? Credential { get; set; }
 }

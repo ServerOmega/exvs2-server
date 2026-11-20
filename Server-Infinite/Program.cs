@@ -379,6 +379,7 @@ try
             st.OnlineWindowSeconds, st.InMatchWindowSeconds, st.Version, st.CacheSeconds)
         {
             Boot = sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>().BootId,
+            RegionCode = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.RegionCode,
         };
     });
     // exvs2-lobbies 2026-11-18: public GET /players + card-server presence
@@ -454,6 +455,18 @@ try
     var app = builder.Build();
     
     var config = app.Services.GetRequiredService<IOptions<CardServerConfig>>().Value;
+    // [2026-11-20 status] /status and /players count from the card servers' presence too: a card that went out stops
+    // counting, and a reported online result ends the cab's "in match" (old Clients: the time windows as before)
+    {
+        var mmStatus = app.Services.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>();
+        var presence = app.Services.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>();
+        var ttl = config.PlayerList.PresenceTtlSeconds;
+        if (config.Status.UsePresence)
+        {
+            mmStatus.CardIn = (pilot, now) => presence.CardIn(pilot, now, ttl);
+            mmStatus.MatchEndedAt = presence.MatchEndedAt;
+        }
+    }
     Log.Information("Card server config: {@Config}", config.ToString());
     Log.Information("Matchmaker policy: NoCpuPartner={NoCpuPartner} AllowPartialRooms={AllowPartial} OneOnOneWorlds={OneOnOne} " +
                     "LoneTeamVsCpu={LoneTeam} HumansTeamVsCpu={HumansVsCpu} CpuStandInSeats={StandIns} ContinuePair={ContinuePair}/{ContinuePairSeconds}s/{ContinuePairScope}/after-cpu {ContinuePairAfterCpu}s CpuPartnerCancel={CpuPartnerCancel}s PlaceCpuPartnerTeams={PlaceCpuTeams} SoloPairVsCpu={SoloPair}s/wait-return {SoloPairReturn}s/regroup {SoloPairRegroup}s CrossWorldTeamRooms={CrossWorld} PairNeverCpu={PairNeverCpu} PairCpuFallback={PairCpuFallback}s PairSearchLog={PairSearchLog} PairCancelQuarantine={PairCancelQuarantine}s RematchCooldown={RematchCooldown}s RoomEndLog={RoomEndLog}/{RoomEndTimeout}s",

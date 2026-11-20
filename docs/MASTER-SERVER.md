@@ -175,3 +175,5 @@ Goal: servers that opt in (`SharedQueues`) can match players across each other w
 - Heartbeats may carry `regionCode` (fixed list, docs/REGIONS.md) and `caps` (e.g. `multi-master-v1`). List rows carry
   `regionCode` ("" when not set) and `caps`. Older servers send neither and are listed as before.
 - Server-Infinite can publish to several masters (`MasterServer.Urls`, docs/FEDERATION.md "F1 as built").
+  [2026-11-20] Settings > Master server > "Extra master servers": paste each extra master's address and the key it
+  issued (write-only; saved as `master_server.N.key`, owner-only). Removing one deletes its key file; the main key is never touched.

@@ -47,6 +47,9 @@ public sealed class PresenceReport
     /// <summary>[2026-11-20 player region] Optional region-matching preference: "same" = only players of my region
     /// (a player without a region counts as any), omitted / "any" = anyone. Widens at the first step like the others.</summary>
     public string? RegionFilter { get; set; }
+    /// <summary>[2026-11-20 status] Optional: online results the card server saved for this card since it started. When
+    /// it goes up the card's match is over, so /status stops counting the cab as in a match (old Clients never send it).</summary>
+    public int? MatchesDone { get; set; }
 }
 
 /// <summary>
@@ -115,6 +118,32 @@ public sealed class PlayerPresenceStore
 
     private readonly object _gate = new();
     private readonly Dictionary<uint, Held> _byPilot = new();
+    /// <summary>[2026-11-20 status] Pilots whose presence lapsed (card out), with when: <see cref="CardIn"/> = false.</summary>
+    private readonly Dictionary<uint, double> _gone = new();
+
+    /// <summary>
+    /// [2026-11-20 status] Is this pilot's card in? true = fresh presence, false = its card server reported it and then
+    /// stopped (TTL lapsed: card out / Client closed; remembered for an hour), null = never reported here (old card
+    /// server, or no card). /status and /players use it so players who left stop counting right away.
+    /// </summary>
+    /// <summary>[2026-11-20 status] When this pilot's card server last said a match of theirs ended (null = never).</summary>
+    public double? MatchEndedAt(uint pilotId)
+    {
+        if (pilotId == 0) return null;
+        lock (_gate) return _byPilot.TryGetValue(pilotId, out var h) && !double.IsNegativeInfinity(h.MatchEndedAt) ? h.MatchEndedAt : null;
+    }
+
+    public bool? CardIn(uint pilotId, double now, double ttl = DefaultTtl)
+    {
+        if (pilotId == 0) return null;
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+        {
+            if (_byPilot.TryGetValue(pilotId, out var h)) return now - h.At <= ttl;
+            if (_gone.TryGetValue(pilotId, out var at)) { if (now - at <= 3600) return false; _gone.Remove(pilotId); }
+            return null;
+        }
+    }
 
     private sealed class Held
     {
@@ -133,6 +162,8 @@ public sealed class PlayerPresenceStore
         /// <summary>[2026-11-20 player region] "" = not set (server region), <see cref="Exvs2.Master.Protocol.RegionCodes.None"/>, or a code.</summary>
         public string PlayerRegion = "";
         public bool SameRegion;
+        public int MatchesDone;
+        public double MatchEndedAt = double.NegativeInfinity;
         public double At;
     }
 
@@ -148,6 +179,7 @@ public sealed class PlayerPresenceStore
         {
             if (!_byPilot.TryGetValue(report.PilotId, out var h))
                 _byPilot[report.PilotId] = h = new Held();
+            _gone.Remove(report.PilotId);
             var name = TagInviteStore.CleanName(report.Name);
             if (name.Length > 0) h.Name = name;
             h.Hidden = report.Hidden;
@@ -169,6 +201,8 @@ public sealed class PlayerPresenceStore
             h.NoWiden = report.NoWiden == true;
             h.PlayerRegion = Exvs2.Master.Protocol.RegionCodes.CleanPlayer(report.Region);
             h.SameRegion = ParseRegionFilter(report.RegionFilter);
+            // [2026-11-20 status] the counter rising (or restarting lower after a Client restart, when >0) = a match ended now
+            if (report.MatchesDone is int md && md > 0 && md != h.MatchesDone) { h.MatchesDone = md; h.MatchEndedAt = now; }
             h.At = now;
         }
     }
@@ -252,7 +286,9 @@ public sealed class PlayerPresenceStore
         lock (_gate)
         {
             foreach (var id in _byPilot.Where(kv => now - kv.Value.At > ttl).Select(kv => kv.Key).ToList())
-                _byPilot.Remove(id);
+            { _byPilot.Remove(id); _gone[id] = now; }
+            if (_gone.Count > 8192)
+                foreach (var id in _gone.OrderBy(kv => kv.Value).Take(_gone.Count - 4096).Select(kv => kv.Key).ToList()) _gone.Remove(id);
 
             var used = new HashSet<uint>();
             var searching = new List<PlayerListRow>();

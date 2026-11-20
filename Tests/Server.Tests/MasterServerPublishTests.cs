@@ -262,6 +262,71 @@ public sealed class MasterServerServiceTests : IDisposable
         Assert.False(File.Exists(keyFile));
     }
 
+    // [2026-11-20 F1] Settings paste box for extra masters: each URL with its own write-only key file
+    [Fact]
+    public void Extra_masters_are_saved_with_their_own_private_keys_and_removed_cleanly()
+    {
+        const string Cred2 = "srv-1111111111:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+        const string Cred3 = "srv-2222222222:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+        var r = _svc.Save(new MasterServerSettingsRequest
+        {
+            Url = "https://master.example.net", Credential = Credential,
+            ExtraMasters = new() { new() { Url = "https://m2.example.net/", Credential = Cred2 }, new() { Url = "https://m3.example.net", Credential = Cred3 }, new() { Url = "" } },
+        }, true);
+        Assert.True(r.Success, string.Join(" ", r.Messages));
+        var m = _store.ReadConfig().MasterServer;
+        Assert.Equal(new[] { "https://m2.example.net", "https://m3.example.net" }, m.Urls);
+        Assert.Equal(new[] { "master_server.2.key", "master_server.3.key" }, m.KeyFiles);
+        Assert.Contains(Cred2, File.ReadAllText(Path.Combine(_dir, "master_server.2.key")));
+        Assert.Contains(Cred3, File.ReadAllText(Path.Combine(_dir, "master_server.3.key")));
+        if (!OperatingSystem.IsWindows()) Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(_dir, "master_server.3.key")));
+        Assert.Contains(Credential, File.ReadAllText(Path.Combine(_dir, "master_server.key")));   // main key untouched
+        var json = JsonSerializer.Serialize(r);
+        Assert.DoesNotContain("AQIDBAUG", json);
+        Assert.Equal(2, r.View!.ExtraMasters.Count);
+        Assert.All(r.View.ExtraMasters, x => Assert.True(x.KeySet));
+        Assert.Equal("srv-2222222222", r.View.ExtraMasters[1].KeyServerId);
+        Assert.Equal(3, r.View.Masters.Count);
+
+        // keep m3 (no new key = keep its saved one), drop m2: its key file goes, m3 keeps its file
+        r = _svc.Save(new MasterServerSettingsRequest { ExtraMasters = new() { new() { Url = "https://m3.example.net" } } }, true);
+        Assert.True(r.Success);
+        m = _store.ReadConfig().MasterServer;
+        Assert.Equal(new[] { "https://m3.example.net" }, m.Urls);
+        Assert.Equal(new[] { "master_server.3.key" }, m.KeyFiles);
+        Assert.False(File.Exists(Path.Combine(_dir, "master_server.2.key")));
+        Assert.True(r.View!.ExtraMasters[0].KeySet);
+
+        // leaving ExtraMasters out keeps the list; an empty list removes all
+        Assert.True(_svc.Save(new MasterServerSettingsRequest { Description = "x" }, true).Success);
+        Assert.Single(_store.ReadConfig().MasterServer.Urls!);
+        Assert.True(_svc.Save(new MasterServerSettingsRequest { ExtraMasters = new() }, true).Success);
+        Assert.True(_store.ReadConfig().MasterServer.Urls is null or { Count: 0 });
+        Assert.False(File.Exists(Path.Combine(_dir, "master_server.3.key")));
+        Assert.True(File.Exists(Path.Combine(_dir, "master_server.key")));
+    }
+
+    [Theory]
+    [InlineData("ftp://m2", null, "http://")]
+    [InlineData("https://master.example.net", null, "twice")]
+    [InlineData("https://m2.example.net", "nonsense", "doesn't look like")]
+    public void Bad_extra_masters_are_refused(string url, string? cred, string want)
+    {
+        var r = _svc.Save(new MasterServerSettingsRequest { Url = "https://master.example.net", ExtraMasters = new() { new() { Url = url, Credential = cred } } }, true);
+        Assert.False(r.Success);
+        Assert.Contains(want, string.Join(" ", r.Messages));
+        Assert.True(_store.ReadConfig().MasterServer.Urls is null or { Count: 0 });
+    }
+
+    [Fact]
+    public void At_most_four_extra_masters()
+    {
+        var r = _svc.Save(new MasterServerSettingsRequest { Url = "https://master.example.net",
+            ExtraMasters = Enumerable.Range(2, 5).Select(i => new ExtraMasterEdit { Url = $"https://m{i}.example.net" }).ToList() }, true);
+        Assert.False(r.Success);
+        Assert.Contains("Up to 4", string.Join(" ", r.Messages));
+    }
+
     [Fact]
     public void Turning_on_needs_complete_settings()
     {

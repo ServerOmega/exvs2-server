@@ -2331,6 +2331,18 @@
   <data name="cf_off" xml:space="preserve">
     <value>Off</value>
   </data>
+  <data name="ms_extra_title" xml:space="preserve">
+    <value>Extra master servers</value>
+  </data>
+  <data name="ms_extra_help" xml:space="preserve">
+    <value>Publish to more masters too (up to 4 more). Paste each one's address and the server key its operator gave you; keys are saved privately and never shown again.</value>
+  </data>
+  <data name="ms_extra_add" xml:space="preserve">
+    <value>Add a master</value>
+  </data>
+  <data name="ms_extra_remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
   <data name="ms_masters_title" xml:space="preserve">
     <value>Masters ({0}): heartbeats go to each one with its own key.</value>
   </data>

@@ -24,6 +24,11 @@ public class StatusConfigurations
     /// <summary>A matched cabinet counts as "in a match" for at most this many seconds, or until it searches again.</summary>
     public double InMatchWindowSeconds { get; set; } = 480;
 
+    /// <summary>[2026-11-20 status] Use card-server presence for the counts: a card whose presence lapsed stops counting
+    /// at once, and a reported online result ends "in match". Players on card servers that don't send presence (or
+    /// with the player list off) keep the time windows above.</summary>
+    public bool UsePresence { get; set; } = true;
+
     /// <summary>Version text in the reply. Empty = the built-in matchmaker version.</summary>
     public string Version { get; set; } = "";
 }

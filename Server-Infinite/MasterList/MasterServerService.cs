@@ -63,7 +63,78 @@ public sealed class MasterServerService
                     LastError = m.Enabled ? ps?.LastError : null, Listed = ps is { Phase: "ok", Listed: true },
                 };
             }).ToList() : new(),
+            ExtraMasters = ExtraRows(m),
         };
+    }
+
+    /// <summary>[2026-11-20 F1] The extra masters (Urls) with the key file each one uses (as <see cref="MasterPublisher.Targets"/>).</summary>
+    private List<MasterServerView.ExtraMasterRow> ExtraRows(MasterServerConfigurations m)
+    {
+        var rows = new List<MasterServerView.ExtraMasterRow>();
+        foreach (var (url, kf) in ExtraKeyFiles(m))
+        {
+            var ok = MasterPublisher.ReadCredential(_baseDir, kf, out var cred) is null;
+            rows.Add(new MasterServerView.ExtraMasterRow { Url = url, KeySet = ok, KeyServerId = ok ? cred?.Id : null });
+        }
+        return rows;
+    }
+
+    /// <summary>Each Urls entry (normalised, de-duplicated, max <see cref="MasterPublisher.MaxMasters"/> in all) with its key file.</summary>
+    internal static List<(string Url, string KeyFile)> ExtraKeyFiles(MasterServerConfigurations m)
+    {
+        var targets = MasterPublisher.Targets(m);
+        var main = MasterPublisher.TryMasterUri(m.Url, out var mu) ? mu.ToString().TrimEnd('/') : null;
+        return targets.Where(t => !string.Equals(t.Url, main, StringComparison.OrdinalIgnoreCase)).Select(t => (t.Url, t.KeyFile)).ToList();
+    }
+
+    /// <summary>[2026-11-20 F1] Validate the Settings list of extra masters; writes their new keys and returns the
+    /// Urls / KeyFiles to save (null + message on a problem). A removed master's key file is deleted.</summary>
+    private (List<string> Urls, List<string> KeyFiles)? SaveExtra(List<ExtraMasterEdit> edits, MasterServerConfigurations before, string? mainUrl, List<string> msgs, out string? problem)
+    {
+        problem = null;
+        var main = MasterPublisher.TryMasterUri(mainUrl, out var mu) ? mu.ToString().TrimEnd('/') : null;
+        var old = ExtraKeyFiles(before).ToDictionary(x => x.Url, x => x.KeyFile, StringComparer.OrdinalIgnoreCase);
+        var mainKey = string.IsNullOrWhiteSpace(before.KeyFile) ? "master_server.key" : before.KeyFile.Trim();
+        // the main key file belongs to the main Url (with no main Url the first extra master keeps using it, as in Targets)
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (main is not null) reserved.Add(mainKey);
+        var plan = new List<(string Url, string KeyFile, byte[]? Cred)>();
+        foreach (var e in edits)
+        {
+            var raw = (e.Url ?? "").Trim();
+            if (raw.Length == 0 && string.IsNullOrWhiteSpace(e.Credential)) continue;   // an empty row
+            if (raw.Length > UrlMax || !MasterPublisher.TryMasterUri(raw, out var u)) { problem = "Each extra master's address must be an http:// or https:// URL."; return null; }
+            var url = u.ToString().TrimEnd('/');
+            if (string.Equals(url, main, StringComparison.OrdinalIgnoreCase) || plan.Any(p => string.Equals(p.Url, url, StringComparison.OrdinalIgnoreCase)))
+            { problem = "That master is in the list twice."; return null; }
+            byte[]? cred = null;
+            if (!string.IsNullOrWhiteSpace(e.Credential))
+            {
+                if (!MasterSigning.TryParseCredential(e.Credential, out _, out _)) { problem = "That doesn't look like a master server key (it should look like srv-xxxxxxxxxx:...)."; return null; }
+                cred = Encoding.UTF8.GetBytes("# EXVS2 master server credential - keep private\n" + e.Credential.Trim() + "\n");
+            }
+            var kf = old.TryGetValue(url, out var was) && !reserved.Contains(was) ? was : null;
+            plan.Add((url, kf ?? "", cred));
+            if (kf is not null) reserved.Add(kf);
+        }
+        if (plan.Count > MasterPublisher.MaxMasters - 1) { problem = $"Up to {MasterPublisher.MaxMasters - 1} extra masters."; return null; }
+        for (var i = 0; i < plan.Count; i++)
+        {
+            if (plan[i].KeyFile.Length > 0) continue;
+            var n = 2; while (reserved.Contains($"master_server.{n}.key")) n++;
+            reserved.Add($"master_server.{n}.key");
+            plan[i] = (plan[i].Url, $"master_server.{n}.key", plan[i].Cred);
+        }
+        foreach (var p in plan)
+            if (p.Cred is not null) { WritePrivate(MasterPublisher.KeyPath(_baseDir, p.KeyFile), p.Cred); msgs.Add("Key saved for an extra master."); }
+        foreach (var kv in old)
+            if (!plan.Any(p => string.Equals(p.KeyFile, kv.Value, StringComparison.OrdinalIgnoreCase)) &&
+                !string.Equals(kv.Value, mainKey, StringComparison.OrdinalIgnoreCase))
+            {
+                var path = MasterPublisher.KeyPath(_baseDir, kv.Value);
+                if (File.Exists(path)) { File.Delete(path); msgs.Add("Removed the key of a master taken off the list."); }
+            }
+        return (plan.Select(p => p.Url).ToList(), plan.Select(p => p.KeyFile).ToList());
     }
 
     private bool TryCred(MasterServerConfigurations m, out string? id)
@@ -120,10 +191,16 @@ public sealed class MasterServerService
         var before = _src.Config().MasterServer;
         var keyPath = MasterPublisher.KeyPath(_baseDir, before);
         var msgs = new List<string>();
+        (List<string> Urls, List<string> KeyFiles)? extra = null;
         try
         {
             if (credBytes is not null) { WritePrivate(keyPath, credBytes); msgs.Add("Server key saved."); }
             else if (r.ClearCredential && File.Exists(keyPath)) { File.Delete(keyPath); msgs.Add("Server key removed."); }
+            if (r.ExtraMasters is not null)
+            {
+                extra = SaveExtra(r.ExtraMasters, before, r.Url?.Trim() ?? before.Url, msgs, out var xp);
+                if (extra is null) return Fail("Invalid", xp!, isLoopback);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -134,7 +211,7 @@ public sealed class MasterServerService
         var next = new MasterServerConfigurations
         {
             Enabled = r.Enabled ?? before.Enabled, Url = r.Url?.Trim() ?? before.Url, KeyFile = before.KeyFile,
-            Urls = before.Urls, KeyFiles = before.KeyFiles,
+            Urls = extra?.Urls ?? before.Urls, KeyFiles = extra?.KeyFiles ?? before.KeyFiles,
             PublicEndpoint = r.PublicEndpoint?.Trim() ?? before.PublicEndpoint,
         };
         var turningOn = r.Enabled == true && !before.Enabled;
@@ -160,6 +237,15 @@ public sealed class MasterServerService
             if (r.SharedQueues is { } sq) o["SharedQueues"] = sq;
             if (r.HeartbeatSeconds is { } h) o["HeartbeatSeconds"] = h;
             if (o["KeyFile"] is null) o["KeyFile"] = "master_server.key";
+            if (extra is { } x)
+            {
+                if (x.Urls.Count == 0) { o.Remove("Urls"); o.Remove("KeyFiles"); }
+                else
+                {
+                    o["Urls"] = new System.Text.Json.Nodes.JsonArray(x.Urls.Select(u => (System.Text.Json.Nodes.JsonNode?)u).ToArray());
+                    o["KeyFiles"] = new System.Text.Json.Nodes.JsonArray(x.KeyFiles.Select(u => (System.Text.Json.Nodes.JsonNode?)u).ToArray());
+                }
+            }
         });
         if (!res.Ok) return Fail("WriteFailed", res.Error!, isLoopback);
         if (enable && !before.Enabled) msgs.Add("Publishing to the master server. It shows up in the list after the first heartbeat.");

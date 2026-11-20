@@ -1624,6 +1624,8 @@ public sealed class Matchmaker
         if (WantPairSearchLog(cancelled))
             Log?.Invoke(PairSearchLine("cancel", cancelled, now, "CANCEL",
                 extra: $"by={nodeId} apply={applyId} unfetched-room={roomId} waited={now - cancelled.Created:0.#}s"));
+        // [2026-11-20 status] the match never started: nobody in it is "in a match"
+        foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == roomId).Select(kv => kv.Key).ToList()) _statusInMatch.Remove(k);
         Drop(cancelled, now, except: nodeId, reason: $"cancelled unfetched room {roomId}");
         TryMatch(now);
     }
@@ -2206,6 +2208,7 @@ public sealed class Matchmaker
                 if (u.Room == null)
                     foreach (var c in u.Humans)
                         searching[StatusKey(c)] = new LiveCabinet(AmOf(u, c), "searching", u.WorldName, ClassOf(u));
+            StatusPrune(now, new HashSet<string>(searching.Keys));
             foreach (var k in _statusInMatch.Where(kv => now - kv.Value.At > inMatchWindow).Select(kv => kv.Key).ToList())
                 _statusInMatch.Remove(k);
             var list = new List<LiveCabinet>();
@@ -2217,6 +2220,57 @@ public sealed class Matchmaker
                 list.Add(new LiveCabinet(meta.AmId, "inMatch", meta.World ?? "", meta.ClassId));
             }
             return list;
+        }
+    }
+
+    /// <summary>
+    /// [2026-11-20 status] Who /status and /players count, from the card servers' presence: true = the pilot's card is in
+    /// (fresh presence), false = its card server reported it and then stopped (card out / Client closed), null = never
+    /// reported (old card server: the time windows alone decide). Set by Program from PlayerPresenceStore.CardIn.
+    /// </summary>
+    public Func<uint, double, bool?>? CardIn { get; set; }
+
+    /// <summary>[2026-11-20 status] When the pilot's card server last reported a finished online match (its result was
+    /// saved): an in-match entry older than that is over. Null = unknown (old Client): InMatchWindowSeconds decides.</summary>
+    public Func<uint, double?>? MatchEndedAt { get; set; }
+
+    /// <summary>Call under _gate. [2026-11-20 status] A search that ended without a room (cancelled, timed out, stale)
+    /// stops counting the cabinet as online at once, unless it is still searching in another unit; it used to stay
+    /// "online" for the whole OnlineWindowSeconds (10 min).</summary>
+    private void StatusSearchEnded(Unit t)
+    {
+        foreach (var c in t.Humans)
+        {
+            var key = StatusKey(c);
+            if (_statusInMatch.ContainsKey(key)) continue;
+            var still = false;
+            foreach (var u in _queue)
+                if (!ReferenceEquals(u, t) && u.Humans.Any(h => StatusKey(h) == key)) { still = true; break; }
+            if (!still) _statusSeen.Remove(key);
+        }
+    }
+
+    /// <summary>Call under _gate. [2026-11-20 status] Forget cabinets whose card the card server says is out, and the
+    /// (cancelled rooms are cleared where they are cancelled).</summary>
+    private void StatusPrune(double now, HashSet<string> searching)
+    {
+        if (CardIn is null && MatchEndedAt is null) return;
+        foreach (var k in _statusSeen.Keys.Concat(_statusInMatch.Keys).Distinct().ToList())
+        {
+            if (searching.Contains(k)) continue;
+            var am = _statusMeta.TryGetValue(k, out var m) ? m.AmId : 0;
+            if (am == 0) continue;
+            if (MatchEndedAt is not null && _statusInMatch.TryGetValue(k, out var im))
+            {
+                double? ended;
+                try { ended = MatchEndedAt(am); } catch (Exception) { ended = null; }
+                // still online (results / continue screen); the "seen" time moves to when the match ended
+                if (ended is double e && e > im.At) { _statusInMatch.Remove(k); _statusSeen[k] = Math.Max(e, _statusSeen.TryGetValue(k, out var s0) ? s0 : 0); }
+            }
+            if (CardIn is null) continue;
+            bool? cardIn;
+            try { cardIn = CardIn(am, now); } catch (Exception) { cardIn = null; }
+            if (cardIn == false) { _statusSeen.Remove(k); _statusInMatch.Remove(k); }
         }
     }
 
@@ -2259,6 +2313,7 @@ public sealed class Matchmaker
             foreach (var u in _queue)
                 if (u.Room == null)
                     foreach (var c in u.Humans) searching.Add(StatusKey(c));
+            StatusPrune(now, searching);
             foreach (var k in _statusInMatch.Where(kv => now - kv.Value.At > inMatchWindow).Select(kv => kv.Key).ToList())
                 _statusInMatch.Remove(k);
             foreach (var k in _statusSeen.Where(kv => now - kv.Value > Math.Max(onlineWindow, inMatchWindow)).Select(kv => kv.Key).ToList())
@@ -2279,6 +2334,7 @@ public sealed class Matchmaker
     private void Drop(Unit t, double? now = null, uint? except = null, string? reason = null)
     {
         if (now != null) MaybeQuarantineDroppedDuo(t, now.Value, reason);
+        if (reason != null && t.Room == null) StatusSearchEnded(t);
         if (reason != null) Log?.Invoke($"drop nodes=[{string.Join(",", t.NodeIds)}] reason={reason}");
         if (reason != null) EvQueueStop(t, now, reason);
         if (WantPairSearchLog(t))
