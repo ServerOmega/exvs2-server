@@ -24,12 +24,15 @@ public sealed class PresenceReport
     /// reported version is read). Old card servers don't send it (shown as "unknown").</summary>
     public string? GameVersion { get; set; }
     /// <summary>[2026-11-19 flair] Optional: the card's default suit (first non-zero favorite slot; master suit id, 0 = none).
-    /// Not the LoadCard mst_mobile_suit_id (that is the Triad CPU partner).</summary>
-    public uint FavMsId { get; set; }
-    /// <summary>[2026-11-19 flair] Optional: the badge the card shows (master badge id, 0 = none).</summary>
-    public uint BadgeId { get; set; }
-    /// <summary>[2026-11-19 flair] Optional: grade inside <see cref="ClassId"/>, 10 (bottom) .. 1 (top); 0 = unknown.</summary>
-    public uint Grade { get; set; }
+    /// Not the LoadCard mst_mobile_suit_id (that is the Triad CPU partner). Omitted (null) keeps the previous
+    /// value; explicit 0 clears it.</summary>
+    public uint? FavMsId { get; set; }
+    /// <summary>[2026-11-19 flair] Optional: the badge the card shows (master badge id, 0 = none).
+    /// Omitted (null) keeps the previous value; explicit 0 clears it.</summary>
+    public uint? BadgeId { get; set; }
+    /// <summary>[2026-11-19 flair] Optional: grade inside <see cref="ClassId"/>, 10 (bottom) .. 1 (top); 0 = unknown.
+    /// Omitted (null) keeps the previous value (unless class changed); explicit 0 clears it.</summary>
+    public uint? Grade { get; set; }
 }
 
 /// <summary>
@@ -123,11 +126,15 @@ public sealed class PlayerPresenceStore
             h.Hidden = report.Hidden;
             h.Connection = NormBadge(report.Connection, "wired", "wifi", "unknown");
             h.Quality = NormBadge(report.Quality, "stable", "unstable", "unknown");
+            var prevClass = h.ClassId;
             if (report.ClassId is > 0 and <= 4) h.ClassId = report.ClassId;
-            // [2026-11-19 flair] each report carries the card's current values; out-of-range numbers become blank
-            h.Grade = h.ClassId > 0 ? PresenceFlair.Grade(report.Grade) : 0;
-            h.FavMsId = PresenceFlair.MsId(report.FavMsId);
-            h.BadgeId = PresenceFlair.BadgeId(report.BadgeId);
+            // Omitted flair (null) keeps the previous value, like versions. Explicit 0 / out-of-range clears it.
+            if (report.FavMsId.HasValue) h.FavMsId = PresenceFlair.MsId(report.FavMsId.Value);
+            if (report.BadgeId.HasValue) h.BadgeId = PresenceFlair.BadgeId(report.BadgeId.Value);
+            if (report.Grade.HasValue)
+                h.Grade = h.ClassId > 0 ? PresenceFlair.Grade(report.Grade.Value) : 0;
+            else if (h.ClassId != prevClass)
+                h.Grade = 0; // grade belongs to the previous class
             if (BuildInfo.CleanVersion(report.ClientVersion) is { } cv) h.ClientVersion = cv;
             if (BuildInfo.CleanVersion(report.GameVersion) is { } gv) h.GameVersion = gv;
             h.At = now;

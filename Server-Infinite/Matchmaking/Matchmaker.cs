@@ -534,6 +534,8 @@ public sealed class Matchmaker
         public readonly Dictionary<uint, (double At, string Reason)> Ended = new();
     }
     private readonly Dictionary<uint, RoomTrack> _rooms = new();
+    /// <summary>Room ids that have been returned by at least one CheckMatching (independent of RoomEndLog).</summary>
+    private readonly HashSet<uint> _fetchedRooms = new();
 
     // [exvs2-lobbies 2026-11-16] public /status totals: per cabinet (pcb serial + public IP) last contact, and the
     // cabinets placed in a room (until they search again or the in-match window passes). Never exposed one by one.
@@ -959,6 +961,7 @@ public sealed class Matchmaker
             if (t.Room == null) TryMatch(now);           // bands widen / fill timer runs with time
             if (t.Room != null)
             {
+                MarkFetched(t.Room.RoomId);
                 NoteFetch(t.Room.RoomId, nodeId, now);
                 EvFetch(t, nodeId, now);
                 return (ErrorCode.Success, t.Room, t.ApplyId);
@@ -1003,7 +1006,15 @@ public sealed class Matchmaker
         {
             if (!_byNode.TryGetValue(nodeId, out var t) || t.Room != null)
             {
-                // ROOM-END: a CancelMatching from a node that is (or just was) in a room
+                // A cancel before any cabinet has fetched the room: dissolve it and put the others
+                // back in the search queue, so teammates never load a match with a cab that already left.
+                // Once anyone has CheckMatching'd the room, keep the existing cancel-after-match path.
+                if (t?.Room != null && !_fetchedRooms.Contains(t.Room.RoomId))
+                {
+                    DissolveUnfetchedRoom(t, nodeId, now, applyId);
+                    return;
+                }
+                // ROOM-END: a CancelMatching from a node that is (or just was) in a fetched room
                 if (t?.Room != null) RoomEnd(t.Room.RoomId, nodeId, now, $"cancel-after-match apply={applyId}");
                 else if (_lastSideByNode.TryGetValue(nodeId, out var last)) RoomEnd(last.Room, nodeId, now, $"cancel apply={applyId}");
                 return;
@@ -1466,6 +1477,69 @@ public sealed class Matchmaker
         if (_rooms.Count > RoomTrackMax)
             foreach (var k in _rooms.OrderBy(kv => kv.Value.Room.At).Take(_rooms.Count - RoomTrackMax).Select(kv => kv.Key).ToList())
                 _rooms.Remove(k);
+    }
+
+    private void MarkFetched(uint roomId)
+    {
+        _fetchedRooms.Add(roomId);
+        if (_fetchedRooms.Count > RoomTrackMax * 2)
+            foreach (var k in _fetchedRooms.Take(_fetchedRooms.Count - RoomTrackMax).ToList())
+                _fetchedRooms.Remove(k);
+    }
+
+    /// <summary>
+    /// CancelMatching arrived for a room no cabinet has fetched yet. Drop the cancelling unit and return every
+    /// other unit in that room to the active search queue (same world / team shape as before the match).
+    /// Call under <c>_gate</c>.
+    /// </summary>
+    private void DissolveUnfetchedRoom(Unit cancelled, uint nodeId, double now, uint applyId)
+    {
+        var room = cancelled.Room;
+        if (room == null) return;
+        var roomId = room.RoomId;
+        var others = _byNode.Values.Distinct().Where(u => u.Room != null && u.Room.RoomId == roomId
+                                                          && !ReferenceEquals(u, cancelled)).ToList();
+        var returned = others.SelectMany(u => u.NodeIds).Distinct().OrderBy(n => n).ToList();
+        Log?.Invoke($"UNFETCHED-CANCEL room={roomId} node={nodeId} apply={applyId}: dissolved, " +
+                    $"returned [{string.Join(",", returned)}] to queue");
+
+        var units = others.Append(cancelled).ToList();
+        foreach (var rc in room.Clients)
+        {
+            if (!Unit.IsHuman(rc.Client)) continue;
+            _lastSideByNode.Remove(rc.Client.NodeId);
+            _lastRoomByNode.Remove(rc.Client.NodeId);
+            StatusContact(rc.Client, now, searching: true);
+        }
+        foreach (var u in units)
+        {
+            foreach (var n in u.NodeIds) _lastRoomByNode.Remove(n);
+            foreach (var ip in u.SourceByNode.Values) _lastRoomByIp.Remove(ip);
+            foreach (var c in u.Humans)
+                if (!string.IsNullOrEmpty(c.GlobalIpaddress) && c.GlobalIpaddress != "0.0.0.0")
+                    _lastRoomByIp.Remove(NetDiag.Norm(c.GlobalIpaddress));
+        }
+        _pvpRoomIds.Remove(roomId);
+        _rooms.Remove(roomId);
+        _evRooms.Remove(roomId);
+        _fetchedRooms.Remove(roomId);
+        _humansVsCpuRoomAt.Remove(roomId);
+        _cpuRooms.RemoveAll(r => r.RoomId == roomId);
+        _roomFirstReentry.Remove(roomId);
+
+        foreach (var u in others)
+        {
+            u.Room = null;
+            if (!_queue.Contains(u)) _queue.Add(u);
+        }
+
+        // EvQueueStop skips units that still have a room; clear first so the canceller is logged as leaving the queue.
+        cancelled.Room = null;
+        if (WantPairSearchLog(cancelled))
+            Log?.Invoke(PairSearchLine("cancel", cancelled, now, "CANCEL",
+                extra: $"by={nodeId} apply={applyId} unfetched-room={roomId} waited={now - cancelled.Created:0.#}s"));
+        Drop(cancelled, now, except: nodeId, reason: $"cancelled unfetched room {roomId}");
+        TryMatch(now);
     }
 
     private void NoteFetch(uint roomId, uint node, double now)

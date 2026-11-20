@@ -64,7 +64,8 @@ try
     builder.Services.AddMediatR(cfg => {
         cfg.RegisterServicesFromAssembly(typeof(Program).Assembly);
     });
-    builder.Services.AddControllers().AddProtoBufNet();
+    builder.Services.AddControllers(o => o.Filters.Add<ServerInfinite.Middlewares.ProtobufExceptionFilter>())
+        .AddProtoBufNet();
 
     builder.Services.AddDbContext<ServerDbContext>(options => 
         options.UseSqlite(
@@ -463,6 +464,7 @@ try
     // exvs2-lobbies security hardening: source filter, /tag shared secret and rate limits run before the WebUI,
     // static files and every controller (Middlewares/SecurityGuardMiddleware.cs).
     app.UseSecurityGuard();
+    app.UseProtobufExceptionGuard();
 
     // Configure the HTTP request pipeline.
     if (app.Environment.IsDevelopment())

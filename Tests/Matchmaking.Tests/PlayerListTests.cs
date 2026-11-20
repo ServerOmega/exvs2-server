@@ -336,12 +336,62 @@ public class PlayerListTests
     {
         var n = JsonSerializer.Deserialize<PresenceReport>("""{"pilotId":5,"name":"Old"}""",
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-        Assert.Equal(0u, n.FavMsId);
-        Assert.Equal(0u, n.BadgeId);
-        Assert.Equal(0u, n.Grade);
+        Assert.Null(n.FavMsId);
+        Assert.Null(n.BadgeId);
+        Assert.Null(n.Grade);
         var withFlair = JsonSerializer.Deserialize<PresenceReport>("""{"pilotId":5,"classId":1,"grade":10,"favMsId":42,"badgeId":3}""",
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         Assert.Equal((1u, 10u, 42u, 3u), (withFlair.ClassId, withFlair.Grade, withFlair.FavMsId, withFlair.BadgeId));
+    }
+
+    [Fact]
+    public void Flair_OmittedHeartbeatKeepsPreviousSuitBadgeAndGrade()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport
+        {
+            PilotId = 1000001, Name = "Ann", Connection = "wired", ClassId = 3, Grade = 4,
+            FavMsId = 1234, BadgeId = 12, ClientVersion = "exvs2-client/0.1.0", GameVersion = "IB-1.13-b106547",
+        }, 1);
+        // A later heartbeat that only refreshes name + connection (old or partial reporter) must not wipe flair.
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Ann", Connection = "wifi" }, 2);
+        var mm = New();
+        var r = Assert.Single(store.Build(mm.GetStatusCounts(2), mm.GetLiveCabinets(2), 2, 90, 200, "test", 5, DateTime.UtcNow).Players);
+        Assert.Equal("wifi", r.Connection);
+        Assert.Equal(3u, r.ClassId);
+        Assert.Equal(4u, r.Grade);
+        Assert.Equal(1234u, r.FavMsId);
+        Assert.Equal(12u, r.BadgeId);
+        Assert.Equal("exvs2-client/0.1.0", r.ClientVersion);
+        Assert.Equal("IB-1.13-b106547", r.GameVersion);
+    }
+
+    [Fact]
+    public void Flair_ExplicitZeroClearsSuitBadgeAndGrade()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Ann", ClassId = 3, Grade = 4, FavMsId = 1234, BadgeId = 12 }, 1);
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Ann", ClassId = 3, Grade = 0, FavMsId = 0, BadgeId = 0 }, 2);
+        var mm = New();
+        var r = Assert.Single(store.Build(mm.GetStatusCounts(2), mm.GetLiveCabinets(2), 2, 90, 200, "test", 5, DateTime.UtcNow).Players);
+        Assert.Equal(3u, r.ClassId);
+        Assert.Equal(0u, r.Grade);
+        Assert.Equal(0u, r.FavMsId);
+        Assert.Equal(0u, r.BadgeId);
+    }
+
+    [Fact]
+    public void Flair_ClassChangeWithoutGradeClearsTheOldGrade()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Ann", ClassId = 3, Grade = 4, FavMsId = 9, BadgeId = 2 }, 1);
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Ann", ClassId = 2 }, 2);
+        var mm = New();
+        var r = Assert.Single(store.Build(mm.GetStatusCounts(2), mm.GetLiveCabinets(2), 2, 90, 200, "test", 5, DateTime.UtcNow).Players);
+        Assert.Equal(2u, r.ClassId);
+        Assert.Equal(0u, r.Grade);
+        Assert.Equal(9u, r.FavMsId);
+        Assert.Equal(2u, r.BadgeId);
     }
 
     [Fact]
