@@ -38,6 +38,38 @@ public sealed class LinkProbeStore
         public readonly List<(double At, double RttMs)> Samples = new();
         public readonly List<double> LostAt = new();
         public (double At, LinkStats Stats)? Cached;
+        /// <summary>[2026-11-20] Presence source IP the session belongs to (null = not bound, e.g. tests).</summary>
+        public IPAddress? AllowedIp;
+        public uint OwnerPilot;
+    }
+
+    /// <summary>HELLOs refused because they came from another IP than the presence (diagnostics / tests).</summary>
+    public int RejectedHellos { get; private set; }
+
+    private static IPAddress Norm(IPAddress a) => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a;
+
+    /// <summary>
+    /// [2026-11-20] Keep <paramref name="requested"/> for this pilot if it is known, owned by the same pilot (or
+    /// unowned) and bound to the same presence IP; otherwise issue a new session. Binds the session to the pilot and IP.
+    /// </summary>
+    public string Claim(string? requested, uint pilotId, IPAddress? source, double now)
+    {
+        var ip = source is null ? null : Norm(source);
+        lock (_gate)
+        {
+            if (!string.IsNullOrWhiteSpace(requested) && _sessions.TryGetValue(requested.Trim().ToLowerInvariant(), out var s)
+                && (s.OwnerPilot == 0 || s.OwnerPilot == pilotId)
+                && (!_o.RequireSameIp || s.AllowedIp is null || ip is null || s.AllowedIp.Equals(ip)))
+            {
+                s.OwnerPilot = pilotId;
+                if (ip is not null) s.AllowedIp = ip;
+                return requested.Trim().ToLowerInvariant();
+            }
+        }
+        var key = NewSession(now);
+        lock (_gate)
+            if (_sessions.TryGetValue(key, out var n)) { n.OwnerPilot = pilotId; n.AllowedIp = ip; }
+        return key;
     }
 
     public LinkProbeStore(LinkProbeConfigurations? options = null) { _o = options ?? new LinkProbeConfigurations(); }
@@ -99,6 +131,7 @@ public sealed class LinkProbeStore
             if (!_sessions.TryGetValue(key, out var s)) return;
             if (type == Hello)
             {
+                if (_o.RequireSameIp && s.AllowedIp is not null && !s.AllowedIp.Equals(Norm(from.Address))) { RejectedHellos++; return; }
                 if (s.Peer is null || !s.Peer.Equals(from))
                 {
                     // a new source (NAT rebind, other PC): start over so its numbers are its own
@@ -190,7 +223,7 @@ public sealed class LinkProbeStore
         var loss = total == 0 ? 0 : 100.0 * lost / total;
         ProbeVerdict v;
         if (total < Math.Max(1, o.MinSamples)) v = ProbeVerdict.Pending;
-        else if (loss > o.MaxLossPercent || jitter > o.MaxJitterMs || spike > o.MaxSpikeMs) v = ProbeVerdict.WirelessLike;
+        else if ((loss > o.MaxLossPercent && lost >= Math.Max(1, o.MinLostForVerdict)) || jitter > o.MaxJitterMs || spike > o.MaxSpikeMs) v = ProbeVerdict.WirelessLike;
         else v = ProbeVerdict.WiredLike;
         return new(rtts.Count, lost, Math.Round(jitter, 2), Math.Round(spike, 2), Math.Round(loss, 2), v);
     }

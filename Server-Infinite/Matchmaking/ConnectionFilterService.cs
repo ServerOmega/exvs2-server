@@ -43,10 +43,10 @@ public sealed class ConnectionFilterService
     /// Called for each presence report: keeps or issues the pilot's probe session. Returns the session to echo back
     /// (null when probes are off).
     /// </summary>
-    public string? BindSession(uint pilotId, string? requested, double now)
+    public string? BindSession(uint pilotId, string? requested, double now, System.Net.IPAddress? source = null)
     {
         if (!ProbesOn || pilotId == 0) { _presence.SetProbeSession(pilotId, null); return null; }
-        var s = Probes.Has(requested) ? requested!.Trim().ToLowerInvariant() : Probes.NewSession(now);
+        var s = Probes.Claim(requested, pilotId, source, now);   // [2026-11-20] per pilot + presence IP
         _presence.SetProbeSession(pilotId, s);
         return s;
     }
