@@ -261,6 +261,15 @@ public sealed class MasterPublisher : IHostedService, IDisposable
         return ok ? Math.Clamp(every, 10, 300) : Math.Clamp(every * 2, 20, 120);
     }
 
+    public static string NetReason(HttpRequestException ex) => ex.HttpRequestError switch
+    {
+        HttpRequestError.NameResolutionError => "its name doesn't resolve",
+        HttpRequestError.ConnectionError => "connection refused or timed out",
+        HttpRequestError.SecureConnectionError => "TLS / certificate problem",
+        HttpRequestError.ProxyTunnelError => "proxy error",
+        _ => "network error",
+    };
+
     private static string Host(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Authority : url;
 
     private void Per(string url, Action<State> edit)
@@ -343,7 +352,8 @@ public sealed class MasterPublisher : IHostedService, IDisposable
             });
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return (false, null, "The master server didn't answer in time."); }
-        catch (HttpRequestException ex) { return (false, null, "Can't reach the master server: " + ex.Message); }
+        // [2026-11-20] no ex.Message: it carries the master's host:port, which Settings masks unless "Show addresses" is on
+        catch (HttpRequestException ex) { return (false, null, "Can't reach the master server: " + NetReason(ex) + "."); }
     }
 
     private void Set(Action<State> edit) { lock (_gate) edit(_state); }

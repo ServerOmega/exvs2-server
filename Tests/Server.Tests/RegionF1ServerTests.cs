@@ -146,7 +146,7 @@ public sealed class RegionF1ServerTests : IDisposable
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             var host = req.RequestUri!.Host;
-            if (Down.Contains(host)) throw new HttpRequestException("connection refused");
+            if (Down.Contains(host)) throw new HttpRequestException(HttpRequestError.ConnectionError, $"Connection refused ({host}:443)");
             var body = req.Content is null ? Array.Empty<byte>() : await req.Content.ReadAsByteArrayAsync(ct);
             var (id, key) = Creds[host];
             var h = req.Headers;
@@ -231,6 +231,8 @@ public sealed class RegionF1ServerTests : IDisposable
         Assert.Equal("error", st.Phase);                     // the first master's state stays on top (older UI)
         Assert.Equal("ok", st.Masters.Single(m => m.Url!.Contains("m2")).Phase);
         Assert.Contains("reach", st.Masters.Single(m => m.Url!.Contains("m1")).LastError);
+        Assert.Contains("connection refused", st.Masters.Single(m => m.Url!.Contains("m1")).LastError);
+        Assert.DoesNotContain("example.net", st.Masters.Single(m => m.Url!.Contains("m1")).LastError);   // Settings masks addresses
     }
 
     [Fact]
