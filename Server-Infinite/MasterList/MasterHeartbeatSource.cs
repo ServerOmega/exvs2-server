@@ -30,6 +30,18 @@ public sealed class MasterHeartbeatSource : IMasterHeartbeatSource
 
     public MatchmakerStatusReply Status() => _status.Get();
 
+    /// <summary>[2026-11-20] Policy only (from the live config the matchmaker started with); nothing per player.</summary>
+    public ConnFilterInfo? ConnFilter()
+    {
+        var c = _live.ConnectionFilter;
+        return new ConnFilterInfo
+        {
+            Enabled = c.Enabled,
+            VerifiedWired = c.Enabled && c.RequireVerifiedWired && c.Probe.Enabled,
+            WidenAfterSeconds = (int)Math.Clamp(Math.Round(c.WidenAfterSeconds), 0, 3600),
+        };
+    }
+
     public IReadOnlyList<LmSummary> PublicLms()
     {
         try

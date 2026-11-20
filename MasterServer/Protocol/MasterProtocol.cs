@@ -35,6 +35,20 @@ public sealed class HeartbeatRequest
     [JsonPropertyName("sharedQueues")] public bool SharedQueues { get; set; }
     /// <summary>The server's run id (changes on restart).</summary>
     [JsonPropertyName("boot")] public string? Boot { get; set; }
+    /// <summary>[2026-11-20] Whether this server enforces players' wired / Wi-Fi filters (server policy only: never a
+    /// player's adapter, link stats or filter choice). Null = older server that doesn't say.</summary>
+    [JsonPropertyName("connFilter")] public ConnFilterInfo? ConnFilter { get; set; }
+}
+
+/// <summary>[2026-11-20] A server's connection-filter policy (ONLINE_MATCHMAKING.md "Connection filter").</summary>
+public sealed class ConnFilterInfo
+{
+    /// <summary>The matchmaker honors players' Anyone / Wired or unknown / Wired only choice.</summary>
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    /// <summary>"Wired" counts only after the server's own UDP link probes agree.</summary>
+    [JsonPropertyName("verifiedWired")] public bool VerifiedWired { get; set; }
+    /// <summary>The filter is dropped after this long searching (0 = never).</summary>
+    [JsonPropertyName("widenAfterSeconds")] public int WidenAfterSeconds { get; set; }
 }
 
 public sealed class LmSummary
@@ -79,6 +93,8 @@ public sealed class ServerListEntry
     [JsonPropertyName("lastSeen")] public DateTime LastSeen { get; set; }
     /// <summary>True once the master reached the endpoint's /status itself (when endpoint checks are on).</summary>
     [JsonPropertyName("verified")] public bool Verified { get; set; }
+    /// <summary>[2026-11-20] Connection-filter policy (null = the server didn't say).</summary>
+    [JsonPropertyName("connFilter")] public ConnFilterInfo? ConnFilter { get; set; }
 }
 
 public sealed class ServerListReply

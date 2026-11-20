@@ -83,6 +83,7 @@ public static class MasterApi
                 Region = q["region"], GameVersion = q["gameVersion"], Version = q["version"], Q = q["q"], Sort = q["sort"],
                 MinOnline = int.TryParse(q["minOnline"], out var mo) ? mo : 0,
                 HasLms = q["hasLms"] == "1" || string.Equals(q["hasLms"], "true", StringComparison.OrdinalIgnoreCase),
+                ConnFilterOnly = q["connFilter"] == "1" || string.Equals(q["connFilter"], "true", StringComparison.OrdinalIgnoreCase),
                 VerifiedOnly = q["verified"] == "1" || string.Equals(q["verified"], "true", StringComparison.OrdinalIgnoreCase),
                 Limit = int.TryParse(q["limit"], out var li) ? li : 200,
             };

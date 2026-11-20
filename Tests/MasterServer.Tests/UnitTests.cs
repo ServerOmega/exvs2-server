@@ -203,6 +203,22 @@ public class RegistryTests
     }
 
     [Fact]
+    public void Connection_filter_policy_is_listed_and_filterable()
+    {
+        var r = Reg();
+        var a = Hb("A", "a.example.net"); a.ConnFilter = new ConnFilterInfo { Enabled = true, VerifiedWired = true, WidenAfterSeconds = 99999 };
+        var b = Hb("B", "b.example.net"); b.ConnFilter = new ConnFilterInfo { Enabled = false, VerifiedWired = true };
+        var c = Hb("C", "c.example.net");   // older server: says nothing
+        Assert.True(r.Upsert("srv-a", "a", a, "x").Ok); Assert.True(r.Upsert("srv-b", "b", b, "x").Ok); Assert.True(r.Upsert("srv-c", "c", c, "x").Ok);
+        var rows = r.Query(new ListFilter(), _ => true).ToDictionary(x => x.Name);
+        Assert.True(rows["A"].ConnFilter!.Enabled);
+        Assert.Equal(3600, rows["A"].ConnFilter!.WidenAfterSeconds);
+        Assert.False(rows["B"].ConnFilter!.VerifiedWired);   // not enforcing = nothing verified
+        Assert.Null(rows["C"].ConnFilter);
+        Assert.Equal("A", Assert.Single(r.Query(new ListFilter { ConnFilterOnly = true }, _ => true)).Name);
+    }
+
+    [Fact]
     public void Empty_name_falls_back_to_key_label()
     {
         var r = Reg();

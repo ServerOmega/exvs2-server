@@ -32,6 +32,8 @@ public sealed class MasterPublisherTests : IDisposable
         public CardServerConfig Config() => Cfg;
         public MatchmakerStatusReply Status() => new("exvs2-matchmaking", "0.7.0+abc1234", 6, 2, 4, 1, DateTime.UtcNow, 5, "boot1");
         public IReadOnlyList<LmSummary> PublicLms() => Lms;
+        public ConnFilterInfo? Filter;
+        public ConnFilterInfo? ConnFilter() => Filter;
     }
 
     /// <summary>Checks the signature like the master does and answers like it.</summary>
@@ -119,6 +121,35 @@ public sealed class MasterPublisherTests : IDisposable
         Assert.Equal("ok", st.Phase);
         Assert.True(st.Listed);
         Assert.Equal("0.8.0", st.LatestServerVersion);
+    }
+
+    [Fact]
+    public async Task Heartbeat_carries_connection_filter_policy_but_no_player_link_data()
+    {
+        // [2026-11-20] policy only: the list can show "wired filter", but no adapter / probe / per-player data is sent
+        Configure();
+        _src.Filter = new ConnFilterInfo { Enabled = true, VerifiedWired = true, WidenAfterSeconds = 0 };
+        await Pub().RunOnce(default);
+        var call = Assert.Single(_master.Calls);
+        var hb = JsonSerializer.Deserialize<HeartbeatRequest>(call.Body)!;
+        Assert.True(hb.ConnFilter!.Enabled);
+        Assert.True(hb.ConnFilter.VerifiedWired);
+        foreach (var leak in new[] { "jitter", "spike", "loss", "probeSession", "adapter", "wifi", "wired-only", "effective", "pilot" })
+            Assert.DoesNotContain(leak, call.Body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Live_source_reports_the_running_filter_policy()
+    {
+        var live = new CardServerConfig();
+        live.ConnectionFilter.Enabled = true; live.ConnectionFilter.WidenAfterSeconds = 44.6;
+        var src = new MasterHeartbeatSource(null!, live, null!, () => null!);
+        var cf = src.ConnFilter()!;
+        Assert.True(cf.Enabled); Assert.True(cf.VerifiedWired); Assert.Equal(45, cf.WidenAfterSeconds);
+        live.ConnectionFilter.Probe.Enabled = false;
+        Assert.False(src.ConnFilter()!.VerifiedWired);   // no probes = a reported wired is trusted, not verified
+        live.ConnectionFilter.Enabled = false;
+        Assert.False(src.ConnFilter()!.Enabled);
     }
 
     [Fact]

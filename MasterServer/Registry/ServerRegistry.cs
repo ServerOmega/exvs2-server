@@ -13,6 +13,8 @@ public sealed class ListFilter
     public string? Q { get; set; }
     public int MinOnline { get; set; }
     public bool HasLms { get; set; }
+    /// <summary>[2026-11-20] Only servers that enforce the connection filter.</summary>
+    public bool ConnFilterOnly { get; set; }
     public bool VerifiedOnly { get; set; }
     /// <summary>"players" (default), "name", "region", "newest".</summary>
     public string? Sort { get; set; }
@@ -91,6 +93,9 @@ public sealed class ServerRegistry
             Version = CleanVersion(req.Version), GameVersion = CleanVersion(req.GameVersion),
             Online = Count(req.Online), Searching = Count(req.Searching), InMatch = Count(req.InMatch), Matches = Count(req.Matches),
             Lms = lms, Listed = req.Listed, SharedQueues = req.SharedQueues, Boot = CleanVersion(req.Boot) is { Length: > 0 } b ? b : null,
+            ConnFilter = req.ConnFilter is { } cf
+                ? new ConnFilterInfo { Enabled = cf.Enabled, VerifiedWired = cf.Enabled && cf.VerifiedWired, WidenAfterSeconds = Math.Clamp(cf.WidenAfterSeconds, 0, 3600) }
+                : null,
         };
         var now = _clock.UtcNow;
         lock (_gate)
@@ -177,6 +182,7 @@ public sealed class ServerRegistry
         }
         if (f.MinOnline > 0) rows = rows.Where(e => e.Data.Online >= f.MinOnline);
         if (f.HasLms) rows = rows.Where(e => e.Data.Lms.Count > 0);
+        if (f.ConnFilterOnly) rows = rows.Where(e => e.Data.ConnFilter?.Enabled == true);
         rows = (f.Sort ?? "").Trim().ToLowerInvariant() switch
         {
             "name" => rows.OrderBy(e => e.Data.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Id),
@@ -193,5 +199,6 @@ public sealed class ServerRegistry
         Version = e.Data.Version, GameVersion = e.Data.GameVersion, Online = e.Data.Online, Searching = e.Data.Searching, InMatch = e.Data.InMatch,
         Matches = e.Data.Matches, Lms = e.Data.Lms.Select(l => new LmSummary { Id = l.Id, Name = l.Name, MaxCabs = l.MaxCabs, Group = l.Group }).ToList(),
         FirstSeen = e.FirstSeen, LastSeen = e.LastSeen, Verified = e.Verified,
+        ConnFilter = e.Data.ConnFilter is { } cf ? new ConnFilterInfo { Enabled = cf.Enabled, VerifiedWired = cf.VerifiedWired, WidenAfterSeconds = cf.WidenAfterSeconds } : null,
     };
 }

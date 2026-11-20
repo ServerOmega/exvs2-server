@@ -14,6 +14,8 @@ public interface IMasterHeartbeatSource
     MatchmakerStatusReply Status();
     /// <summary>Public, switched-on LMs of the relay hub (empty when none is configured).</summary>
     IReadOnlyList<LmSummary> PublicLms();
+    /// <summary>[2026-11-20] The running connection-filter policy (live config: it takes effect at start). Null = not sent.</summary>
+    ConnFilterInfo? ConnFilter() => null;
 }
 
 /// <summary>
@@ -198,6 +200,7 @@ public sealed class MasterPublisher : IHostedService, IDisposable
             Listed = m.Listed,
             SharedQueues = m.SharedQueues,
             Boot = st.Boot,
+            ConnFilter = _src.ConnFilter(),
         };
     }
 
