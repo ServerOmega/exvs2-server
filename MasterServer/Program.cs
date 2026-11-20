@@ -33,6 +33,10 @@ builder.Services.AddSingleton<MasterLimiters>();
 builder.Services.AddSingleton<ListCache>();
 builder.Services.AddSingleton<OperatorAuth>();
 builder.Services.AddSingleton<MaintenanceService>();
+builder.Services.AddSingleton(sp => new DescriptorStore(sp.GetRequiredService<IClock>(),
+    () => sp.GetRequiredService<IOptionsMonitor<MasterOptions>>().CurrentValue.MaxServers * 2));
+builder.Services.AddSingleton<GossipService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<GossipService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<MaintenanceService>());
 
 var app = builder.Build();

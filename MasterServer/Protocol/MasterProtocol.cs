@@ -3,6 +3,7 @@
 // No dependencies beyond the BCL.
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Exvs2.Master.Protocol;
@@ -44,6 +45,9 @@ public sealed class HeartbeatRequest
     /// <summary>[2026-11-20 F1] Federation capabilities (docs/FEDERATION.md), e.g. "multi-master-v1". Unknown ones are
     /// dropped by the master.</summary>
     [JsonPropertyName("caps")] public List<string>? Caps { get; set; }
+    /// <summary>[2026-11-20 F2] The server's self-signed descriptor (FedDescriptor), stored and gossiped by masters that
+    /// know it. Older masters ignore it.</summary>
+    [JsonPropertyName("descriptor")] public JsonObject? Descriptor { get; set; }
 }
 
 /// <summary>[2026-11-20 F1] Capability tokens a server may announce (docs/FEDERATION.md section 12).</summary>
@@ -51,7 +55,7 @@ public static class FedCaps
 {
     /// <summary>Publishes to several masters (MasterServer.Urls) and is safe to list on all of them.</summary>
     public const string MultiMaster = "multi-master-v1";
-    public static readonly string[] Known = { MultiMaster };
+    public static readonly string[] Known = { MultiMaster, FedCaps2.Sign, FedCaps2.Queues };
     public static List<string> Clean(IEnumerable<string>? caps) =>
         (caps ?? Array.Empty<string>()).Where(c => Known.Contains(c, StringComparer.Ordinal)).Distinct().ToList();
 }
@@ -162,6 +166,8 @@ public static class MasterSigning
     public const string HeartbeatPath = "/api/v1/heartbeat";
     public const string DeregisterPath = "/api/v1/deregister";
     public const string ListPath = "/api/v1/servers";
+    /// <summary>[2026-11-20 F3] Verified self-signed server descriptors this master knows (own heartbeats + gossip).</summary>
+    public const string DescriptorsPath = "/api/v1/descriptors";
 
     public static string BodyHash(ReadOnlySpan<byte> body) => Convert.ToHexString(SHA256.HashData(body)).ToLowerInvariant();
 

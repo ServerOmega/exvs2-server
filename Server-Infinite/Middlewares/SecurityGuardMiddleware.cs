@@ -32,6 +32,8 @@ public sealed class SecurityGuardMiddleware
     private readonly bool _publicStatus;
     private readonly IpRateLimiter _playersLimiter;
     private readonly bool _publicPlayerList;
+    private readonly bool _publicFederation;
+    private readonly IpRateLimiter _fedLimiter;
     private readonly IpRateLimiter _warnLimiter = new(6, 3);   // at most a few "refused" lines per source per minute
 
     public SecurityGuardMiddleware(RequestDelegate next, IOptions<CardServerConfig> options, ILogger<SecurityGuardMiddleware> log)
@@ -53,6 +55,9 @@ public sealed class SecurityGuardMiddleware
         _statusLimiter = new IpRateLimiter(cfg.Status.RequestsPerMinute, cfg.Status.Burst);
         _publicPlayerList = cfg.PlayerList.PublicPlayerList;
         _playersLimiter = new IpRateLimiter(cfg.PlayerList.RequestsPerMinute, cfg.PlayerList.Burst);
+        // [2026-11-20 federation] signed peer API; per-source cap on top of the per-peer bucket in FederationNode
+        _publicFederation = cfg.Federation.Enabled;
+        _fedLimiter = new IpRateLimiter(Math.Max(60, cfg.Federation.RequestsPerSecondPerPeer * 60 * 2), Math.Max(20, cfg.Federation.RequestsPerSecondPerPeer * 2));
     }
 
     public AccessMode Mode => _mode;
@@ -63,7 +68,7 @@ public sealed class SecurityGuardMiddleware
         var path = context.Request.Path.Value ?? "/";
         var now = System.Diagnostics.Stopwatch.GetTimestamp() / TickFreq;
 
-        if (!NetworkAccess.IsAllowed(_mode, path, ip, _extra, _publicLeaderboard, _publicStatus, _publicPlayerList))
+        if (!NetworkAccess.IsAllowed(_mode, path, ip, _extra, _publicLeaderboard, _publicStatus, _publicPlayerList, _publicFederation))
         {
             Refuse(context, StatusCodes.Status403Forbidden, ip, "not allowed from this network", now);
             return;
@@ -83,7 +88,8 @@ public sealed class SecurityGuardMiddleware
         var limiter = isTag ? _tagLimiter : NetworkAccess.IsMatchPath(path) ? _matchLimiter
             : NetworkAccess.IsLeaderboardPath(path) ? _leaderboardLimiter
             : NetworkAccess.IsStatusPath(path) ? _statusLimiter
-            : NetworkAccess.IsPlayersPath(path) ? _playersLimiter : null;
+            : NetworkAccess.IsPlayersPath(path) ? _playersLimiter
+            : NetworkAccess.IsFederationPath(path) ? _fedLimiter : null;
         if (limiter != null && !(_exemptLoopback && NetworkAccess.IsLoopback(ip)) &&
             !limiter.TryAcquire(ip?.ToString() ?? "?", now))
         {

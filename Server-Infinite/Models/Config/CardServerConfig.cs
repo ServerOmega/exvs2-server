@@ -69,6 +69,9 @@ public class CardServerConfig
     // exvs2-lobbies: WebUI server browser, LM list with seats and LM picker for the LM relay hub, 2026-11-18
     public LmBrowserConfigurations LmBrowser { get; set; } = new();
 
+    /// <summary>[exvs2-lobbies 2026-11-20 federation F2/F3] Signed peering and cross-server shared queues (off by default).</summary>
+    public FederationConfigurations Federation { get; set; } = new();
+
     /// <summary>[exvs2-lobbies 2026-11-19] The relay hub's LM catalog (lms.json) and, optionally, the hub process (docs/LM-HUB.md).</summary>
     public LmHubConfigurations LmHub { get; set; } = new();
 

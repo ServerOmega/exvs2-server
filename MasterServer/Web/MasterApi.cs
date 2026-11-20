@@ -110,9 +110,18 @@ public static class MasterApi
             return Results.Json(ServerRegistry.ToPublic(e), Json);
         });
 
+        // ---------- [2026-11-20 F3] self-signed server descriptors (own heartbeats + gossip) ----------
+        app.MapGet(MasterSigning.DescriptorsPath, (HttpContext h, DescriptorStore ds, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
+        {
+            if (!lim.List.TryTake(ClientAddress(h, opt.CurrentValue))) { h.Response.Headers.RetryAfter = "10"; return Results.StatusCode(429); }
+            h.Response.Headers.CacheControl = "public, max-age=10";
+            var arr = new System.Text.Json.Nodes.JsonArray(ds.All().Select(d => (System.Text.Json.Nodes.JsonNode)d).ToArray());
+            return Results.Content(new System.Text.Json.Nodes.JsonObject { ["descriptors"] = arr }.ToJsonString(), "application/json");
+        });
+
         // ---------- signed server calls ----------
         app.MapPost(MasterSigning.HeartbeatPath, async (HttpContext h, ServerRegistry reg, KeyStore keys, SignatureVerifier sig, MasterLimiters lim, ListCache cache,
-            IOptionsMonitor<MasterOptions> opt, ILoggerFactory lf) =>
+            IOptionsMonitor<MasterOptions> opt, ILoggerFactory lf, DescriptorStore ds) =>
         {
             var o = opt.CurrentValue;
             var (fail, body, check) = await Authenticate(h, sig, lim, o);
@@ -125,6 +134,11 @@ public static class MasterApi
             var res = reg.Upsert(check.ServerId!, check.Key!.Label, req, ClientAddress(h, o), id => keys.Find(id)?.Enabled == true);
             if (!res.Ok) return Error(res.Error!.Contains("another", StringComparison.Ordinal) ? 409 : res.Error.Contains("full", StringComparison.Ordinal) ? 503 : 400, res.Error!);
             cache.Clear();
+            if (req.Descriptor is not null)
+            {
+                var d = ds.Offer(req.Descriptor, "heartbeat:" + check.ServerId);
+                if (d is not ("stored" or "older")) res.Warnings.Add("descriptor not stored: " + d);
+            }
             return Results.Json(new HeartbeatReply
             {
                 Ok = true, ServerId = check.ServerId!, Listed = res.Listed, HeartbeatSeconds = Math.Clamp(o.HeartbeatSeconds, 10, 300), Warnings = res.Warnings,

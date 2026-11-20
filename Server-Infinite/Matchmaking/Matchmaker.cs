@@ -24,7 +24,7 @@ namespace ServerInfinite.Matchmaking;
 ///   cabinets form a 2-client room, both group 0; never short rooms, never CPU stand-ins. The two cabinets then pair
 ///   over P2P and the leader sends a normal team entry (groups=[partner]) that matches like any other team.
 /// </summary>
-public sealed class Matchmaker
+public sealed partial class Matchmaker
 {
     public const string NpcSerial = "PCB00000NPC";
     public const int TeamSlots = 2;
@@ -67,6 +67,11 @@ public sealed class Matchmaker
         public double At { get; init; }
         public uint World { get; init; }
         public int Humans { get; init; }
+        /// <summary>[federation] Clients of this room that are another server's cabinets (null = all local).</summary>
+        public HashSet<Client>? Foreign { get; init; }
+        public bool IsForeign(Client c) => Foreign != null && Foreign.Contains(c);
+        /// <summary>[federation] Offer id of a cross-server room (null = local room).</summary>
+        public string? FedOffer { get; init; }
     }
 
     public sealed class Unit
@@ -132,6 +137,16 @@ public sealed class Matchmaker
         public double? CooldownDeferredAt;
         /// <summary>A 2-slot entry whose partner is the game's CPU stand-in ("N").</summary>
         public bool HasCpuPartner => Clients.Any(c => !IsHuman(c));
+        /// <summary>[federation F2/F3] The EntryMatching as received (a ticket carries it to peers verbatim).</summary>
+        public Request.EntryMatching? Entry;
+        /// <summary>[federation] Set on a unit that stands for another server's search ticket (never in _queue / _byNode).</summary>
+        public RemoteTicket? Remote;
+        /// <summary>[federation] Id of the cross-server room offer holding this unit (not matchable while set).</summary>
+        public string? Reserved;
+        public double ReservedUntil;
+        public string? ReservedHost;
+        /// <summary>[federation] Ticket id this unit is exported under (home side), assigned on first export.</summary>
+        public string? FedTicketId;
 
         public static Unit From(Request.EntryMatching e, double now)
         {
@@ -140,6 +155,7 @@ public sealed class Matchmaker
                 ApplyId = e.ApplyId, Timeout = e.MatchingTimeout == 0 ? 150 : e.MatchingTimeout,
                 Created = now, LastSeen = now, SeqNum = e.SeqNum, CreateRoom = e.CreateRoomFlag,
             };
+            u.Entry = e;
             u.Clients.Add(e.Myclient);
             u.Players.Add(e.Myplayer ?? new Player());
             foreach (var g in e.Groups.Take(TeamSlots - 1))   // never more than one partner per side
@@ -754,6 +770,13 @@ public sealed class Matchmaker
 
     private static bool TagCodeOverlap(Unit a, Unit b)
     {
+        if ((a.Remote != null) != (b.Remote != null))
+        {
+            // [federation] tickets carry only hashes of the shared tag codes, never the codes
+            var ha = a.Remote != null ? a.TagCodes : a.TagCodes.Select(FedTagHash).ToArray();
+            var hb = b.Remote != null ? b.TagCodes : b.TagCodes.Select(FedTagHash).ToArray();
+            return ha.Any(x => hb.Contains(x, StringComparer.Ordinal));
+        }
         foreach (var c in a.TagCodes)
             if (b.TagCodes.Any(o => string.Equals(c, o, StringComparison.OrdinalIgnoreCase)))
                 return true;
@@ -1096,20 +1119,24 @@ public sealed class Matchmaker
 
     /// <summary>A unit's connection: its worst human and its strictest human's filter (CPU stand-ins don't count).
     /// [2026-11-20 quality] Filters are loosened by the unit's widening level (members widen together).</summary>
-    private PlayerConn UnitConn(Unit u, double now)
+    private PlayerConn UnitConn(Unit u, double now, IReadOnlyList<double>? stepsOverride = null)
     {
-        if (ConnectionOf is null) return PlayerConn.Default;
+        var widen = stepsOverride ?? ConnFilterWidenSteps;
+        if (ConnectionOf is null && u.Remote is null) return PlayerConn.Default;
         var members = new List<PlayerConn>();
+        var i = -1;
         foreach (var (c, p) in u.Clients.Zip(u.Players))
         {
+            i++;
             if (!Unit.IsHuman(c)) continue;
             PlayerConn pc;
+            if (u.Remote != null) { members.Add(i < u.Remote.Conns.Length ? u.Remote.Conns[i] : PlayerConn.Default); continue; }
             try { pc = p.BanapassportAmId == 0 ? PlayerConn.Default : ConnectionOf(p.BanapassportAmId); }
             catch (Exception) { pc = PlayerConn.Default; }
             members.Add(pc);
         }
-        var steps = ConnFilterWidenSteps?.Count(s => s > 0) ?? 0;
-        return ConnectionFilter.Combine(members, ConnectionFilter.WidenLevel(now - u.Created, ConnFilterWidenSteps), steps);
+        var steps = widen?.Count(s => s > 0) ?? 0;
+        return ConnectionFilter.Combine(members, ConnectionFilter.WidenLevel(now - u.Created, widen), steps);
     }
 
     /// <summary>
@@ -1186,7 +1213,7 @@ public sealed class Matchmaker
         if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) return false;
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
-        if (!ConnAllowed(a, b, now)) return false;                       // connection filter (both sides must allow)
+        if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) return false;   // connection filter (both sides must allow)
         var waited = now - Math.Min(a.Created, b.Created);              // the longer waiter widens the search
         // SoftWait (default 15s): different mix veteran flags / free-battle win-rate buckets stay apart at first
         // so a same-flag 4-human room can still form if more players arrive. A complete 4-human room may ignore
@@ -1302,7 +1329,7 @@ public sealed class Matchmaker
                 made = true;
                 continue;
             }
-            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now))
+            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null)
                          .GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
@@ -1446,6 +1473,7 @@ public sealed class Matchmaker
                 if (made) break;
             }
         } while (made);
+        if (FedEnabled) TryCrossMatch(now);   // [federation] after every local chance (local first)
         FlushCooldownDefers(now);
     }
 
@@ -1464,6 +1492,7 @@ public sealed class Matchmaker
         // former opponents (09:01:59Z room 3 within 1 s, 10:17:28Z room 8 within 5 s, both played) keeps forming at once,
         // so the continue-pair / after-CPU answers are unchanged
         if (units.Any(u => u.IsTeam)) return false;
+        if (units.Any(u => u.Remote != null)) return false;   // [federation] node ids of another server: no shared history
         double worst = 0; uint room = 0;
         var pairs = new List<string>();
         for (var i = 0; i < units.Count; i++)
@@ -1558,7 +1587,7 @@ public sealed class Matchmaker
         _rooms[room.RoomId] = new RoomTrack
         {
             Room = room, WorldName = u.WorldName,
-            Humans = room.Clients.Where(rc => Unit.IsHuman(rc.Client)).Select(rc => rc.Client).ToList(),
+            Humans = room.Clients.Where(rc => Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client)).Select(rc => rc.Client).ToList(),
         };
         if (_rooms.Count > RoomTrackMax)
             foreach (var k in _rooms.OrderBy(kv => kv.Value.Room.At).Take(_rooms.Count - RoomTrackMax).Select(kv => kv.Key).ToList())
@@ -1727,13 +1756,13 @@ public sealed class Matchmaker
     {
         static bool AllHuman(Unit u) => u.Clients.All(Unit.IsHuman) && !u.Pair && !u.OneOnOne;
         static string Game(Unit u) { var p = u.BaseKey.Split('|'); return p.Length >= 4 ? $"{p[0]}|{p[1]}|{p[3]}" : u.BaseKey; }
-        foreach (var d in _queue.Where(u => u.Room == null && !IsQuarantinedUnit(u, now) && u.IsTeam && u.Slots == TeamSlots && AllHuman(u)).ToList())
+        foreach (var d in _queue.Where(u => u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && u.IsTeam && u.Slots == TeamSlots && AllHuman(u)).ToList())
         {
             if (!CrossWorldOk.Contains(d.World) || !LinkedWorlds.TryGetValue(d.World, out var soloWorld) || !CrossWorldOk.Contains(soloWorld))
                 continue;
             if (d.World < soloWorld) continue;                       // 14 -> 13, 19 -> 18: d must be the team world
-            if (_queue.Any(u => !ReferenceEquals(u, d) && u.Room == null && !IsQuarantinedUnit(u, now) && u.World == d.World && Game(u) == Game(d))) continue;
-            var solos = _queue.Where(u => u.Room == null && !IsQuarantinedUnit(u, now) && u.World == soloWorld && Game(u) == Game(d)).OrderBy(u => u.Created).ToList();
+            if (_queue.Any(u => !ReferenceEquals(u, d) && u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && u.World == d.World && Game(u) == Game(d))) continue;
+            var solos = _queue.Where(u => u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && u.World == soloWorld && Game(u) == Game(d)).OrderBy(u => u.Created).ToList();
             if (solos.Count != 2 || !solos.All(u => !u.IsTeam && AllHuman(u))) continue;
             Log?.Invoke($"cross-world room: team nodes=[{string.Join(",", d.NodeIds)}] ({d.WorldName}) + solos " +
                         $"[{solos[0].Clients[0].NodeId},{solos[1].Clients[0].NodeId}] ({solos[0].WorldName}), EXPERIMENTAL");
@@ -1959,7 +1988,7 @@ public sealed class Matchmaker
         EvRoomCreated(u, room);
         TrackRoom(u, room);
         foreach (var rc in room.Clients)
-            if (Unit.IsHuman(rc.Client))
+            if (Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client))
             {
                 var key = StatusKey(rc.Client);
                 _statusInMatch[key] = (room.RoomId, room.At);
@@ -1975,7 +2004,7 @@ public sealed class Matchmaker
                 _statusMeta[key] = (am, u.WorldName, cls);
             }
         foreach (var rc in room.Clients)
-            if (Unit.IsHuman(rc.Client)) _lastSideByNode[rc.Client.NodeId] = (room.RoomId, rc.GroupId, room.At);
+            if (Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client)) _lastSideByNode[rc.Client.NodeId] = (room.RoomId, rc.GroupId, room.At);
         if (_lastSideByNode.Count > LastRoomMax)
             foreach (var k in _lastSideByNode.OrderBy(kv => kv.Value.At).Take(_lastSideByNode.Count - LastRoomMax).Select(kv => kv.Key).ToList())
                 _lastSideByNode.Remove(k);
@@ -2362,6 +2391,7 @@ public sealed class Matchmaker
 
     private void Sweep(double now)
     {
+        if (FedEnabled) FedSweep(now);
         ExpireQuarantine(now);
         SweepRooms(now);
         EvSweep(now);

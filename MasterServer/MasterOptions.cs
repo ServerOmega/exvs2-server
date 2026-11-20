@@ -40,6 +40,9 @@ public sealed class MasterOptions
     public string LatestServerVersion { get; set; } = "";
     /// <summary>Phase 3 hook: newest game-data version, echoed in heartbeat replies (empty = unknown).</summary>
     public string LatestGameDataVersion { get; set; } = "";
+    /// <summary>[2026-11-20 F3] Other masters to pull signed server descriptors from (their base URLs). Empty = no gossip.</summary>
+    public List<string> GossipPeers { get; set; } = new();
+    public int GossipEverySeconds { get; set; } = 30;
 
     public string KeysPath => Path.Combine(Path.GetFullPath(DataDir), "keys.json");
     public string OperatorPath => Path.Combine(Path.GetFullPath(DataDir), "operator.json");

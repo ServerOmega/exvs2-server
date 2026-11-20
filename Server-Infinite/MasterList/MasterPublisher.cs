@@ -281,6 +281,11 @@ public sealed class MasterPublisher : IHostedService, IDisposable
         }
     }
 
+    /// <summary>[2026-11-20 F2] The federation node's signed descriptor (null = federation off).</summary>
+    public Func<System.Text.Json.Nodes.JsonObject?>? FedDescriptorSource { get; set; }
+    /// <summary>[2026-11-20 F2] Extra capability tokens ("fed-sign-v1", "fed-queues-v1").</summary>
+    public Func<IEnumerable<string>>? FedExtraCaps { get; set; }
+
     public HeartbeatRequest Build(CardServerConfig cfg)
     {
         var m = cfg.MasterServer;
@@ -300,7 +305,8 @@ public sealed class MasterPublisher : IHostedService, IDisposable
             Boot = st.Boot,
             ConnFilter = _src.ConnFilter(),
             RegionCode = RegionCodes.Clean(cfg.RegionCode),
-            Caps = new() { FedCaps.MultiMaster },
+            Caps = new[] { FedCaps.MultiMaster }.Concat(FedExtraCaps?.Invoke() ?? Array.Empty<string>()).Distinct().ToList(),
+            Descriptor = FedDescriptorSource?.Invoke(),
         };
     }
 

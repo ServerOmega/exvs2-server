@@ -450,6 +450,32 @@ try
         Enabled = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching.LogPostMatchTraffic
     });
     builder.Services.AddHostedService<ServerInfinite.Matchmaking.BuiltinStunServer>();
+    // exvs2-lobbies 2026-11-20 federation F2/F3 (docs/FEDERATION.md 13): signed peering + cross-server shared queues, off by default
+    builder.Services.AddHttpClient("federation").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
+    builder.Services.AddSingleton(sp =>
+    {
+        var c = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var f = c.Federation;
+        var flog = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Federation");
+        var keyPath = Path.IsPathRooted(f.IdentityKeyFile) ? f.IdentityKeyFile : Path.Combine(builder.Environment.ContentRootPath, f.IdentityKeyFile);
+        // federation off: a throw-away key (nothing is signed or published, the API answers 404)
+        var key = f.Enabled ? ServerInfinite.Federation.FedIdentityFile.LoadOrCreate(keyPath, m => flog.LogInformation("{Message}", m)) : Exvs2.Master.Protocol.FedKey.Create();
+        var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("federation");
+        var mm = sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>();
+        var bars = c.ConnectionFilter.Bars;
+        mm.PairBarsRttMs = new[] { bars.Rtt5Ms * 2, bars.Rtt4Ms * 2, bars.Rtt3Ms * 2, bars.Rtt2Ms * 2 };
+        var node = new ServerInfinite.Federation.FederationNode(f, mm, key, new ServerInfinite.Federation.HttpFedTransport(http),
+            ServerInfinite.Matchmaking.PilotId.ServerId, ServerInfinite.Matchmaking.BuildInfo.Version,
+            ServerInfinite.Matchmaking.BuildInfo.CleanVersion(c.PlayerList.GameVersion) ?? ServerInfinite.Matchmaking.BuildInfo.DefaultGameVersion,
+            log: m => flog.LogInformation("{Message}", m));
+        var masters = ServerInfinite.MasterList.MasterPublisher.Targets(c.MasterServer).Select(t => t.Url).ToList();
+        if (f.DiscoverViaMasters && masters.Count > 0)
+            node.MasterDescriptors = ServerInfinite.Federation.MasterDescriptorFetcher.For(http, masters);
+        return node;
+    });
+    builder.Services.AddHostedService(sp => new ServerInfinite.Federation.FederationService(
+        sp.GetRequiredService<ServerInfinite.Federation.FederationNode>(), sp.GetRequiredService<IOptions<CardServerConfig>>(),
+        builder.Environment.ContentRootPath, sp.GetRequiredService<ILogger<ServerInfinite.Federation.FederationService>>()));
     builder.Services.AddHttpContextAccessor();
     
     var app = builder.Build();
@@ -479,6 +505,18 @@ try
         config.OnlineMatching.LogRoomEnd, config.OnlineMatching.RoomEndTimeoutSeconds);
     var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
     ServerInfinite.Matchmaking.PilotId.Initialize(config.OnlineTag.ServerId, serverIdFile, s => Log.Information("{Message}", s));
+    if (config.Federation.Enabled)
+    {
+        // after PilotId: the descriptor carries this server's wire block
+        var fedNode = app.Services.GetRequiredService<ServerInfinite.Federation.FederationNode>();
+        var pub = app.Services.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>();
+        pub.FedDescriptorSource = () => fedNode.Descriptor;
+        pub.FedExtraCaps = () => fedNode.SharedQueues ? new[] { Exvs2.Master.Protocol.FedCaps2.Sign, Exvs2.Master.Protocol.FedCaps2.Queues }
+                                                      : new[] { Exvs2.Master.Protocol.FedCaps2.Sign };
+        Log.Information("Federation: ServerId={Id} SharedQueues={Queues} CrossAfter={After}s Peers={Peers} PublicUrl={Url}",
+            fedNode.SelfId, fedNode.SharedQueues, config.Federation.CrossServerAfterSeconds, config.Federation.Peers.Count,
+            string.IsNullOrEmpty(config.Federation.PublicUrl) ? "-" : "set");
+    }
     var inviteUrl = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(config.OnlineTag.InviteUrl, config.OnlineMatching.MatchUrl);
     Log.Information("OnlineTag ServerId={ServerId} InviteMode={Mode} TagSecret={SecretState}",
         ServerInfinite.Matchmaking.PilotId.ServerId,

@@ -1,0 +1,691 @@
+// [exvs2-lobbies 2026-11-20 federation F2/F3] Cross-server matchmaking between mutual peers (docs/FEDERATION.md 13).
+// Transport-independent: the HTTP controller and the in-process tests both call HandleAsync / TickAsync.
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Exvs2.Master.Protocol;
+using nue.protocol.mms;
+using ServerInfinite.Matchmaking;
+using ServerInfinite.Models.Config;
+
+namespace ServerInfinite.Federation;
+
+public sealed record FedHttpResult(int Status, byte[] Body, IReadOnlyDictionary<string, string> Headers)
+{
+    public static FedHttpResult Of(int status, JsonNode body) => new(status, Encoding.UTF8.GetBytes(body.ToJsonString()), new Dictionary<string, string>());
+}
+
+/// <summary>How a node reaches a peer (HTTP in production; an in-memory switchboard with latency / faults in tests).</summary>
+public interface IFedTransport
+{
+    Task<FedHttpResult> SendAsync(string baseUrl, string method, string path, IReadOnlyDictionary<string, string> headers, byte[] body, int timeoutMs, CancellationToken ct);
+}
+
+/// <summary>One configured peer and what we know about it.</summary>
+public sealed class FedPeer
+{
+    public string ServerId = "";
+    public string Name = "";
+    public string ConfiguredUrl = "";
+    public bool Enabled = true;
+    public FedDescriptorInfo? Descriptor;
+    public string Url => Descriptor?.Endpoint is { Length: > 0 } e ? e : ConfiguredUrl;
+    /// <summary>Last successful request we made to it (it answers us).</summary>
+    public double LastOutOk = double.NegativeInfinity;
+    /// <summary>Last authenticated request it made to us.</summary>
+    public double LastInOk = double.NegativeInfinity;
+    public string? LastError;
+    public long LastSeqIn;
+    public readonly Queue<double> RttSamples = new();
+    public double? ReportedRttMs;
+    public bool Compatible;
+    public string? Incompatible;
+    public double TokenBucket = 0, TokenAt;
+    public int TicketsIn, TicketsOut, Offers, OffersAcked, Commits, Aborts, AuthFailures;
+    public double? HopRttMs
+    {
+        get
+        {
+            lock (RttSamples) return RttSamples.Count > 0 ? RttSamples.Min() : ReportedRttMs;
+        }
+    }
+}
+
+public sealed class FederationNode
+{
+    public const string Prefix = "/fed/v1";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly FederationConfigurations _cfg;
+    private readonly Matchmaker _mm;
+    private readonly FedKey _key;
+    private readonly IFedTransport _transport;
+    private readonly Func<double> _clock;
+    private readonly Func<DateTimeOffset> _utc;
+    private readonly Action<string>? _log;
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _nonces = new();
+    private readonly Dictionary<string, FedPeer> _peers = new(StringComparer.Ordinal);
+    private readonly object _gate = new();
+    private readonly ConcurrentDictionary<string, int> _resolveTries = new();
+    private readonly ConcurrentDictionary<string, Task> _running = new();
+    private long _seq;
+    private JsonObject _descriptor;
+    private DateTimeOffset _descriptorAt;
+    private readonly List<JsonObject> _records = new();
+
+    public string SelfId => _key.ServerId;
+    public int WireBlock { get; }
+    public string Version { get; }
+    public string GameVersion { get; }
+    public bool SharedQueues => _cfg.Enabled && _cfg.SharedQueues;
+    /// <summary>Descriptors from the masters (F3 discovery); null = no masters.</summary>
+    public Func<CancellationToken, Task<IReadOnlyList<JsonNode>>>? MasterDescriptors { get; set; }
+    /// <summary>Test hook: drop this node's outgoing messages to these paths (simulates a peer dying mid-handshake).</summary>
+    public Func<string, string, bool>? DropOutgoing { get; set; }
+    public IReadOnlyList<JsonObject> Records { get { lock (_records) return _records.ToList(); } }
+    public int AuthFailures;
+
+    public FederationNode(FederationConfigurations cfg, Matchmaker mm, FedKey key, IFedTransport transport, int wireBlock,
+        string version, string gameVersion, Func<double>? clock = null, Func<DateTimeOffset>? utc = null, Action<string>? log = null)
+    {
+        _cfg = cfg; _mm = mm; _key = key; _transport = transport; WireBlock = wireBlock; Version = version; GameVersion = gameVersion;
+        _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+        _utc = utc ?? (() => DateTimeOffset.UtcNow);
+        _log = log;
+        _seq = _utc().ToUnixTimeMilliseconds();
+        foreach (var p in cfg.Peers.Where(p => p.ServerId.StartsWith("srv1-", StringComparison.Ordinal) && p.ServerId != key.ServerId))
+            _peers[p.ServerId] = new FedPeer { ServerId = p.ServerId, Name = p.Name, ConfiguredUrl = p.Url.TrimEnd('/'), Enabled = p.Enabled };
+        _descriptor = BuildDescriptor();
+        _descriptorAt = _utc();
+        mm.FedEnabled = SharedQueues;
+        mm.FedSelfId = SelfId;
+        mm.CrossAfterSeconds = cfg.CrossServerAfterSeconds;
+        mm.FedRoomBlock = (uint)Math.Max(0, wireBlock);
+        mm.FedReserveSeconds = cfg.ReserveSeconds;
+        mm.FedTicketTtl = cfg.TicketTtlSeconds;
+        mm.MaxCrossPairRttMs = cfg.MaxCrossPairRttMs;
+        mm.FedProposalTimeout = (cfg.OfferTimeoutMs + cfg.CommitTimeoutMs) / 1000.0 + 6;
+        mm.FedMayHostWith = MayHostWith;
+        mm.FedHopRttMs = h => Peer(h)?.HopRttMs;
+    }
+
+    public IReadOnlyList<FedPeer> Peers { get { lock (_gate) return _peers.Values.ToList(); } }
+    private FedPeer? Peer(string id) { lock (_gate) return _peers.TryGetValue(id, out var p) ? p : null; }
+
+    private JsonObject BuildDescriptor()
+    {
+        var caps = new List<string> { FedCaps2.Sign };
+        if (SharedQueues) caps.Add(FedCaps2.Queues);
+        return FedDescriptor.Build(_key, _utc().ToUnixTimeSeconds(), _utc(), _cfg.PublicUrl.TrimEnd('/'), _cfg.Name, Version, GameVersion,
+            WireBlock, caps, SharedQueues);
+    }
+
+    public JsonObject Descriptor
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_utc() - _descriptorAt > TimeSpan.FromHours(1)) { _descriptor = BuildDescriptor(); _descriptorAt = _utc(); }
+                return _descriptor;
+            }
+        }
+    }
+
+    /// <summary>Lower server id hosts; the other side hosts when the lower one can't reach it (no request from it lately).</summary>
+    private bool MayHostWith(string home)
+    {
+        var p = Peer(home);
+        if (p is null || !p.Compatible) return false;
+        var now = _clock();
+        var reachOut = now - p.LastOutOk <= _cfg.PeerDownAfterSeconds;
+        var heardIn = now - p.LastInOk <= _cfg.PeerDownAfterSeconds;
+        if (!reachOut) return false;
+        return string.CompareOrdinal(SelfId, home) < 0 || !heardIn;
+    }
+
+    // ===================== descriptors (F2) and discovery (F3) =====================
+
+    /// <summary>Accept a peer descriptor if it verifies, is pinned in config and is not older than what we have.</summary>
+    public bool OfferDescriptor(JsonNode? node, string source)
+    {
+        if (!FedDescriptor.TryVerify(node, _utc(), out var info, out var err))
+        {
+            _log?.Invoke($"federation: descriptor from {source} refused: {err}");
+            return false;
+        }
+        var p = Peer(info!.ServerId);
+        if (p is null) return false;   // not a peer of ours: listing is not trust
+        lock (_gate)
+        {
+            if (p.Descriptor != null && p.Descriptor.Seq > info.Seq) return false;
+            p.Descriptor = info;
+            p.Incompatible = info.WireBlock > 0 && info.WireBlock == WireBlock ? $"same wire block {WireBlock} (OnlineTag.ServerId) as this server"
+                : !info.Caps.Contains(FedCaps2.Queues) || !info.SharedQueues ? "no shared queues (old version or opted out)"
+                : info.GameVersion.Length > 0 && GameVersion.Length > 0 && info.GameVersion != GameVersion ? $"game version {info.GameVersion}"
+                : !_cfg.AllowHttpPeers && info.Endpoint.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "http:// endpoint (AllowHttpPeers is off)"
+                : null;
+            p.Compatible = p.Incompatible is null;
+        }
+        return true;
+    }
+
+    private async Task RefreshDescriptorsAsync(CancellationToken ct)
+    {
+        foreach (var p in Peers.Where(p => p.Enabled))
+        {
+            if (p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromMinutes(30) && _clock() - p.LastOutOk < 60) continue;
+            if (p.ConfiguredUrl.Length > 0 || p.Descriptor != null)
+            {
+                try
+                {
+                    var r = await _transport.SendAsync(p.Url, "GET", Prefix + "/descriptor", new Dictionary<string, string>(), Array.Empty<byte>(), _cfg.RequestTimeoutMs, ct);
+                    if (r.Status == 200) { OfferDescriptor(JsonNode.Parse(r.Body), p.Url); continue; }
+                    p.LastError = r.Status == 404 ? "peer has no federation API (old version or federation off)" : $"descriptor HTTP {r.Status}";
+                    if (r.Status == 404) { p.Compatible = false; p.Incompatible = p.LastError; }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    p.LastError = "descriptor: " + ex.GetType().Name;
+                }
+            }
+        }
+        if (MasterDescriptors is null || !_cfg.DiscoverViaMasters) return;
+        if (Peers.All(p => p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromHours(2))) return;
+        try
+        {
+            foreach (var d in await MasterDescriptors(ct)) OfferDescriptor(d, "master");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _log?.Invoke($"federation: master descriptors: {ex.GetType().Name}"); }
+    }
+
+    public JsonObject PeerCache()
+    {
+        var arr = new JsonArray();
+        foreach (var p in Peers.Where(p => p.Descriptor != null)) arr.Add(p.Descriptor!.Raw.DeepClone());
+        return new JsonObject { ["descriptors"] = arr };
+    }
+
+    public void LoadPeerCache(JsonNode? cache)
+    {
+        if (cache?["descriptors"] is JsonArray a) foreach (var d in a) OfferDescriptor(d?.DeepClone(), "cache");
+    }
+
+    // ===================== outgoing signed requests =====================
+
+    private async Task<(bool Ok, JsonNode? Body, string? Error)> CallAsync(FedPeer p, string path, JsonObject body, int timeoutMs, CancellationToken ct)
+    {
+        if (p.Descriptor is null || p.Url.Length == 0) return (false, null, "no descriptor");
+        if (DropOutgoing?.Invoke(p.ServerId, path) == true) return (false, null, "dropped (test)");
+        var bytes = Encoding.UTF8.GetBytes(body.ToJsonString());
+        var ts = _utc().ToUnixTimeSeconds();
+        var nonce = FedSigning.NewNonce();
+        var headers = new Dictionary<string, string>
+        {
+            [FedSigning.HeaderServer] = SelfId, [FedSigning.HeaderAudience] = p.ServerId,
+            [FedSigning.HeaderTimestamp] = ts.ToString(System.Globalization.CultureInfo.InvariantCulture), [FedSigning.HeaderNonce] = nonce,
+            [FedSigning.HeaderSignature] = _key.Sign(FedSigning.RequestString("POST", p.ServerId, Prefix + path, ts, nonce, bytes)),
+        };
+        var t0 = _clock();
+        FedHttpResult r;
+        try { r = await _transport.SendAsync(p.Url, "POST", Prefix + path, headers, bytes, timeoutMs, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            p.LastError = $"{path}: {ex.GetType().Name}";
+            return (false, null, p.LastError);
+        }
+        var rtt = (_clock() - t0) * 1000;
+        // the reply must be signed by the peer for THIS request (nonce), so a man in the middle can't forge acks
+        if (!r.Headers.TryGetValue(FedSigning.HeaderSignature, out var rs) ||
+            !FedKey.Verify(p.Descriptor.PublicSpki, FedSigning.ReplyString(SelfId, nonce, r.Status, r.Body), rs))
+        {
+            p.LastError = $"{path}: HTTP {r.Status}, reply not signed by the peer";
+            return (false, null, p.LastError);
+        }
+        p.LastOutOk = _clock();
+        if (path == "/tickets")
+            lock (p.RttSamples) { p.RttSamples.Enqueue(rtt); while (p.RttSamples.Count > 10) p.RttSamples.Dequeue(); }
+        JsonNode? node;
+        try { node = JsonNode.Parse(r.Body); } catch (JsonException) { return (false, null, "bad json"); }
+        if (r.Status != 200) { p.LastError = $"{path}: HTTP {r.Status} {(string?)node?["error"]}"; return (false, node, p.LastError); }
+        p.LastError = null;
+        return (true, node, null);
+    }
+
+    // ===================== inbound =====================
+
+    public async Task<FedHttpResult> HandleAsync(string method, string path, IReadOnlyDictionary<string, string> headers, byte[] body, CancellationToken ct = default)
+    {
+        if (!_cfg.Enabled) return FedHttpResult.Of(404, new JsonObject { ["error"] = "federation off" });
+        if (method == "GET" && path == Prefix + "/descriptor") return FedHttpResult.Of(200, Descriptor);
+        if (method != "POST" || !path.StartsWith(Prefix + "/", StringComparison.Ordinal)) return FedHttpResult.Of(404, new JsonObject { ["error"] = "not found" });
+        string H(string k) => headers.TryGetValue(k, out var v) ? v : "";
+        var from = H(FedSigning.HeaderServer);
+        var p = Peer(from);
+        if (p is null || !p.Enabled) { Interlocked.Increment(ref AuthFailures); return FedHttpResult.Of(403, new JsonObject { ["error"] = "not a peer" }); }
+        if (body.Length > FedSigning.MaxBodyBytes) return FedHttpResult.Of(413, new JsonObject { ["error"] = "too large" });
+        if (!TakeToken(p)) return FedHttpResult.Of(429, new JsonObject { ["error"] = "slow down" });
+        if (p.Descriptor is null)
+        {
+            await RefreshDescriptorsAsync(ct);
+            if (p.Descriptor is null) return FedHttpResult.Of(401, new JsonObject { ["error"] = "unknown key" });
+        }
+        var nonce = H(FedSigning.HeaderNonce);
+        if (H(FedSigning.HeaderAudience) != SelfId || !long.TryParse(H(FedSigning.HeaderTimestamp), out var ts) || !FedSigning.NonceOk(nonce))
+            return Fail(p, 401, "bad headers");
+        var now = _utc();
+        if (Math.Abs(now.ToUnixTimeSeconds() - ts) > _cfg.MaxClockSkewSeconds) return Fail(p, 401, "clock");
+        if (!FedKey.Verify(p.Descriptor.PublicSpki, FedSigning.RequestString(method, SelfId, path, ts, nonce, body), H(FedSigning.HeaderSignature)))
+        {
+            // the peer may have rotated its key: refresh once and retry
+            p.Descriptor = p.Descriptor with { IssuedAt = DateTimeOffset.MinValue };
+            return Fail(p, 401, "bad signature");
+        }
+        if (!UseNonce(from, nonce, now)) return Fail(p, 401, "replay");
+        p.LastInOk = _clock();
+        JsonNode? req;
+        try { req = JsonNode.Parse(body); } catch (JsonException) { return Signed(p, nonce, 400, new JsonObject { ["error"] = "bad json" }); }
+        if (req is not JsonObject o) return Signed(p, nonce, 400, new JsonObject { ["error"] = "bad json" });
+        JsonObject reply;
+        try
+        {
+            reply = path[Prefix.Length..] switch
+            {
+                "/tickets" => OnTickets(p, o),
+                "/offer" => OnOffer(p, o),
+                "/commit" => OnCommit(p, o),
+                "/abort" => OnAbort(p, o),
+                "/status" => OnStatus(p, o),
+                _ => new JsonObject { ["error"] = "not found" },
+            };
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or JsonException or ProtoBuf.ProtoException or KeyNotFoundException or ArgumentException)
+        {
+            return Signed(p, nonce, 400, new JsonObject { ["error"] = "malformed: " + ex.GetType().Name });
+        }
+        return Signed(p, nonce, reply.ContainsKey("error") ? 400 : 200, reply);
+    }
+
+    private FedHttpResult Fail(FedPeer p, int status, string error)
+    {
+        Interlocked.Increment(ref AuthFailures);
+        p.AuthFailures++;
+        return FedHttpResult.Of(status, new JsonObject { ["error"] = error });
+    }
+
+    private FedHttpResult Signed(FedPeer p, string nonce, int status, JsonObject body)
+    {
+        var bytes = Encoding.UTF8.GetBytes(body.ToJsonString());
+        return new FedHttpResult(status, bytes, new Dictionary<string, string>
+        {
+            [FedSigning.HeaderServer] = SelfId,
+            [FedSigning.HeaderSignature] = _key.Sign(FedSigning.ReplyString(p.ServerId, nonce, status, bytes)),
+        });
+    }
+
+    private bool TakeToken(FedPeer p)
+    {
+        lock (p)
+        {
+            var now = _clock();
+            var rate = Math.Max(1, _cfg.RequestsPerSecondPerPeer);
+            p.TokenBucket = Math.Min(rate * 2, p.TokenBucket + (now - p.TokenAt) * rate);
+            if (p.TokenAt == 0) p.TokenBucket = rate * 2;
+            p.TokenAt = now;
+            if (p.TokenBucket < 1) return false;
+            p.TokenBucket -= 1;
+            return true;
+        }
+    }
+
+    private bool UseNonce(string from, string nonce, DateTimeOffset now)
+    {
+        if (_nonces.Count > 100_000)
+            foreach (var kv in _nonces.Where(kv => kv.Value < now)) _nonces.TryRemove(kv.Key, out _);
+        return _nonces.TryAdd(from + "\n" + nonce, now.AddSeconds(_cfg.MaxClockSkewSeconds * 2 + 5));
+    }
+
+    // ---- tickets (both directions: the reply carries our tickets for the sender) ----
+
+    private JsonObject OnTickets(FedPeer p, JsonObject o)
+    {
+        IngestBatch(p, o);
+        return SharedQueues && p.Compatible ? BuildBatch(p) : new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["tickets"] = new JsonArray(), ["off"] = !SharedQueues };
+    }
+
+    private void IngestBatch(FedPeer p, JsonNode? o)
+    {
+        if (o is null) return;
+        var seq = (long?)o["seq"] ?? 0;
+        if ((double?)o["rttMs"] is double rr && rr is > 0 and < 5000) p.ReportedRttMs = rr;
+        if (!SharedQueues || !p.Compatible) return;
+        lock (p) { if (seq <= p.LastSeqIn) return; p.LastSeqIn = seq; }
+        var list = new List<FedTicketIn>();
+        foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Take(400))
+        {
+            if (t is null) continue;
+            var entryBytes = FedB64.FromUrl((string?)t["entry"]);
+            if (entryBytes is null || entryBytes.Length > 16384) continue;
+            Request.EntryMatching e;
+            try { e = ProtoBuf.Serializer.Deserialize<Request.EntryMatching>(new MemoryStream(entryBytes)); }
+            catch (Exception) { continue; }
+            var conns = (t["conns"] as JsonArray ?? new JsonArray()).Select(ConnFrom).Take(4).ToArray();
+            var tags = (t["tags"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(8).ToArray();
+            list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags));
+        }
+        p.TicketsIn += list.Count;
+        _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0);
+    }
+
+    private JsonObject BuildBatch(FedPeer p)
+    {
+        var arr = new JsonArray();
+        foreach (var t in _mm.ExportTickets(_clock()))
+            arr.Add(new JsonObject
+            {
+                ["id"] = t.TicketId, ["entry"] = FedB64.Url(t.Entry), ["waited"] = t.Waited,
+                ["conns"] = new JsonArray(t.Conns.Select(c => (JsonNode)ConnTo(c)).ToArray()),
+                ["tags"] = new JsonArray(t.TagHashes.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray()),
+            });
+        p.TicketsOut += arr.Count;
+        return new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr };
+    }
+
+    internal static JsonObject ConnTo(PlayerConn c) => new()
+    {
+        ["k"] = ConnectionFilter.Name(c.Kind), ["p"] = ConnectionFilter.Name(c.Pref), ["b"] = c.Bars, ["mb"] = c.MinBars,
+        ["rtt"] = c.RttMs, ["nw"] = c.NoWiden, ["r"] = c.Region, ["sr"] = c.SameRegion,
+    };
+
+    internal static PlayerConn ConnFrom(JsonNode? n)
+    {
+        if (n is null) return PlayerConn.Default;
+        var region = (string?)n["r"];
+        double? rtt = (double?)n["rtt"];
+        return new PlayerConn(ConnectionFilter.ParseKind((string?)n["k"]), ConnectionFilter.ParsePref((string?)n["p"]))
+        {
+            Bars = Math.Clamp((int?)n["b"] ?? 0, 0, 5),
+            MinBars = ConnectionFilter.CleanMinBars((int?)n["mb"]),
+            RttMs = rtt is > 0 and < 5000 ? rtt : null,
+            NoWiden = (bool?)n["nw"] ?? false,
+            Region = Exvs2.Master.Protocol.RegionCodes.Clean(region) is { Length: > 0 } rc ? rc : null,
+            SameRegion = (bool?)n["sr"] ?? false,
+        };
+    }
+
+    // ---- home side: offer / commit / abort ----
+
+    private JsonObject OnOffer(FedPeer p, JsonObject o)
+    {
+        var offer = (string?)o["offerId"] ?? "";
+        if (offer.Length is < 16 or > 64 || (string?)o["host"] != p.ServerId) return new JsonObject { ["error"] = "bad offer" };
+        var answers = new JsonObject();
+        foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
+            answers[t] = _mm.ReserveTicket(t, offer, p.ServerId, _clock()).ToString().ToLowerInvariant();
+        return new JsonObject { ["answers"] = answers };
+    }
+
+    private JsonObject OnCommit(FedPeer p, JsonObject o)
+    {
+        var offer = (string?)o["offerId"] ?? "";
+        if ((string?)o["host"] != p.ServerId) return new JsonObject { ["error"] = "bad commit" };
+        var roomId = (uint?)o["roomId"] ?? 0;
+        var clients = ParseRoster(o["clients"] as JsonArray);
+        if (clients is null) return new JsonObject { ["error"] = "bad roster" };
+        if (o["record"] is JsonObject rec && VerifyRecord(p, rec, roomId)) lock (_records) { _records.Add((JsonObject)rec.DeepClone()); if (_records.Count > 500) _records.RemoveAt(0); }
+        var answers = new JsonObject();
+        foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
+            answers[t] = _mm.CommitTicket(t, offer, p.ServerId, roomId, clients, _clock());
+        _resolveTries.TryRemove(offer, out _);
+        p.Commits++;
+        return new JsonObject { ["answers"] = answers };
+    }
+
+    private JsonObject OnAbort(FedPeer p, JsonObject o)
+    {
+        var offer = (string?)o["offerId"] ?? "";
+        foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
+            _mm.AbortTicket(t, offer, p.ServerId, _clock());
+        _resolveTries.TryRemove(offer, out _);
+        p.Aborts++;
+        return new JsonObject { ["ok"] = true };
+    }
+
+    private JsonObject OnStatus(FedPeer p, JsonObject o)
+    {
+        var offer = (string?)o["offerId"] ?? "";
+        var (state, prop) = _mm.HostDecision(offer);
+        if (prop != null && !prop.Homes.ContainsKey(p.ServerId)) return new JsonObject { ["state"] = "unknown" };
+        var r = new JsonObject { ["state"] = state };
+        if (state == "committed" && prop != null) { r["roomId"] = prop.RoomId; r["clients"] = Roster(prop.Clients); }
+        return r;
+    }
+
+    private static JsonArray Roster(IEnumerable<Matchmaker.RoomClient> clients)
+    {
+        var a = new JsonArray();
+        foreach (var rc in clients)
+        {
+            using var ms = new MemoryStream();
+            ProtoBuf.Serializer.Serialize(ms, rc.Client);
+            a.Add(new JsonObject { ["g"] = rc.GroupId, ["c"] = FedB64.Url(ms.ToArray()) });
+        }
+        return a;
+    }
+
+    private static List<Matchmaker.RoomClient>? ParseRoster(JsonArray? a)
+    {
+        if (a is null || a.Count is 0 or > 4) return null;
+        var list = new List<Matchmaker.RoomClient>();
+        foreach (var x in a)
+        {
+            var b = FedB64.FromUrl((string?)x?["c"]);
+            var g = (uint?)x?["g"] ?? 9;
+            if (b is null || g > 1) return null;
+            list.Add(new Matchmaker.RoomClient(g, ProtoBuf.Serializer.Deserialize<Client>(new MemoryStream(b))));
+        }
+        return list.Select(c => c.Client.NodeId).Distinct().Count() == list.Count ? list : null;
+    }
+
+    private JsonObject BuildRecord(CrossProposal pr)
+    {
+        var sides = new JsonArray();
+        foreach (var g in pr.Sides.GroupBy(s => s.Team).OrderBy(g => g.Key))
+            sides.Add(new JsonObject { ["team"] = g.Key, ["gids"] = new JsonArray(g.Select(x => (JsonNode)JsonValue.Create(x.Gid)!).ToArray()) });
+        var rec = new JsonObject
+        {
+            ["type"] = "exvs2.match-record", ["v"] = 1, ["matchId"] = $"{SelfId}/{pr.RoomId}/{pr.OfferId}", ["host"] = SelfId,
+            ["roomId"] = pr.RoomId, ["world"] = pr.World, ["mode"] = pr.WorldName, ["committedAt"] = _utc().ToUnixTimeSeconds(), ["sides"] = sides,
+        };
+        rec["sig"] = _key.Sign(FedCanonical.Bytes(rec));
+        return rec;
+    }
+
+    private static bool VerifyRecord(FedPeer host, JsonObject rec, uint roomId) =>
+        (string?)rec["type"] == "exvs2.match-record" && (string?)rec["host"] == host.ServerId && (uint?)rec["roomId"] == roomId &&
+        host.Descriptor != null && FedKey.Verify(host.Descriptor.PublicSpki, FedCanonical.Bytes(rec), (string?)rec["sig"]);
+
+    // ===================== the loop =====================
+
+    /// <summary>One round: descriptors, ticket exchange with every peer, new proposals, stuck reservations.</summary>
+    public async Task TickAsync(CancellationToken ct)
+    {
+        if (!_cfg.Enabled) return;
+        await RefreshDescriptorsAsync(ct);
+        if (!SharedQueues) return;
+        var pushes = Peers.Where(p => p.Enabled && p.Compatible).Select(p => PushAsync(p, ct)).ToList();
+        await Task.WhenAll(pushes);
+        StartProposals(ct);
+        await ResolveReservationsAsync(ct);
+    }
+
+    /// <summary>Start offers for new proposals and send aborts for yielded / timed-out ones (each runs on its own).</summary>
+    public void StartProposals(CancellationToken ct)
+    {
+        var (fresh, yielded) = _mm.TakeProposals();
+        foreach (var y in yielded) _ = SendAbortsAsync(y, ct);
+        foreach (var pr in fresh)
+        {
+            var t = RunProposalAsync(pr, ct);
+            _running[pr.OfferId] = t;
+            _ = t.ContinueWith(_ => _running.TryRemove(pr.OfferId, out var _), TaskScheduler.Default);
+        }
+    }
+
+    public Task WhenIdle() => Task.WhenAll(_running.Values.ToArray());
+
+    private async Task PushAsync(FedPeer p, CancellationToken ct)
+    {
+        var (ok, body, _) = await CallAsync(p, "/tickets", BuildBatch(p), _cfg.RequestTimeoutMs, ct);
+        if (ok) IngestBatch(p, body);
+    }
+
+    private async Task RunProposalAsync(CrossProposal pr, CancellationToken ct)
+    {
+        var homes = pr.Homes.Keys.Select(Peer).ToList();
+        if (homes.Any(h => h is null)) { _mm.HostAbort(pr.OfferId, _clock(), "unknown home"); return; }
+        // phase 1: offer -> every home reserves its tickets
+        var offers = homes.Select(async h =>
+        {
+            h!.Offers++;
+            var body = new JsonObject
+            {
+                ["offerId"] = pr.OfferId, ["roomId"] = pr.RoomId, ["host"] = SelfId, ["world"] = pr.World,
+                ["tickets"] = new JsonArray(pr.Homes[h.ServerId].Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+            };
+            var (ok, reply, err) = await CallAsync(h, "/offer", body, _cfg.OfferTimeoutMs, ct);
+            var all = ok && pr.Homes[h.ServerId].All(t => (string?)reply?["answers"]?[t] == "ack");
+            if (all) h.OffersAcked++;
+            var stale = ok ? pr.Homes[h.ServerId].Where(t => (string?)reply?["answers"]?[t] is "gone" or "matched").ToList() : new List<string>();
+            return (h, all, why: ok ? string.Join(",", pr.Homes[h.ServerId].Select(t => (string?)reply?["answers"]?[t] ?? "?")) : err, stale);
+        }).ToList();
+        var res = await Task.WhenAll(offers);
+        if (res.Any(r => !r.all))
+        {
+            // forget tickets the home says are gone / matched first, so the abort's re-match doesn't offer them again
+            foreach (var r in res) foreach (var t in r.stale) _mm.ForgetRemote(r.h!.ServerId, t, pr.OfferId);
+            await AbortAsync(pr, "offer refused: " + string.Join("; ", res.Where(r => !r.all).Select(r => $"{Short(r.h!.ServerId)} {r.why}")), ct);
+            return;
+        }
+        if (!_mm.HostPrepareCommit(pr.OfferId, _clock()))
+        {
+            await AbortAsync(pr, "a local search left during the offer", ct);
+            return;
+        }
+        // phase 2: commit (retried until CommitTimeoutMs) -> every home hands the room to its cabinet
+        var record = BuildRecord(pr);
+        lock (_records) { _records.Add(record); if (_records.Count > 500) _records.RemoveAt(0); }
+        var deadline = _clock() + _cfg.CommitTimeoutMs / 1000.0;
+        var pending = homes.ToList();
+        var failed = new List<string>();
+        while (pending.Count > 0 && _clock() < deadline && !ct.IsCancellationRequested)
+        {
+            var round = await Task.WhenAll(pending.Select(async h =>
+            {
+                var body = new JsonObject
+                {
+                    ["offerId"] = pr.OfferId, ["roomId"] = pr.RoomId, ["host"] = SelfId, ["clients"] = Roster(pr.Clients),
+                    ["tickets"] = new JsonArray(pr.Homes[h!.ServerId].Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+                    ["record"] = record.DeepClone(),
+                };
+                var left = Math.Max(200, (int)((deadline - _clock()) * 1000));
+                var (ok, reply, err) = await CallAsync(h, "/commit", body, Math.Min(_cfg.RequestTimeoutMs, left), ct);
+                var all = ok && pr.Homes[h.ServerId].All(t => (bool?)reply?["answers"]?[t] == true);
+                var refused = ok ? pr.Homes[h.ServerId].Where(t => (bool?)reply?["answers"]?[t] != true).ToList() : new List<string>();
+                return (h, ok, all, err, refused);
+            }));
+            foreach (var r in round.Where(r => r.ok && !r.all))
+            {
+                failed.Add($"{Short(r.h!.ServerId)} refused the commit");
+                foreach (var t in r.refused) _mm.ForgetRemote(r.h.ServerId, t, pr.OfferId);
+            }
+            pending = round.Where(r => !r.ok).Select(r => r.h).ToList();
+            if (failed.Count > 0) break;
+            if (pending.Count > 0) await Task.Delay(300, ct);
+        }
+        if (failed.Count > 0 || pending.Count > 0)
+        {
+            await AbortAsync(pr, failed.Count > 0 ? string.Join("; ", failed) : $"no commit answer from {string.Join(",", pending.Select(h => Short(h!.ServerId)))}", ct);
+            return;
+        }
+        _mm.HostCommit(pr.OfferId, _clock());
+    }
+
+    private async Task AbortAsync(CrossProposal pr, string reason, CancellationToken ct)
+    {
+        _mm.HostAbort(pr.OfferId, _clock(), reason);
+        await SendAbortsAsync(pr, ct);
+    }
+
+    private async Task SendAbortsAsync(CrossProposal pr, CancellationToken ct)
+    {
+        await Task.WhenAll(pr.Homes.Select(async kv =>
+        {
+            var h = Peer(kv.Key);
+            if (h is null) return;
+            var body = new JsonObject
+            {
+                ["offerId"] = pr.OfferId, ["host"] = SelfId,
+                ["tickets"] = new JsonArray(kv.Value.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+            };
+            for (var i = 0; i < 3; i++)
+            {
+                var (ok, _, _) = await CallAsync(h, "/abort", body, _cfg.RequestTimeoutMs, ct);
+                if (ok) return;
+                try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+            }
+        }));
+    }
+
+    /// <summary>Home side: a reservation outlived its time (the host went quiet). Ask the host: committed -> take the
+    /// room; still deciding -> wait a little more (max 3 times); aborted / unknown / unreachable -> search again.</summary>
+    private async Task ResolveReservationsAsync(CancellationToken ct)
+    {
+        foreach (var (ticket, offer, host) in _mm.ExpiredReservations(_clock()))
+        {
+            var p = Peer(host);
+            var tries = _resolveTries.AddOrUpdate(offer, 1, (_, n) => n + 1);
+            if (p is null) { _mm.AbortTicket(ticket, offer, host, _clock()); continue; }
+            var (ok, reply, _) = await CallAsync(p, "/status", new JsonObject { ["offerId"] = offer }, _cfg.RequestTimeoutMs, ct);
+            var state = ok ? (string?)reply?["state"] : null;
+            if (state == "committed" && ParseRoster(reply?["clients"] as JsonArray) is { } roster)
+            {
+                _mm.CommitTicket(ticket, offer, host, (uint?)reply?["roomId"] ?? 0, roster, _clock());
+                _resolveTries.TryRemove(offer, out _);
+            }
+            else if ((state is "offering" or "committing" || !ok) && tries < 3) _mm.ExtendReservation(ticket, offer, _clock() + 2);
+            else
+            {
+                _mm.AbortTicket(ticket, offer, host, _clock());
+                _resolveTries.TryRemove(offer, out _);
+                _log?.Invoke($"federation: reservation {offer[..8]} for {Short(host)} released ({state ?? "host unreachable"})");
+            }
+        }
+    }
+
+    private static string Short(string id) => id.Length > 10 ? id[..10] : id;
+
+    /// <summary>Operator / status view (no addresses of players, no keys).</summary>
+    public JsonObject StatusJson()
+    {
+        var c = _mm.FedCounters();
+        var now = _clock();
+        var peers = new JsonArray();
+        foreach (var p in Peers)
+            peers.Add(new JsonObject
+            {
+                ["serverId"] = p.ServerId, ["name"] = p.Descriptor?.Name ?? p.Name, ["enabled"] = p.Enabled, ["compatible"] = p.Compatible,
+                ["incompatible"] = p.Incompatible, ["up"] = now - p.LastOutOk <= _cfg.PeerDownAfterSeconds,
+                ["heardFrom"] = now - p.LastInOk <= _cfg.PeerDownAfterSeconds, ["hopRttMs"] = p.HopRttMs is double h ? Math.Round(h) : null,
+                ["hosting"] = MayHostWith(p.ServerId), ["version"] = p.Descriptor?.Version, ["error"] = p.LastError,
+                ["ticketsIn"] = p.TicketsIn, ["ticketsOut"] = p.TicketsOut, ["offers"] = p.Offers, ["offersAcked"] = p.OffersAcked,
+                ["authFailures"] = p.AuthFailures, ["remoteTickets"] = _mm.RemoteTicketCount(p.ServerId),
+            });
+        return new JsonObject
+        {
+            ["serverId"] = SelfId, ["sharedQueues"] = SharedQueues, ["crossAfterSeconds"] = _cfg.CrossServerAfterSeconds,
+            ["remoteTickets"] = c.Remote, ["pendingRooms"] = c.Pending, ["proposed"] = c.Proposed, ["committed"] = c.Committed,
+            ["aborted"] = c.Aborted, ["homeCommits"] = c.HomeCommits, ["yields"] = c.Yields, ["peers"] = peers,
+        };
+    }
+}

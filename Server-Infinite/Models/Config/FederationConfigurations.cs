@@ -1,0 +1,55 @@
+namespace ServerInfinite.Models.Config;
+
+/// <summary>
+/// [exvs2-lobbies 2026-11-20 federation F2/F3] Cross-server matchmaking (docs/FEDERATION.md sections 4, 6 and 13).
+/// Off by default. <see cref="Enabled"/> gives the server its signing identity, the public descriptor and the signed
+/// peer API; <see cref="SharedQueues"/> additionally shares search tickets with the listed peers. Both operators must
+/// list each other (mutual peering); a peer is pinned by its server id (the hash of its public key).
+/// </summary>
+public sealed class FederationConfigurations
+{
+    public bool Enabled { get; set; }
+    /// <summary>Opt-in: offer this server's long-waiting searches to peers and host cross-server rooms.</summary>
+    public bool SharedQueues { get; set; }
+    /// <summary>Base URL peers use to reach this server's /fed/v1 API (put in the signed descriptor).</summary>
+    public string PublicUrl { get; set; } = "";
+    public string Name { get; set; } = "";
+    /// <summary>ES256 identity key (PKCS#8, owner-only). Created on first start. Back it up: the server id is its hash.</summary>
+    public string IdentityKeyFile { get; set; } = "Data/federation/identity.key";
+    /// <summary>Last verified descriptor of each peer, so a restart with every master down still finds peers.</summary>
+    public string PeerCacheFile { get; set; } = "Data/federation/peers.cache.json";
+    /// <summary>Local first: a search goes cross-server only after this long without a local room.</summary>
+    public double CrossServerAfterSeconds { get; set; } = 15;
+    public int PushIntervalMs { get; set; } = 1000;
+    public int RequestTimeoutMs { get; set; } = 2500;
+    /// <summary>Room offer: every home must reserve its ticket within this time, else the offer is aborted.</summary>
+    public int OfferTimeoutMs { get; set; } = 3000;
+    /// <summary>Commit: every home must take the room within this time (retried), else the room is aborted.</summary>
+    public int CommitTimeoutMs { get; set; } = 4000;
+    /// <summary>A home holds a reserved ticket this long before asking the host what happened.</summary>
+    public double ReserveSeconds { get; set; } = 8;
+    /// <summary>A peer's ticket is dropped when it isn't refreshed for this long (peer down = its tickets vanish).</summary>
+    public double TicketTtlSeconds { get; set; } = 6;
+    /// <summary>Estimated cross-server pair RTT cap (ms, 0 = off); dropped at the last widening step.</summary>
+    public int MaxCrossPairRttMs { get; set; }
+    public int MaxClockSkewSeconds { get; set; } = 120;
+    /// <summary>A peer counts as down after this long without a successful exchange.</summary>
+    public double PeerDownAfterSeconds { get; set; } = 5;
+    /// <summary>Allow http:// peer URLs (tests / private LAN only; real peers should use https).</summary>
+    public bool AllowHttpPeers { get; set; }
+    /// <summary>Inbound signed requests per peer per second (token bucket).</summary>
+    public int RequestsPerSecondPerPeer { get; set; } = 40;
+    /// <summary>Look peers' descriptors up on the masters in MasterServer.Urls (when a peer has no Url, or its Url fails).</summary>
+    public bool DiscoverViaMasters { get; set; } = true;
+    public List<FederationPeer> Peers { get; set; } = new();
+}
+
+public sealed class FederationPeer
+{
+    /// <summary>The peer's server id ("srv1-..."), shown on its Settings page. Pins its key.</summary>
+    public string ServerId { get; set; } = "";
+    /// <summary>Optional: the peer's base URL. Empty = take it from the peer's signed descriptor on the masters.</summary>
+    public string Url { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+}
