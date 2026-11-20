@@ -30,7 +30,8 @@ public sealed class FedPeer
     public string ConfiguredUrl = "";
     public bool Enabled = true;
     public FedDescriptorInfo? Descriptor;
-    public string Url => Descriptor?.Endpoint is { Length: > 0 } e ? e : ConfiguredUrl;
+    /// <summary>The operator's configured URL wins (a private link, a VPN); else the endpoint the peer signed into its descriptor.</summary>
+    public string Url => ConfiguredUrl.Length > 0 ? ConfiguredUrl : Descriptor?.Endpoint ?? "";
     /// <summary>Last successful request we made to it (it answers us).</summary>
     public double LastOutOk = double.NegativeInfinity;
     /// <summary>Last authenticated request it made to us.</summary>
@@ -41,6 +42,9 @@ public sealed class FedPeer
     public double? ReportedRttMs;
     public bool Compatible;
     public string? Incompatible;
+    /// <summary>Descriptor fetch backoff (a peer that is down or still on the old build is asked rarely, not every tick).</summary>
+    public double NextDescriptorAt;
+    public int DescriptorFails;
     public double TokenBucket = 0, TokenAt;
     public int TicketsIn, TicketsOut, Offers, OffersAcked, Commits, Aborts, AuthFailures;
     public double? HopRttMs
@@ -107,6 +111,7 @@ public sealed class FederationNode
         mm.FedProposalTimeout = (cfg.OfferTimeoutMs + cfg.CommitTimeoutMs) / 1000.0 + 6;
         mm.FedMayHostWith = MayHostWith;
         mm.FedHopRttMs = h => Peer(h)?.HopRttMs;
+        mm.FedPeerBlocks = () => Peers.Where(p => p.Descriptor is { WireBlock: > 0 }).Select(p => p.Descriptor!.WireBlock).ToList();
     }
 
     public IReadOnlyList<FedPeer> Peers { get { lock (_gate) return _peers.Values.ToList(); } }
@@ -131,6 +136,9 @@ public sealed class FederationNode
             }
         }
     }
+
+    /// <summary>First cabinet node id for a server with this wire block when Federation.NodeIdRanges is on (below 2^31).</summary>
+    public static uint NodeIdStart(int wireBlock) => 1000u + (uint)(Math.Max(0, wireBlock) % 2000) * 1_000_000u;
 
     /// <summary>Lower server id hosts; the other side hosts when the lower one can't reach it (no request from it lately).</summary>
     private bool MayHostWith(string home)
@@ -170,28 +178,51 @@ public sealed class FederationNode
         return true;
     }
 
+    private double _nextMasterFetch;
+
     private async Task RefreshDescriptorsAsync(CancellationToken ct)
     {
+        var now = _clock();
         foreach (var p in Peers.Where(p => p.Enabled))
         {
-            if (p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromMinutes(30) && _clock() - p.LastOutOk < 60) continue;
-            if (p.ConfiguredUrl.Length > 0 || p.Descriptor != null)
+            if (p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromMinutes(30) && now - p.LastOutOk < 60) continue;
+            if (now < p.NextDescriptorAt) continue;
+            if (p.Url.Length == 0) continue;
+            string? fail = null;
+            var oldBuild = false;
+            try
             {
-                try
+                var r = await _transport.SendAsync(p.Url, "GET", Prefix + "/descriptor", new Dictionary<string, string>(), Array.Empty<byte>(), _cfg.RequestTimeoutMs, ct);
+                if (r.Status == 200)
                 {
-                    var r = await _transport.SendAsync(p.Url, "GET", Prefix + "/descriptor", new Dictionary<string, string>(), Array.Empty<byte>(), _cfg.RequestTimeoutMs, ct);
-                    if (r.Status == 200) { OfferDescriptor(JsonNode.Parse(r.Body), p.Url); continue; }
-                    p.LastError = r.Status == 404 ? "peer has no federation API (old version or federation off)" : $"descriptor HTTP {r.Status}";
-                    if (r.Status == 404) { p.Compatible = false; p.Incompatible = p.LastError; }
+                    JsonNode? node = null;
+                    try { node = JsonNode.Parse(r.Body); } catch (JsonException) { }
+                    if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null) { p.DescriptorFails = 0; continue; }
+                    // 200 but no descriptor of THIS peer: an old build's web app answering any path, or another server
+                    fail = "no federation descriptor at that URL (old version, federation off, or another server)";
+                    oldBuild = node is not JsonObject;
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                else
                 {
-                    p.LastError = "descriptor: " + ex.GetType().Name;
+                    fail = r.Status == 404 ? "peer has no federation API (old version or federation off)" : $"descriptor HTTP {r.Status}";
+                    oldBuild = r.Status == 404;
                 }
             }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                fail = "descriptor: " + ex.GetType().Name;
+            }
+            p.LastError = fail;
+            p.DescriptorFails++;
+            // 5 s, 10 s, 20 s ... capped at 5 min; an old build is asked again every 5 min (it may get upgraded)
+            p.NextDescriptorAt = now + (oldBuild ? 300 : Math.Min(300, 5 * Math.Pow(2, Math.Min(6, p.DescriptorFails - 1))));
+            if (oldBuild && p.Descriptor is null) { p.Compatible = false; p.Incompatible = fail; }
         }
         if (MasterDescriptors is null || !_cfg.DiscoverViaMasters) return;
-        if (Peers.All(p => p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromHours(2))) return;
+        var missing = Peers.Any(p => p.Enabled && (p.Descriptor is null || _utc() - p.Descriptor.IssuedAt > TimeSpan.FromHours(2)) &&
+                                     p.Incompatible is null);
+        if (!missing || now < _nextMasterFetch) return;
+        _nextMasterFetch = now + 30;
         try
         {
             foreach (var d in await MasterDescriptors(ct)) OfferDescriptor(d, "master");

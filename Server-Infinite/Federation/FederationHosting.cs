@@ -80,18 +80,24 @@ public sealed class FederationService : BackgroundService
         catch (Exception ex) when (ex is JsonException or IOException) { _log.LogWarning("federation: peer cache unreadable: {Error}", ex.Message); }
         _log.LogInformation("federation: server id {Id}, shared queues {Queues}, {Peers} peer(s)", _node.SelfId, _node.SharedQueues, _node.Peers.Count);
         var lastSave = DateTime.MinValue;
+        var lastJson = "";
         while (!ct.IsCancellationRequested)
         {
             try { await _node.TickAsync(ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex) { _log.LogWarning(ex, "federation tick failed"); }
-            if (DateTime.UtcNow - lastSave > TimeSpan.FromMinutes(5))
+            // save when a descriptor changed (at most every 10 s), so a restart while every master is down still finds peers
+            var json = _node.PeerCache().ToJsonString();
+            if (json != lastJson && DateTime.UtcNow - lastSave > TimeSpan.FromSeconds(10))
             {
                 lastSave = DateTime.UtcNow;
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_cachePath))!);
-                    await File.WriteAllTextAsync(_cachePath, _node.PeerCache().ToJsonString(), ct);
+                    var tmp = _cachePath + ".tmp";
+                    await File.WriteAllTextAsync(tmp, json, ct);
+                    File.Move(tmp, _cachePath, overwrite: true);
+                    lastJson = json;
                 }
                 catch (IOException ex) { _log.LogDebug("federation: peer cache not saved: {Error}", ex.Message); }
             }

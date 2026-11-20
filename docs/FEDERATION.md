@@ -391,7 +391,8 @@ Reuses the import lessons from `exvs2-card-server` (`Migration/OldDbImport.cs`):
 
 **Status 2026-11-20: F1 implemented (branch `feature/region-f1` here; `feature/f1-multimaster` in exvs2-card-server).**
 Off by default (`Urls` unset means the old single `Url`; the Client keeps the single master it had). See "F1 as built"
-below.
+below. **F2 (signed descriptors, peer auth), the gossip part of F3 and a first cut of F5 (shared queues) are built on
+`feature/federation-f2f3`**, off by default; see "F2/F3 + shared queues as built" at the end. Not deployed anywhere.
 
 | Milestone | Scope | Tests / simulations | Exit criteria |
 |---|---|---|---|
@@ -433,3 +434,97 @@ Client (exvs2-card-server `ClientMasterList`):
   fails, the cache is served with `stale: true` and `cachedAt`, and the page says "Master list offline: showing the
   list from N min ago". It is never empty while a cache exists.
 - F3 (master-to-master gossip) is not part of F1.
+
+
+## F2/F3 + shared queues as built (2026-11-20, branch `feature/federation-f2f3`)
+
+Not deployed. Everything below is off unless `Federation.Enabled` (identity + signed peer API) and
+`Federation.SharedQueues` (cross-server matchmaking) are set. Old servers and old Clients see no change.
+
+### Identity and descriptors (F2)
+- Each server makes an **ES256** key on first start (`Federation.IdentityKeyFile`, default
+  `Data/federation/identity.key`, owner-only). The server id is `srv1-` + base32 of the SHA-256 of the public key
+  (first 20 chars). Back the key up: a new key is a new server.
+- The self-signed descriptor (`type exvs2.descriptor`, id, name, public key, `PublicUrl`, region, wire block, caps,
+  `seq`, issued/expires) is served at `GET /fed/v1/descriptor` and sent with every master heartbeat.
+  Ed25519 (section 4.1) is not used yet: .NET has no built-in Ed25519. The canonical JSON is "sorted keys, no
+  whitespace", not full JCS (fine because both sides are this code).
+- Caps: `fed-sign-v1` (has an identity), `fed-queues-v1` (shared queues on). Masters keep only known caps.
+
+### Masters (F3 gossip)
+- A master verifies the descriptor in a heartbeat (signature, id = hash of key, `seq` never goes back, not expired)
+  and stores it (`DescriptorStore`: pruned when expired, capped). A forged or downgraded descriptor is refused and
+  logged; the phase-1 heartbeat itself still works (an old master simply ignores the field).
+- `GET /api/v1/descriptors` lists them. `MasterOptions.GossipPeers` + `GossipEverySeconds` (30): a master pulls the
+  other masters' lists and keeps only descriptors that verify, so a forged one never spreads.
+
+### Peering and auth
+- `Federation.Peers[]`: `{ ServerId, Url?, Name, Enabled }`. **Both operators must list each other**; the server id
+  pins the key. `Url` is optional: empty = take it from the peer's descriptor (asked from the peer, else from the
+  masters in `MasterServer.Urls` when `DiscoverViaMasters`). A configured `Url` wins over the descriptor's.
+- Every `POST /fed/v1/{tickets,offer,commit,abort,status}` is signed: `X-Fed-Server`, `X-Fed-Audience` (the receiver's
+  id), `X-Fed-Timestamp` (skew <= `MaxClockSkewSeconds`), `X-Fed-Nonce` (single use per peer), signature over
+  method + audience + path + timestamp + nonce + body hash. Replies are signed over the request nonce, so a reply
+  can't be forged or replayed either. Not a peer = 403; bad signature / replay / clock = 401; per-peer token bucket
+  (`RequestsPerSecondPerPeer`) = 429.
+- `http://` peer URLs are refused unless `AllowHttpPeers` (tests / LAN only).
+- Peer descriptors are cached in `PeerCacheFile` (saved atomically when they change, at most every 10 s), so a
+  restart with every master down still finds its peers.
+- A peer that doesn't answer with a descriptor is retried with backoff (5 s doubling, max 300 s). An old build
+  (404, or a 200 that isn't JSON) is marked incompatible and asked again every 300 s. Masters are asked for
+  descriptors at most every 30 s and only when a compatible peer is missing one.
+- `GET /fed/v1/status` (loopback only): peers, up/down, hop RTT, counters (proposed, committed, aborted, yields,
+  home commits, auth failures).
+
+### Cross-server matchmaking (first cut of F5)
+- **Local first.** A search is only shared after `CrossServerAfterSeconds` (default **10**) without a local room.
+  Keep it below `OnlineMatching.FillAfterSeconds` (default 15) or team-world solos get CPU-filled first; the server
+  warns at startup when it isn't.
+- **Tickets.** Every `PushIntervalMs` a server sends its waiting searches to each up peer: the original
+  EntryMatching (world, players, client), seconds waited, the player's connection word / filter / bars / region /
+  never-widen, a hash of the tag code (never the code) and the wire am_id. A peer's tickets vanish after
+  `TicketTtlSeconds` without refresh (peer down = its tickets disappear).
+- **Who hosts.** Every pair of servers agrees without talking: the **lower server id hosts** rooms between them
+  (`MayHostWith`), unless the lower one can't reach the higher one, in which case the higher one may. Duplicate
+  races (both try) are settled by a yield rule: the higher id gives way.
+- **Two phases.** The host builds a room from its own searches + peer tickets using the normal room rules, then
+  sends `offer` to every home (the home reserves its ticket for `ReserveSeconds`; local searches it might match
+  meanwhile are held), then `commit`. The home turns the commit into a normal room for its cab. Any refusal or
+  timeout = `abort` everywhere; the host's own cabs search on. A home whose reservation runs out asks the host
+  `status` (committed/aborted) before releasing. Cross rooms use room ids `0x80000000 | block | seq`.
+- **Rules that hold across servers.** Connection filter (both sides must allow the pair), regions and
+  same-region-only, widening at the 60/120 s steps (and never-widen), tag pairs (key + hashed code), min bars.
+- **Latency for bars.** Pair RTT = player A's probe RTT to its server + the measured server-to-server hop + player
+  B's RTT to its server. Bars use the player thresholds doubled (80/160/260/400 ms) because it's a two-player
+  path. `MaxCrossPairRttMs` (0 = off) is an extra cap dropped at the last widening step.
+- **Node ids.** With shared queues on, `NodeIdRanges` (default true) hands out cab node ids from
+  `1000 + (block % 2000) * 1,000,000` so two cabs in one cross room never share a node id (ids stay below 2^31).
+  **Check a real cab with a large node id before enabling on live cabs.**
+- **Anti-impersonation.** A peer's ticket is refused if any am_id is 0, inside our own wire block, or inside
+  another peer's block. am_ids from other blocks are allowed (a public matchmaker serves AIO cards). If the same
+  am_id is already searching locally, the ticket is skipped.
+- **Stats stay home.** The host never writes cards. Each home saves its own player's result exactly as for a local
+  room (same am_id, same board row), so there are no duplicate or reset leaderboard rows. The host keeps a signed
+  match record (in memory only, for now).
+
+### Tests and simulation
+- `Tests/Matchmaking.Tests/FederationTests.cs`: in-process multi-server harness (fake transport with delay / down
+  peers): signing, replay, spoofing, singles, tag pairs, filters, bars, regions, widening, races, host / home dying
+  at each phase, old peers, many players.
+- `Tests/MasterServer.Tests/DescriptorTests.cs`: descriptors in heartbeats, forged / downgraded refused, store
+  prune / cap, gossip.
+- `tools/federation-sim`: real processes on the box: masters m1 (new), m0 (old build), m2 (gossips from m1); servers
+  LA (NA), FR (EU), SG (AS) plus OLD (the F1 build), linked through delay proxies (LA-FR 75 ms each way, LA-SG 85,
+  FR-SG 80). Fake cabs do presence + probe echo + Issue/Entry/Check/Cancel. Scenarios: topology, singles,
+  localfirst, tag, filters, bars, regions, oldclient, oldserver, peerdrop (home killed at offer / at commit),
+  masterdown (all masters down + restart from peer cache), race, load (~170 cabs, a master killed mid-run). Run:
+  `dotnet tools/federation-sim/bin/Release/net9.0/federation-sim.dll` (uses `/workspace/build/fed-sim/*` builds;
+  widen steps 30/60 s in the sim to keep it short).
+
+### Known gaps
+- No short-handed or CPU-stand-in cross rooms (CPU fill stays local).
+- Match records are in memory only; no claims / disputes (F6), no home transfer (F7), no federated boards (F4).
+- If the host dies after some homes took the commit, those cabs can start a room whose other side never comes
+  (the game's own timeout ends it). No stats are written for a room that never played.
+- Peers see each other's players' public IPs (needed for the P2P room).
+- Peers are pinned by hand; no enroll / rotation / revocation statements yet (4.4).

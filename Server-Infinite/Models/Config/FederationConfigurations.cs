@@ -18,8 +18,9 @@ public sealed class FederationConfigurations
     public string IdentityKeyFile { get; set; } = "Data/federation/identity.key";
     /// <summary>Last verified descriptor of each peer, so a restart with every master down still finds peers.</summary>
     public string PeerCacheFile { get; set; } = "Data/federation/peers.cache.json";
-    /// <summary>Local first: a search goes cross-server only after this long without a local room.</summary>
-    public double CrossServerAfterSeconds { get; set; } = 15;
+    /// <summary>Local first: a search goes cross-server only after this long without a local room. Keep it below
+    /// OnlineMatching.FillAfterSeconds, or team-world solos get their CPU-filled room first.</summary>
+    public double CrossServerAfterSeconds { get; set; } = 10;
     public int PushIntervalMs { get; set; } = 1000;
     public int RequestTimeoutMs { get; set; } = 2500;
     /// <summary>Room offer: every home must reserve its ticket within this time, else the offer is aborted.</summary>
@@ -41,6 +42,11 @@ public sealed class FederationConfigurations
     public int RequestsPerSecondPerPeer { get; set; } = 40;
     /// <summary>Look peers' descriptors up on the masters in MasterServer.Urls (when a peer has no Url, or its Url fails).</summary>
     public bool DiscoverViaMasters { get; set; } = true;
+    /// <summary>With shared queues on, hand out cabinet node ids from a range picked by this server's wire block
+    /// (1000 + (block % 2000) * 1,000,000), so two federated servers never give two cabinets in one room the same id
+    /// (the cabinet finds itself in the room by node id). Ids only ever grow, so switching it on is safe; ids stay
+    /// below 2^31. False = the old 1000.. sequence (cross rooms then skip pairs whose ids collide).</summary>
+    public bool NodeIdRanges { get; set; } = true;
     public List<FederationPeer> Peers { get; set; } = new();
 }
 

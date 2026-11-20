@@ -84,8 +84,19 @@ try
     // exvs2-lobbies: in-process online matchmaking (EXPERIMENTAL, see OnlineMatchingConfigurations)
     builder.Services.AddSingleton<ServerInfinite.Matchmaking.INodeIdAllocator>(sp =>
     {
-        var mm = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching;
-        return new ServerInfinite.Matchmaking.FileNodeIdAllocator(mm.NodeIdStateFile, mm.FirstNodeId);
+        var all = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var mm = all.OnlineMatching;
+        var start = mm.FirstNodeId;
+        // [2026-11-20 federation] per-server node id range so cross-server rooms never hold the same id twice
+        if (all.Federation.Enabled && all.Federation.SharedQueues && all.Federation.NodeIdRanges)
+        {
+            var block = ServerInfinite.Matchmaking.PilotId.ServerId;
+            if (block <= 0)
+                block = ServerInfinite.Matchmaking.PilotId.Initialize(all.OnlineTag.ServerId,
+                    string.IsNullOrWhiteSpace(all.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : all.OnlineTag.ServerIdFile);
+            start = Math.Max(start, ServerInfinite.Federation.FederationNode.NodeIdStart(block));
+        }
+        return new ServerInfinite.Matchmaking.FileNodeIdAllocator(mm.NodeIdStateFile, start);
     });
     builder.Services.AddSingleton(sp =>
     {
@@ -516,6 +527,10 @@ try
         Log.Information("Federation: ServerId={Id} SharedQueues={Queues} CrossAfter={After}s Peers={Peers} PublicUrl={Url}",
             fedNode.SelfId, fedNode.SharedQueues, config.Federation.CrossServerAfterSeconds, config.Federation.Peers.Count,
             string.IsNullOrEmpty(config.Federation.PublicUrl) ? "-" : "set");
+        if (fedNode.SharedQueues && config.Federation.CrossServerAfterSeconds >= config.OnlineMatching.FillAfterSeconds)
+            Log.Warning("Federation: CrossServerAfterSeconds ({Cross}s) >= OnlineMatching.FillAfterSeconds ({Fill}s): team-world solos " +
+                        "get their CPU-filled room before they are offered to peers (1on1 and tag pairs still go cross-server)",
+                config.Federation.CrossServerAfterSeconds, config.OnlineMatching.FillAfterSeconds);
     }
     var inviteUrl = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(config.OnlineTag.InviteUrl, config.OnlineMatching.MatchUrl);
     Log.Information("OnlineTag ServerId={ServerId} InviteMode={Mode} TagSecret={SecretState}",

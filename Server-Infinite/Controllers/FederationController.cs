@@ -18,6 +18,17 @@ public class FederationController : ControllerBase
     [HttpGet("descriptor")]
     public Task<IActionResult> Descriptor() => Handle("GET", "descriptor");
 
+    /// <summary>Operator view (counters, peers up/down, hop RTT; no player addresses, no keys). Loopback only: the
+    /// TCP peer address, never a forwarding header.</summary>
+    [HttpGet("status")]
+    public IActionResult Status()
+    {
+        var ip = HttpContext.Connection.RemoteIpAddress;
+        if (ip is null || !System.Net.IPAddress.IsLoopback(ip)) return NotFound();
+        Response.Headers.CacheControl = "no-store";
+        return Content(_node.StatusJson().ToJsonString(), "application/json");
+    }
+
     [HttpPost("{op}")]
     [RequestSizeLimit(Exvs2.Master.Protocol.FedSigning.MaxBodyBytes)]
     public Task<IActionResult> Post(string op) => Handle("POST", op);

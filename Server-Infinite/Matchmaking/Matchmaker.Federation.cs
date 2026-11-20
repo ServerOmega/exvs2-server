@@ -50,10 +50,12 @@ public sealed partial class Matchmaker
     public bool FedEnabled { get; set; }
     public string FedSelfId { get; set; } = "";
     /// <summary>Local first: a search is offered to peers (and a local search may take a peer's ticket) only after this wait.</summary>
-    public double CrossAfterSeconds { get; set; } = 15;
+    public double CrossAfterSeconds { get; set; } = 10;
     /// <summary>Room ids of hosted cross-server rooms: high bit + this block (12 bits) + a sequence, so they never meet
     /// a local room id on either server.</summary>
     public uint FedRoomBlock { get; set; }
+    /// <summary>Wire blocks of the other peers (not the sender): a ticket may not carry their cards, or ours (FedRoomBlock).</summary>
+    public Func<IReadOnlyCollection<int>>? FedPeerBlocks { get; set; }
     /// <summary>True when this server should host rooms with tickets from that home (lower server id hosts; the
     /// other side hosts when the lower one can't hear it).</summary>
     public Func<string, bool>? FedMayHostWith { get; set; }
@@ -225,11 +227,20 @@ public sealed partial class Matchmaker
                 if (u.Pair && u.Slots > 1 || u.OneOnOne && u.Slots > 1) continue;
                 if (IsCustomRoomWorld(u.World) || InStoreWorlds.Contains(u.World) || u.World == 17 || !u.Clients.All(Unit.IsHuman)) continue;
                 if (u.Clients.Count != u.Players.Count) continue;
-                if (wireBlock > 0 && u.Players.Any(p => p.BanapassportAmId == 0 || p.BanapassportAmId / (uint)PilotId.Block != (uint)wireBlock))
+                // Who may a peer speak for? Its own cards, and cards from card servers that are nobody's peer (a public
+                // matchmaker serves cabs whose cards live on their own AIO server). Never our cards or another peer's:
+                // that would be impersonation (rematch cooldowns, blocklists, records under someone else's id).
+                if (u.Players.Any(p => p.BanapassportAmId == 0)) continue;
+                var others = FedPeerBlocks?.Invoke();
+                var bad = u.Players.Select(p => (int)(p.BanapassportAmId / (uint)PilotId.Block))
+                    .FirstOrDefault(b => b > 0 && b != wireBlock && (b == (int)FedRoomBlock || others?.Contains(b) == true), -1);
+                if (bad >= 0)
                 {
-                    Warn?.Invoke($"federation: ticket from {Short(home)} refused: am_id outside its block {wireBlock}");
+                    Warn?.Invoke($"federation: ticket from {Short(home)} refused: am_id of block {bad} ({(bad == (int)FedRoomBlock ? "ours" : "another peer's")})");
                     continue;
                 }
+                // the same card searching here too (two cabs, one card, or a stale search): keep it local only
+                if (_queue.Any(l => l.Remote == null && l.AmIds.Overlaps(u.AmIds))) continue;
                 u.Created = now - Math.Clamp(t.Waited, 0, 900);
                 u.Timeout = Math.Max(u.Timeout, now - u.Created + FedTicketTtl);
                 if (Realms != null)

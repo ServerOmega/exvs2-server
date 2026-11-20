@@ -85,6 +85,7 @@ public sealed class FedWorld
             StaleAfter = 1e6, ConnFilterEnabled = true, ConnFilterWidenSteps = new double[] { 60, 120 },
             ConnectionOf = am => s.Conns.TryGetValue(am, out var c) ? c : PlayerConn.Default,
             Log = m => { lock (s.Log) s.Log.Add(m); },
+            Warn = m => { lock (s.Log) s.Log.Add("WARN " + m); },
         };
         mmTweak?.Invoke(s.Mm);
         s.Cfg = new FederationConfigurations
@@ -758,7 +759,9 @@ public class FederationTests
         var older = FedDescriptor.Build(fr.Key, now.ToUnixTimeSeconds() - 10, now, "http://evil.test", "fr", "", "IB-1.13-b106547", 202, new[] { FedCaps2.Queues }, true);
         Assert.True(la.Node.OfferDescriptor(newer, "test"));
         Assert.False(la.Node.OfferDescriptor(older, "master"));   // a master can't roll the endpoint back
-        Assert.Equal("http://fr-new.test", la.Node.Peers.Single().Url);
+        Assert.Equal("http://fr-new.test", la.Node.Peers.Single().Descriptor!.Endpoint);
+        // the operator's configured URL still wins over the signed endpoint (a private link stays in use)
+        Assert.Equal(fr.Url, la.Node.Peers.Single().Url);
         using var stranger = FedKey.Create();
         Assert.False(la.Node.OfferDescriptor(FedDescriptor.Build(stranger, 1, now, "http://x.test", "", "", "", 9, new[] { FedCaps2.Queues }, true), "master"));
     }
@@ -832,7 +835,7 @@ public class FederationTests
         Assert.All(byRoom.Values, l => Assert.Equal(2, l.Count));         // every room seen by exactly its two cabs
         Assert.Equal(10, byRoom.Keys.Count(k => k.Item1 == "fed"));       // every tag pair met across servers once
         Assert.True(byRoom.Count >= 21);                                    // + 23 solos: 11 rooms (local or cross)
-        Assert.Equal(la.Mm.FedCounters().Committed + fr.Mm.FedCounters().Committed, 10);
+        Assert.Equal(10, la.Mm.FedCounters().Committed + fr.Mm.FedCounters().Committed);
     }
 
     // ---------------- old servers, spoofing, stats ----------------
@@ -852,6 +855,14 @@ public class FederationTests
         Assert.Equal(0, old.Mm.RemoteTicketCount());
         var c = w.Enter(old, OneOnOne, Wired());
         Assert.NotNull(w.Room(old, b.Node));   // its local matching is unchanged
+        // and it is asked again only every 5 minutes (it may get upgraded), not on every tick
+        var asked = 0;
+        w.Board.TamperReply = (path, body) => { if (path.EndsWith("/descriptor")) Interlocked.Increment(ref asked); return body; };
+        for (var i = 0; i < 20; i++) { w.Offset += 1; await la.Node.TickAsync(CancellationToken.None); }
+        Assert.Equal(0, asked);
+        w.Offset += 300;
+        await la.Node.TickAsync(CancellationToken.None);
+        Assert.Equal(1, asked);
     }
 
     [Fact]
@@ -884,6 +895,18 @@ public class FederationTests
         var (h, b) = SignedReq(fr.Key, la.Key.ServerId, "/fed/v1/tickets", json);
         Assert.Equal(200, (await la.Node.HandleAsync("POST", "/fed/v1/tickets", h, b)).Status);
         Assert.Equal(0, la.Mm.RemoteTicketCount());
+        Assert.Contains(la.Log, l => l.Contains("refused") && l.Contains("ours"));
+        // a card from a card server that is nobody's peer (a cab using FR as its public matchmaker) is fine
+        e.Myplayer.BanapassportAmId = 3_333_000_555;
+        using var ms2 = new MemoryStream(); ProtoBuf.Serializer.Serialize(ms2, e);
+        var json2 = new JsonObject
+        {
+            ["seq"] = long.MaxValue / 2 + 1,
+            ["tickets"] = new JsonArray(new JsonObject { ["id"] = "t2foreigncardfine", ["entry"] = FedB64.Url(ms2.ToArray()), ["waited"] = 30, ["conns"] = new JsonArray(), ["tags"] = new JsonArray() }),
+        }.ToJsonString();
+        var (h2, b2) = SignedReq(fr.Key, la.Key.ServerId, "/fed/v1/tickets", json2);
+        Assert.Equal(200, (await la.Node.HandleAsync("POST", "/fed/v1/tickets", h2, b2)).Status);
+        Assert.Equal(1, la.Mm.RemoteTicketCount());
     }
 
     [Fact]
