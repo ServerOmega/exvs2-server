@@ -285,6 +285,45 @@ public class ConnectionFilterTests
     }
 
     [Fact]
+    public void OnlineTagPartnersPairDespiteFilters()
+    {
+        // [live fix 2026-11-20] two friends who picked each other (world 5 pair key) must not be stranded by the filter
+        var conns = new Dictionary<uint, PlayerConn>
+        {
+            [10] = new(LinkKind.Wired, ConnPref.WiredOnly),
+            [20] = new(LinkKind.Wifi, ConnPref.Anyone),
+        };
+        var mm = New(conns);
+        Request.EntryMatching Tag(uint pilot, uint partner)
+        {
+            var e = Entry(Matchmaker.OnlineTagWorld, pilot);
+            e.Myplayer.Parameters[1].parameter = Math.Min(pilot, partner);
+            return e;
+        }
+        var a = Tag(20, 10);
+        var b = Tag(10, 20);
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        Assert.NotNull(mm.Check(a.Myclient.NodeId, 2).Room);
+        Assert.Equal(0, mm.ConnFilterBlocks);
+    }
+
+    [Fact]
+    public void RecruitPartnersStillHonorFilters()
+    {
+        var conns = new Dictionary<uint, PlayerConn>
+        {
+            [10] = new(LinkKind.Wired, ConnPref.WiredOnly),
+            [20] = new(LinkKind.Wifi, ConnPref.Anyone),
+        };
+        var mm = New(conns);
+        var a = Entry(Matchmaker.CasualRecruitWorld, 20);
+        var b = Entry(Matchmaker.CasualRecruitWorld, 10);
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        Assert.Null(mm.Check(a.Myclient.NodeId, 2).Room);
+        Assert.True(mm.ConnFilterBlocks > 0);
+    }
+
+    [Fact]
     public void AllowedPairsStillMeet()
     {
         var conns = new Dictionary<uint, PlayerConn>

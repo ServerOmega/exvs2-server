@@ -1107,6 +1107,9 @@ public sealed class Matchmaker
     private bool ConnAllowed(Unit a, Unit b, double now)
     {
         if (!ConnFilterEnabled || ConnectionOf is null) return true;
+        // Online tag (world 5) partners chose each other (pair key or partner code): never keep them apart. The pair
+        // then searches as one team, which the filter judges by its worst member and strictest filter.
+        if (a.Pair && b.Pair && a.World == OnlineTagWorld && b.World == OnlineTagWorld) return true;
         var waited = now - Math.Min(a.Created, b.Created);
         if (ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return true;
         var ca = UnitConn(a);
