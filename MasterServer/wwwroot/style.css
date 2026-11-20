@@ -17,6 +17,9 @@ code, .mono { font-family:ui-monospace, Consolas, monospace; font-size:12.5px; }
 .chip { display:inline-block; padding:1px 8px; border-radius:10px; border:1px solid var(--line); font-size:12px; margin:1px 3px 1px 0; color:var(--muted); }
 .chip.ok { border-color:var(--ok); color:var(--ok); } .chip.warn { border-color:var(--warn); color:var(--warn); } .chip.bad { border-color:var(--bad); color:var(--bad); }
 .chip.cyan { border-color:var(--cyan); color:var(--cyan); }
+/* [2026-11-20 region] Same region chip colors as the Client (dark theme). Letters stay visible. */
+.rchip{display:inline-block;vertical-align:middle;font:700 10px/1.5 inherit;letter-spacing:.04em;padding:0 5px;border-radius:4px;border:1px solid color-mix(in srgb,var(--rc,var(--cyan,#3fd6f2)) 55%,transparent);color:var(--rc,var(--cyan,#3fd6f2));background:color-mix(in srgb,var(--rc,var(--cyan,#3fd6f2)) 12%,transparent);white-space:nowrap;cursor:default;margin-right:4px}
+.rchip.r-na{--rc:#4ea3ff}.rchip.r-cam{--rc:#ff7a3d}.rchip.r-sa{--rc:#2eda62}.rchip.r-eu{--rc:#c784fa}.rchip.r-ru{--rc:#ff70a5}.rchip.r-me{--rc:#de9e54}.rchip.r-af{--rc:#7ad437}.rchip.r-in{--rc:#ffa114}.rchip.r-cn{--rc:#ffd633}.rchip.r-hk{--rc:#ff70e2}.rchip.r-twn{--rc:#3ed8ea}.rchip.r-kr{--rc:#1ad3ba}.rchip.r-jp{--rc:#ff575f}.rchip.r-sea{--rc:#1ce393}.rchip.r-aus{--rc:#c8e060}.rchip.r-oce{--rc:#c8d4ff}
 button { background:#0e3446; color:var(--text); border:1px solid var(--cyan); border-radius:4px; padding:6px 12px; cursor:pointer; font:inherit; }
 button:hover { background:#13465d; } button.danger { border-color:var(--bad); color:var(--bad); } button.small { padding:2px 8px; font-size:12px; }
 input, select { background:#08151f; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:6px 9px; font:inherit; }
