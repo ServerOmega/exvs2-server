@@ -1,0 +1,31 @@
+namespace ServerInfinite.Models.Config;
+
+/// <summary>
+/// [exvs2-lobbies 2026-11-19] Optional: publish this matchmaking server to an EXVS2 master server so it shows up in
+/// every Client's server browser (docs/MASTER-SERVER.md). Off by default; nothing is sent while Enabled is false.
+/// Only totals are sent (players online / searching / in match, public LMs), never cards, names, codes or secrets.
+/// </summary>
+public class MasterServerConfigurations
+{
+    public bool Enabled { get; set; }
+    /// <summary>The master's base URL, e.g. "https://master.example.net".</summary>
+    public string Url { get; set; } = "";
+    /// <summary>File holding this server's credential ("serverId:key", issued by the master operator). Relative paths
+    /// are next to the program. Set from Settings (write-only) or by copying the file the master's "keys add --out" made.</summary>
+    public string KeyFile { get; set; } = "master_server.key";
+    /// <summary>Name in the server browser. Empty = ServerName.</summary>
+    public string PublicName { get; set; } = "";
+    public string Region { get; set; } = "";
+    public string Description { get; set; } = "";
+    /// <summary>The public base URL players add, e.g. "http://mm.example.net:28080" (this server's matchmaker port).</summary>
+    public string PublicEndpoint { get; set; } = "";
+    /// <summary>False = keep the registration but stay off the public list.</summary>
+    public bool Listed { get; set; } = true;
+    /// <summary>Include the relay hub's public LMs (names and seat counts only).</summary>
+    public bool ShareLms { get; set; } = true;
+    /// <summary>Phase 2 (not active yet): offer to join shared queues once the master supports them.</summary>
+    public bool SharedQueues { get; set; }
+    /// <summary>Heartbeat interval; the master may ask for a different one.</summary>
+    public int HeartbeatSeconds { get; set; } = 30;
+    public int TimeoutSeconds { get; set; } = 10;
+}

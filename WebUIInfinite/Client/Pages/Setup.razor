@@ -46,7 +46,7 @@
             <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@string.Format(localizer["op_restart_needed"], string.Join(", ", _view.RestartNeeded))</MudAlert>
         }
 
-        <MudPaper Outlined="true" Class="pa-4" Style="@(Steps[_step] == "games" ? "max-width:1100px" : "max-width:720px")">
+        <MudPaper Outlined="true" Class="pa-4" Style="@(Steps[_step] is "games" or "master" ? "max-width:1100px" : "max-width:720px")">
             <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_step_" + Steps[_step]]</MudText>
             @switch (Steps[_step])
             {
@@ -73,6 +73,10 @@
                 case "games":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["gf_step_help"]</MudText>
                     <GameFoldersPanel @ref="_games" CountChanged="n => _gameCount = n" DraftChanged="d => _gameDraft = d" />
+                    break;
+                case "master":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["ms_step_help"]</MudText>
+                    <MasterServerPanel Compact="true" />
                     break;
                 case "password":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_pw_help"]</MudText>
@@ -121,7 +125,7 @@
 </OperatorGate>
 
 @code {
-    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "password", "finish" };
+    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "master", "password", "finish" };
     private OperatorSettingsView? _view;
     private int _step;
     private bool _busy, _ok;

@@ -22,6 +22,10 @@
     <Compile Remove="Common\Disclaimer\**" />
   </ItemGroup>
   <ItemGroup>
+    <!-- exvs2-lobbies 2026-11-19: master server wire protocol, shared with MasterServer (docs/MASTER-SERVER.md) -->
+    <Compile Include="..\MasterServer\Protocol\MasterProtocol.cs" Link="MasterList\MasterProtocol.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Server.Tests" />
   </ItemGroup>
 

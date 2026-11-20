@@ -19,7 +19,7 @@ public sealed class OperatorSettingsService
 {
     public const string TagSecretEnvVar = "CardServerConfig__OnlineTag__TagSecret";
     public const int ServerNameMax = 40;
-    public static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "password" };
+    public static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "master", "password" };
     public static readonly string[] Days = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
 
     // Names shown in RestartNeeded / Applied.
@@ -342,6 +342,9 @@ public sealed class OperatorSettingsService
                 case "games":
                     // Folders are saved as they're added (ui/operator/games/folders); this step just records it.
                     if (_live.GameFolders.Folders.Count == 0) return Fail("Invalid", "Add a game folder, or skip this step.");
+                    break;
+                case "master":
+                    // [2026-11-19] The master server panel saves itself (ui/operator/master); this step just records it.
                     break;
                 case "password":
                     if (string.IsNullOrEmpty(r.NewPassword)) return Fail("Invalid", "Enter a password, or skip this step.");

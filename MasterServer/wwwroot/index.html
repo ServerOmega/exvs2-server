@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EXVS2 servers</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><h1>EXVS2 MASTER LIST</h1><span class="sub">Opt-in matchmaking servers</span>
+  <div class="right"><a class="muted" href="/api/v1/servers">JSON</a></div></header>
+<main>
+<section>
+  <h2>Servers</h2>
+  <div class="row" style="margin-bottom:10px">
+    <input id="q" placeholder="Search name or region">
+    <select id="sort"><option value="players">Most players</option><option value="name">Name</option><option value="region">Region</option><option value="newest">Newest</option></select>
+    <span class="muted" id="updated"></span>
+  </div>
+  <table><thead><tr><th>Name</th><th>Region</th><th>Address (add in your Client's Servers page)</th><th class="num">Online</th><th class="num">Searching</th><th class="num">In match</th><th>LMs</th><th>Version</th></tr></thead>
+  <tbody id="rows"></tbody></table>
+  <p class="muted" id="empty" style="display:none">No servers are listed right now.</p>
+</section>
+</main>
+<script src="/dom.js"></script>
+<script src="/list.js"></script>
+</body></html>

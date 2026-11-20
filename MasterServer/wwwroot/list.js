@@ -1,0 +1,18 @@
+(function () {
+  const q = document.getElementById("q"), sort = document.getElementById("sort");
+  async function load() {
+    const p = new URLSearchParams({ sort: sort.value }); if (q.value.trim()) p.set("q", q.value.trim());
+    const r = await fetch("/api/v1/servers?" + p); if (!r.ok) return;
+    const d = await r.json(); const tb = document.getElementById("rows"); tb.replaceChildren();
+    for (const x of d.servers) tb.append(el("tr", {},
+      el("td", {}, el("b", {}, x.name), x.verified ? " " : "", x.verified ? chip("verified", "ok") : null, el("div", { class: "muted" }, x.description)),
+      el("td", {}, x.region || "-"), el("td", { class: "mono" }, x.endpoint),
+      el("td", { class: "num" }, x.online), el("td", { class: "num" }, x.searching), el("td", { class: "num" }, x.inMatch),
+      el("td", {}, x.lms.map(l => chip(l.name + " (" + l.maxCabs + ")", "cyan"))),
+      el("td", { class: "mono" }, x.version, el("div", { class: "muted" }, x.gameVersion))));
+    document.getElementById("empty").style.display = d.servers.length ? "none" : "";
+    document.getElementById("updated").textContent = d.count + " server(s), updated " + new Date(d.updatedAt).toLocaleTimeString();
+  }
+  q.addEventListener("input", () => { clearTimeout(q.t); q.t = setTimeout(load, 300); }); sort.addEventListener("change", load);
+  load(); setInterval(load, 15000);
+})();

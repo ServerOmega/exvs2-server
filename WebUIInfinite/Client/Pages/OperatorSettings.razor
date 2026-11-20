@@ -109,6 +109,14 @@
 
             <MudItem xs="12">
                 <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["ms_title"]</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["ms_help"]</MudText>
+                    <MasterServerPanel ShowAddresses="_showAddresses" />
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12">
+                <MudPaper Outlined="true" Class="pa-4">
                     <MudText Typo="Typo.h6" Class="mb-1">@localizer["lmh_title"]</MudText>
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["lmh_help"]</MudText>
                     <LmHubPanel ShowAddresses="_showAddresses" />
