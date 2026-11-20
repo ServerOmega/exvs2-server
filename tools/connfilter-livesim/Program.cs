@@ -2,7 +2,7 @@
 // Fake players only: pilot ids from --pilot-base (default 3_900_000), names "SIM-...", hidden from /players, and every
 // node is cancelled at the end (ends its room). Nothing is written to cards, stats or leaderboards.
 //   dotnet run -- --base http://HOST:28090 --secret-file FILE [--probe-host HOST] [--probe-port 28091]
-//                 [--scenario mixed|old|teams|rejoin|spoof|loss|load|all] [--n 100] [--settle 14] [--tag-rps 3.5] [--match-rps 18]
+//                 [--scenario mixed|old|teams|rejoin|spoof|loss|load|bars|widen|qteams|policy|all|quality] [--n 100] [--settle 14] [--tag-rps 3.5] [--match-rps 18]
 // Links are emulated in the echo (tc netem is not available on every host): stable = instant, jitter = 0..J ms,
 // wifi = 0..80 ms + 5% loss, lossy = instant + L% loss, silent = never answers, none = no probe client (old Client).
 using System.Buffers.Binary;
@@ -36,12 +36,14 @@ var http429 = 0; var httpErr = 0;
 var bugs = new List<string>();
 var nextPilot = pilotBase;
 uint Now() => (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-P NewP(string tag, string conn, string filter, Link link, Kind kind = Kind.New, int jitter = 60, double loss = 0)
-    => new() { Pilot = ++nextPilot, Name = $"SIM-{tag}-{nextPilot % 1000}", Conn = conn, Filter = filter, Link = link, Kind = kind, JitterMs = jitter, LossPct = loss };
+P NewP(string tag, string conn, string filter, Link link, Kind kind = Kind.New, int jitter = 60, double loss = 0, int delay = 0, int minBars = 0, bool noWiden = false)
+    => new() { Pilot = ++nextPilot, Name = $"SIM-{tag}-{nextPilot % 1000}", Conn = conn, Filter = filter, Link = link, Kind = kind, JitterMs = jitter, LossPct = loss, DelayMs = delay, MinBars = minBars, NoWiden = noWiden };
 
 var all = new List<P>();
 var results = new List<string>();
-var scen = scenario == "all" ? new[] { "mixed", "old", "teams", "rejoin", "spoof", "loss" } : scenario.Split(',');
+var widenSteps = new[] { 60.0, 120.0 };   // read from the presence reply
+var scen = scenario == "all" ? new[] { "mixed", "old", "teams", "rejoin", "spoof", "loss", "bars", "widen", "qteams", "policy" }
+    : scenario == "quality" ? new[] { "policy", "bars", "widen", "qteams" } : scenario.Split(',');
 foreach (var s in scen)
 {
     Console.WriteLine($"\n===== scenario {s} =====");
@@ -50,7 +52,9 @@ foreach (var s in scen)
         var ok = s switch
         {
             "mixed" => await Mixed(), "old" => await Old(), "teams" => await Teams(), "rejoin" => await Rejoin(),
-            "spoof" => await Spoof(), "loss" => await Loss(), "load" => await Load(), _ => throw new ArgumentException(s),
+            "spoof" => await Spoof(), "loss" => await Loss(), "load" => await Load(),
+            "bars" => await BarsScenario(), "widen" => await Widen(), "qteams" => await QTeams(), "policy" => await Policy(),
+            _ => throw new ArgumentException(s),
         };
         results.Add($"{s}: {(ok ? "PASS" : "FAIL")}");
     }
@@ -214,6 +218,100 @@ async Task<bool> Load()
     return await Run(units, world1, 90);
 }
 
+// ---------------- quality (bars / widening) ----------------
+
+async Task<bool> Policy()
+{
+    // the presence reply carries the policy; /players shows bars + the measured word only (no raw numbers)
+    var p = NewP("pol", "wired", "anyone", Link.Delay, delay: 5, minBars: 3);
+    await StartPresence(new List<P> { p });
+    var j = await PresenceRaw(p);
+    var cf = j?["connFilter"];
+    Console.WriteLine($"  connFilter: {cf?.ToJsonString()}");
+    var ok = cf?["enabled"]?.GetValue<bool>() == true;
+    if (cf?["widenSteps"] is JsonArray ws) widenSteps = ws.Select(x => x!.GetValue<double>()).ToArray();
+    else { bugs.Add("policy: no widenSteps in the presence reply"); ok = false; }
+    if (cf?["bars"] is null) { bugs.Add("policy: no bars flag in the presence reply"); ok = false; }
+    if (j?["connection"]?["minBars"]?.GetValue<int>() != 3) { bugs.Add("policy: minBars not echoed"); ok = false; }
+    await Task.Delay(TimeSpan.FromSeconds(settle));
+    await PresenceOnce(p);
+    Console.WriteLine($"  {p.Name}: bars={p.Bars} rtt={p.Rtt} probe={p.Probe}");
+    // a visible probe: /players has no pilot ids and no raw numbers; our fakes are hidden so we only check the shape
+    var pl = JsonNode.Parse(await http.GetStringAsync("players"));
+    var text = pl!.ToJsonString();
+    foreach (var bad in new[] { "jitter", "rttMs", "lossPercent", "spike", "pilotId", "probeSession" })
+        if (text.Contains(bad, StringComparison.OrdinalIgnoreCase)) { bugs.Add($"policy: /players contains '{bad}'"); ok = false; }
+    var withBars = (pl["players"] as JsonArray)?.Count(r => r?["bars"] is not null) ?? 0;
+    Console.WriteLine($"  /players rows: {(pl["players"] as JsonArray)?.Count ?? 0}, with bars: {withBars}");
+    StopAll(new List<P> { p });
+    return ok && p.Bars >= 1;
+}
+
+async Task<bool> BarsScenario()
+{
+    // 5-bar picky (5 only), 4-bar, 3-bar (100 ms), 2-bar (170 ms), and a 5-only never-widen. Bars filter must be on.
+    var a = NewP("b5only", "wired", "anyone", Link.Delay, delay: 2, minBars: 5);
+    var b = NewP("b4", "wired", "anyone", Link.Delay, delay: 60);
+    var ps = new List<P> { a, b };
+    var units = ps.Select(p => new U(p)).ToList();
+    var ok = await Run(units, world1, 25);
+    // 5-only vs 4 bars: kept apart for the first 60 s
+    if (units.All(u => u.HumanPeers > 0)) { bugs.Add("bars: 5-only matched a 4-bar player before widening"); ok = false; }
+    else Console.WriteLine("  5-only vs 4 bars: kept apart for 25 s (OK)");
+    var c = NewP("b4min4", "wired", "anyone", Link.Delay, delay: 2, minBars: 4);
+    var d = NewP("b4b", "wired", "anyone", Link.Delay, delay: 60);
+    var u2 = new List<U> { new(c), new(d) };
+    var ok2 = await Run(u2, world1, 25);
+    if (u2.Any(u => u.HumanPeers == 0)) { bugs.Add($"bars: 4+ vs a 4-bar player did not match (bars {c.Bars} / {d.Bars})"); ok2 = false; }
+    return ok && ok2 && a.Bars == 5 && b.Bars == 4;
+}
+
+async Task<bool> Widen()
+{
+    // wired-only vs unknown (old presence): match after the first step; wired-only vs wifi: after the last; never-widen: never
+    var wo = NewP("wo", "wired", "wired-only", Link.Stable); var old = NewP("old", "wired", null, Link.None, Kind.OldPresence);
+    var wo2 = NewP("wo", "wired", "wired-only", Link.Stable); var wf = NewP("wifi", "wifi", "anyone", Link.Wifi);
+    var nw = NewP("nw", "wired", "wired-only", Link.Stable, noWiden: true); var wf2 = NewP("wifi", "wifi", "anyone", Link.Wifi);
+    var last = widenSteps.Length == 0 ? 0 : widenSteps.Max();
+    var ok = true;
+    var times = new Dictionary<P, double>();
+    foreach (var (x, y) in new[] { (wo, old), (wo2, wf), (nw, wf2) })
+    {
+        var us = new List<U> { new(x), new(y) };
+        ok &= await Run(us, world1, (int)last + 20);
+        times[x] = us[0].HumanPeers > 0 ? us[0].MatchedAt - us[0].EnteredAt : -1;
+    }
+    double T(P p) => times[p];
+    Console.WriteLine($"  wired-only x unknown matched after {T(wo):0.0}s (step 1 = {widenSteps.FirstOrDefault()}s)");
+    Console.WriteLine($"  wired-only x wifi   matched after {T(wo2):0.0}s (last step = {last}s)");
+    Console.WriteLine($"  never-widen x wifi  matched after {T(nw):0.0}s (expected never)");
+    if (widenSteps.Length > 0 && !(T(wo) >= widenSteps[0] - 1 && T(wo) < widenSteps[0] + 10)) { bugs.Add($"widen: wired-only x unknown at {T(wo):0.0}s"); ok = false; }
+    if (widenSteps.Length > 0 && !(T(wo2) >= last - 1 && T(wo2) < last + 10)) { bugs.Add($"widen: wired-only x wifi at {T(wo2):0.0}s"); ok = false; }
+    if (T(nw) >= 0) { bugs.Add("widen: a never-widen wired-only player matched a Wi-Fi player"); ok = false; }
+    return ok;
+}
+
+async Task<bool> QTeams()
+{
+    // world 23 duos: picky duo (min 4, members 5 + 5 bars) vs low duo (5 + 3 bars): apart, then together after step 1
+    var t1 = new U(NewP("qA", "wired", "anyone", Link.Delay, delay: 2, minBars: 4), NewP("qA", "wired", "anyone", Link.Delay, delay: 2));
+    var t2 = new U(NewP("qB", "wired", "anyone", Link.Delay, delay: 2), NewP("qB", "wired", "anyone", Link.Delay, delay: 100));
+    var units = new List<U> { t1, t2 };
+    var first = widenSteps.FirstOrDefault(60);
+    var ok = await Run(units, 23, (int)first + 25);
+    var t = t1.HumanPeers > 0 ? t1.MatchedAt - t1.EnteredAt : -1;
+    Console.WriteLine($"  min-4 duo x (5+3 bars) duo matched after {t:0.0}s; bars {string.Join(",", t2.Members.Select(m => m.Bars))}");
+    if (!(t >= first - 1 && t < first + 15)) { bugs.Add($"qteams: duos matched at {t:0.0}s (expected ~{first}s)"); ok = false; }
+    return ok;
+}
+
+async Task<JsonNode> PresenceRaw(P p)
+{
+    await tagBucket.Take();
+    var resp = await http.PostAsJsonAsync("tag/presence", new { pilotId = p.Pilot, name = p.Name, hidden = true, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden });
+    return JsonNode.Parse(await resp.Content.ReadAsStringAsync());
+}
+
 // ---------------- engine ----------------
 
 async Task<bool> Run(List<U> units, uint world, int timeoutS, bool alreadyPresent = false, U dropMidQueue = null)
@@ -251,7 +349,8 @@ async Task<bool> Run(List<U> units, uint world, int timeoutS, bool alreadyPresen
         foreach (var u in us) u.HumanPeers = us.Count - 1;
         var bad = new List<string>();
         for (var i = 0; i < us.Count; i++) for (var j = i + 1; j < us.Count; j++)
-            if (!Rules.PairAllowed(us[i].Conn(), us[j].Conn())) bad.Add($"{us[i].Label}x{us[j].Label}");
+            if (!Rules.PairAllowed(us[i].Conn(), us[j].Conn()) && !Rules.Widened(us[i], us[j], widenSteps)) bad.Add($"{us[i].Label}x{us[j].Label}");
+            else if (!Rules.BarsOk(us[i], us[j], widenSteps)) bad.Add($"{us[i].Label}x{us[j].Label}(bars)");
         var foreign = nodes.Count(n => !byNode.ContainsKey(n));
         Console.WriteLine($"    room {id}: {string.Join(" vs ", us.Select(u => $"{u.Label}[{u.Conn().Kind}/{u.Conn().Pref}]"))}{(foreign > 0 ? $" +{foreign} non-sim/CPU" : "")}{(bad.Count > 0 ? "  VIOLATION " + string.Join(",", bad) : "")}");
         if (bad.Count > 0) { ok = false; bugs.Add($"filter violation in room {id}: {string.Join(",", bad)}"); }
@@ -298,7 +397,7 @@ async Task PresenceOnce(P p)
     if (p.Kind == Kind.NoPresence) return;
     object body = p.Kind == Kind.OldPresence
         ? new { pilotId = p.Pilot, name = p.Name, hidden = true, connection = p.Conn, quality = "unknown" }
-        : new { pilotId = p.Pilot, name = p.Name, hidden = true, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session };
+        : new { pilotId = p.Pilot, name = p.Name, hidden = true, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden };
     for (var attempt = 0; attempt < 4; attempt++)
     {
         await tagBucket.Take();
@@ -314,6 +413,7 @@ async Task PresenceOnce(P p)
             var c = j?["connection"];
             p.Effective = c?["effective"]?.ToString() ?? "unknown"; p.Pref = c?["pref"]?.ToString() ?? "anyone"; p.Probe = c?["probe"]?.ToString() ?? "-";
             p.Jitter = c?["jitterMs"]?.ToString(); p.Spike = c?["spikeMs"]?.ToString(); p.Loss = c?["lossPercent"]?.ToString(); p.Samples = c?["samples"]?.ToString();
+            p.Rtt = c?["rttMs"]?.ToString(); p.Bars = c?["bars"] is JsonValue bv && bv.TryGetValue<int>(out var bi) ? bi : 0;
             return;
         }
         catch (Exception ex) { Interlocked.Increment(ref httpErr); Console.WriteLine($"  presence {p.Name}: {ex.GetType().Name}"); return; }
@@ -385,13 +485,14 @@ void StopAll(List<P> ps) { foreach (var p in ps) { p.Stop.Cancel(); p.StopEcho()
 
 static byte[] RandomTok(Random r) { var t = new byte[16]; r.NextBytes(t); return t; }
 
-enum Link { Stable, Jitter, Wifi, Lossy, Silent, None }
+enum Link { Stable, Jitter, Wifi, Lossy, Silent, None, Delay }
 enum Kind { New, OldPresence, NoPresence }
 
 sealed class P
 {
     public string Name, Conn, Filter, Session, Effective = "unknown", Pref = "anyone", Probe = "-", Jitter, Spike, Loss, Samples;
     public uint Pilot; public Link Link; public Kind Kind; public int JitterMs; public double LossPct;
+    public int DelayMs, MinBars, Bars; public bool NoWiden; public string Rtt;
     public CancellationTokenSource Stop = new();
     public Task Refresh;
     private CancellationTokenSource _echo; private UdpClient _udp; private IPEndPoint _to;
@@ -413,7 +514,7 @@ sealed class P
                 int delay; bool drop;
                 lock (rnd)
                 {
-                    delay = Link switch { Link.Jitter => rnd.Next(0, JitterMs), Link.Wifi => rnd.Next(0, 80), _ => 0 };
+                    delay = Link switch { Link.Jitter => rnd.Next(0, JitterMs), Link.Wifi => rnd.Next(0, 80), Link.Delay => DelayMs, _ => 0 };
                     drop = (Link == Link.Wifi && rnd.NextDouble() < 0.05) || (Link == Link.Lossy && rnd.NextDouble() < LossPct / 100);
                 }
                 if (drop) continue;
@@ -443,6 +544,22 @@ static class Rules
     static bool Allows(int pref, int kind) => pref switch { 1 => kind != 0, 2 => kind == 2, _ => true };
     public static bool PairAllowed((int Kind, int Pref) a, (int Kind, int Pref) b) => Allows(a.Pref, b.Kind) && Allows(b.Pref, a.Kind);
     public static (int, int) Combine(IEnumerable<(int Kind, int Pref)> ms) { int k = 2, p = 0; foreach (var m in ms) { k = Math.Min(k, m.Kind); p = Math.Max(p, m.Pref); } return (k, p); }
+    public static int Level(U u, double[] steps) => steps.Count(s => u.MatchedAt - u.EnteredAt >= s - 0.5);
+    // a pair the plain rule refuses is fine once both sides' filters widened enough (approximation: last step drops all)
+    public static bool Widened(U a, U b, double[] steps)
+    {
+        if (steps.Length == 0) return false;
+        bool Dropped(U u) => u.Members.All(m => m.NoWiden ? Pref(m.Pref) == 0 : true) && Level(u, steps) >= steps.Length;
+        int WPref(U u) => u.Members.Max(m => m.NoWiden ? Pref(m.Pref) : Math.Max(0, Pref(m.Pref) - Level(u, steps)));
+        static bool Allows(int pref, int kind) => pref switch { 1 => kind != 0, 2 => kind == 2, _ => true };
+        return Dropped(a) && Dropped(b) || Allows(WPref(a), b.Conn().Kind) && Allows(WPref(b), a.Conn().Kind);
+    }
+    public static bool BarsOk(U a, U b, double[] steps)
+    {
+        int Min(U u) => u.Members.Max(m => { var l = m.NoWiden ? 0 : Level(u, steps); if (steps.Length > 0 && l >= steps.Length) return 0; var x = m.MinBars <= 0 ? 0 : Math.Max(1, m.MinBars - l); return x == 1 ? 0 : x; });
+        int Bars(U u) => u.Members.Min(m => m.Bars);
+        return (Min(a) == 0 || Bars(b) >= Min(a)) && (Min(b) == 0 || Bars(a) >= Min(b));
+    }
 }
 
 sealed class Bucket(double rps, double burst)
