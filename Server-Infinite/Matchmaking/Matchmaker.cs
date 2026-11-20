@@ -1145,13 +1145,14 @@ public sealed class Matchmaker
         // Pair RTT estimate = A's RTT to this matchmaker + B's RTT to it: an upper bound of the direct A↔B path (triangle
         // inequality), so it only keeps apart pairs that are surely far; unknown RTT never blocks.
         var rttOk = !rttCapOn || ca.RttMs is null || cb.RttMs is null || ca.RttMs + cb.RttMs <= ConnFilterMaxPairRttMs;
-        if (ConnectionFilter.PairAllowed(ca, cb) && ConnectionFilter.BarsAllowed(ca, cb) && rttOk) return true;
+        var regionOk = ConnectionFilter.RegionAllowed(ca, cb);   // [2026-11-20 player region]
+        if (ConnectionFilter.PairAllowed(ca, cb) && ConnectionFilter.BarsAllowed(ca, cb) && rttOk && regionOk) return true;
         ConnFilterBlocks++;
         var key = (Math.Min(a.LeaderNode, b.LeaderNode), Math.Max(a.LeaderNode, b.LeaderNode));
         if (_connLogged.Count > 4096) _connLogged.Clear();
         if (_connLogged.Add(key))
             Log?.Invoke($"conn-filter: node={a.LeaderNode} ({ConnectionFilter.Name(ca.Kind)} {ca.Bars}b, {ConnectionFilter.Name(ca.Pref)} min{ca.MinBars}b) and node={b.LeaderNode} " +
-                        $"({ConnectionFilter.Name(cb.Kind)} {cb.Bars}b, {ConnectionFilter.Name(cb.Pref)} min{cb.MinBars}b) kept apart" + (rttOk ? "" : " (pair RTT)") +
+                        $"({ConnectionFilter.Name(cb.Kind)} {cb.Bars}b, {ConnectionFilter.Name(cb.Pref)} min{cb.MinBars}b) kept apart" + (rttOk ? "" : " (pair RTT)") + (regionOk ? "" : $" (region {ca.Region ?? "-"}/{cb.Region ?? "-"})") +
                         (ConnFilterWidenAfter > 0 ? $" (widens after {ConnFilterWidenAfter:0}s)" : ""));
         return false;
     }

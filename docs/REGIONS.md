@@ -2,8 +2,9 @@
 
 Each server can carry one **region tag** from a fixed list. Its players show the tag as a small chip next to their name
 (beside the connection bars and the wired icon) in player lists, social lists, leaderboards and the master list, so
-players can tell where someone is playing from. The tag is the **server's** region, set by its owner. It says nothing
-about a player's own location, and players don't pick one.
+players can tell where someone is playing from. **Players choose their own region** (2026-11-20, see "Player's own
+region" below). The server's region, set by its owner, is the fallback for players who haven't picked one and for
+older Clients, and it stays the server's own tag in the master list.
 
 ## The list
 
@@ -55,6 +56,24 @@ and never rename one.
   `GET /api/v1/servers?regionCode=EU` filters on it. The old free-form `region` label is unchanged.
 - Client: chips on names (see the Client's `docs` and `app.js` `exvs2RegionChip`), plus a region column in the master
   list.
+
+## Player's own region (2026-11-20)
+
+- The Client has a **Region** page in My card → Player settings: the same 16 codes, plus **Not set** (use the server's
+  region) and **None** (show no region at all). Stored per card on the player's own Client; only the signed-in card
+  owner can change it.
+- Presence (`POST /tag/presence`) carries `region`: a code, `"none"`, or `""`/omitted = not set. The matchmaker
+  validates it against the fixed list; an unknown code counts as not set (falls back to the server's region). `"none"`
+  never falls back.
+- `GET /players` rows: the player's pick, else the server's region; `"region":"none"` when the player picked None
+  (readers show no chip and must not fall back to the top-level `region`). The top-level `region` is still the
+  server's own tag. Older Clients read `"none"` as an unknown code and fall back to the server's region.
+- Optional matching preference `regionFilter: "same"` (Client: Player settings → Connection, "Same region only"):
+  pair only with players of the same region. A player whose region is None or unknown counts as any, both ways. A team
+  matches as its members' common region (mixed teams count as any). It widens away at the first widening step unless the
+  player ticked "never widen". Server switch: `ConnectionFilter.RegionFilter` (default on); the presence reply's
+  `connFilter.regionFilter` says whether it is honoured, and `connection.region` / `connection.sameRegion` show what the
+  server uses.
 
 ## Live servers
 

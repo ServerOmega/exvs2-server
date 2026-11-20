@@ -22,6 +22,11 @@ public readonly record struct PlayerConn(LinkKind Kind, ConnPref Pref)
     public double? RttMs { get; init; }
     /// <summary>[2026-11-20 quality] The player keeps their filter however long they search.</summary>
     public bool NoWiden { get; init; }
+    /// <summary>[2026-11-20 player region] The region this side matches as (player's pick, else the server's); null =
+    /// None / not set / a team of mixed regions, which counts as "any".</summary>
+    public string? Region { get; init; }
+    /// <summary>[2026-11-20 player region] "Same region only" (after widening).</summary>
+    public bool SameRegion { get; init; }
 }
 
 /// <summary>
@@ -98,8 +103,14 @@ public static class ConnectionFilter
         var pref = ConnPref.Anyone;
         int bars = 5, minBars = 0;
         double? rtt = 0;
+        string? region = null;
+        bool mixed = false, same = false;
         foreach (var m in members)
         {
+            // [2026-11-20 player region] a team has a region only when every member has the same one; "same region
+            // only" holds if any member keeps it (it widens away at the first step unless that member never widens)
+            if (!any) region = m.Region; else if (region != m.Region) mixed = true;
+            if (m.SameRegion && (m.NoWiden || widenLevel <= 0)) same = true;
             any = true;
             if (m.Kind < kind) kind = m.Kind;
             var (p, mb) = Widen(m.Pref, m.MinBars, m.NoWiden ? 0 : widenLevel, steps);
@@ -108,7 +119,7 @@ public static class ConnectionFilter
             if (m.Bars < bars) bars = m.Bars;
             rtt = rtt is null || m.RttMs is null ? null : Math.Max(rtt.Value, m.RttMs.Value);
         }
-        return any ? new PlayerConn(kind, pref) { Bars = bars, MinBars = minBars, RttMs = rtt } : PlayerConn.Default;
+        return any ? new PlayerConn(kind, pref) { Bars = bars, MinBars = minBars, RttMs = rtt, Region = mixed ? null : region, SameRegion = same } : PlayerConn.Default;
     }
 
     /// <summary>[2026-11-20 quality] The filter after <paramref name="level"/> widening steps out of <paramref name="steps"/>:
@@ -134,6 +145,11 @@ public static class ConnectionFilter
     /// <summary>[2026-11-20 quality] Both sides' minimum bars must be met by the other side's bars (0 = unknown fails any minimum).</summary>
     public static bool BarsAllowed(PlayerConn a, PlayerConn b) =>
         (a.MinBars <= 0 || b.Bars >= a.MinBars) && (b.MinBars <= 0 || a.Bars >= b.MinBars);
+
+    /// <summary>[2026-11-20 player region] A side that wants "same region only" meets only the same region; a side
+    /// without a region (None, not set, mixed team) is "unknown" and counts as any, both ways.</summary>
+    public static bool RegionAllowed(PlayerConn a, PlayerConn b) =>
+        !(a.SameRegion || b.SameRegion) || a.Region is null || b.Region is null || a.Region == b.Region;
 
     /// <summary>
     /// [2026-11-20 quality] Connection bars (1–5) from this server's own probe numbers; 0 when there is no verdict yet.

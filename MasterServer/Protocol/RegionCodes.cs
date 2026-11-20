@@ -41,6 +41,24 @@ public static class RegionCodes
     public static string Clean(string? code) =>
         code is { Length: > 0 and <= 8 } c && ByCode.TryGetValue(c.Trim(), out var r) ? r.Code : "";
 
+    /// <summary>[2026-11-20 player region] A player's explicit "None": show no region chip for them and never fall
+    /// back to the server's region. Not a region code (Clean("none") is ""), so a server can never be "NONE".</summary>
+    public const string None = "NONE";
+
+    /// <summary>[2026-11-20 player region] A player's own choice: a canonical code, <see cref="None"/>, or "" = not set
+    /// (use the home server's region). Unknown codes are "" (fall back), never guessed.</summary>
+    public static string CleanPlayer(string? code) =>
+        code?.Trim() is { } t && t.Equals(None, StringComparison.OrdinalIgnoreCase) ? None : Clean(code);
+
+    /// <summary>[2026-11-20 player region] The region a player shows: their own pick, else the server's; null = no chip
+    /// (they picked None, or neither is set).</summary>
+    public static string? Resolve(string? playerChoice, string? serverRegion) => CleanPlayer(playerChoice) switch
+    {
+        None => null,
+        { Length: > 0 } c => c,
+        _ => Clean(serverRegion) is { Length: > 0 } s ? s : null,
+    };
+
     public static Region? Find(string? code) => Clean(code) is { Length: > 0 } c ? ByCode[c] : null;
 
     // ISO 3166-1 alpha-2 -> region. Countries not listed here have no suggestion (the operator picks).

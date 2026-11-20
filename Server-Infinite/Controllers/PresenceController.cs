@@ -52,6 +52,7 @@ public class PresenceController : ControllerBase
                 widenSteps = Steps(),
                 allowNeverWiden = _conn.Options.AllowNeverWiden,
                 bars = _conn.Options.Bars.FilterEnabled,
+                regionFilter = _conn.Options.RegionFilter,   // [2026-11-20 player region]
             },
             probe = session is null ? null : new { port = o.Port, session, intervalMs = o.IntervalMs },
             connection = _conn.Status(report.PilotId, now),

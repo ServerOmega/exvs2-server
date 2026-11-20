@@ -41,6 +41,12 @@ public sealed class PresenceReport
     public int? MinBars { get; set; }
     /// <summary>[2026-11-20 quality] Optional: keep the filters however long the search takes (omitted = widen).</summary>
     public bool? NoWiden { get; set; }
+    /// <summary>[2026-11-20 player region] Optional: the player's own region tag (docs/REGIONS.md list), "none" = show no
+    /// region for them, omitted / "" / unknown code = this server's region (old Clients never send it).</summary>
+    public string? Region { get; set; }
+    /// <summary>[2026-11-20 player region] Optional region-matching preference: "same" = only players of my region
+    /// (a player without a region counts as any), omitted / "any" = anyone. Widens at the first step like the others.</summary>
+    public string? RegionFilter { get; set; }
 }
 
 /// <summary>
@@ -76,7 +82,8 @@ public sealed record PlayerListRow(
     [property: JsonPropertyName("badgeId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint BadgeId = 0,
     // [2026-11-20 quality] connection bars 1-5 measured by this server (null = not measured / bars off; never raw numbers)
     [property: JsonPropertyName("bars"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Bars = null,
-    // [2026-11-20 region] the player's home region tag (this server's RegionCode, docs/REGIONS.md); left out when unset
+    // [2026-11-20 region] the player's region tag (docs/REGIONS.md): [player region] their own pick, else this server's
+    // RegionCode; "none" = they chose no region (show no chip, don't fall back); left out when neither is set
     [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null);
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
@@ -123,6 +130,9 @@ public sealed class PlayerPresenceStore
         public string? ProbeSession;
         public int MinBars;
         public bool NoWiden;
+        /// <summary>[2026-11-20 player region] "" = not set (server region), <see cref="Exvs2.Master.Protocol.RegionCodes.None"/>, or a code.</summary>
+        public string PlayerRegion = "";
+        public bool SameRegion;
         public double At;
     }
 
@@ -157,6 +167,8 @@ public sealed class PlayerPresenceStore
             h.Pref = ConnectionFilter.ParsePref(report.ConnFilter);
             h.MinBars = ConnectionFilter.CleanMinBars(report.MinBars);
             h.NoWiden = report.NoWiden == true;
+            h.PlayerRegion = Exvs2.Master.Protocol.RegionCodes.CleanPlayer(report.Region);
+            h.SameRegion = ParseRegionFilter(report.RegionFilter);
             h.At = now;
         }
     }
@@ -184,12 +196,43 @@ public sealed class PlayerPresenceStore
         }
     }
 
+    /// <summary>[2026-11-20 player region] "same" (also "same-region", "mine") = only my region; anything else = any.</summary>
+    public static bool ParseRegionFilter(string? s) =>
+        (s ?? "").Trim().ToLowerInvariant().Replace("_", "-") is "same" or "same-region" or "mine";
+
+    /// <summary>[2026-11-20 player region] The region a pilot with fresh presence matches as (own pick, else this
+    /// server's; null = None / unset = counts as any) and their "same region only" choice. Null without fresh presence.</summary>
+    public (string? Region, bool SameRegion)? RegionOf(uint pilotId, double now, double ttl)
+    {
+        if (pilotId == 0) return null;
+        if (ttl <= 0) ttl = DefaultTtl;
+        string? server = ServerRegion();
+        lock (_gate)
+        {
+            if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return null;
+            return (Exvs2.Master.Protocol.RegionCodes.Resolve(h.PlayerRegion, server), h.SameRegion);
+        }
+    }
+
+    private string? ServerRegion()
+    {
+        try { return Exvs2.Master.Protocol.RegionCodes.Clean(RegionCode?.Invoke()) is { Length: > 0 } rc ? rc : null; }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>[2026-11-20 player region] The row's "region": the player's own pick, "none" when they chose None, else
+    /// the server's region (also for cabs without presence).</summary>
+    private static string? RowRegion(Held? h, string? server) =>
+        h?.PlayerRegion == Exvs2.Master.Protocol.RegionCodes.None ? "none"
+            : Exvs2.Master.Protocol.RegionCodes.Resolve(h?.PlayerRegion, server);
+
     /// <summary>[2026-11-20 quality] Measured link per pilot for GET /players: the word (wired / wifi / unknown) the
     /// matchmaker filters on and the bars (0 = not measured). Null = show what the card server reported (probes off).</summary>
     public Func<uint, double, (string Link, int Bars)?>? MeasuredLink { get; set; }
 
     /// <summary>[2026-11-20 region] This server's region code (operator setting, read per build so a change in Settings
-    /// shows at once). Every player listed here gets it: the home server's region, not anything the player reports.</summary>
+    /// shows at once). [player region] It is the fallback for players who haven't picked their own (and for old Clients);
+    /// a player's own pick or "None" wins on their row.</summary>
     public Func<string?>? RegionCode { get; set; }
 
     public static string NormBadge(string? value, string a, string b, string fallback)
@@ -205,8 +248,7 @@ public sealed class PlayerPresenceStore
         if (maxPlayers <= 0) maxPlayers = DefaultMaxPlayers;
         List<PlayerListRow> rows;
         bool truncated;
-        string? region = null;
-        try { region = Exvs2.Master.Protocol.RegionCodes.Clean(RegionCode?.Invoke()) is { Length: > 0 } rc ? rc : null; } catch (Exception) { }
+        var region = ServerRegion();
         lock (_gate)
         {
             foreach (var id in _byPilot.Where(kv => now - kv.Value.At > ttl).Select(kv => kv.Key).ToList())
@@ -228,7 +270,7 @@ public sealed class PlayerPresenceStore
                 }
                 if (cab.AmId != 0) used.Add(cab.AmId);
                 var row = ToRow(h, cab.State, string.IsNullOrEmpty(cab.WorldName) ? null : cab.WorldName,
-                    cab.ClassId, Measured(cab.AmId, h, now), region);
+                    cab.ClassId, Measured(cab.AmId, h, now), RowRegion(h, region));
                 if (cab.State == "searching") searching.Add(row);
                 else inMatch.Add(row);
             }
@@ -236,7 +278,7 @@ public sealed class PlayerPresenceStore
             foreach (var kv in _byPilot)
             {
                 if (used.Contains(kv.Key) || kv.Value.Hidden) continue;
-                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), region));
+                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), RowRegion(kv.Value, region)));
             }
 
             var all = new List<PlayerListRow>(searching.Count + inMatch.Count + idle.Count);

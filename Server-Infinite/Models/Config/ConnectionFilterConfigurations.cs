@@ -31,6 +31,10 @@ public class ConnectionFilterConfigurations
     /// <summary>[2026-11-20 quality] Players may tick "never widen" (keep their filter however long they wait).</summary>
     public bool AllowNeverWiden { get; set; } = true;
 
+    /// <summary>[2026-11-20 player region] Players may pick "same region only" (their own region pick; players with no
+    /// region count as any). Widens at the first step.</summary>
+    public bool RegionFilter { get; set; } = true;
+
     /// <summary>[2026-11-20 quality] Connection bars (1–5, like fighting-game signal bars) and the players' "minimum bars"
     /// filter. Bars are computed from this server's own probes, never from what a Client reports.</summary>
     public ConnectionBarsConfigurations Bars { get; set; } = new();

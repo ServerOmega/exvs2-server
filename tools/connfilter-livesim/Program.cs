@@ -54,6 +54,7 @@ foreach (var s in scen)
             "mixed" => await Mixed(), "old" => await Old(), "teams" => await Teams(), "rejoin" => await Rejoin(),
             "spoof" => await Spoof(), "loss" => await Loss(), "load" => await Load(),
             "bars" => await BarsScenario(), "widen" => await Widen(), "qteams" => await QTeams(), "policy" => await Policy(),
+            "region" => await RegionScenario(),
             _ => throw new ArgumentException(s),
         };
         results.Add($"{s}: {(ok ? "PASS" : "FAIL")}");
@@ -275,6 +276,57 @@ async Task<bool> BarsScenario()
     return ok && ok2 && a.Bars == 5 && b.Bars == 4;
 }
 
+// [2026-11-20 player region] players' own region (or None) on /players, and "same region only" until the first step
+async Task<bool> RegionScenario()
+{
+    var ok = true;
+    var visible = O("visible-region", "0") == "1";   // local only: show these fakes on /players
+    var jp = NewP("rjp", "wired", "anyone", Link.Stable); jp.Region = "jp";
+    var none = NewP("rnone", "wired", "anyone", Link.Stable); none.Region = "none";
+    var unset = NewP("runset", "wired", "anyone", Link.Stable); unset.Region = "";
+    var bad = NewP("rbad", "wired", "anyone", Link.Stable); bad.Region = "Atlantis";
+    var old = NewP("rold", "wired", "anyone", Link.Stable);   // Region null: field not sent
+    var four = new List<P> { jp, none, unset, bad, old };
+    foreach (var x in four) x.Visible = visible;
+    await StartPresence(four);
+    await Task.Delay(TimeSpan.FromSeconds(6));   // /players is cached for cacheSeconds (5 s)
+    var pl = JsonNode.Parse(await http.GetStringAsync("players"));
+    var server = pl?["region"]?.ToString();
+    string RowOf(P x) => (pl!["players"] as JsonArray)?.FirstOrDefault(r => r?["name"]?.ToString() == x.Name)?["region"]?.ToString() ?? "(none)";
+    Console.WriteLine($"  server region: {server ?? "(unset)"}");
+    if (visible)
+    {
+        foreach (var x in four) Console.WriteLine($"  {x.Name,-14} sent={(x.Region is null ? "(not sent)" : "\"" + x.Region + "\"")} -> /players region={RowOf(x)}");
+        if (RowOf(jp) != "JP") { bugs.Add("region: own pick JP not on /players"); ok = false; }
+        if (RowOf(none) != "none") { bugs.Add("region: None not carried as \"none\""); ok = false; }
+        foreach (var x in new[] { unset, bad, old })
+            if (RowOf(x) != (server ?? "(none)")) { bugs.Add($"region: {x.Name} didn't fall back to the server region"); ok = false; }
+    }
+    StopAll(four);
+
+    var first = widenSteps.FirstOrDefault(60);
+    // NA same-only vs JP: apart until the first widening step
+    var a = NewP("rsame", "wired", "anyone", Link.Stable); a.Region = "NA"; a.SameRegion = true;
+    var b = NewP("rjp2", "wired", "anyone", Link.Stable); b.Region = "JP";
+    var us = new List<U> { new(a), new(b) };
+    ok &= await Run(us, world1, (int)first + 20, stopEarly: true);
+    var t = us[0].HumanPeers > 0 ? us[0].MatchedAt - us[0].EnteredAt : -1;
+    Console.WriteLine($"  same-region NA x JP matched after {t:0.0}s (first step {first}s)");
+    if (t < 0 || t < first - 1) { bugs.Add($"region: NA same-only vs JP matched at {t:0.0}s"); ok = false; }
+    // NA same-only vs NA and vs None: at once
+    foreach (var other in new[] { "NA", "none" })
+    {
+        var c = NewP("rsame", "wired", "anyone", Link.Stable); c.Region = "NA"; c.SameRegion = true;
+        var d = NewP("r" + other.ToLowerInvariant(), "wired", "anyone", Link.Stable); d.Region = other;
+        var u2 = new List<U> { new(c), new(d) };
+        ok &= await Run(u2, world1, 20);
+        var t2 = u2[0].HumanPeers > 0 ? u2[0].MatchedAt - u2[0].EnteredAt : -1;
+        Console.WriteLine($"  same-region NA x {other} matched after {t2:0.0}s (expected at once)");
+        if (t2 < 0 || t2 > 10) { bugs.Add($"region: NA same-only vs {other} did not match at once"); ok = false; }
+    }
+    return ok;
+}
+
 async Task<bool> Widen()
 {
     // wired-only vs unknown (old presence): match after the first step; wired-only vs wifi: after the last; never-widen: never
@@ -317,7 +369,7 @@ async Task<bool> QTeams()
 async Task<JsonNode> PresenceRaw(P p)
 {
     await tagBucket.Take();
-    var resp = await http.PostAsJsonAsync("tag/presence", new { pilotId = p.Pilot, name = p.Name, hidden = !p.Visible, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden });
+    var resp = await http.PostAsJsonAsync("tag/presence", new { pilotId = p.Pilot, name = p.Name, hidden = !p.Visible, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden, region = p.Region, regionFilter = p.SameRegion ? "same" : "any" });
     return JsonNode.Parse(await resp.Content.ReadAsStringAsync());
 }
 
@@ -406,7 +458,7 @@ async Task PresenceOnce(P p)
     if (p.Kind == Kind.NoPresence) return;
     object body = p.Kind == Kind.OldPresence
         ? new { pilotId = p.Pilot, name = p.Name, hidden = true, connection = p.Conn, quality = "unknown" }
-        : new { pilotId = p.Pilot, name = p.Name, hidden = !p.Visible, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden };
+        : new { pilotId = p.Pilot, name = p.Name, hidden = !p.Visible, connection = p.Conn, quality = "unknown", connFilter = p.Filter, probeSession = p.Session, minBars = p.MinBars, noWiden = p.NoWiden, region = p.Region, regionFilter = p.SameRegion ? "same" : "any" };
     for (var attempt = 0; attempt < 4; attempt++)
     {
         await tagBucket.Take();
@@ -503,6 +555,7 @@ sealed class P
     public string Name, Conn, Filter, Session, Effective = "unknown", Pref = "anyone", Probe = "-", Jitter, Spike, Loss, Samples;
     public uint Pilot; public Link Link; public Kind Kind; public int JitterMs; public double LossPct;
     public int DelayMs, MinBars, Bars; public bool NoWiden, Visible; public string Rtt;
+    public string Region; public bool SameRegion;   // [2026-11-20 player region] null = old Client (field not sent)
     public CancellationTokenSource Stop = new();
     public Task Refresh;
     private CancellationTokenSource _echo; private UdpClient _udp; private IPEndPoint _to;
