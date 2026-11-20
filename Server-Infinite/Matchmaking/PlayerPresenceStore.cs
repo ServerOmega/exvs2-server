@@ -33,6 +33,10 @@ public sealed class PresenceReport
     /// <summary>[2026-11-19 flair] Optional: grade inside <see cref="ClassId"/>, 10 (bottom) .. 1 (top); 0 = unknown.
     /// Omitted (null) keeps the previous value (unless class changed); explicit 0 clears it.</summary>
     public uint? Grade { get; set; }
+    /// <summary>[2026-11-20] Optional connection filter: anyone / wired-or-unknown / wired-only (omitted = anyone).</summary>
+    public string? ConnFilter { get; set; }
+    /// <summary>[2026-11-20] Optional link-probe session this server issued in an earlier presence reply.</summary>
+    public string? ProbeSession { get; set; }
 }
 
 /// <summary>
@@ -106,6 +110,8 @@ public sealed class PlayerPresenceStore
         public string ClientVersion = Unknown;
         public string GameVersion = Unknown;
         public uint Grade, FavMsId, BadgeId;
+        public ConnPref Pref;
+        public string? ProbeSession;
         public double At;
     }
 
@@ -137,7 +143,27 @@ public sealed class PlayerPresenceStore
                 h.Grade = 0; // grade belongs to the previous class
             if (BuildInfo.CleanVersion(report.ClientVersion) is { } cv) h.ClientVersion = cv;
             if (BuildInfo.CleanVersion(report.GameVersion) is { } gv) h.GameVersion = gv;
+            h.Pref = ConnectionFilter.ParsePref(report.ConnFilter);
             h.At = now;
+        }
+    }
+
+    /// <summary>[2026-11-20] Bind a pilot's presence to a probe session (null clears it).</summary>
+    public void SetProbeSession(uint pilotId, string? session)
+    {
+        lock (_gate)
+            if (_byPilot.TryGetValue(pilotId, out var h)) h.ProbeSession = session;
+    }
+
+    /// <summary>[2026-11-20] Reported connection, filter and probe session of a pilot with fresh presence (else null).</summary>
+    public (LinkKind Reported, ConnPref Pref, string? ProbeSession)? ConnOf(uint pilotId, double now, double ttl)
+    {
+        if (pilotId == 0) return null;
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+        {
+            if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return null;
+            return (ConnectionFilter.ParseKind(h.Connection), h.Pref, h.ProbeSession);
         }
     }
 

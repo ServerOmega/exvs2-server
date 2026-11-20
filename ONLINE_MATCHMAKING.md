@@ -727,6 +727,105 @@ Card servers may add three optional numbers to `POST /tag/presence`, and `classI
   else `MS #<id>` / `Badge #<id>`. No pictures or Bandai art are bundled. Server-Infinite reads the flair at
   LoadCard (a result that changes class or badge shows from the next card-in).
 
+## Connection filter (2026-11-20, branch `feature/connection-filter`): unit tests and local simulation; not deployed
+
+Players can choose who they get matched with: **Anyone** (default), **Wired or unknown** (no Wi-Fi), or **Wired only**.
+The choice lives on the player's Client, under My card > Player settings > Connection, and only the card's owner can
+change it. The matchmaker honors it in both directions, and the whole feature is off until the operator turns it on.
+
+**1. Client: which adapter carries the game (exvs2-card-server `Local/Net/GameLink.cs`).** The Client checks the
+local route to the matchmaker, the route to the relay hub (in relay mode), and the default internet route that direct
+peer traffic takes. The worst of these wins (wifi < unknown < wired). It re-checks every 30 s and immediately after any
+adapter address or availability change, and then re-sends presence.
+* Windows: `NetworkInterfaceType`, plus the Native Wi-Fi API (`wlanapi` `WlanEnumInterfaces`) interface GUIDs, so a USB
+  Wi-Fi dongle that reports itself as Ethernet is still `wifi`. Linux: sysfs `wireless/`, `phy80211/`, `DEVTYPE=wlan`.
+* `unknown`: loopback, tunnel, PPP, mobile broadband, VPN and virtual adapters (TAP, WireGuard, Tailscale, ZeroTier,
+  Hamachi, Hyper-V, VMware, VirtualBox, Linux tun / bridge / no `device`), USB tethering (RNDIS, `rndis_host`,
+  `cdc_ether`, `ipheth`), and adapters whose description says powerline / HomePlug.
+* Only the word `wired`, `wifi` or `unknown` is sent. Adapter names, descriptions, SSIDs, MACs and IPs never leave the PC.
+
+**2. Presence carries the filter.** `POST /tag/presence` gains `connFilter` (`anyone` / `wired-or-unknown` /
+`wired-only`; omitted means anyone) and `probeSession`. The Client sends presence at card-in, every 30 s and when the
+filter or adapter changes. With the player list switched off, it still sends presence when a card here has a filter
+(as `hidden: true`, so the player is never listed). When the filter is on, the reply adds:
+
+```json
+{"ok":true,"connFilter":{"enabled":true,"widenAfterSeconds":0,"requireVerifiedWired":true},
+ "probe":{"port":28091,"session":"<32 hex>","intervalMs":200},
+ "connection":{"reported":"wired","effective":"wired","pref":"wired-only","probe":"stable",
+               "jitterMs":0.8,"spikeMs":3.1,"lossPercent":0,"samples":150}}
+```
+
+**3. Server-side verification (`Matchmaking/LinkProbeStore.cs`, `PlayerList/LinkProbeServer.cs`).** The Client opens
+a UDP probe session with the server-issued token by sending HELLO to `Probe.Port` every 2 s. The matchmaker then sends
+PING packets with random 32-bit nonces to that source, and times the PONG echoes with its own clock. Each packet is
+25 bytes: `"XLP1"`, a type byte (1 hello, 2 ping, 3 pong), a 16-byte token, and a 4-byte nonce. Pings go only to an
+endpoint that said hello with a valid token, are never bigger than the hello, and are paced per session, so the service
+can't be used for amplification. Pongs from a different endpoint, or with an unknown or reused nonce, are ignored.
+Probes not answered within `LostAfterMs` count as lost. Over the rolling `WindowSeconds`:
+* jitter = mean |RTT(i) − RTT(i−1)| (RFC 3550 style), spike = p95 RTT − median RTT, loss = lost / sent.
+* fewer than `MinSamples` → `checking`; above any of `MaxJitterMs`, `MaxSpikeMs` or `MaxLossPercent` → `wireless-like`;
+  otherwise `stable`.
+* Effective connection: only a reported `wired` can change. `wireless-like` makes it `unknown`. While checking, with
+  `RequireVerifiedWired` on (the default), it is also `unknown`. Reported `wifi` and `unknown` are taken as given,
+  because claiming a worse connection only hurts the claimer.
+
+**4. Matching (`Matchmaker.Compatible`).** Two units may meet only if each one's filter allows the other's effective
+connection: `wired-or-unknown` refuses `wifi`, and `wired-only` refuses `wifi` and `unknown`. A team counts as its worst
+human and its strictest human's filter, and CPU stand-ins don't count. Every pair in a room is checked, so solos placed
+as partners are checked as well. With `WidenAfterSeconds` > 0, the filter is dropped for a pair once the longer waiter
+has searched that long. Blocked pairs log `conn-filter: node=… (kind, filter) and node=… kept apart` once per pair.
+
+**Settings (`CardServerConfig.ConnectionFilter`, defaults):**
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Honor players' filters. Off means filters are ignored and nothing is probed. |
+| `WidenAfterSeconds` | `0` | Drop the filter after this long searching (0 = never). |
+| `RequireVerifiedWired` | `true` | "Wired" counts only after the probes agree (else unknown). |
+| `Probe.Enabled` | `true` | Run the UDP probe service. Off means a reported wired is trusted. |
+| `Probe.Port` | `28091` | UDP port; open it in the firewall (ufw) before turning the feature on. |
+| `Probe.IntervalMs` | `200` | One probe every 200 ms per session (about 1 KB/s per player). |
+| `Probe.WindowSeconds` | `30` | Rolling window for the verdict. |
+| `Probe.MinSamples` | `50` | Answered + lost probes needed for a verdict (10 s at 200 ms). |
+| `Probe.LostAfterMs` | `1500` | An echo later than this counts as lost. |
+| `Probe.MaxJitterMs` | `5` | Mean consecutive RTT difference above this is wireless-like. |
+| `Probe.MaxSpikeMs` | `30` | p95 − median RTT above this is wireless-like. |
+| `Probe.MaxLossPercent` | `2` | Loss above this is wireless-like. |
+| `Probe.SessionIdleSeconds` | `60` | A session with no hello for this long is dropped. |
+| `Probe.MaxSessions` | `2000` | Cap on live probe sessions (the oldest is dropped). |
+
+The defaults are heuristics. Home wired links seen from a VPS usually have well under 2 ms of jitter, and Wi-Fi
+usually shows 5–30 ms of jitter with retry spikes. A busy or long internet path can push a wired player over the
+limits (they then count as unknown), so tune `MaxJitterMs` and `MaxSpikeMs` per server from real players before
+relying on `wired-only`.
+
+**What can still be spoofed (limits).**
+* The probe answerer runs in the Client. A modified Client could answer the probes from a different, wired machine on
+  the same network while the cab plays on Wi-Fi, or share a session token with one. The server only knows that a
+  steady endpoint answered for that token.
+* A Wi-Fi link that happens to be very clean (5/6 GHz, close to the access point, quiet channel) can pass as `stable`
+  for a while. A powerline or wireless-bridge adapter looks wired to the PC, and is only caught if its jitter or loss
+  shows in the probes.
+* The probes measure the path to the matchmaker. Peer-to-peer or relay paths aren't measured by the server; the
+  Client's adapter check covers their local first hop only.
+* Lying in the other direction (claiming `wifi` or `unknown`) isn't checked, because it only narrows the liar's own
+  matches.
+* Old Clients and card servers that send no filter count as `anyone`. Their connection is what they report, and with
+  `RequireVerifiedWired` a reported wired counts as unknown, since they don't answer probes.
+
+**Deploy order (later, needs permission).** Update the matchmaker, open UDP `Probe.Port`, set
+`ConnectionFilter.Enabled = true`, then update the Clients. Older Clients keep working and are treated as described
+above.
+
+**Tests.** Matchmaking.Tests +33 cover the rules, the probe statistics, the store with a fake clock (foreign pongs and
+guessed nonces), the service, and the matchmaker (symmetric, off, widen, team worst member, four mixed players).
+Server.Tests +3 cover the presence reply and real UDP probes on loopback, with a steady echo verified and a jittery
+one downgraded. Local simulation (`tools/connfilter-sim`, against a local build) runs four fake players: Ayu (wired,
+wired-only), Ben (claims wired, echoes with 0–60 ms jitter), Cho (Wi-Fi, anyone) and Dev (wired, wired-only). Ben was
+downgraded to unknown (jitter about 20 ms). The rooms were Ayu vs Dev and Ben vs Cho. With the filter off, the same run
+paired Ayu vs Ben and Cho vs Dev.
+
 ## Public player list (2026-11-18, branch `feature/player-list`) — unit tests; not deployed
 
 `GET /players` on the matchmaker returns the same totals as `/status`, plus a privacy-safe list of players
@@ -751,7 +850,8 @@ who have a card in (reported by their card server) or who are searching / in a m
 * **Badges.** `connection` is `wired` / `wifi` / `unknown` from the adapter that has the route (on the
   player's PC). `quality` is `stable` / `unstable` / `unknown` from the local relay's hub ping window
   (jitter and missed pongs), written to `relay-link.json` (connection + quality only). Without a relay,
-  quality is `unknown`. Badges are display-only and do not affect matchmaking.
+  quality is `unknown`. On the player list the badges are display-only. The optional connection filter (next section)
+  is what makes the connection matter for matchmaking, and it checks "wired" with the server's own probes.
 * **Access.** With `Security.AccessMode = PublicMatchmaker` the internet may reach exactly `/players`
   (and `/players/`) when `PlayerList.PublicPlayerList` is on (default). Sub-paths stay 403. Per-IP
   token bucket (`RequestsPerMinute` 60, `Burst` 20). Cached `CacheSeconds` (5). Presence older than

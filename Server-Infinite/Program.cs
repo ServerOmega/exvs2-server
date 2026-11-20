@@ -344,6 +344,9 @@ try
             BindNodesToSource = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Security.BindMatchNodesToSourceIp,
             Events = sp.GetRequiredService<ServerInfinite.Lobbies.IEventSink>() is { Enabled: true } sink ? sink.Emit : null,
             RoomFetchWarnSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog.Gaps.RoomFetchSeconds,
+            ConnFilterEnabled = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.Enabled,
+            ConnFilterWidenAfter = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.WidenAfterSeconds,
+            ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*
@@ -405,6 +408,17 @@ try
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("presence");
         return new ServerInfinite.PlayerList.HttpPresenceClient(http, url + "/presence", cfg.OnlineTag.TagSecret);
     });
+    // exvs2-lobbies 2026-11-20: connection filter (wired / Wi-Fi) with server-side UDP link probes, ConnectionFilter.*
+    builder.Services.AddSingleton(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        return new ServerInfinite.Matchmaking.ConnectionFilterService(
+            sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>(), cfg.ConnectionFilter)
+        {
+            PresenceTtl = cfg.PlayerList.PresenceTtlSeconds,
+        };
+    });
+    builder.Services.AddHostedService<ServerInfinite.Matchmaking.LinkProbeServer>();
     builder.Services.AddSingleton<ServerInfinite.PlayerList.PresenceSender>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.PlayerList.PresenceSender>());
     // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic

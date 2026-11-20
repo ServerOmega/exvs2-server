@@ -1072,6 +1072,56 @@ public sealed class Matchmaker
     /// SoftWait still keeps different flags apart for short-handed rooms, and same-flag full rooms are
     /// tried first in <see cref="TryMatch"/>.
     /// </param>
+    // ---- [exvs2-lobbies 2026-11-20] connection filter (ONLINE_MATCHMAKING.md "Connection filter") ----
+
+    /// <summary>Honor players' connection filters (ConnectionFilter.Enabled). Off = filters ignored.</summary>
+    public bool ConnFilterEnabled { get; set; }
+
+    /// <summary>Drop the filter for a pair once the longer waiter has searched this long (0 = never).</summary>
+    public double ConnFilterWidenAfter { get; set; }
+
+    /// <summary>Effective connection + filter per wire pilot id (presence + server probes). Called under the queue lock.</summary>
+    public Func<uint, PlayerConn>? ConnectionOf { get; set; }
+
+    /// <summary>Pairs kept apart by the connection filter (diagnostics / tests).</summary>
+    public int ConnFilterBlocks { get; private set; }
+
+    private readonly HashSet<(uint, uint)> _connLogged = new();
+
+    /// <summary>A unit's connection: its worst human and its strictest human's filter (CPU stand-ins don't count).</summary>
+    private PlayerConn UnitConn(Unit u)
+    {
+        if (ConnectionOf is null) return PlayerConn.Default;
+        var members = new List<PlayerConn>();
+        foreach (var (c, p) in u.Clients.Zip(u.Players))
+        {
+            if (!Unit.IsHuman(c)) continue;
+            PlayerConn pc;
+            try { pc = p.BanapassportAmId == 0 ? PlayerConn.Default : ConnectionOf(p.BanapassportAmId); }
+            catch (Exception) { pc = PlayerConn.Default; }
+            members.Add(pc);
+        }
+        return ConnectionFilter.Combine(members);
+    }
+
+    private bool ConnAllowed(Unit a, Unit b, double now)
+    {
+        if (!ConnFilterEnabled || ConnectionOf is null) return true;
+        var waited = now - Math.Min(a.Created, b.Created);
+        if (ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return true;
+        var ca = UnitConn(a);
+        var cb = UnitConn(b);
+        if (ConnectionFilter.PairAllowed(ca, cb)) return true;
+        ConnFilterBlocks++;
+        var key = (Math.Min(a.LeaderNode, b.LeaderNode), Math.Max(a.LeaderNode, b.LeaderNode));
+        if (_connLogged.Count > 4096) _connLogged.Clear();
+        if (_connLogged.Add(key))
+            Log?.Invoke($"conn-filter: node={a.LeaderNode} ({ConnectionFilter.Name(ca.Kind)}, {ConnectionFilter.Name(ca.Pref)}) and node={b.LeaderNode} " +
+                        $"({ConnectionFilter.Name(cb.Kind)}, {ConnectionFilter.Name(cb.Pref)}) kept apart" +
+                        (ConnFilterWidenAfter > 0 ? $" (widens after {ConnFilterWidenAfter:0}s)" : ""));
+        return false;
+    }
+
     private bool Compatible(Unit a, Unit b, double now, bool ignoreSoft = false)
     {
         if (a.World == OnlineTagWorld && b.World == OnlineTagWorld)
@@ -1101,6 +1151,7 @@ public sealed class Matchmaker
         if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) return false;
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
+        if (!ConnAllowed(a, b, now)) return false;                       // connection filter (both sides must allow)
         var waited = now - Math.Min(a.Created, b.Created);              // the longer waiter widens the search
         // SoftWait (default 15s): different mix veteran flags / free-battle win-rate buckets stay apart at first
         // so a same-flag 4-human room can still form if more players arrive. A complete 4-human room may ignore
