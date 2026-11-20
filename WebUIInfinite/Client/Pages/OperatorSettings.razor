@@ -56,6 +56,14 @@
                 </MudPaper>
             </MudItem>
 
+            <MudItem xs="12" md="6">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_step_connfilter"]</MudText>
+                    <ConnFilterPanel Value="_conn" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="_busy" OnClick="SaveConn">@localizer["op_save"]</MudButton>
+                </MudPaper>
+            </MudItem>
+
             <MudItem xs="12">
                 <MudPaper Outlined="true" Class="pa-4">
                     <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_sec_browser"]</MudText>
@@ -234,10 +242,14 @@
         StateHasChanged();
     }
 
+    private OperatorConnFilterSettings _conn = new();
+    private Task SaveConn() => Save(new OperatorSettingsRequest { ConnFilter = _conn });
+
     private void Fill(OperatorSettingsView v)
     {
         _view = v;
         _name = v.ServerName;
+        _conn = v.ConnFilter;
         _mmMode = v.MatchIsBuiltin ? "builtin" : v.MatchServerName is not null ? "list" : "custom";
         _mmServer = v.MatchServerName ?? v.Servers.FirstOrDefault()?.Name;
         _mmCustom = v.MatchIsBuiltin || v.MatchServerName is not null ? "" : v.MatchUrl;

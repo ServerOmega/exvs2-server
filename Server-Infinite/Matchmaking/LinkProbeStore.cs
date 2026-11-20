@@ -6,7 +6,8 @@ using ServerInfinite.Models.Config;
 namespace ServerInfinite.Matchmaking;
 
 /// <summary>Probe statistics over the window (no addresses).</summary>
-public readonly record struct LinkStats(int Answered, int Lost, double JitterMs, double SpikeMs, double LossPercent, ProbeVerdict Verdict);
+/// <param name="RttMs">[2026-11-20 quality] Median RTT to this matchmaker over the window (0 = no answered probe).</param>
+public readonly record struct LinkStats(int Answered, int Lost, double JitterMs, double SpikeMs, double LossPercent, ProbeVerdict Verdict, double RttMs = 0);
 
 /// <summary>
 /// [exvs2-lobbies 2026-11-20] Server-side link probes for the connection filter. The Client opens a session with a
@@ -225,7 +226,8 @@ public sealed class LinkProbeStore
         if (total < Math.Max(1, o.MinSamples)) v = ProbeVerdict.Pending;
         else if ((loss > o.MaxLossPercent && lost >= Math.Max(1, o.MinLostForVerdict)) || jitter > o.MaxJitterMs || spike > o.MaxSpikeMs) v = ProbeVerdict.WirelessLike;
         else v = ProbeVerdict.WiredLike;
-        return new(rtts.Count, lost, Math.Round(jitter, 2), Math.Round(spike, 2), Math.Round(loss, 2), v);
+        var median = rtts.Count == 0 ? 0 : Percentile(rtts.OrderBy(x => x).ToList(), 0.5);
+        return new(rtts.Count, lost, Math.Round(jitter, 2), Math.Round(spike, 2), Math.Round(loss, 2), v, Math.Round(median, 1));
     }
 
     private static double Percentile(List<double> sorted, double q)

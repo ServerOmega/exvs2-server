@@ -219,6 +219,20 @@ public class RegistryTests
     }
 
     [Fact]
+    public void QualityPolicyIsCleaned()
+    {
+        var bad = new ConnFilterInfo { Enabled = true, Bars = true, WidenSteps = new[] { 120, -5, 60, 99999, 60, 30, 10 }, AllowNeverWiden = true, MaxPairRttMs = 5000 }.Cleaned();
+        Assert.True(bad.Bars);
+        Assert.Equal(new[] { 10, 30, 60, 120 }, bad.WidenSteps);
+        Assert.Equal(1000, bad.MaxPairRttMs);
+        var off = new ConnFilterInfo { Enabled = false, Bars = true, WidenSteps = new[] { 60 }, AllowNeverWiden = true, MaxPairRttMs = 200 }.Cleaned();
+        Assert.False(off.Bars);
+        Assert.Null(off.WidenSteps);
+        Assert.False(off.AllowNeverWiden);
+        Assert.Equal(0, off.MaxPairRttMs);
+    }
+
+    [Fact]
     public void Empty_name_falls_back_to_key_label()
     {
         var r = Reg();

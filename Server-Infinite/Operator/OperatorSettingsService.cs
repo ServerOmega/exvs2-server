@@ -19,11 +19,11 @@ public sealed class OperatorSettingsService
 {
     public const string TagSecretEnvVar = "CardServerConfig__OnlineTag__TagSecret";
     public const int ServerNameMax = 40;
-    public static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "master", "password" };
+    public static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "connfilter", "master", "password" };
     public static readonly string[] Days = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
 
     // Names shown in RestartNeeded / Applied.
-    public const string RMatchmaker = "Matchmaking server", RTagSecret = "Online tag secret";
+    public const string RMatchmaker = "Matchmaking server", RTagSecret = "Online tag secret", RConnFilter = "Connection filter";
 
     private readonly ServerJsonStore _store;
     private readonly CardServerConfig _live;
@@ -31,6 +31,7 @@ public sealed class OperatorSettingsService
     private readonly ServerBrowserService? _browser;
     private readonly IImageLabeler _labeler;
     private readonly ILogger<OperatorSettingsService> _log;
+    private readonly string _connAtStart;
     private readonly (string match, string stun, bool enabled, string secret) _atStart;
 
     public OperatorSettingsService(ServerJsonStore store, IOptions<CardServerConfig> live, OperatorAccess access,
@@ -46,6 +47,7 @@ public sealed class OperatorSettingsService
         try { file = store.ReadConfig(); } catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException) { }
         file ??= _live;
         _atStart = (file.OnlineMatching.MatchUrl ?? "", file.OnlineMatching.StunHost ?? "", file.OnlineMatching.Enabled, file.OnlineTag.TagSecret ?? "");
+        _connAtStart = System.Text.Json.JsonSerializer.Serialize(ConnView(file));
     }
 
     public bool SetupCompleted => _live.WebSetup.Completed;
@@ -94,9 +96,35 @@ public sealed class OperatorSettingsService
                 ThresholdDelayedRtt = f.LoadBlackList.ThresholdDelayedRtt,
                 ThresholdDelayedFrame = f.LoadBlackList.ThresholdDelayedFrame,
             },
+            ConnFilter = ConnView(f),
             RestartNeeded = RestartNeeded(f),
             LabelerAvailable = _labeler.Available,
         };
+    }
+
+    // [2026-11-20 quality] the matchmaker reads ConnectionFilter at start, so a change needs a restart
+    private static OperatorConnFilterSettings ConnView(CardServerConfig f)
+    {
+        var c = f.ConnectionFilter;
+        return new OperatorConnFilterSettings
+        {
+            Enabled = c.Enabled, RequireVerifiedWired = c.RequireVerifiedWired, WidenSteps = c.Steps().ToList(),
+            AllowNeverWiden = c.AllowNeverWiden, BarsFilterEnabled = c.Bars.FilterEnabled, ShowBarsOnPlayerList = c.Bars.ShowOnPlayerList,
+            MaxPairRttMs = c.MaxPairRttMs, Rtt5Ms = c.Bars.Rtt5Ms, Rtt4Ms = c.Bars.Rtt4Ms, Rtt3Ms = c.Bars.Rtt3Ms, Rtt2Ms = c.Bars.Rtt2Ms,
+            ProbePort = c.Probe.Port,
+        };
+    }
+
+    public static string? ConnFilterProblem(OperatorConnFilterSettings c)
+    {
+        if (c.WidenSteps.Count > 4) return "Use at most 4 widening steps.";
+        if (c.WidenSteps.Any(s => s <= 0 || s > 3600)) return "Each widening step must be between 1 and 3600 seconds.";
+        for (var i = 1; i < c.WidenSteps.Count; i++)
+            if (c.WidenSteps[i] <= c.WidenSteps[i - 1]) return "Widening steps must go up (for example 60, 120).";
+        if (c.MaxPairRttMs is < 0 or > 1000) return "Max pair RTT must be 0 (off) to 1000 ms.";
+        if (!(c.Rtt5Ms > 0 && c.Rtt5Ms < c.Rtt4Ms && c.Rtt4Ms < c.Rtt3Ms && c.Rtt3Ms < c.Rtt2Ms && c.Rtt2Ms <= 1000))
+            return "Bar RTT limits must go up: 5 bars < 4 bars < 3 bars < 2 bars (at most 1000 ms).";
+        return null;
     }
 
     private static bool TagSecretFromEnvironment => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TagSecretEnvVar));
@@ -107,6 +135,7 @@ public sealed class OperatorSettingsService
         if ((f.OnlineMatching.MatchUrl ?? "") != _atStart.match || (f.OnlineMatching.StunHost ?? "") != _atStart.stun || f.OnlineMatching.Enabled != _atStart.enabled)
             r.Add(RMatchmaker);
         if ((f.OnlineTag.TagSecret ?? "") != _atStart.secret) r.Add(RTagSecret);
+        if (System.Text.Json.JsonSerializer.Serialize(ConnView(f)) != _connAtStart) r.Add(RConnFilter);
         return r;
     }
 
@@ -168,6 +197,22 @@ public sealed class OperatorSettingsService
             if (r.ThresholdDelayedRtt is { } rtt) bl["ThresholdDelayedRtt"] = rtt;
             if (r.ThresholdDelayedFrame is { } fr) bl["ThresholdDelayedFrame"] = fr;
             if (bl.Count == 0) s.Remove("LoadBlackList");
+            if (r.ConnFilter is { } cf)
+            {
+                var o = ServerJsonStore.Obj(s, "ConnectionFilter");
+                o["Enabled"] = cf.Enabled;
+                o["RequireVerifiedWired"] = cf.RequireVerifiedWired;
+                // [0] = never widen (an empty array would fall back to the default steps)
+                var steps = new JsonArray();
+                foreach (var x in cf.WidenSteps.DefaultIfEmpty(0)) steps.Add(x);
+                o["WidenSteps"] = steps;
+                o["AllowNeverWiden"] = cf.AllowNeverWiden;
+                o["MaxPairRttMs"] = cf.MaxPairRttMs;
+                var b = ServerJsonStore.Obj(o, "Bars");
+                b["FilterEnabled"] = cf.BarsFilterEnabled;
+                b["ShowOnPlayerList"] = cf.ShowBarsOnPlayerList;
+                b["Rtt5Ms"] = cf.Rtt5Ms; b["Rtt4Ms"] = cf.Rtt4Ms; b["Rtt3Ms"] = cf.Rtt3Ms; b["Rtt2Ms"] = cf.Rtt2Ms;
+            }
             if (markStep is not null) MarkStep(s, markStep);
         });
         if (!res.Ok) return Fail("WriteFailed", res.Error!);
@@ -217,6 +262,7 @@ public sealed class OperatorSettingsService
     {
         match = null;
         passwordHash = null;
+        if (r.ConnFilter is { } cfv && ConnFilterProblem(cfv) is { } cfp) return cfp;
         if (r.ServerName is { } n)
         {
             var t = n.Trim();
@@ -343,6 +389,9 @@ public sealed class OperatorSettingsService
                     // Folders are saved as they're added (ui/operator/games/folders); this step just records it.
                     if (_live.GameFolders.Folders.Count == 0) return Fail("Invalid", "Add a game folder, or skip this step.");
                     break;
+                case "connfilter":
+                    if (r.ConnFilter is null) return Fail("Invalid", "Choose the connection filter settings, or skip this step.");
+                    only.ConnFilter = r.ConnFilter; break;
                 case "master":
                     // [2026-11-19] The master server panel saves itself (ui/operator/master); this step just records it.
                     break;

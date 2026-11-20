@@ -39,7 +39,11 @@ public sealed class MasterHeartbeatSource : IMasterHeartbeatSource
             Enabled = c.Enabled,
             VerifiedWired = c.Enabled && c.RequireVerifiedWired && c.Probe.Enabled,
             WidenAfterSeconds = (int)Math.Clamp(Math.Round(c.WidenAfterSeconds), 0, 3600),
-        };
+            Bars = c.Enabled && c.Bars.FilterEnabled,
+            WidenSteps = c.Steps().Select(x => (int)Math.Clamp(Math.Round(x), 1, 3600)).ToArray(),
+            AllowNeverWiden = c.AllowNeverWiden,
+            MaxPairRttMs = (int)Math.Clamp(Math.Round(c.MaxPairRttMs), 0, 1000),
+        }.Cleaned();
     }
 
     public IReadOnlyList<LmSummary> PublicLms()

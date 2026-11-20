@@ -49,6 +49,26 @@ public sealed class ConnFilterInfo
     [JsonPropertyName("verifiedWired")] public bool VerifiedWired { get; set; }
     /// <summary>The filter is dropped after this long searching (0 = never).</summary>
     [JsonPropertyName("widenAfterSeconds")] public int WidenAfterSeconds { get; set; }
+    /// <summary>[2026-11-20 quality] Players' "minimum bars" (Any / 3+ / 4+ / 5) filter is honored.</summary>
+    [JsonPropertyName("bars")] public bool Bars { get; set; }
+    /// <summary>[2026-11-20 quality] Widening steps in seconds (each loosens one level; the last drops filters). Empty = never.</summary>
+    [JsonPropertyName("widenSteps")] public int[]? WidenSteps { get; set; }
+    /// <summary>[2026-11-20 quality] Players may choose "never widen".</summary>
+    [JsonPropertyName("allowNeverWiden")] public bool AllowNeverWiden { get; set; }
+    /// <summary>[2026-11-20 quality] Estimated pair RTT cap in ms (0 = off).</summary>
+    [JsonPropertyName("maxPairRttMs")] public int MaxPairRttMs { get; set; }
+
+    /// <summary>A cleaned copy: nothing enabled unless the filter is, at most 4 ascending steps of 1..3600 s.</summary>
+    public ConnFilterInfo Cleaned() => new()
+    {
+        Enabled = Enabled,
+        VerifiedWired = Enabled && VerifiedWired,
+        WidenAfterSeconds = Math.Clamp(WidenAfterSeconds, 0, 3600),
+        Bars = Enabled && Bars,
+        WidenSteps = Enabled && WidenSteps is { Length: > 0 } w ? w.Where(x => x > 0).Select(x => Math.Min(x, 3600)).Distinct().OrderBy(x => x).Take(4).ToArray() : null,
+        AllowNeverWiden = Enabled && AllowNeverWiden,
+        MaxPairRttMs = Enabled ? Math.Clamp(MaxPairRttMs, 0, 1000) : 0,
+    };
 }
 
 public sealed class LmSummary

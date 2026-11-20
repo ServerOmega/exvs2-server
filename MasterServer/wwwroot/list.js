@@ -5,7 +5,7 @@
     const r = await fetch("/api/v1/servers?" + p); if (!r.ok) return;
     const d = await r.json(); const tb = document.getElementById("rows"); tb.replaceChildren();
     for (const x of d.servers) tb.append(el("tr", {},
-      el("td", {}, el("b", {}, x.name), x.verified ? " " : "", x.verified ? chip("verified", "ok") : null, x.connFilter && x.connFilter.enabled ? " " : "", x.connFilter && x.connFilter.enabled ? chip(x.connFilter.verifiedWired ? "wired filter (probed)" : "wired filter", "cyan") : null, el("div", { class: "muted" }, x.description)),
+      el("td", {}, el("b", {}, x.name), x.verified ? " " : "", x.verified ? chip("verified", "ok") : null, x.connFilter && x.connFilter.enabled ? " " : "", x.connFilter && x.connFilter.enabled ? chip(x.connFilter.verifiedWired ? "wired filter (probed)" : "wired filter", "cyan") : null, x.connFilter && x.connFilter.bars ? " " : "", x.connFilter && x.connFilter.bars ? chip("min bars", "cyan") : null, x.connFilter && x.connFilter.enabled && x.connFilter.widenSteps && x.connFilter.widenSteps.length ? " " : "", x.connFilter && x.connFilter.enabled && x.connFilter.widenSteps && x.connFilter.widenSteps.length ? chip("widens " + x.connFilter.widenSteps.join("/") + "s", "muted") : null, el("div", { class: "muted" }, x.description)),
       el("td", {}, x.region || "-"), el("td", { class: "mono" }, x.endpoint),
       el("td", { class: "num" }, x.online), el("td", { class: "num" }, x.searching), el("td", { class: "num" }, x.inMatch),
       el("td", {}, x.lms.map(l => chip(l.name + " (" + l.maxCabs + ")", "cyan"))),

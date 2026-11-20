@@ -16,7 +16,54 @@ public class ConnectionFilterConfigurations
     /// (otherwise it counts as unknown until enough samples). false = trust "wired" until the probes say wireless-like.</summary>
     public bool RequireVerifiedWired { get; set; } = true;
 
+    /// <summary>[2026-11-20 quality] Widening steps (seconds of a unit's own search). At each step a player's filter loosens
+    /// by one level (Wired only → Wired or unknown → Anyone; minimum bars − 1); at the last step it is dropped. Empty =
+    /// never widen. A team widens together (its search started together). Default 60 s / 120 s.
+    /// Null (omitted) = the default; [0] = never widen. (Null default because the config binder appends array items to a
+    /// non-empty default, which would turn [45, 90] into [60, 120, 45, 90].)</summary>
+    public double[]? WidenSteps { get; set; }
+
+    public static readonly double[] DefaultWidenSteps = { 60, 120 };
+
+    /// <summary>The steps in use: positive values, ascending; the default when <see cref="WidenSteps"/> is omitted.</summary>
+    public double[] Steps() => (WidenSteps ?? DefaultWidenSteps).Where(x => x > 0).OrderBy(x => x).ToArray();
+
+    /// <summary>[2026-11-20 quality] Players may tick "never widen" (keep their filter however long they wait).</summary>
+    public bool AllowNeverWiden { get; set; } = true;
+
+    /// <summary>[2026-11-20 quality] Connection bars (1–5, like fighting-game signal bars) and the players' "minimum bars"
+    /// filter. Bars are computed from this server's own probes, never from what a Client reports.</summary>
+    public ConnectionBarsConfigurations Bars { get; set; } = new();
+
+    /// <summary>[2026-11-20 quality] Advanced, server-side: never pair two units whose estimated pair RTT (sum of both
+    /// players' measured RTT to this matchmaker) is above this. 0 = off.</summary>
+    public double MaxPairRttMs { get; set; } = 0;
+
     public LinkProbeConfigurations Probe { get; set; } = new();
+}
+
+/// <summary>[2026-11-20 quality] Bar thresholds (ONLINE_MATCHMAKING.md "Connection bars").</summary>
+public class ConnectionBarsConfigurations
+{
+    /// <summary>Honor players' "minimum bars" filter (Any / 3+ / 4+ / 5 only). false = bars are only shown.</summary>
+    public bool FilterEnabled { get; set; } = false;
+    /// <summary>Show each player's bars (and the measured wired / wifi / unknown word) on GET /players.</summary>
+    public bool ShowOnPlayerList { get; set; } = true;
+    /// <summary>Median RTT to this matchmaker at or below which a link starts at 5 / 4 / 3 / 2 bars (else 1).</summary>
+    public double Rtt5Ms { get; set; } = 40;
+    public double Rtt4Ms { get; set; } = 80;
+    public double Rtt3Ms { get; set; } = 130;
+    public double Rtt2Ms { get; set; } = 200;
+    /// <summary>Jitter above these takes off one / two bars.</summary>
+    public double JitterMinus1Ms { get; set; } = 4;
+    public double JitterMinus2Ms { get; set; } = 10;
+    /// <summary>Loss above these takes off one / two bars.</summary>
+    public double LossMinus1Percent { get; set; } = 1;
+    public double LossMinus2Percent { get; set; } = 3;
+    /// <summary>Most bars a link the probes call wireless-like can have.</summary>
+    public int WirelessLikeCap { get; set; } = 3;
+    /// <summary>Most bars a player whose Client reports Wi-Fi can have (even on a clean Wi-Fi link).</summary>
+    public int WifiCap { get; set; } = 4;
 }
 
 /// <summary>Server-side link probes (UDP). Thresholds decide when a reported "wired" link looks wireless.</summary>

@@ -37,6 +37,10 @@ public sealed class PresenceReport
     public string? ConnFilter { get; set; }
     /// <summary>[2026-11-20] Optional link-probe session this server issued in an earlier presence reply.</summary>
     public string? ProbeSession { get; set; }
+    /// <summary>[2026-11-20 quality] Optional "minimum bars" filter: 0 / omitted = any, 3 / 4 / 5.</summary>
+    public int? MinBars { get; set; }
+    /// <summary>[2026-11-20 quality] Optional: keep the filters however long the search takes (omitted = widen).</summary>
+    public bool? NoWiden { get; set; }
 }
 
 /// <summary>
@@ -69,7 +73,9 @@ public sealed record PlayerListRow(
     // [2026-11-19 flair] numbers only; left out when unknown (older card servers, or nothing set on the card)
     [property: JsonPropertyName("grade"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint Grade = 0,
     [property: JsonPropertyName("favMsId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint FavMsId = 0,
-    [property: JsonPropertyName("badgeId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint BadgeId = 0);
+    [property: JsonPropertyName("badgeId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint BadgeId = 0,
+    // [2026-11-20 quality] connection bars 1-5 measured by this server (null = not measured / bars off; never raw numbers)
+    [property: JsonPropertyName("bars"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Bars = null);
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
 public sealed record PlayerListReply(
@@ -112,6 +118,8 @@ public sealed class PlayerPresenceStore
         public uint Grade, FavMsId, BadgeId;
         public ConnPref Pref;
         public string? ProbeSession;
+        public int MinBars;
+        public bool NoWiden;
         public double At;
     }
 
@@ -144,6 +152,8 @@ public sealed class PlayerPresenceStore
             if (BuildInfo.CleanVersion(report.ClientVersion) is { } cv) h.ClientVersion = cv;
             if (BuildInfo.CleanVersion(report.GameVersion) is { } gv) h.GameVersion = gv;
             h.Pref = ConnectionFilter.ParsePref(report.ConnFilter);
+            h.MinBars = ConnectionFilter.CleanMinBars(report.MinBars);
+            h.NoWiden = report.NoWiden == true;
             h.At = now;
         }
     }
@@ -156,16 +166,24 @@ public sealed class PlayerPresenceStore
     }
 
     /// <summary>[2026-11-20] Reported connection, filter and probe session of a pilot with fresh presence (else null).</summary>
-    public (LinkKind Reported, ConnPref Pref, string? ProbeSession)? ConnOf(uint pilotId, double now, double ttl)
+    public (LinkKind Reported, ConnPref Pref, string? ProbeSession)? ConnOf(uint pilotId, double now, double ttl) =>
+        PrefsOf(pilotId, now, ttl) is { } p ? (p.Reported, p.Pref, p.ProbeSession) : null;
+
+    /// <summary>[2026-11-20 quality] <see cref="ConnOf"/> plus the minimum-bars filter and the never-widen choice.</summary>
+    public (LinkKind Reported, ConnPref Pref, string? ProbeSession, int MinBars, bool NoWiden)? PrefsOf(uint pilotId, double now, double ttl)
     {
         if (pilotId == 0) return null;
         if (ttl <= 0) ttl = DefaultTtl;
         lock (_gate)
         {
             if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return null;
-            return (ConnectionFilter.ParseKind(h.Connection), h.Pref, h.ProbeSession);
+            return (ConnectionFilter.ParseKind(h.Connection), h.Pref, h.ProbeSession, h.MinBars, h.NoWiden);
         }
     }
+
+    /// <summary>[2026-11-20 quality] Measured link per pilot for GET /players: the word (wired / wifi / unknown) the
+    /// matchmaker filters on and the bars (0 = not measured). Null = show what the card server reported (probes off).</summary>
+    public Func<uint, double, (string Link, int Bars)?>? MeasuredLink { get; set; }
 
     public static string NormBadge(string? value, string a, string b, string fallback)
     {
@@ -201,7 +219,7 @@ public sealed class PlayerPresenceStore
                 }
                 if (cab.AmId != 0) used.Add(cab.AmId);
                 var row = ToRow(h, cab.State, string.IsNullOrEmpty(cab.WorldName) ? null : cab.WorldName,
-                    cab.ClassId);
+                    cab.ClassId, Measured(cab.AmId, h, now));
                 if (cab.State == "searching") searching.Add(row);
                 else inMatch.Add(row);
             }
@@ -209,7 +227,7 @@ public sealed class PlayerPresenceStore
             foreach (var kv in _byPilot)
             {
                 if (used.Contains(kv.Key) || kv.Value.Hidden) continue;
-                idle.Add(ToRow(kv.Value, "idle", null, 0));
+                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now)));
             }
 
             var all = new List<PlayerListRow>(searching.Count + inMatch.Count + idle.Count);
@@ -224,10 +242,17 @@ public sealed class PlayerPresenceStore
             counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated);
     }
 
-    private static PlayerListRow ToRow(Held? h, string state, string? mode, uint liveClass)
+    private (string Link, int Bars)? Measured(uint pilot, Held? h, double now)
+    {
+        if (MeasuredLink is null || pilot == 0 || h is null) return null;
+        try { return MeasuredLink(pilot, now); } catch (Exception) { return null; }
+    }
+
+    private static PlayerListRow ToRow(Held? h, string state, string? mode, uint liveClass, (string Link, int Bars)? measured = null)
     {
         var name = h is null || string.IsNullOrEmpty(h.Name) ? null : h.Name;
-        var connection = h?.Connection ?? "unknown";
+        // [2026-11-20 quality] with probes on, the list shows the server's own word, not the card server's badge
+        var connection = measured?.Link ?? h?.Connection ?? "unknown";
         var quality = h?.Quality ?? "unknown";
         // [2026-11-19] the class the cab is searching / playing with wins (it is the mode being played); otherwise the
         // card's own class from presence (so idle players show theirs too). Grade only goes with the card's class.
@@ -236,6 +261,6 @@ public sealed class PlayerPresenceStore
         var classId = liveClass > 0 ? liveClass : cardClass;
         var grade = h is not null && classId > 0 && classId == cardClass ? h.Grade : 0;
         return new PlayerListRow(name, state, mode, connection, quality, classId,
-            h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0);
+            h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0, measured?.Bars);
     }
 }

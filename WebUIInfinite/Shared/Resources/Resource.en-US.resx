@@ -3301,4 +3301,52 @@
   <data name="ms_phase_incomplete" xml:space="preserve">
     <value>Settings incomplete</value>
   </data>
+  <data name="op_step_connfilter" xml:space="preserve">
+    <value>Connection filter</value>
+  </data>
+  <data name="cf_help" xml:space="preserve">
+    <value>Players can ask for wired opponents and a minimum number of connection bars (1–5, measured by this server's UDP probes, like fighting-game signal bars). Both players must accept each other; a team counts as its worst member. Searches widen step by step so nobody waits forever. Only used when this server is the matchmaker. Changes need a restart.</value>
+  </data>
+  <data name="cf_enabled" xml:space="preserve">
+    <value>Use connection filters (probes players' links)</value>
+  </data>
+  <data name="cf_verified" xml:space="preserve">
+    <value>Wired must be verified by the probes</value>
+  </data>
+  <data name="cf_bars_filter" xml:space="preserve">
+    <value>Players can set a minimum number of bars</value>
+  </data>
+  <data name="cf_bars_list" xml:space="preserve">
+    <value>Show each player's bars on the player list</value>
+  </data>
+  <data name="cf_never_widen" xml:space="preserve">
+    <value>Players may choose "never widen"</value>
+  </data>
+  <data name="cf_steps" xml:space="preserve">
+    <value>Widening steps (seconds)</value>
+  </data>
+  <data name="cf_steps_help" xml:space="preserve">
+    <value>Each step loosens filters by one level; the last step drops them. Default 60, 120. Empty = never widen.</value>
+  </data>
+  <data name="cf_advanced" xml:space="preserve">
+    <value>Advanced: bar limits</value>
+  </data>
+  <data name="cf_pair_rtt" xml:space="preserve">
+    <value>Max pair RTT (ms, 0 = off)</value>
+  </data>
+  <data name="cf_pair_rtt_help" xml:space="preserve">
+    <value>Estimated as both players' RTT to this server added together. Dropped at the last widening step.</value>
+  </data>
+  <data name="cf_bars_rules" xml:space="preserve">
+    <value>Bars start from the median RTT to this server; jitter over 4 / 10 ms takes off 1 / 2 bars, loss over 1 / 3 % takes off 1 / 2; a link the probes call wireless-like has at most 3, a reported Wi-Fi at most 4.</value>
+  </data>
+  <data name="cf_port" xml:space="preserve">
+    <value>Open UDP port {0} in the firewall for the probes.</value>
+  </data>
+  <data name="cf_on" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="cf_off" xml:space="preserve">
+    <value>Off</value>
+  </data>
 </root>

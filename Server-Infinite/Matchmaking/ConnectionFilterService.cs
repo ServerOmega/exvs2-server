@@ -3,7 +3,10 @@ using ServerInfinite.Models.Config;
 namespace ServerInfinite.Matchmaking;
 
 /// <summary>Per-pilot connection status for the presence reply and the Client's My card page (no addresses).</summary>
-public sealed record ConnStatus(string Reported, string Effective, string Pref, string Probe, double JitterMs, double SpikeMs, double LossPercent, int Samples);
+/// <param name="RttMs">[2026-11-20 quality] median RTT to this matchmaker (0 = not measured).</param>
+/// <param name="Bars">[2026-11-20 quality] 1–5 connection bars from the probes, 0 = not measured.</param>
+public sealed record ConnStatus(string Reported, string Effective, string Pref, string Probe, double JitterMs, double SpikeMs, double LossPercent, int Samples,
+    double RttMs = 0, int Bars = 0, int MinBars = 0, bool NoWiden = false);
 
 /// <summary>
 /// [exvs2-lobbies 2026-11-20] Joins presence (what the Client reports + the player's filter) with this server's own
@@ -23,6 +26,14 @@ public sealed class ConnectionFilterService
         Options = options;
         Probes = probes ?? new LinkProbeStore(options.Probe);
         _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+        // [2026-11-20 quality] GET /players shows the measured word + bars (only while probes run)
+        if (ProbesOn && options.Bars.ShowOnPlayerList)
+            presence.MeasuredLink = (pilot, now) =>
+            {
+                if (_presence.PrefsOf(pilot, now, PresenceTtl) is null) return null;
+                var c = Lookup(pilot, now);
+                return (ConnectionFilter.Name(c.Kind), c.Bars);
+            };
     }
 
     public bool ProbesOn => Options.Enabled && Options.Probe.Enabled;
@@ -32,11 +43,18 @@ public sealed class ConnectionFilterService
 
     public PlayerConn Lookup(uint pilotId, double now)
     {
-        var c = _presence.ConnOf(pilotId, now, PresenceTtl);
+        var c = _presence.PrefsOf(pilotId, now, PresenceTtl);
         if (c is null) return PlayerConn.Default;
-        var verdict = ProbesOn ? Probes.Stats(c.Value.ProbeSession, now).Verdict : ProbeVerdict.None;
+        var st = ProbesOn ? Probes.Stats(c.Value.ProbeSession, now) : new LinkStats(0, 0, 0, 0, 0, ProbeVerdict.None);
         var require = Options.RequireVerifiedWired && ProbesOn;
-        return new PlayerConn(ConnectionFilter.Effective(c.Value.Reported, verdict, require), c.Value.Pref);
+        var bars = ConnectionFilter.Bars(st, c.Value.Reported, Options.Bars);
+        return new PlayerConn(ConnectionFilter.Effective(c.Value.Reported, st.Verdict, require), c.Value.Pref)
+        {
+            Bars = bars,
+            RttMs = bars > 0 ? st.RttMs : null,
+            MinBars = Options.Bars.FilterEnabled ? c.Value.MinBars : 0,
+            NoWiden = Options.AllowNeverWiden && c.Value.NoWiden,
+        };
     }
 
     /// <summary>
@@ -57,6 +75,7 @@ public sealed class ConnectionFilterService
         var st = ProbesOn && c is not null ? Probes.Stats(c.Value.ProbeSession, now) : new LinkStats(0, 0, 0, 0, 0, ProbeVerdict.None);
         var eff = Lookup(pilotId, now);
         return new ConnStatus(ConnectionFilter.Name(c?.Reported ?? LinkKind.Unknown), ConnectionFilter.Name(eff.Kind), ConnectionFilter.Name(eff.Pref),
-            ConnectionFilter.Name(st.Verdict), st.JitterMs, st.SpikeMs, st.LossPercent, st.Answered + st.Lost);
+            ConnectionFilter.Name(st.Verdict), st.JitterMs, st.SpikeMs, st.LossPercent, st.Answered + st.Lost,
+            st.RttMs, eff.Bars, eff.MinBars, eff.NoWiden);
     }
 }

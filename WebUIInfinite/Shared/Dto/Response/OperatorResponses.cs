@@ -58,6 +58,8 @@ public class OperatorSettingsView
     /// <summary>Origins (scheme://host:port or "builtin") that have a stored secret. Operator only; no secret values.</summary>
     public List<string> TagSecretOrigins { get; set; } = new();
     public OperatorGameSettings Game { get; set; } = new();
+    /// <summary>[2026-11-20 quality] Connection filter, bars and widening.</summary>
+    public WebUIInfinite.Shared.Dto.Request.OperatorConnFilterSettings ConnFilter { get; set; } = new();
     /// <summary>Saved settings the running server picks up only after a restart (e.g. "Matchmaking server").</summary>
     public List<string> RestartNeeded { get; set; } = new();
     public bool LabelerAvailable { get; set; }

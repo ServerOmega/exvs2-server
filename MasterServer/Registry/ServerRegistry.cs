@@ -93,9 +93,7 @@ public sealed class ServerRegistry
             Version = CleanVersion(req.Version), GameVersion = CleanVersion(req.GameVersion),
             Online = Count(req.Online), Searching = Count(req.Searching), InMatch = Count(req.InMatch), Matches = Count(req.Matches),
             Lms = lms, Listed = req.Listed, SharedQueues = req.SharedQueues, Boot = CleanVersion(req.Boot) is { Length: > 0 } b ? b : null,
-            ConnFilter = req.ConnFilter is { } cf
-                ? new ConnFilterInfo { Enabled = cf.Enabled, VerifiedWired = cf.Enabled && cf.VerifiedWired, WidenAfterSeconds = Math.Clamp(cf.WidenAfterSeconds, 0, 3600) }
-                : null,
+            ConnFilter = req.ConnFilter?.Cleaned(),
         };
         var now = _clock.UtcNow;
         lock (_gate)
@@ -199,6 +197,6 @@ public sealed class ServerRegistry
         Version = e.Data.Version, GameVersion = e.Data.GameVersion, Online = e.Data.Online, Searching = e.Data.Searching, InMatch = e.Data.InMatch,
         Matches = e.Data.Matches, Lms = e.Data.Lms.Select(l => new LmSummary { Id = l.Id, Name = l.Name, MaxCabs = l.MaxCabs, Group = l.Group }).ToList(),
         FirstSeen = e.FirstSeen, LastSeen = e.LastSeen, Verified = e.Verified,
-        ConnFilter = e.Data.ConnFilter is { } cf ? new ConnFilterInfo { Enabled = cf.Enabled, VerifiedWired = cf.VerifiedWired, WidenAfterSeconds = cf.WidenAfterSeconds } : null,
+        ConnFilter = e.Data.ConnFilter?.Cleaned(),
     };
 }

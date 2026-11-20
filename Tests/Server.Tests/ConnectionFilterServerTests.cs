@@ -25,6 +25,8 @@ public class ConnectionFilterServerTests
         var j = Json(new PresenceController(store, svc).Post(new PresenceReport { PilotId = 4, Connection = "wired", ConnFilter = "wired-only" }));
         Assert.True(j.GetProperty("ok").GetBoolean());
         Assert.False(j.TryGetProperty("probe", out _));
+        // [2026-11-20 quality] says "this server doesn't use filters" explicitly (Client bug 5)
+        Assert.False(j.GetProperty("connFilter").GetProperty("enabled").GetBoolean());
         Assert.Equal(400, Assert.IsType<BadRequestResult>(new PresenceController(store, svc).Post(new PresenceReport())).StatusCode);
     }
 

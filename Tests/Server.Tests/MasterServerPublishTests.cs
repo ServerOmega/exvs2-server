@@ -146,6 +146,9 @@ public sealed class MasterPublisherTests : IDisposable
         var src = new MasterHeartbeatSource(null!, live, null!, () => null!);
         var cf = src.ConnFilter()!;
         Assert.True(cf.Enabled); Assert.True(cf.VerifiedWired); Assert.Equal(45, cf.WidenAfterSeconds);
+        Assert.False(cf.Bars); Assert.Equal(new[] { 60, 120 }, cf.WidenSteps); Assert.True(cf.AllowNeverWiden); Assert.Equal(0, cf.MaxPairRttMs);
+        live.ConnectionFilter.Bars.FilterEnabled = true; live.ConnectionFilter.MaxPairRttMs = 240;
+        Assert.True(src.ConnFilter()!.Bars); Assert.Equal(240, src.ConnFilter()!.MaxPairRttMs);
         live.ConnectionFilter.Probe.Enabled = false;
         Assert.False(src.ConnFilter()!.VerifiedWired);   // no probes = a reported wired is trusted, not verified
         live.ConnectionFilter.Enabled = false;
