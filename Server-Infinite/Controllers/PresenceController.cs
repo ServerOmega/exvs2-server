@@ -31,7 +31,7 @@ public class PresenceController : ControllerBase
         var now = Now();
         _store.Upsert(report, now);
         if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true });
-        var session = _conn.BindSession(report.PilotId, report.ProbeSession, now);
+        var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
         var o = _conn.Options.Probe;
         return Ok(new
         {

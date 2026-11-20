@@ -49,6 +49,14 @@ public class LinkProbeConfigurations
     /// <summary>Lost probes above this percent = wireless-like.</summary>
     public double MaxLossPercent { get; set; } = 2;
 
+    /// <summary>[2026-11-20] Lost probes count toward the loss limit only once at least this many are lost in the window,
+    /// so one or two drops early in a window don't flip a wired link to wireless-like.</summary>
+    public int MinLostForVerdict { get; set; } = 3;
+
+    /// <summary>[2026-11-20] HELLO must come from the IP address that reported the presence (the Client itself), so a
+    /// helper machine on another network can't answer the probes for a Wi-Fi player. false = any source with the token.</summary>
+    public bool RequireSameIp { get; set; } = true;
+
     /// <summary>A session with no hello for this long stops being probed and is forgotten.</summary>
     public double SessionIdleSeconds { get; set; } = 60;
 

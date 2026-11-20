@@ -244,6 +244,47 @@ public class ConnectionFilterTests
     }
 
     [Fact]
+    public void HelloFromAnotherIpThanThePresenceIsRefused()
+    {
+        // [live fix 2026-11-20] a helper machine elsewhere holding the token can't answer the probes for a Wi-Fi player
+        var presence = new PlayerPresenceStore();
+        var svc = new ConnectionFilterService(presence, new ConnectionFilterConfigurations { Enabled = true, Probe = new LinkProbeConfigurations { MinSamples = 20 } }, clock: () => 0);
+        presence.Upsert(new PresenceReport { PilotId = 21, Connection = "wired" }, 0);
+        var s = svc.BindSession(21, null, 0, IPAddress.Parse("198.51.100.7"))!;
+        var helper = new IPEndPoint(IPAddress.Parse("203.0.113.50"), 40000);
+        Drive(svc.Probes, s, helper, 0, 10, _ => 20);
+        Assert.True(svc.Probes.RejectedHellos > 0);
+        Assert.Equal(ProbeVerdict.None, svc.Probes.Stats(s, 10).Verdict);
+        Assert.Equal(LinkKind.Unknown, svc.Lookup(21, 10).Kind);
+        // the same IP (any port, IPv4-mapped too) is fine
+        var own = new IPEndPoint(IPAddress.Parse("198.51.100.7").MapToIPv6(), 40001);
+        Drive(svc.Probes, s, own, 10, 10, _ => 20);
+        Assert.Equal(LinkKind.Wired, svc.Lookup(21, 20).Kind);
+    }
+
+    [Fact]
+    public void SessionsAreNotSharedAcrossPilotsOrIps()
+    {
+        var presence = new PlayerPresenceStore();
+        var svc = new ConnectionFilterService(presence, new ConnectionFilterConfigurations { Enabled = true }, clock: () => 0);
+        var ip = IPAddress.Parse("198.51.100.7");
+        var a = svc.BindSession(31, null, 0, ip)!;
+        Assert.Equal(a, svc.BindSession(31, a, 1, ip));                                   // same pilot, same IP: kept
+        Assert.NotEqual(a, svc.BindSession(32, a, 1, ip));                                // another pilot asking for it: new one
+        Assert.NotEqual(a, svc.BindSession(31, a, 2, IPAddress.Parse("203.0.113.9")));    // moved network: fresh session
+    }
+
+    [Fact]
+    public void OneOrTwoEarlyLossesDoNotFlipAStableLink()
+    {
+        var o = new LinkProbeConfigurations { MinSamples = 50, MaxLossPercent = 2, MinLostForVerdict = 3 };
+        var rtts = Enumerable.Repeat(20.0, 88).ToList();
+        Assert.Equal(ProbeVerdict.WiredLike, LinkProbeStore.Evaluate(rtts, 2, o).Verdict);   // 2.2 % but only 2 lost
+        Assert.Equal(ProbeVerdict.WirelessLike, LinkProbeStore.Evaluate(rtts, 3, o).Verdict);
+        Assert.Equal(ProbeVerdict.WirelessLike, LinkProbeStore.Evaluate(new List<double>(), 60, o).Verdict);   // silent peer
+    }
+
+    [Fact]
     public void ProbesOffTrustsReportedKind()
     {
         var presence = new PlayerPresenceStore();
