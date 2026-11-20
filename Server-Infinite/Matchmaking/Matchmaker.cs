@@ -876,6 +876,7 @@ public sealed partial class Matchmaker
                 return ErrorCode.Success;                              // next CheckMatching returns the same room
             }
             foreach (var c in t.Humans) StatusContact(c, now, searching: true, amId: AmOf(t, c), world: t.WorldName, classId: ClassOf(t));
+            CurEndForSearch(t);   // [2026-11-20 current room] searching again: the last room is over
             foreach (var n in t.NodeIds)
             {
                 _ended.Remove(n);
@@ -1636,6 +1637,7 @@ public sealed partial class Matchmaker
         }
         _pvpRoomIds.Remove(roomId);
         _rooms.Remove(roomId);
+        CurForget(roomId);   // [2026-11-20 current room]
         _evRooms.Remove(roomId);
         _fetchedRooms.Remove(roomId);
         _humansVsCpuRoomAt.Remove(roomId);
@@ -1987,6 +1989,7 @@ public sealed partial class Matchmaker
     {
         EvRoomCreated(u, room);
         TrackRoom(u, room);
+        CurNoteLocal(u, room);   // [2026-11-20 current room]
         foreach (var rc in room.Clients)
             if (Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client))
             {
@@ -2394,6 +2397,7 @@ public sealed partial class Matchmaker
         if (FedEnabled) FedSweep(now);
         ExpireQuarantine(now);
         SweepRooms(now);
+        CurSweep(now);
         EvSweep(now);
         foreach (var t in _byNode.Values.Distinct().ToList())
         {

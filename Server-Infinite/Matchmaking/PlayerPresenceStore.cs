@@ -230,6 +230,20 @@ public sealed class PlayerPresenceStore
         }
     }
 
+    /// <summary>[2026-11-20 current room] The public profile of a pilot with fresh presence (else null), for the room view
+    /// their own room's players see: name, hidden switch, flair and the relay quality word. No ids, no addresses.</summary>
+    public SeatProfile? ProfileOf(uint pilotId, double now, double ttl)
+    {
+        if (pilotId == 0) return null;
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+        {
+            if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return null;
+            return h.Hidden ? new SeatProfile(null, true, 0, 0, 0, h.Quality)
+                : new SeatProfile(string.IsNullOrEmpty(h.Name) ? null : h.Name, false, h.FavMsId, h.ClassId, h.ClassId > 0 ? h.Grade : 0, h.Quality);
+        }
+    }
+
     /// <summary>[2026-11-20 player region] "same" (also "same-region", "mine") = only my region; anything else = any.</summary>
     public static bool ParseRegionFilter(string? s) =>
         (s ?? "").Trim().ToLowerInvariant().Replace("_", "-") is "same" or "same-region" or "mine";

@@ -503,6 +503,8 @@ try
             mmStatus.CardIn = (pilot, now) => presence.CardIn(pilot, now, ttl);
             mmStatus.MatchEndedAt = presence.MatchEndedAt;
         }
+        // [2026-11-20 current room] GET /tag/room: names / flair of this server's players come from their presence
+        mmStatus.ProfileOf = (pilot, now) => presence.ProfileOf(pilot, now, ttl);
     }
     Log.Information("Card server config: {@Config}", config.ToString());
     Log.Information("Matchmaker policy: NoCpuPartner={NoCpuPartner} AllowPartialRooms={AllowPartial} OneOnOneWorlds={OneOnOne} " +

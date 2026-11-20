@@ -112,6 +112,9 @@ public sealed class FederationNode
         mm.FedMayHostWith = MayHostWith;
         mm.FedHopRttMs = h => Peer(h)?.HopRttMs;
         mm.FedPeerBlocks = () => Peers.Where(p => p.Descriptor is { WireBlock: > 0 }).Select(p => p.Descriptor!.WireBlock).ToList();
+        // [2026-11-20 current room] server names for the room view ("LA", "France")
+        mm.ServerName = id => id.Length == 0 || id == SelfId ? (_cfg.Name.Length > 0 ? _cfg.Name : null)
+            : Peer(id) is { } p ? (p.Descriptor?.Name is { Length: > 0 } dn ? dn : p.Name.Length > 0 ? p.Name : null) : null;
     }
 
     public IReadOnlyList<FedPeer> Peers { get { lock (_gate) return _peers.Values.ToList(); } }
@@ -402,7 +405,9 @@ public sealed class FederationNode
             catch (Exception) { continue; }
             var conns = (t["conns"] as JsonArray ?? new JsonArray()).Select(ConnFrom).Take(4).ToArray();
             var tags = (t["tags"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(8).ToArray();
-            list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags));
+            // [2026-11-20 current room] optional; older peers don't send it
+            var pubs = t["pub"] is JsonArray pa ? pa.Take(4).Select(PubFrom).ToArray() : null;
+            list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs));
         }
         p.TicketsIn += list.Count;
         _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0);
@@ -417,6 +422,7 @@ public sealed class FederationNode
                 ["id"] = t.TicketId, ["entry"] = FedB64.Url(t.Entry), ["waited"] = t.Waited,
                 ["conns"] = new JsonArray(t.Conns.Select(c => (JsonNode)ConnTo(c)).ToArray()),
                 ["tags"] = new JsonArray(t.TagHashes.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray()),
+                ["pub"] = new JsonArray((t.Pubs ?? Array.Empty<SeatProfile?>()).Select(x => (JsonNode?)PubTo(x)).ToArray()),
             });
         p.TicketsOut += arr.Count;
         return new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr };
@@ -444,6 +450,46 @@ public sealed class FederationNode
         };
     }
 
+    // [2026-11-20 current room] public profile on the wire: name (none when hidden), flair, quality word. No ids.
+    internal static JsonObject? PubTo(SeatProfile? s) => s is null ? null : new JsonObject
+    {
+        ["nm"] = s.Hidden ? null : s.Name, ["hd"] = s.Hidden, ["ms"] = s.FavMsId, ["cl"] = s.ClassId, ["gr"] = s.Grade, ["q"] = s.Quality,
+    };
+
+    internal static SeatProfile? PubFrom(JsonNode? n)
+    {
+        if (n is not JsonObject o) return null;
+        static uint U(JsonNode? x) => x is JsonValue && long.TryParse(x.ToJsonString(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var l) && l > 0 && l <= uint.MaxValue ? (uint)l : 0;
+        var hidden = (bool?)o["hd"] ?? false;
+        var name = hidden ? null : TagInviteStore.CleanName((string?)o["nm"]) is { Length: > 0 } nm ? nm : null;
+        var cls = PresenceFlair.ClassId(U(o["cl"]));
+        return new SeatProfile(name, hidden, hidden ? 0 : PresenceFlair.MsId(U(o["ms"])), hidden ? 0 : cls, hidden || cls == 0 ? 0 : PresenceFlair.Grade(U(o["gr"])),
+            PlayerPresenceStore.NormBadge((string?)o["q"], "stable", "unstable", "unknown"));
+    }
+
+    public static JsonArray SeatsTo(IEnumerable<SeatExport> seats)
+    {
+        var a = new JsonArray();
+        foreach (var s in seats)
+            a.Add(new JsonObject { ["n"] = s.NodeId, ["h"] = s.Home, ["pk"] = s.PilotKey, ["pub"] = PubTo(s.Pub), ["c"] = ConnTo(s.Conn) });
+        return a;
+    }
+
+    public static List<SeatExport>? SeatsFrom(JsonArray? a)
+    {
+        if (a is null) return null;
+        var list = new List<SeatExport>();
+        foreach (var x in a.Take(4))
+        {
+            if (x is not JsonObject o) continue;
+            uint node; try { node = (uint?)o["n"] ?? 0; } catch (Exception) { continue; }
+            if (node == 0) continue;
+            var home = (string?)o["h"] is { Length: > 0 and <= 80 } h && h.StartsWith("srv1-", StringComparison.Ordinal) ? h : "";
+            list.Add(new SeatExport(node, home, (string?)o["pk"], PubFrom(o["pub"]), ConnFrom(o["c"])));
+        }
+        return list;
+    }
+
     // ---- home side: offer / commit / abort ----
 
     private JsonObject OnOffer(FedPeer p, JsonObject o)
@@ -467,6 +513,7 @@ public sealed class FederationNode
         var answers = new JsonObject();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
             answers[t] = _mm.CommitTicket(t, offer, p.ServerId, roomId, clients, _clock());
+        _mm.CurSetSeats(roomId, p.ServerId, SeatsFrom(o["seats"] as JsonArray));   // [2026-11-20 current room]
         _resolveTries.TryRemove(offer, out _);
         p.Commits++;
         return new JsonObject { ["answers"] = answers };
@@ -488,7 +535,7 @@ public sealed class FederationNode
         var (state, prop) = _mm.HostDecision(offer);
         if (prop != null && !prop.Homes.ContainsKey(p.ServerId)) return new JsonObject { ["state"] = "unknown" };
         var r = new JsonObject { ["state"] = state };
-        if (state == "committed" && prop != null) { r["roomId"] = prop.RoomId; r["clients"] = Roster(prop.Clients); }
+        if (state == "committed" && prop != null) { r["roomId"] = prop.RoomId; r["clients"] = Roster(prop.Clients); r["seats"] = SeatsTo(_mm.ProposalSeats(offer, _clock())); }
         return r;
     }
 
@@ -606,6 +653,7 @@ public sealed class FederationNode
         // phase 2: commit (retried until CommitTimeoutMs) -> every home hands the room to its cabinet
         var record = BuildRecord(pr);
         lock (_records) { _records.Add(record); if (_records.Count > 500) _records.RemoveAt(0); }
+        var seats = SeatsTo(_mm.ProposalSeats(pr.OfferId, _clock()));   // [2026-11-20 current room] older homes ignore it
         var deadline = _clock() + _cfg.CommitTimeoutMs / 1000.0;
         var pending = homes.ToList();
         var failed = new List<string>();
@@ -618,6 +666,7 @@ public sealed class FederationNode
                     ["offerId"] = pr.OfferId, ["roomId"] = pr.RoomId, ["host"] = SelfId, ["clients"] = Roster(pr.Clients),
                     ["tickets"] = new JsonArray(pr.Homes[h!.ServerId].Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
                     ["record"] = record.DeepClone(),
+                    ["seats"] = seats.DeepClone(),
                 };
                 var left = Math.Max(200, (int)((deadline - _clock()) * 1000));
                 var (ok, reply, err) = await CallAsync(h, "/commit", body, Math.Min(_cfg.RequestTimeoutMs, left), ct);
@@ -682,6 +731,7 @@ public sealed class FederationNode
             if (state == "committed" && ParseRoster(reply?["clients"] as JsonArray) is { } roster)
             {
                 _mm.CommitTicket(ticket, offer, host, (uint?)reply?["roomId"] ?? 0, roster, _clock());
+                _mm.CurSetSeats((uint?)reply?["roomId"] ?? 0, host, SeatsFrom(reply?["seats"] as JsonArray));
                 _resolveTries.TryRemove(offer, out _);
             }
             else if ((state is "offering" or "committing" || !ok) && tries < 3) _mm.ExtendReservation(ticket, offer, _clock() + 2);

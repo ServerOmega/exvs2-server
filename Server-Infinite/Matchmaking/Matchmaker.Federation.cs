@@ -11,15 +11,17 @@ public sealed class RemoteTicket
     public string TicketId = "";
     /// <summary>One per client of the entry (the home's view of each player's connection; unwidened).</summary>
     public PlayerConn[] Conns = Array.Empty<PlayerConn>();
+    /// <summary>[2026-11-20 current room] The home's public profile of each player (name, flair), for the room view; empty from older homes.</summary>
+    public SeatProfile?[] Pubs = Array.Empty<SeatProfile?>();
     public double ExpiresAt;
 }
 
 /// <summary>[federation] One search ticket this server exports to its peers (no card data: the EntryMatching the
 /// cabinet sent, its wait, and the home's connection view of each player).</summary>
-public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, PlayerConn[] Conns, string[] TagHashes);
+public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null);
 
 /// <summary>[federation] A ticket as received from a peer (already parsed).</summary>
-public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, double Waited, PlayerConn[] Conns, string[] TagHashes);
+public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null);
 
 /// <summary>[federation] A cross-server room this server is hosting (two-phase: offer, commit / abort).</summary>
 public sealed class CrossProposal
@@ -188,7 +190,7 @@ public sealed partial class Matchmaker
                 using var ms = new MemoryStream();
                 ProtoBuf.Serializer.Serialize(ms, u.Entry!);
                 list.Add(new FedTicketOut(u.FedTicketId, ms.ToArray(), Math.Round(now - u.Created, 1), conns,
-                    u.TagCodes.Select(FedTagHash).ToArray()));
+                    u.TagCodes.Select(FedTagHash).ToArray(), UnitProfiles(u, now)));
             }
             foreach (var k in _exported.Where(kv => !_queue.Contains(kv.Value) && kv.Value.Room == null).Select(kv => kv.Key).ToList())
                 _exported.Remove(k);
@@ -215,6 +217,7 @@ public sealed partial class Matchmaker
                 {
                     have.Remote!.ExpiresAt = now + FedTicketTtl;
                     have.Remote.Conns = t.Conns;
+                    if (t.Pubs is { } pubs) have.Remote.Pubs = pubs;
                     have.LastSeen = now;
                     accepted++;
                     continue;
@@ -246,7 +249,7 @@ public sealed partial class Matchmaker
                 if (Realms != null)
                     u.Realms = u.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
                 u.TagCodes = t.TagHashes.Where(h => h.Length == 64 && h.All(Uri.IsHexDigit)).Take(8).ToArray();
-                u.Remote = new RemoteTicket { Home = home, TicketId = t.TicketId, Conns = t.Conns, ExpiresAt = now + FedTicketTtl };
+                u.Remote = new RemoteTicket { Home = home, TicketId = t.TicketId, Conns = t.Conns, Pubs = t.Pubs ?? Array.Empty<SeatProfile?>(), ExpiresAt = now + FedTicketTtl };
                 _remote[(home, t.TicketId)] = u;
                 accepted++;
             }
@@ -427,7 +430,7 @@ public sealed partial class Matchmaker
                 u.Room = room;
                 RememberRoom(u, room);
             }
-            foreach (var u in p.Remote) _remote.Remove((u.Remote!.Home, u.Remote.TicketId));
+            foreach (var u in p.Remote) { CurNoteRemote(u, room, p.WorldName); _remote.Remove((u.Remote!.Home, u.Remote.TicketId)); }
             p.State = "committed";
             p.DecidedAt = now;
             FedCommitted++;
@@ -549,7 +552,7 @@ public sealed partial class Matchmaker
                     u2.Room = null;
                     foreach (var n in u2.NodeIds) { _lastSideByNode.Remove(n); _lastRoomByNode.Remove(n); }
                     foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == c.RoomId).Select(kv => kv.Key).ToList()) _statusInMatch.Remove(k);
-                    _pvpRoomIds.Remove(c.RoomId); _rooms.Remove(c.RoomId); _evRooms.Remove(c.RoomId);
+                    _pvpRoomIds.Remove(c.RoomId); _rooms.Remove(c.RoomId); _evRooms.Remove(c.RoomId); CurForget(c.RoomId);
                     if (!_queue.Contains(u2)) _queue.Add(u2);
                     Log?.Invoke($"XMATCH-ABORT room={c.RoomId} (home): host aborted after commit, not fetched yet: back to search");
                 }
