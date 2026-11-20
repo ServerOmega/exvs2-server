@@ -792,6 +792,8 @@ has searched that long. Blocked pairs log `conn-filter: node=… (kind, filter) 
 | `Probe.MaxJitterMs` | `5` | Mean consecutive RTT difference above this is wireless-like. |
 | `Probe.MaxSpikeMs` | `30` | p95 − median RTT above this is wireless-like. |
 | `Probe.MaxLossPercent` | `2` | Loss above this is wireless-like. |
+| `Probe.MinLostForVerdict` | `3` | Loss only counts once at least this many probes are lost in the window (1–2 early drops don't flip a wired link). |
+| `Probe.RequireSameIp` | `true` | HELLO must come from the IP that reported the presence; a session is kept only for its own pilot and IP. |
 | `Probe.SessionIdleSeconds` | `60` | A session with no hello for this long is dropped. |
 | `Probe.MaxSessions` | `2000` | Cap on live probe sessions (the oldest is dropped). |
 
@@ -802,8 +804,9 @@ relying on `wired-only`.
 
 **What can still be spoofed (limits).**
 * The probe answerer runs in the Client. A modified Client could answer the probes from a different, wired machine on
-  the same network while the cab plays on Wi-Fi, or share a session token with one. The server only knows that a
-  steady endpoint answered for that token.
+  the same network (same public IP) while the cab plays on Wi-Fi. With `Probe.RequireSameIp` (default) a helper on
+  another network is refused, and a session can't be borrowed by another pilot or IP. The server only knows that a
+  steady endpoint behind that IP answered for that token.
 * A Wi-Fi link that happens to be very clean (5/6 GHz, close to the access point, quiet channel) can pass as `stable`
   for a while. A powerline or wireless-bridge adapter looks wired to the PC, and is only caught if its jitter or loss
   shows in the probes.
