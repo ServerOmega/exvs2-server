@@ -346,6 +346,8 @@ try
             RoomFetchWarnSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog.Gaps.RoomFetchSeconds,
             ConnFilterEnabled = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.Enabled,
             ConnFilterWidenAfter = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.WidenAfterSeconds,
+            ConnFilterWidenSteps = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.Steps(),
+            ConnFilterMaxPairRttMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.MaxPairRttMs,
             ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),
         };
     });

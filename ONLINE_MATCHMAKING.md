@@ -829,6 +829,53 @@ wired-only), Ben (claims wired, echoes with 0–60 ms jitter), Cho (Wi-Fi, anyon
 downgraded to unknown (jitter about 20 ms). The rooms were Ayu vs Dev and Ben vs Cho. With the filter off, the same run
 paired Ayu vs Ben and Cho vs Dev.
 
+### Connection bars, minimum bars and widening (2026-11-20, branch `feature/quality-filter`)
+
+Modeled on SF6 / Tekken 8 / Strive: one simple player control, **minimum bars** (Any, 3+, 4+, 5 only), next to the
+existing wired filter. Exact millisecond limits are server-side only.
+
+**Bars (1–5, 0 = not measured yet)** come from this server's own UDP probes (`ConnectionFilter.Bars`), never from the Client:
+
+| Median RTT to this matchmaker | Start |
+|---|---|
+| ≤ 40 ms (`Rtt5Ms`) | 5 |
+| ≤ 80 ms (`Rtt4Ms`) | 4 |
+| ≤ 130 ms (`Rtt3Ms`) | 3 |
+| ≤ 200 ms (`Rtt2Ms`) | 2 |
+| above | 1 |
+
+Then: jitter (mean |ΔRTT|) > 4 ms −1, > 10 ms −2; loss > 1 % −1, > 3 % −2; a probe verdict of *wireless-like* caps at 3
+(`WirelessLikeCap`); a Client that reports Wi-Fi caps at 4 (`WifiCap`). Never below 1. No verdict (pending / no probes) = 0,
+shown as "?". The same tier is the icon next to names and the value the filter checks. GET /players carries only
+`bars` and the measured `wired` / `wifi` / `unknown` word (no RTT, jitter or loss); the player's own numbers are in their
+presence reply only.
+
+**Mutual check:** each side's minimum must be met by the other side's bars; a team is its worst member's bars and its
+strictest member's minimum. Unknown (0) fails any minimum. Online-tag partners are still never kept apart.
+
+**Pair latency (advanced, `MaxPairRttMs`, 0 = off):** the estimate is A's median RTT to the matchmaker + B's. By the
+triangle inequality this is an upper bound of the direct A↔B path (peer traffic is P2P), so the cap only refuses pairs
+that are surely far; it can't refuse a good pair because of a detour. Unknown RTT never blocks. Dropped at the last step.
+
+**Widening (`WidenSteps`, default `[60, 120]`):** measured on each unit's own search time, so a team widens together. At
+each step every member's filter loosens one level: Wired only → Wired or unknown → Anyone, and 5 only → 4+ → 3+ … (2+
+becomes Any); at the last step all filters drop. `[0]` = never widen (omitting the key means the default, because the
+config binder appends to non-empty array defaults). A player may tick **never widen** (`AllowNeverWiden`, default true);
+the other side still widens. The legacy `WidenAfterSeconds` (drop everything for a pair) still works and wins.
+The presence reply has `connFilter.widenSteps / allowNeverWiden / bars` and, while searching,
+`search { waitedSeconds, level, steps, nextStepSeconds }`.
+
+**Defaults:** `Bars.FilterEnabled` false (bars shown only; minimum bars ignored), `Bars.ShowOnPlayerList` true (only
+while probes run), `MaxPairRttMs` 0. With `ConnectionFilter.Enabled` false the presence reply says
+`connFilter: { enabled: false }`, so Clients can tell "this server doesn't use filters" from "not checked yet".
+
+**Region / rank:** not added. A single matchmaker has no per-player region (everyone's region is the server's), so a
+region preference needs federation (home-server region). Rank: presence has the card's class, but no skill rating
+the server could honestly filter on; not invented.
+
+Operator UI: Settings → Connection filter and setup step "Connection filter" (restart needed).
+
+
 ## Public player list (2026-11-18, branch `feature/player-list`) — unit tests; not deployed
 
 `GET /players` on the matchmaker returns the same totals as `/status`, plus a privacy-safe list of players

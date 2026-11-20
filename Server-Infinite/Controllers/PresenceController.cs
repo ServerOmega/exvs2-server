@@ -15,14 +15,20 @@ public class PresenceController : ControllerBase
 {
     private readonly PlayerPresenceStore _store;
     private readonly ConnectionFilterService? _conn;
+    private readonly Matchmaker? _mm;
 
-    public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null)
+    public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null, Matchmaker? mm = null)
     {
         _store = store;
         _conn = conn;
+        _mm = mm;
     }
 
     private static double Now() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    private double[] Steps() => _conn?.Options.Steps() ?? Array.Empty<double>();
+
+    private double? Next(double waited) => Steps().Where(x => x > waited).Select(x => (double?)x).FirstOrDefault();
 
     [HttpPost("presence")]
     public IActionResult Post([FromBody] PresenceReport? report)
@@ -30,15 +36,28 @@ public class PresenceController : ControllerBase
         if (report is null || report.PilotId == 0) return BadRequest();
         var now = Now();
         _store.Upsert(report, now);
-        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true });
+        // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
+        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, connFilter = new { enabled = false } });
         var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
         var o = _conn.Options.Probe;
         return Ok(new
         {
             ok = true,
-            connFilter = new { enabled = true, widenAfterSeconds = _conn.Options.WidenAfterSeconds, requireVerifiedWired = _conn.Options.RequireVerifiedWired },
+            connFilter = new
+            {
+                enabled = true,
+                widenAfterSeconds = _conn.Options.WidenAfterSeconds,
+                requireVerifiedWired = _conn.Options.RequireVerifiedWired,
+                // [2026-11-20 quality]
+                widenSteps = Steps(),
+                allowNeverWiden = _conn.Options.AllowNeverWiden,
+                bars = _conn.Options.Bars.FilterEnabled,
+            },
             probe = session is null ? null : new { port = o.Port, session, intervalMs = o.IntervalMs },
             connection = _conn.Status(report.PilotId, now),
+            search = _mm?.SearchState(report.PilotId, now) is { } s
+                ? new { waitedSeconds = s.Waited, level = s.Level, steps = s.Steps, nextStepSeconds = Next(s.Waited) }
+                : null,
         });
     }
 }

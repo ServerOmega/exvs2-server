@@ -25,6 +25,27 @@ public class OperatorSettingsRequest
     public Dictionary<string, string>? Fes { get; set; }
     public uint? ThresholdDelayedRtt { get; set; }
     public uint? ThresholdDelayedFrame { get; set; }
+    /// <summary>[2026-11-20 quality] Connection filter, bars and widening (matchmaker side). Null = unchanged.</summary>
+    public OperatorConnFilterSettings? ConnFilter { get; set; }
+}
+
+/// <summary>[exvs2-lobbies 2026-11-20 quality] ConnectionFilter in server.json, as the operator panel edits it.</summary>
+public class OperatorConnFilterSettings
+{
+    public bool Enabled { get; set; }
+    public bool RequireVerifiedWired { get; set; } = true;
+    /// <summary>Seconds of a search before each widening step (ascending). Empty = never widen.</summary>
+    public List<double> WidenSteps { get; set; } = new() { 60, 120 };
+    public bool AllowNeverWiden { get; set; } = true;
+    public bool BarsFilterEnabled { get; set; }
+    public bool ShowBarsOnPlayerList { get; set; } = true;
+    public double MaxPairRttMs { get; set; }
+    public double Rtt5Ms { get; set; } = 40;
+    public double Rtt4Ms { get; set; } = 80;
+    public double Rtt3Ms { get; set; } = 130;
+    public double Rtt2Ms { get; set; } = 200;
+    /// <summary>View only: the UDP probe port to open in the firewall.</summary>
+    public int ProbePort { get; set; } = 28091;
 }
 
 public class OperatorSetupStepRequest : OperatorSettingsRequest

@@ -1080,6 +1080,12 @@ public sealed class Matchmaker
     /// <summary>Drop the filter for a pair once the longer waiter has searched this long (0 = never).</summary>
     public double ConnFilterWidenAfter { get; set; }
 
+    /// <summary>[2026-11-20 quality] Widening steps in seconds of a unit's own search (ConnectionFilter.WidenSteps).</summary>
+    public double[] ConnFilterWidenSteps { get; set; } = Array.Empty<double>();
+
+    /// <summary>[2026-11-20 quality] Advanced: estimated pair RTT cap in ms (0 = off). Dropped at the last widening step.</summary>
+    public double ConnFilterMaxPairRttMs { get; set; }
+
     /// <summary>Effective connection + filter per wire pilot id (presence + server probes). Called under the queue lock.</summary>
     public Func<uint, PlayerConn>? ConnectionOf { get; set; }
 
@@ -1088,8 +1094,9 @@ public sealed class Matchmaker
 
     private readonly HashSet<(uint, uint)> _connLogged = new();
 
-    /// <summary>A unit's connection: its worst human and its strictest human's filter (CPU stand-ins don't count).</summary>
-    private PlayerConn UnitConn(Unit u)
+    /// <summary>A unit's connection: its worst human and its strictest human's filter (CPU stand-ins don't count).
+    /// [2026-11-20 quality] Filters are loosened by the unit's widening level (members widen together).</summary>
+    private PlayerConn UnitConn(Unit u, double now)
     {
         if (ConnectionOf is null) return PlayerConn.Default;
         var members = new List<PlayerConn>();
@@ -1101,7 +1108,25 @@ public sealed class Matchmaker
             catch (Exception) { pc = PlayerConn.Default; }
             members.Add(pc);
         }
-        return ConnectionFilter.Combine(members);
+        var steps = ConnFilterWidenSteps?.Count(s => s > 0) ?? 0;
+        return ConnectionFilter.Combine(members, ConnectionFilter.WidenLevel(now - u.Created, ConnFilterWidenSteps), steps);
+    }
+
+    /// <summary>
+    /// [2026-11-20 quality] A searching pilot's wait and widening level for the presence reply (null = not searching or
+    /// already in a room).
+    /// </summary>
+    public (double Waited, int Level, int Steps)? SearchState(uint pilotId, double now)
+    {
+        if (pilotId == 0) return null;
+        lock (_gate)
+        {
+            var u = _queue.FirstOrDefault(x => x.Room == null && x.AmIds.Contains(pilotId));
+            if (u is null) return null;
+            var waited = Math.Max(0, now - u.Created);
+            return (Math.Round(waited, 1), ConnectionFilter.WidenLevel(waited, ConnFilterWidenSteps),
+                ConnFilterWidenSteps?.Count(s => s > 0) ?? 0);
+        }
     }
 
     private bool ConnAllowed(Unit a, Unit b, double now)
@@ -1112,15 +1137,21 @@ public sealed class Matchmaker
         if (a.Pair && b.Pair && a.World == OnlineTagWorld && b.World == OnlineTagWorld) return true;
         var waited = now - Math.Min(a.Created, b.Created);
         if (ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return true;
-        var ca = UnitConn(a);
-        var cb = UnitConn(b);
-        if (ConnectionFilter.PairAllowed(ca, cb)) return true;
+        var ca = UnitConn(a, now);
+        var cb = UnitConn(b, now);
+        var steps = ConnFilterWidenSteps?.Count(s => s > 0) ?? 0;
+        var rttCapOn = ConnFilterMaxPairRttMs > 0 &&
+                       (steps == 0 || ConnectionFilter.WidenLevel(waited, ConnFilterWidenSteps) < steps);
+        // Pair RTT estimate = A's RTT to this matchmaker + B's RTT to it: an upper bound of the direct A↔B path (triangle
+        // inequality), so it only keeps apart pairs that are surely far; unknown RTT never blocks.
+        var rttOk = !rttCapOn || ca.RttMs is null || cb.RttMs is null || ca.RttMs + cb.RttMs <= ConnFilterMaxPairRttMs;
+        if (ConnectionFilter.PairAllowed(ca, cb) && ConnectionFilter.BarsAllowed(ca, cb) && rttOk) return true;
         ConnFilterBlocks++;
         var key = (Math.Min(a.LeaderNode, b.LeaderNode), Math.Max(a.LeaderNode, b.LeaderNode));
         if (_connLogged.Count > 4096) _connLogged.Clear();
         if (_connLogged.Add(key))
-            Log?.Invoke($"conn-filter: node={a.LeaderNode} ({ConnectionFilter.Name(ca.Kind)}, {ConnectionFilter.Name(ca.Pref)}) and node={b.LeaderNode} " +
-                        $"({ConnectionFilter.Name(cb.Kind)}, {ConnectionFilter.Name(cb.Pref)}) kept apart" +
+            Log?.Invoke($"conn-filter: node={a.LeaderNode} ({ConnectionFilter.Name(ca.Kind)} {ca.Bars}b, {ConnectionFilter.Name(ca.Pref)} min{ca.MinBars}b) and node={b.LeaderNode} " +
+                        $"({ConnectionFilter.Name(cb.Kind)} {cb.Bars}b, {ConnectionFilter.Name(cb.Pref)} min{cb.MinBars}b) kept apart" + (rttOk ? "" : " (pair RTT)") +
                         (ConnFilterWidenAfter > 0 ? $" (widens after {ConnFilterWidenAfter:0}s)" : ""));
         return false;
     }

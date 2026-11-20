@@ -474,6 +474,32 @@ public sealed class OperatorSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void ConnFilter_SavesValidatesAndNeedsRestart()
+    {
+        var v = _svc.View(true).ConnFilter;
+        Assert.False(v.Enabled);
+        Assert.Equal(new List<double> { 60, 120 }, v.WidenSteps);
+        Assert.False(_svc.Save(new OperatorSettingsRequest { ConnFilter = new OperatorConnFilterSettings { WidenSteps = new() { 120, 60 } } }, true).Success);
+        Assert.False(_svc.Save(new OperatorSettingsRequest { ConnFilter = new OperatorConnFilterSettings { Rtt5Ms = 90 } }, true).Success);
+        var ok = _svc.Save(new OperatorSettingsRequest
+        {
+            ConnFilter = new OperatorConnFilterSettings { Enabled = true, BarsFilterEnabled = true, WidenSteps = new() { 45, 90, 150 }, MaxPairRttMs = 220 },
+        }, true);
+        Assert.True(ok.Success);
+        Assert.Contains(OperatorSettingsService.RConnFilter, ok.RestartNeeded);
+        var f = File_();
+        Assert.True(f.ConnectionFilter.Enabled);
+        Assert.True(f.ConnectionFilter.Bars.FilterEnabled);
+        Assert.Equal(new double[] { 45, 90, 150 }, f.ConnectionFilter.Steps());
+        Assert.Equal(220, f.ConnectionFilter.MaxPairRttMs);
+        // empty = never widen (saved as [0], not the default)
+        Assert.True(_svc.Save(new OperatorSettingsRequest { ConnFilter = new OperatorConnFilterSettings { Enabled = true, WidenSteps = new() } }, true).Success);
+        Assert.Empty(File_().ConnectionFilter.Steps());
+        Assert.True(_svc.SetupStep(new OperatorSetupStepRequest { Step = "connfilter", Skip = true }, true).Success);
+        Assert.Contains("connfilter", File_().WebSetup.StepsDone);
+    }
+
+    [Fact]
     public void Setup_StepsSkipSaveFinish()
     {
         Assert.False(_svc.SetupCompleted);

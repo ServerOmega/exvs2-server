@@ -74,6 +74,9 @@
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["gf_step_help"]</MudText>
                     <GameFoldersPanel @ref="_games" CountChanged="n => _gameCount = n" DraftChanged="d => _gameDraft = d" />
                     break;
+                case "connfilter":
+                    <ConnFilterPanel Value="_conn" />
+                    break;
                 case "password":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_pw_help"]</MudText>
                     @if (_view.PasswordSet)
@@ -91,6 +94,7 @@
                             <tr><td>@localizer["op_step_matchmaking"]</td><td>@(_view.MatchIsBuiltin ? localizer["op_mm_builtin"] : _view.MatchServerName ?? OperatorApi.Mask(_view.MatchUrl))</td></tr>
                             <tr><td>@localizer["op_step_tagsecret"]</td><td>@localizer[_view.TagSecretSet ? "op_tag_set" : "op_tag_not_set"]</td></tr>
                             <tr><td>@localizer["op_img_folder"]</td><td>@(string.IsNullOrEmpty(_view.ImagesFolder) ? "—" : _view.ImagesFolder)</td></tr>
+                            <tr><td>@localizer["op_step_connfilter"]</td><td>@localizer[_view.ConnFilter.Enabled ? "cf_on" : "cf_off"]</td></tr>
                             <tr><td>@localizer["op_step_password"]</td><td>@localizer[_view.PasswordSet ? "op_pw_is_set" : "op_pw_not_set"]</td></tr>
                         </tbody>
                     </MudSimpleTable>
@@ -121,7 +125,7 @@
 </OperatorGate>
 
 @code {
-    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "password", "finish" };
+    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "connfilter", "password", "finish" };
     private OperatorSettingsView? _view;
     private int _step;
     private bool _busy, _ok;
@@ -131,6 +135,7 @@
     private int _gameCount;
     private bool _gameDraft;
     private GameFoldersPanel? _games;
+    private OperatorConnFilterSettings _conn = new();
 
     private async Task Load()
     {
@@ -150,6 +155,7 @@
         _mmServer = v.MatchServerName ?? v.Servers.FirstOrDefault()?.Name;
         _mmCustom = v.MatchIsBuiltin || v.MatchServerName is not null ? "" : v.MatchUrl;
         _images = v.ImagesFolder;
+        _conn = v.ConnFilter;
     }
 
     private bool CanSave => Steps[_step] switch
@@ -180,6 +186,7 @@
             case "matchmaking": (r.MatchUrl, r.MatchServerName) = MatchmakingChoice.ToRequest(_mmMode, _mmServer, _mmCustom); break;
             case "tagsecret": r.TagSecret = _tagSecret; break;
             case "images": r.ImagesFolder = _images; break;
+            case "connfilter": r.ConnFilter = _conn; break;
             case "password": r.NewPassword = _pw1; break;
         }
         await Send(r);
