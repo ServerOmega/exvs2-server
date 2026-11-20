@@ -58,7 +58,9 @@ public static class MasterApi
         var ip = h.Connection.RemoteIpAddress;
         if (o.TrustForwardedFor && ip is not null && IPAddress.IsLoopback(ip)
             && h.Request.Headers["X-Forwarded-For"].FirstOrDefault() is { Length: > 0 } fwd
-            && IPAddress.TryParse(fwd.Split(',')[0].Trim(), out var real))
+            // [exvs2-lobbies 2026-11-20] The proxy on this machine appends the address it saw, so the LAST entry is the one
+            // to trust; earlier entries come from the client and can be forged (rate limits per IP would be dodgeable).
+            && IPAddress.TryParse(fwd.Split(',')[^1].Trim(), out var real))
             ip = real;
         if (ip is { IsIPv4MappedToIPv6: true }) ip = ip.MapToIPv4();
         return ip?.ToString() ?? "unknown";

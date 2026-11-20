@@ -30,12 +30,31 @@ public sealed class KeyStore
     private readonly string _path;
     private readonly IClock _clock;
     private List<ServerKey> _keys;
+    private (DateTime, long) _stamp;
 
     public KeyStore(string path, IClock? clock = null)
     {
         _path = path;
         _clock = clock ?? new SystemClock();
         _keys = Load(path);
+        _stamp = Stamp(path);
+    }
+
+    private static (DateTime, long) Stamp(string path)
+    {
+        try { var f = new FileInfo(path); return f.Exists ? (f.LastWriteTimeUtc, f.Length) : (DateTime.MinValue, -1); }
+        catch (IOException) { return (DateTime.MinValue, -1); }
+    }
+
+    // [exvs2-lobbies 2026-11-20] The CLI ("keys add/disable/remove") edits keys.json while the service runs: pick the
+    // change up on the next lookup so a CLI revoke takes effect at once, not after a restart. A file that can't be read
+    // (mid-write) keeps the keys already in memory.
+    private void ReloadIfChanged()
+    {
+        var now = Stamp(_path);
+        if (now == _stamp) return;
+        try { _keys = Load(_path); _stamp = now; }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
     }
 
     public string Path => _path;
@@ -47,14 +66,18 @@ public sealed class KeyStore
         return list.Where(k => MasterSigning.IsServerId(k.Id) && k.KeyBytes.Length >= 16).ToList();
     }
 
-    private void Save() => SecureFile.Write(_path, JsonSerializer.Serialize(_keys, Json));
+    private void Save()
+    {
+        SecureFile.Write(_path, JsonSerializer.Serialize(_keys, Json));
+        _stamp = Stamp(_path);
+    }
 
-    public IReadOnlyList<ServerKey> List() { lock (_gate) return _keys.Select(Copy).ToList(); }
+    public IReadOnlyList<ServerKey> List() { lock (_gate) { ReloadIfChanged(); return _keys.Select(Copy).ToList(); } }
 
     public ServerKey? Find(string? id)
     {
         if (!MasterSigning.IsServerId(id)) return null;
-        lock (_gate) return _keys.FirstOrDefault(k => k.Id == id) is { } k ? Copy(k) : null;
+        lock (_gate) { ReloadIfChanged(); return _keys.FirstOrDefault(k => k.Id == id) is { } k ? Copy(k) : null; }
     }
 
     private static ServerKey Copy(ServerKey k) => new() { Id = k.Id, Label = k.Label, Key = k.Key, Enabled = k.Enabled, CreatedAt = k.CreatedAt };
@@ -70,6 +93,7 @@ public sealed class KeyStore
         var clean = CleanLabel(label);
         lock (_gate)
         {
+            ReloadIfChanged();
             string id;
             do id = "srv-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
             while (_keys.Any(k => k.Id == id));
@@ -84,6 +108,7 @@ public sealed class KeyStore
     {
         lock (_gate)
         {
+            ReloadIfChanged();
             var k = _keys.FirstOrDefault(x => x.Id == id);
             if (k is null) return false;
             k.Enabled = enabled;
@@ -96,6 +121,7 @@ public sealed class KeyStore
     {
         lock (_gate)
         {
+            ReloadIfChanged();
             var k = _keys.FirstOrDefault(x => x.Id == id);
             var clean = CleanLabel(label);
             if (k is null || clean.Length == 0) return false;
@@ -109,6 +135,7 @@ public sealed class KeyStore
     {
         lock (_gate)
         {
+            ReloadIfChanged();
             if (_keys.RemoveAll(x => x.Id == id) == 0) return false;
             Save();
             return true;

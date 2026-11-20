@@ -70,6 +70,45 @@ public class KeyStoreAndVerifierTests
     }
 
     [Fact]
+    public void Running_store_sees_cli_disable_and_remove()
+    {
+        // The service and the CLI each have their own KeyStore on one keys.json (CLI = a second process).
+        var (_, ks, _, issued, dir) = Make();
+        using var _d = dir;
+        var cli = new KeyStore(ks.Path);
+        Assert.True(cli.SetEnabled(issued.Id, false));
+        File.SetLastWriteTimeUtc(ks.Path, DateTime.UtcNow.AddSeconds(5));
+        Assert.False(ks.Find(issued.Id)!.Enabled);
+        var cli2 = new KeyStore(ks.Path);
+        var added = cli2.Add("France");
+        Assert.True(cli2.Remove(issued.Id));
+        File.SetLastWriteTimeUtc(ks.Path, DateTime.UtcNow.AddSeconds(10));
+        Assert.Null(ks.Find(issued.Id));
+        Assert.NotNull(ks.Find(added.Id));
+        // A change made by the service itself is kept (and written) as before.
+        Assert.True(ks.SetEnabled(added.Id, false));
+        Assert.False(new KeyStore(ks.Path).Find(added.Id)!.Enabled);
+    }
+
+    [Fact]
+    public void Forwarded_for_uses_the_entry_added_by_the_local_proxy()
+    {
+        var o = new MasterOptions { TrustForwardedFor = true };
+        var h = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        h.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
+        h.Request.Headers["X-Forwarded-For"] = "1.2.3.4, 203.0.113.9";
+        Assert.Equal("203.0.113.9", Exvs2.Master.Web.MasterApi.ClientAddress(h, o));
+        h.Request.Headers["X-Forwarded-For"] = "203.0.113.10";
+        Assert.Equal("203.0.113.10", Exvs2.Master.Web.MasterApi.ClientAddress(h, o));
+        o.TrustForwardedFor = false;
+        Assert.Equal("127.0.0.1", Exvs2.Master.Web.MasterApi.ClientAddress(h, o));
+        var remote = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        remote.Connection.RemoteIpAddress = System.Net.IPAddress.Parse("198.51.100.7");
+        remote.Request.Headers["X-Forwarded-For"] = "1.2.3.4";
+        Assert.Equal("198.51.100.7", Exvs2.Master.Web.MasterApi.ClientAddress(remote, new MasterOptions { TrustForwardedFor = true }));
+    }
+
+    [Fact]
     public void Valid_signature_is_accepted_once_then_replay_refused()
     {
         var (v, _, clock, issued, dir) = Make();
