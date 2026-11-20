@@ -16,7 +16,8 @@
 #
 # Never uploaded or deleted: ServerInfinite.db* (card data/secrets), mms_nodeids.json, tag_invites.json (partner
 # codes), friends.json (friendships / blocks), friends_outbox.json, leaderboard*.json / leaderboard_salt.txt (global
-# leaderboards, 2026-11-16), tag_server_id.txt, Logs/ - they live only on the VPS. tag_invites.json, friends.json and
+# leaderboards, 2026-11-16), tag_server_id.txt, master_server*.key (master list keys), Data/ (federation identity key +
+# peer cache, 2026-11-20: the server id is the key's hash, so losing it breaks peering), Logs/ - they live only on the VPS. tag_invites.json, friends.json and
 # leaderboard.json are also copied to <name>.bak-<timestamp> before every upload.
 # Security (2026-11-15): server.json gets Security.AccessMode=PublicMatchmaker if it has no AccessMode (internet may
 # reach only /match, /mms, /tag; the WebUI and card APIs answer loopback only) and is chmod 0640 root:exvs2mm.
@@ -89,10 +90,10 @@ echo "== upload to $HOST:/opt/exvs2-mm"
   [ -f leaderboard.json ] && cp -p leaderboard.json "leaderboard.json.bak-$ts" && echo "   backed up leaderboard.json -> leaderboard.json.bak-$ts"
   find . -mindepth 1 -maxdepth 1 ! -name "ServerInfinite.db*" ! -name mms_nodeids.json ! -name "tag_invites.json*" \
     ! -name "friends.json*" ! -name "friends_outbox.json*" ! -name "leaderboard*.json*" ! -name leaderboard_salt.txt \
-    ! -name tag_server_id.txt ! -name Logs ! -name Configurations -exec rm -rf {} +'
+    ! -name tag_server_id.txt ! -name "master_server*.key" ! -name Data ! -name Logs ! -name Configurations -exec rm -rf {} +'
 tar -C "$PUBDIR" --exclude=./Configurations --exclude='./ServerInfinite.db*' --exclude=./mms_nodeids.json --exclude=./Logs \
   --exclude='./tag_invites.json*' --exclude='./friends.json*' --exclude='./friends_outbox.json*' --exclude=./tag_server_id.txt \
-  --exclude='./leaderboard*.json*' --exclude=./leaderboard_salt.txt \
+  --exclude='./leaderboard*.json*' --exclude=./leaderboard_salt.txt --exclude='./master_server*.key' --exclude=./Data \
   -czf - . | "${SSH[@]}" 'tar -C /opt/exvs2-mm --no-same-owner -xzf -'
 "${SSH[@]}" "install -d -o root -g root -m 0755 /opt/exvs2-mm/Configurations"
 for f in kestrel server log; do
@@ -113,7 +114,7 @@ scp -q -i "$KEY" -o BatchMode=yes "$HERE/exvs2-mm.service" "root@$HOST:/etc/syst
 set -e
 cd /opt/exvs2-mm
 chown -R root:root . ; chown exvs2mm:exvs2mm . ; chmod 0755 Server-Infinite
-for f in ServerInfinite.db ServerInfinite.db-shm ServerInfinite.db-wal mms_nodeids.json tag_invites.json friends.json friends_outbox.json leaderboard.json leaderboard_salt.txt leaderboard_hidden.json tag_server_id.txt Logs; do [ -e "$f" ] && chown -R exvs2mm:exvs2mm "$f"; done
+for f in ServerInfinite.db ServerInfinite.db-shm ServerInfinite.db-wal mms_nodeids.json tag_invites.json friends.json friends_outbox.json leaderboard.json leaderboard_salt.txt leaderboard_hidden.json tag_server_id.txt master_server.key Data Logs; do [ -e "$f" ] && chown -R exvs2mm:exvs2mm "$f"; done
 chmod 0644 Configurations/kestrel.json Configurations/log.json
 chown root:exvs2mm Configurations/server.json; chmod 0640 Configurations/server.json   # holds the /tag shared secret
 systemctl daemon-reload; systemctl enable --now exvs2-mm; systemctl restart exvs2-mm
