@@ -111,7 +111,7 @@ public static class MasterApi
         });
 
         // ---------- signed server calls ----------
-        app.MapPost(MasterSigning.HeartbeatPath, async (HttpContext h, ServerRegistry reg, SignatureVerifier sig, MasterLimiters lim, ListCache cache,
+        app.MapPost(MasterSigning.HeartbeatPath, async (HttpContext h, ServerRegistry reg, KeyStore keys, SignatureVerifier sig, MasterLimiters lim, ListCache cache,
             IOptionsMonitor<MasterOptions> opt, ILoggerFactory lf) =>
         {
             var o = opt.CurrentValue;
@@ -122,7 +122,7 @@ public static class MasterApi
             try { req = JsonSerializer.Deserialize<HeartbeatRequest>(body, Json); }
             catch (JsonException) { req = null; }
             if (req is null) return Error(400, "bad heartbeat");
-            var res = reg.Upsert(check.ServerId!, check.Key!.Label, req, ClientAddress(h, o));
+            var res = reg.Upsert(check.ServerId!, check.Key!.Label, req, ClientAddress(h, o), id => keys.Find(id)?.Enabled == true);
             if (!res.Ok) return Error(res.Error!.Contains("another", StringComparison.Ordinal) ? 409 : res.Error.Contains("full", StringComparison.Ordinal) ? 503 : 400, res.Error!);
             cache.Clear();
             return Results.Json(new HeartbeatReply

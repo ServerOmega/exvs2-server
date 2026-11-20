@@ -70,7 +70,7 @@ public sealed class ServerRegistry
 
     private static int Count(int n) => Math.Clamp(n, 0, CountMax);
 
-    public UpsertResult Upsert(string serverId, string fallbackName, HeartbeatRequest req, string remoteAddress)
+    public UpsertResult Upsert(string serverId, string fallbackName, HeartbeatRequest req, string remoteAddress, Func<string, bool>? keyActive = null)
     {
         var o = _opt();
         var warnings = new List<string>();
@@ -98,7 +98,11 @@ public sealed class ServerRegistry
         var now = _clock.UtcNow;
         lock (_gate)
         {
-            var dup = _entries.Values.FirstOrDefault(e => e.Id != serverId && e.Endpoint == endpoint && !IsStale(e, now, o));
+            // [exvs2-lobbies 2026-11-20] A registration whose key was removed or disabled (e.g. "keys remove" on the CLI, then
+            // a new key for the same server) no longer holds its endpoint, so a re-issued key works at once instead of
+            // getting 409 until the old row is forgotten.
+            var dup = _entries.Values.FirstOrDefault(e => e.Id != serverId && e.Endpoint == endpoint && !IsStale(e, now, o)
+                && (keyActive?.Invoke(e.Id) ?? true));
             if (dup is not null) return new(false, "another registered server already uses this endpoint", warnings, false);
             if (!_entries.TryGetValue(serverId, out var entry))
             {

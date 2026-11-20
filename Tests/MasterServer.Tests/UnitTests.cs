@@ -330,6 +330,18 @@ public class RegistryTests
     }
 
     [Fact]
+    public void Endpoint_of_a_removed_or_disabled_key_is_free_for_a_reissued_key()
+    {
+        var r = Reg();
+        Assert.True(r.Upsert("srv-a", "a", Hb("A", "same.example.net:28080"), "x").Ok);
+        // srv-a's key was removed (CLI) and srv-b issued for the same server: no 409 while srv-a's row is still fresh.
+        var res = r.Upsert("srv-b", "b", Hb("A", "same.example.net:28080"), "x", id => id != "srv-a");
+        Assert.True(res.Ok, res.Error);
+        // An active key still keeps its endpoint.
+        Assert.False(r.Upsert("srv-c", "c", Hb("C", "same.example.net:28080"), "x", _ => true).Ok);
+    }
+
+    [Fact]
     public void Private_endpoint_refused_by_default()
     {
         var r = Reg();
