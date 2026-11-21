@@ -30,4 +30,37 @@ public class CurrentRoomController : ControllerBase
         Response.Headers.CacheControl = "no-store";
         return room is null ? Ok(new { inRoom = false }) : Ok(new { inRoom = true, room });
     }
+
+    /// <summary>
+    /// [2026-11-21 live ping] POST /tag/room/ping: a Client reports P2P RTTs for seats in a room, keyed by the
+    /// per-room serial hash (never the raw serial). Same X-Tag-Secret as GET. Unknown rooms or keys are ignored.
+    /// </summary>
+    [HttpPost("ping")]
+    public IActionResult Ping([FromBody] RoomPingBody? body)
+    {
+        if (body is null || body.RoomId == 0 || body.Seats is null || body.Seats.Count == 0) return BadRequest();
+        var seats = new List<(string Sk, int RttMs, int? MaxMs)>();
+        foreach (var s in body.Seats.Take(8))
+        {
+            if (s.Sk is not { Length: 16 }) continue;
+            seats.Add((s.Sk, s.RttMs, s.MaxRttMs));
+        }
+        if (seats.Count == 0) return BadRequest();
+        _mm.NoteRoomPings(body.RoomId, seats, Now());
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new { ok = true, n = seats.Count });
+    }
+}
+
+public sealed class RoomPingBody
+{
+    public uint RoomId { get; set; }
+    public List<RoomPingSeat>? Seats { get; set; }
+}
+
+public sealed class RoomPingSeat
+{
+    public string? Sk { get; set; }
+    public int RttMs { get; set; }
+    public int? MaxRttMs { get; set; }
 }

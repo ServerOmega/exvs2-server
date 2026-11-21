@@ -33,7 +33,11 @@ public sealed record CurrentSeatView(
     [property: JsonPropertyName("classId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint ClassId,
     [property: JsonPropertyName("grade"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint Grade,
     [property: JsonPropertyName("pk"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PilotKey,
-    [property: JsonPropertyName("sk"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SerialKey);
+    [property: JsonPropertyName("sk"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SerialKey,
+    [property: JsonPropertyName("pingMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PingMs = null,
+    [property: JsonPropertyName("pingMaxMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PingMaxMs = null,
+    [property: JsonPropertyName("pingSource"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PingSource = null,
+    [property: JsonPropertyName("serverRttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ServerRttMs = null);
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
 /// again, the room is cancelled before anyone fetched it, the card goes out, or <see cref="Matchmaker.CurrentRoomMaxAge"/>).</summary>
@@ -55,6 +59,8 @@ public sealed partial class Matchmaker
     /// <summary>[current room] A room is forgotten this long after it formed even if nobody searched again (s).</summary>
     public double CurrentRoomMaxAge { get; set; } = 1200;
     public const int CurrentRoomMax = 2048;
+    /// <summary>[2026-11-21 live ping] A reported P2P ping is dropped this long after the last POST /tag/room/ping (s).</summary>
+    public double LivePingTtl { get; set; } = 5;
 
     private sealed class CurSeat
     {
@@ -67,6 +73,9 @@ public sealed partial class Matchmaker
         /// <summary>Profile / connection as another server reported them (remote seats only; local seats are read live).</summary>
         public SeatProfile? Pub;
         public PlayerConn? Conn;
+        /// <summary>[2026-11-21 live ping] P2P RTT a Client reported (by serial key), and when (Stopwatch seconds).</summary>
+        public int? GamePingMs, GamePingMaxMs;
+        public double GamePingAt;
     }
 
     private sealed class CurRoom
@@ -254,17 +263,45 @@ public sealed partial class Matchmaker
                 var home = s.Home == SelfHome ? "self" : s.Home is null ? "unknown" : "peer";
                 string? server = null;
                 if (s.Home is { } h) try { server = ServerName?.Invoke(h == "self" ? FedSelfId : h); } catch (Exception) { }
+                var sk = s.Serial.Length > 0 ? SeatSerialKey(cr.RoomId, s.Serial) : null;
+                int? gamePing = s.GamePingMs is int gp && now - s.GamePingAt <= LivePingTtl ? gp : null;
+                int? gameMax = gamePing is null ? null : s.GamePingMaxMs;
+                int? serverRtt = hidden ? null : (conn.RttMs is double rr && rr is >= 0 and <= 5000 ? (int)Math.Round(rr) : null);
                 seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
                     hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
                     hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Kind),
                     PlayerPresenceStore.NormBadge(pub?.Quality, "stable", "unstable", "unknown"),
                     hidden ? 0 : PresenceFlair.MsId(pub?.FavMsId ?? 0), hidden ? 0 : PresenceFlair.ClassId(pub?.ClassId ?? 0),
                     hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
-                    s.PilotKey, s.Serial.Length > 0 ? SeatSerialKey(cr.RoomId, s.Serial) : null));
+                    s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt));
             }
             string? hostName = null;
             if (cr.Host is { } host) try { hostName = ServerName?.Invoke(host == "self" ? FedSelfId : host); } catch (Exception) { }
             return new CurrentRoomView(cr.RoomId, cr.WorldName, cr.World, Math.Round(Math.Max(0, now - cr.At), 1), cr.Cross, hostName, seats);
+        }
+    }
+
+    /// <summary>
+    /// [2026-11-21 live ping] A Client is reporting P2P RTTs for seats in this room, keyed by the per-room serial
+    /// hash (never the raw serial). Unknown keys are ignored. Values last <see cref="LivePingTtl"/> seconds.
+    /// </summary>
+    public void NoteRoomPings(uint roomId, IReadOnlyList<(string Sk, int RttMs, int? MaxMs)> seats, double now)
+    {
+        if (roomId == 0 || seats.Count == 0) return;
+        lock (_gate)
+        {
+            if (!_curRooms.TryGetValue(roomId, out var cr)) return;
+            foreach (var (sk, rtt, max) in seats)
+            {
+                if (sk is not { Length: 16 } || !sk.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) continue;
+                var ms = Math.Clamp(rtt, 0, 5000);
+                var mx = max is int m ? Math.Clamp(m, 0, 5000) : (int?)null;
+                foreach (var s in cr.Seats)
+                {
+                    if (s.Serial.Length == 0 || SeatSerialKey(cr.RoomId, s.Serial) != sk) continue;
+                    s.GamePingMs = ms; s.GamePingMaxMs = mx; s.GamePingAt = now;
+                }
+            }
         }
     }
 
