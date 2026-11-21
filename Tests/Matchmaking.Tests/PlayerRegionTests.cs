@@ -249,4 +249,79 @@ public class PlayerRegionTests
         }
         finally { try { Directory.Delete(dir.FullName, true); } catch (IOException) { } }
     }
+
+    [Fact]
+    public void Range_file_maps_start_end_and_binary_searches()
+    {
+        var dir = Directory.CreateTempSubdirectory("geo-");
+        try
+        {
+            var file = Path.Combine(dir.FullName, "geo.txt");
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("# start-end,CC");
+            sb.AppendLine("0.0.0.0-0.255.255.255,ZZ"); // skipped: no badge
+            sb.AppendLine("8.8.8.0-8.8.8.255,US");
+            sb.AppendLine("51.15.0.0-51.15.127.255,NL");
+            sb.AppendLine("168.95.0.0-168.95.255.255,TW");
+            sb.AppendLine("2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff,CA");
+            sb.AppendLine("2606:4700:4700::-2606:4700:4700:ffff:ffff:ffff:ffff:ffff,US");
+            // many adjacent /24s so a linear scan would still work, but this hits the mid/gap/end cases
+            for (var i = 0; i < 256; i++)
+                sb.AppendLine($"203.0.{i}.0-203.0.{i}.255,JP");
+            sb.AppendLine("198.51.100.0/24,EU"); // CIDR still accepted in the same file
+            File.WriteAllText(file, sb.ToString());
+            var look = ServerInfinite.PlayerList.CidrFileGeoRegionLookup.Load(file);
+            Assert.True(look.Count >= 256 + 5);
+            Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("8.8.8.8")));
+            Assert.Equal("EU", look.RegionOf(System.Net.IPAddress.Parse("51.15.1.1")));
+            Assert.Equal("TWN", look.RegionOf(System.Net.IPAddress.Parse("168.95.1.1")));
+            Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2001:4860:4860::8888")));
+            Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2606:4700:4700::1111")));
+            Assert.Equal("JP", look.RegionOf(System.Net.IPAddress.Parse("203.0.0.1")));
+            Assert.Equal("JP", look.RegionOf(System.Net.IPAddress.Parse("203.0.127.0")));
+            Assert.Equal("JP", look.RegionOf(System.Net.IPAddress.Parse("203.0.255.255")));
+            Assert.Equal("EU", look.RegionOf(System.Net.IPAddress.Parse("198.51.100.2")));
+            Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("9.9.9.9")));
+            Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("0.1.2.3"))); // ZZ
+            Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("::ffff:8.8.8.8")));
+            Assert.Equal("", look.RegionOf(System.Net.IPAddress.Loopback));
+            var path = ServerInfinite.PlayerList.CidrFileGeoRegionLookup.ResolvePath("", "/opt/exvs2-mm");
+            Assert.Equal(Path.GetFullPath("/opt/exvs2-mm/Data/geoip-regions.txt"), path);
+            Assert.Equal("/abs/geo.txt", ServerInfinite.PlayerList.CidrFileGeoRegionLookup.ResolvePath("/abs/geo.txt", "/opt"));
+        }
+        finally { try { Directory.Delete(dir.FullName, true); } catch (IOException) { } }
+    }
+
+    [Fact]
+    public void Dbip_converted_file_if_present_maps_known_public_ips()
+    {
+        var path = FindGeoIpFile();
+        if (path is null)
+            return; // optional: only when tools/update-dbip-geoip.py has been run
+        var look = ServerInfinite.PlayerList.CidrFileGeoRegionLookup.Load(path);
+        Assert.True(look.Count > 100_000, "expected a full-world converted file, got " + look.Count);
+        Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("8.8.8.8")));
+        Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("9.9.9.9")));
+        Assert.Equal("AUS", look.RegionOf(System.Net.IPAddress.Parse("1.1.1.1"))); // Cloudflare anycast, AU in Lite
+        Assert.Equal("AUS", look.RegionOf(System.Net.IPAddress.Parse("1.0.0.1")));
+        Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2001:4860:4860::8888"))); // Lite: CA, still NA
+        Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2606:4700:4700::1111")));
+        Assert.Equal("TWN", look.RegionOf(System.Net.IPAddress.Parse("168.95.1.1")));
+        Assert.Equal("EU", look.RegionOf(System.Net.IPAddress.Parse("51.15.1.1")));
+        Assert.Equal("", look.RegionOf(System.Net.IPAddress.Loopback));
+        Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("10.0.0.1")));
+        Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("192.168.1.10")));
+    }
+
+    private static string? FindGeoIpFile()
+    {
+        var env = Environment.GetEnvironmentVariable("EXVS2_GEOIP_FILE");
+        if (!string.IsNullOrWhiteSpace(env) && File.Exists(env)) return env;
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent)
+        {
+            var p = Path.Combine(d.FullName, "Data", "geoip-regions.txt");
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
 }

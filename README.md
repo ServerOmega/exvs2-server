@@ -44,3 +44,16 @@
 ## 特别鸣谢
 - 感谢 **build** 提供的列表与图包资源
 - 感谢 **白夜白** 为完善路线模式相关内容的工作
+
+## Auto region / GeoIP (exvs2-lobbies)
+
+Player **Auto** region uses [DB-IP IP to Country Lite](https://db-ip.com/db/lite.php) (CC BY 4.0).
+[IP Geolocation by DB-IP](https://db-ip.com).
+
+The monthly CSV is not committed here (see `NOTICE`). Fetch and convert it with:
+
+    python3 tools/update-dbip-geoip.py --deploy /path/to/publish
+
+This writes `Data/geoip-regions.txt` (gitignored) next to the server binary. Empty
+`PlayerList.GeoIpFile` uses that default path; if the file is missing, Auto shows
+no chip rather than the server's region. Details: `docs/REGIONS.md`.

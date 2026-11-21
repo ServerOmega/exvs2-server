@@ -86,12 +86,17 @@ As of 2026-11-21, a player's default region is **Auto**: the matchmaker maps the
 
 **None** still hides the chip. A manual code still wins. Auto with no lookup result shows no chip — it does **not** fall back to the matchmaking server's region (that stays on the list's top-level `region`, shown in the Client as e.g. "via TWN").
 
-### GeoIP database (operator-supplied, not bundled)
+### GeoIP database (DB-IP IP to Country Lite)
 
-Set `CardServerConfig.PlayerList.GeoIpFile` to a text file of `cidr,CC` or `cidr,REGION` lines (`#` comments allowed), for example `203.0.113.0/24,US` or `2001:db8::/32,JP`. This repository does not ship a database because the common ones need a license or attribution:
+Auto uses [DB-IP IP to Country Lite](https://db-ip.com/db/lite.php), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Required credit: [IP Geolocation by DB-IP](https://db-ip.com). The matchmaker web UI footer carries that link; see also `NOTICE` and the README.
 
-1. **MaxMind GeoLite2-Country** (`.mmdb`) — accurate and widely used, but you must create a free MaxMind account and accept their license; the database cannot be redistributed here, and downloads need a license key. Convert or adapt to the CIDR file (or later, an optional MMDB reader) on the operator's machine.
-2. **DB-IP IP to Country Lite** — CC-BY 4.0, monthly updates, can be redistributed with attribution. Convert their CSV to `cidr,CC` lines.
-3. **IP2Location LITE** — free with attribution and a download account; check their redistribution terms, then convert similarly.
+The monthly CSV is **not committed** (about 4.5 MiB gzipped, ~31 MiB uncompressed; the converted lookup file is also tens of megabytes). Fetch and convert it with:
 
-Until a file is configured, Auto cannot be resolved and those players show no region chip (not the server's EU/TWN/NA tag).
+    python3 tools/update-dbip-geoip.py                  # writes Data/geoip-regions.txt (gitignored)
+    python3 tools/update-dbip-geoip.py --deploy DIR     # also copies to DIR/Data/geoip-regions.txt
+
+Run that again each month. The converted file is `start-end,CC` lines (CIDR is also accepted) plus a header with the month and the credit. ISO countries are mapped to badge codes at load (`US`/`CA` → `NA`, `TW` → `TWN`, EU countries → `EU`, `JP` → `JP`, …) by `RegionCodes.FromCountry`. ZZ and private/loopback addresses are skipped. The matchmaker binary-searches the ranges, so a full-world file stays fast. The source IP is never logged, stored, or returned.
+
+`CardServerConfig.PlayerList.GeoIpFile` may point at a file explicitly. When it is empty, the server uses `Data/geoip-regions.txt` next to the binary. If that file is missing, Auto cannot be resolved and those players show no region chip (not the server's EU/TWN/NA tag).
+
+Other country databases (MaxMind GeoLite2, IP2Location LITE) can still be converted to the same `start-end,CC` or `cidr,CC` format if an operator prefers them; they are not what this tree fetches.

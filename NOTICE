@@ -1,0 +1,20 @@
+DB-IP IP to Country Lite
+https://db-ip.com/db/lite.php
+
+This product includes IP geolocation data from DB-IP (https://db-ip.com),
+licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+Required attribution:
+  IP Geolocation by DB-IP
+  https://db-ip.com
+
+The monthly CSV is not stored in this git repository (it is tens of megabytes
+uncompressed). Fetch and convert it with:
+
+  python3 tools/update-dbip-geoip.py [--deploy /path/to/publish]
+
+That writes Data/geoip-regions.txt (gitignored) next to the server binary, or
+into the deploy folder's Data/ directory. The matchmaker web UI footer credits
+DB-IP on every page. Addresses looked up for Auto region are never logged,
+stored, or returned.

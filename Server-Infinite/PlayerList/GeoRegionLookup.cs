@@ -39,37 +39,146 @@ public sealed class MapGeoRegionLookup : IGeoRegionLookup
 }
 
 /// <summary>
-/// Optional operator-supplied CIDR file (one "cidr,CC" or "cidr,REGION" line, # comments). Not a bundled GeoIP
-/// database — see docs/REGIONS.md for license options (MaxMind GeoLite, DB-IP Lite, IP2Location LITE).
+/// Operator-supplied lookup file used for Auto region (DB-IP Country Lite, converted by
+/// tools/update-dbip-geoip.py). Lines are <c>start-end,CC</c>, <c>cidr,CC</c>, or the same with a region code
+/// already in the second column. # comments allowed. Ranges are searched in log time so a monthly full-world
+/// file stays fast. See docs/REGIONS.md and NOTICE.
 /// </summary>
 public sealed class CidrFileGeoRegionLookup : IGeoRegionLookup
 {
-    private readonly List<(IPNetwork Net, string Region)> _rows;
+    public const string DefaultFileName = "geoip-regions.txt";
 
-    public CidrFileGeoRegionLookup(IEnumerable<(IPNetwork Net, string Region)> rows) =>
-        _rows = rows.ToList();
+    private readonly IpRange[] _v4;
+    private readonly IpRange[] _v6;
+
+    public int Count => _v4.Length + _v6.Length;
+
+    public CidrFileGeoRegionLookup(IEnumerable<(IPNetwork Net, string Region)> rows)
+        : this(FromNetworks(rows)) { }
+
+    private CidrFileGeoRegionLookup((List<IpRange> V4, List<IpRange> V6) built)
+    {
+        _v4 = Sort(built.V4);
+        _v6 = Sort(built.V6);
+    }
+
+    /// <summary>
+    /// Configured path if set, otherwise Data/geoip-regions.txt next to the server binary. Relative paths are
+    /// resolved from <paramref name="baseDir"/> (the publish folder by default).
+    /// </summary>
+    public static string ResolvePath(string? configured, string? baseDir = null)
+    {
+        var root = baseDir ?? AppContext.BaseDirectory;
+        var path = string.IsNullOrWhiteSpace(configured)
+            ? Path.Combine("Data", DefaultFileName)
+            : configured.Trim();
+        return Path.IsPathRooted(path) ? path : Path.GetFullPath(Path.Combine(root, path));
+    }
 
     public static CidrFileGeoRegionLookup Load(string path)
     {
-        var rows = new List<(IPNetwork, string)>();
-        foreach (var raw in File.ReadAllLines(path))
+        var v4 = new List<IpRange>(400_000);
+        var v6 = new List<IpRange>(400_000);
+        foreach (var raw in File.ReadLines(path))
         {
             var line = raw.Trim();
             if (line.Length == 0 || line.StartsWith('#')) continue;
             var p = line.Split(',', 2, StringSplitOptions.TrimEntries);
-            if (p.Length != 2 || !IPNetwork.TryParse(p[0], out var net)) continue;
+            if (p.Length != 2 || !TryBounds(p[0], out var start, out var end)) continue;
             var region = RegionCodes.Clean(p[1]) is { Length: > 0 } rc ? rc : RegionCodes.FromCountry(p[1]);
-            if (region.Length > 0) rows.Add((net, region));
+            if (region.Length == 0) continue;
+            var family = start.AddressFamily;
+            if (family != end.AddressFamily) continue;
+            var a = GeoRegion.ToInt(start);
+            var b = GeoRegion.ToInt(end);
+            if (a > b) (a, b) = (b, a);
+            (family == AddressFamily.InterNetwork ? v4 : v6).Add(new IpRange(a, b, region));
         }
-        return new CidrFileGeoRegionLookup(rows);
+        return new CidrFileGeoRegionLookup((v4, v6));
     }
 
     public string RegionOf(IPAddress? ip)
     {
         if (ip is null || GeoRegion.Unusable(ip)) return "";
-        foreach (var (net, region) in _rows)
-            if (net.Contains(ip)) return region;
-        return "";
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        var table = ip.AddressFamily == AddressFamily.InterNetwork ? _v4 : _v6;
+        return Search(table, GeoRegion.ToInt(ip));
+    }
+
+    private static UInt128 HostMask(int hostBits, int width)
+    {
+        if (hostBits <= 0) return 0;
+        if (hostBits >= width) return width >= 128 ? UInt128.MaxValue : ((UInt128)1 << width) - 1;
+        return ((UInt128)1 << hostBits) - 1;
+    }
+
+    private static (List<IpRange> V4, List<IpRange> V6) FromNetworks(IEnumerable<(IPNetwork Net, string Region)> rows)
+    {
+        var v4 = new List<IpRange>();
+        var v6 = new List<IpRange>();
+        foreach (var (net, region) in rows)
+        {
+            var r = RegionCodes.Clean(region);
+            if (r.Length == 0) continue;
+            var start = net.BaseAddress;
+            if (start.IsIPv4MappedToIPv6) start = start.MapToIPv4();
+            var width = start.GetAddressBytes().Length * 8;
+            var a = GeoRegion.ToInt(start);
+            var b = a | HostMask(width - net.PrefixLength, width);
+            (start.AddressFamily == AddressFamily.InterNetwork ? v4 : v6).Add(new IpRange(a, b, r));
+        }
+        return (v4, v6);
+    }
+
+    private static bool TryBounds(string token, out IPAddress start, out IPAddress end)
+    {
+        start = end = IPAddress.None;
+        if (IPNetwork.TryParse(token, out var net))
+        {
+            start = net.BaseAddress;
+            if (start.IsIPv4MappedToIPv6) start = start.MapToIPv4();
+            var width = start.GetAddressBytes().Length * 8;
+            var a = GeoRegion.ToInt(start);
+            var b = a | HostMask(width - net.PrefixLength, width);
+            end = GeoRegion.FromInt(b, start.AddressFamily);
+            return true;
+        }
+        var dash = token.LastIndexOf('-');
+        if (dash <= 0) return false;
+        return IPAddress.TryParse(token[..dash].Trim(), out start!)
+            && IPAddress.TryParse(token[(dash + 1)..].Trim(), out end!);
+    }
+
+    private static IpRange[] Sort(List<IpRange> rows)
+    {
+        rows.Sort((x, y) => x.Start.CompareTo(y.Start));
+        return rows.ToArray();
+    }
+
+    private static string Search(IpRange[] rows, UInt128 key)
+    {
+        var lo = 0;
+        var hi = rows.Length - 1;
+        var at = -1;
+        while (lo <= hi)
+        {
+            var mid = lo + (hi - lo) / 2;
+            if (rows[mid].Start <= key) { at = mid; lo = mid + 1; }
+            else hi = mid - 1;
+        }
+        return at >= 0 && key <= rows[at].End ? rows[at].Region : "";
+    }
+
+    private readonly struct IpRange
+    {
+        public readonly UInt128 Start, End;
+        public readonly string Region;
+        public IpRange(UInt128 start, UInt128 end, string region)
+        {
+            Start = start;
+            End = end;
+            Region = region;
+        }
     }
 }
 
@@ -125,5 +234,31 @@ public static class GeoRegion
     {
         if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
         return Convert.ToHexString(SHA256.HashData(ip.GetAddressBytes()));
+    }
+
+    /// <summary>Address as an unsigned integer (IPv4 in 32 bits, IPv6 in 128). For lookup tables only.</summary>
+    public static UInt128 ToInt(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        var b = ip.GetAddressBytes();
+        UInt128 v = 0;
+        foreach (var t in b) v = (v << 8) | t;
+        return v;
+    }
+
+    public static IPAddress FromInt(UInt128 value, AddressFamily family)
+    {
+        if (family == AddressFamily.InterNetwork)
+        {
+            var n = (uint)value;
+            return new IPAddress(new[] { (byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n });
+        }
+        var bytes = new byte[16];
+        for (var i = 15; i >= 0; i--)
+        {
+            bytes[i] = (byte)value;
+            value >>= 8;
+        }
+        return new IPAddress(bytes);
     }
 }

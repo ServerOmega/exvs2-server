@@ -397,10 +397,26 @@ try
     // [2026-11-20 region] the live config object: a region saved in Settings shows on /players at once
     builder.Services.AddSingleton<ServerInfinite.PlayerList.IGeoRegionLookup>(sp =>
     {
-        var path = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.GeoIpFile;
-        ServerInfinite.PlayerList.IGeoRegionLookup inner = string.IsNullOrWhiteSpace(path)
-            ? ServerInfinite.PlayerList.NullGeoRegionLookup.Instance
-            : ServerInfinite.PlayerList.CidrFileGeoRegionLookup.Load(path);
+        var configured = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.GeoIpFile;
+        var path = ServerInfinite.PlayerList.CidrFileGeoRegionLookup.ResolvePath(configured);
+        var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("GeoRegion");
+        ServerInfinite.PlayerList.IGeoRegionLookup inner;
+        if (File.Exists(path))
+        {
+            var loaded = ServerInfinite.PlayerList.CidrFileGeoRegionLookup.Load(path);
+            log.LogInformation(
+                "Auto region: loaded {Count} ranges from {File} (IP Geolocation by DB-IP, https://db-ip.com)",
+                loaded.Count, Path.GetFileName(path));
+            inner = loaded;
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(configured))
+                log.LogWarning("Auto region: GeoIpFile was not found; Auto badges will be blank");
+            else
+                log.LogInformation("Auto region: no Data/geoip-regions.txt; Auto badges will be blank until tools/update-dbip-geoip.py is run");
+            inner = ServerInfinite.PlayerList.NullGeoRegionLookup.Instance;
+        }
         return new ServerInfinite.PlayerList.CachedGeoRegionLookup(inner);
     });
     builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.PlayerPresenceStore

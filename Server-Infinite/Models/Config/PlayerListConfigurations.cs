@@ -44,9 +44,10 @@ public class PlayerListConfigurations
     public string HiddenFile { get; set; } = "playerlist_hidden.json";
 
     /// <summary>
-    /// [2026-11-21] Optional CIDR-to-country/region file used to resolve Auto (one "cidr,CC" or "cidr,REGION" line).
-    /// Empty = Auto cannot be detected (no chip, not the server's region). The file is supplied by the operator; this
-    /// tree does not bundle a GeoIP database (see docs/REGIONS.md for license options). Addresses are never written out.
+    /// [2026-11-21] Path to the Auto-region lookup file (start-end,CC or cidr,CC / region). Empty means
+    /// Data/geoip-regions.txt next to the server binary, produced by tools/update-dbip-geoip.py from DB-IP
+    /// Country Lite (not committed; see NOTICE and docs/REGIONS.md). If the file is missing, Auto cannot be
+    /// detected (no chip, not the server's region). Addresses are never written out.
     /// </summary>
     public string GeoIpFile { get; set; } = "";
 }

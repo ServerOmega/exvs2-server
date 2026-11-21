@@ -29,3 +29,8 @@ Thumbs.db
 # [2026-11-20 card sign-in] pass signing key and card registry (never commit)
 **/Data/hub-pass/
 **/issuer.key
+
+# [2026-11-21] DB-IP Country Lite converted lookup (fetched by tools/update-dbip-geoip.py; not committed)
+/Data/geoip-regions.txt
+**/dbip-country-lite-*.csv
+**/dbip-country-lite-*.csv.gz
