@@ -242,6 +242,26 @@ public class RegistryTests
     }
 
     [Fact]
+    public void Hub_address_is_cleaned_private_refused_and_card_signin_needs_a_key()   // [2026-11-20 card sign-in]
+    {
+        var r = Reg();
+        const string fp = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_ABCDE";
+        var a = Hb("A", "a.example.net"); a.Hub = new HubInfo { Host = "Hub.Example.NET", Port = 48100, CardSignin = true, HubKey = fp };
+        var b = Hb("B", "b.example.net"); b.Hub = new HubInfo { Host = "192.168.1.10", Port = 48100, CardSignin = true, HubKey = fp };
+        var c = Hb("C", "c.example.net"); c.Hub = new HubInfo { Host = "c-hub.example.net", Port = 48100, CardSignin = true, HubKey = "short" };
+        Assert.True(r.Upsert("srv-a", "a", a, "x").Ok);
+        var rb = r.Upsert("srv-b", "b", b, "x"); Assert.True(rb.Ok); Assert.Contains(rb.Warnings, w => w.Contains("public address"));
+        var rc = r.Upsert("srv-c", "c", c, "x"); Assert.True(rc.Ok); Assert.Contains(rc.Warnings, w => w.Contains("fingerprint"));
+        var rows = r.Query(new ListFilter(), _ => true).ToDictionary(x => x.Id);
+        Assert.Equal(("hub.example.net", 48100, true, fp), (rows["srv-a"].Hub!.Host, rows["srv-a"].Hub!.Port, rows["srv-a"].Hub!.CardSignin, rows["srv-a"].Hub!.HubKey));
+        Assert.Null(rows["srv-b"].Hub);
+        Assert.False(rows["srv-c"].Hub!.CardSignin);
+        Assert.Null(rows["srv-c"].Hub!.HubKey);
+        var json = System.Text.Json.JsonSerializer.Serialize(rows["srv-a"]);
+        Assert.DoesNotContain("token", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Region_code_and_caps_are_cleaned_listed_and_filterable()
     {
         var r = Reg();

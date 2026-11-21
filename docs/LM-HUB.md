@@ -78,3 +78,29 @@ bit (`chgrp exvs2hub /opt/exvs2-hub-seat && chmod 2770 /opt/exvs2-hub-seat`) and
 temp-file-and-rename, so they keep the folder's group and the list's mode). For "Apply to hub", add a sudoers rule such as
 `exvs2mm ALL=(root) NOPASSWD: /usr/bin/systemctl restart exvs2-hub-seat` and set
 `"RestartCommand": ["sudo","-n","/usr/bin/systemctl","restart","exvs2-hub-seat"]`.
+
+## Card sign-in (2026-11-20)
+
+Players who only have the master list can join the hub's LMs with their own card instead of the shared relay token.
+The matchmaker signs a short pass for a card that proves it holds its card key; the hub checks the pass and the card,
+and has per-card seat limits (standin docs/CARD-SIGNIN.md). The relay token keeps working for operators.
+
+`server.json` → `CardServerConfig.HubPass`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Serve `POST /hub/pass` and `GET /hub/pass-key` on the matchmaker port. Off = both 404. |
+| `IssuerId` | `""` | Name in the passes (empty = `mm-` + start of the key fingerprint). |
+| `KeyFile` | `Data/hub-pass/issuer.key` | Signing key, made on first start, owner-only. Under `Data/` so `deploy.sh` keeps it. Never copy it into a repo or backup. |
+| `CardsFile` | `Data/hub-pass/cards.json` | Pass ids seen (first/last seen, count) for the new-cards limit. |
+| `PassMinutes` | `15` | Pass lifetime (1-1440). |
+| `RequestsPerMinute` / `Burst` | `10` / `5` | Pass requests per address. |
+| `NewCardsPerIpPerDay` | `5` | Different new cards one address may register per day. |
+| `BannedCards` | `[]` | Pass ids that never get a pass. |
+
+The hub trusts this matchmaker with `--card-signin card-signin.json` containing
+`{"issuers":[{"url":"http://127.0.0.1:28080/hub/pass-key"}]}` (same box) or the `publicKey` from `GET /hub/pass-key`.
+Then copy the hub's printed key fingerprint into `MasterServer.HubKey`, set `ShareHub`, `HubHost`, `HubPort`.
+
+Order on a VPS: matchmaker with `HubPass.Enabled` (so the pass key exists) → hub restarted with `--card-signin` (prints
+its fingerprint) → matchmaker `MasterServer.ShareHub`/`HubKey` → master updated so it keeps the `hub` field.

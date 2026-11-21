@@ -78,6 +78,9 @@ public class CardServerConfig
     /// <summary>[exvs2-lobbies 2026-11-19] Optional master server publishing (docs/MASTER-SERVER.md). Off by default.</summary>
     public MasterServerConfigurations MasterServer { get; set; } = new();
 
+    /// <summary>[exvs2-lobbies 2026-11-20] Hub passes for card sign-in on relay hubs (docs/LM-HUB.md "Card sign-in"). Off by default.</summary>
+    public HubPassConfigurations HubPass { get; set; } = new();
+
     // exvs2-lobbies: first-run web setup and operator settings (launcher parity), 2026-11-18
     /// <summary>This server's display name (web page title, /setup step 1). Like the launcher's profile name.</summary>
     public string ServerName { get; set; } = "";

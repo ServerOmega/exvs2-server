@@ -72,6 +72,18 @@ public sealed class ServerRegistry
 
     private static int Count(int n) => Math.Clamp(n, 0, CountMax);
 
+    /// <summary>[2026-11-20 card sign-in] Hub address: a usable public host and port (private addresses only with
+    /// AllowPrivateEndpoints), else dropped with a warning. Card sign-in is listed only with a valid key fingerprint.</summary>
+    public static HubInfo? CleanHub(HubInfo? h, bool allowPrivate, List<string> warnings)
+    {
+        if (h is null) return null;
+        var c = h.Cleaned();
+        if (c is null) { warnings.Add("hub address is not a usable host and port; not listed"); return null; }
+        if (!allowPrivate && EndpointRules.IsPrivateHost(c.Host)) { warnings.Add("hub address must be a public address; not listed"); return null; }
+        if (h.CardSignin && !c.CardSignin) warnings.Add("card sign-in needs the hub's key fingerprint (43 characters); listed without card sign-in");
+        return c;
+    }
+
     public UpsertResult Upsert(string serverId, string fallbackName, HeartbeatRequest req, string remoteAddress, Func<string, bool>? keyActive = null)
     {
         var o = _opt();
@@ -98,6 +110,7 @@ public sealed class ServerRegistry
             ConnFilter = req.ConnFilter?.Cleaned(),
             RegionCode = RegionCodes.Clean(req.RegionCode),
             Caps = FedCaps.Clean(req.Caps),
+            Hub = CleanHub(req.Hub, o.AllowPrivateEndpoints, warnings),
         };
         var now = _clock.UtcNow;
         lock (_gate)
@@ -209,5 +222,6 @@ public sealed class ServerRegistry
         ConnFilter = e.Data.ConnFilter?.Cleaned(),
         RegionCode = RegionCodes.Clean(e.Data.RegionCode),
         Caps = FedCaps.Clean(e.Data.Caps),
+        Hub = e.Data.Hub?.Cleaned(),
     };
 }

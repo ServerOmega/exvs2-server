@@ -25,3 +25,7 @@ publish.ps1
 *.suo
 Thumbs.db
 .DS_Store
+
+# [2026-11-20 card sign-in] pass signing key and card registry (never commit)
+**/Data/hub-pass/
+**/issuer.key

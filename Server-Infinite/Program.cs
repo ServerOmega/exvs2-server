@@ -453,6 +453,10 @@ try
         sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<ServerInfinite.MasterList.IMasterHeartbeatSource>(),
         sp.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>(), builder.Environment.ContentRootPath,
         sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterServerService>>()));
+    // exvs2-lobbies 2026-11-20: hub passes for card sign-in on relay hubs (HubPass.*, off by default; docs/LM-HUB.md "Card sign-in")
+    builder.Services.AddSingleton(sp => new ServerInfinite.HubPass.HubPassService(
+        sp.GetRequiredService<IOptions<CardServerConfig>>().Value.HubPass, builder.Environment.ContentRootPath,
+        sp.GetRequiredService<ILogger<ServerInfinite.HubPass.HubPassService>>()));
     builder.Services.AddSingleton<ServerInfinite.PlayerList.PresenceSender>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.PlayerList.PresenceSender>());
     // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic
@@ -629,6 +633,14 @@ try
     });
     app.UseForwardedHeaders();
     // exvs2-lobbies 2026-11-18: until web setup is finished, the console only points the operator to /setup.
+    {
+        var hubPass = app.Services.GetRequiredService<ServerInfinite.HubPass.HubPassService>();
+        if (hubPass.Enabled)
+        {
+            Log.Information("HubPass on: issuer {Issuer}, pass key fingerprint {Fp} (hubs trust it via GET /hub/pass-key)", hubPass.Issuer, ServerInfinite.HubPass.HubPassCrypto.Fingerprint(hubPass.PublicKey));
+            app.Lifetime.ApplicationStopping.Register(hubPass.Flush);
+        }
+    }
     app.Lifetime.ApplicationStarted.Register(() =>
     {
         if (config.WebSetup.Completed) return;

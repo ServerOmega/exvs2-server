@@ -307,7 +307,17 @@ public sealed class MasterPublisher : IHostedService, IDisposable
             RegionCode = RegionCodes.Clean(cfg.RegionCode),
             Caps = new[] { FedCaps.MultiMaster }.Concat(FedExtraCaps?.Invoke() ?? Array.Empty<string>()).Distinct().ToList(),
             Descriptor = FedDescriptorSource?.Invoke(),
+            Hub = HubFor(cfg),
         };
+    }
+
+    /// <summary>[2026-11-20 card sign-in] The hub's public address when the operator shares it (ShareHub + a usable host);
+    /// card sign-in only with HubPass on and the hub's key fingerprint set. Never a token.</summary>
+    public static HubInfo? HubFor(CardServerConfig cfg)
+    {
+        var m = cfg.MasterServer;
+        if (!m.ShareHub || string.IsNullOrWhiteSpace(m.HubHost)) return null;
+        return new HubInfo { Host = m.HubHost.Trim(), Port = m.HubPort, HubKey = m.HubKey?.Trim(), CardSignin = cfg.HubPass.Enabled }.Cleaned();
     }
 
     private async Task Deregister(CancellationToken ct)

@@ -29,6 +29,14 @@ public class MasterServerConfigurations
     public bool Listed { get; set; } = true;
     /// <summary>Include the relay hub's public LMs (names and seat counts only).</summary>
     public bool ShareLms { get; set; } = true;
+    /// <summary>[2026-11-20 card sign-in] Publish the relay hub's public address so players with only the master list can
+    /// use it (off by default). Only host, port, the hub key fingerprint and "card sign-in on" are sent; never a token.</summary>
+    public bool ShareHub { get; set; }
+    /// <summary>The hub's public host name or IP (what players' Relay mode connects to).</summary>
+    public string HubHost { get; set; } = "";
+    public int HubPort { get; set; } = 48100;
+    /// <summary>The hub's key fingerprint (43 chars, printed by the hub at start with --card-signin). Needed to list card sign-in.</summary>
+    public string HubKey { get; set; } = "";
     /// <summary>Phase 2 (not active yet): offer to join shared queues once the master supports them.</summary>
     public bool SharedQueues { get; set; }
     /// <summary>Heartbeat interval; the master may ask for a different one.</summary>

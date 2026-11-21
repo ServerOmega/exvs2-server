@@ -34,6 +34,8 @@ public sealed class SecurityGuardMiddleware
     private readonly bool _publicPlayerList;
     private readonly bool _publicFederation;
     private readonly IpRateLimiter _fedLimiter;
+    private readonly bool _publicHubPass;
+    private readonly IpRateLimiter _hubPassLimiter;
     private readonly IpRateLimiter _warnLimiter = new(6, 3);   // at most a few "refused" lines per source per minute
 
     public SecurityGuardMiddleware(RequestDelegate next, IOptions<CardServerConfig> options, ILogger<SecurityGuardMiddleware> log)
@@ -58,6 +60,9 @@ public sealed class SecurityGuardMiddleware
         // [2026-11-20 federation] signed peer API; per-source cap on top of the per-peer bucket in FederationNode
         _publicFederation = cfg.Federation.Enabled;
         _fedLimiter = new IpRateLimiter(Math.Max(60, cfg.Federation.RequestsPerSecondPerPeer * 60 * 2), Math.Max(20, cfg.Federation.RequestsPerSecondPerPeer * 2));
+        // [2026-11-20 card sign-in] public POST /hub/pass and GET /hub/pass-key, own bucket
+        _publicHubPass = cfg.HubPass.Enabled;
+        _hubPassLimiter = new IpRateLimiter(Math.Max(1, cfg.HubPass.RequestsPerMinute), Math.Max(1, cfg.HubPass.Burst));
     }
 
     public AccessMode Mode => _mode;
@@ -68,7 +73,7 @@ public sealed class SecurityGuardMiddleware
         var path = context.Request.Path.Value ?? "/";
         var now = System.Diagnostics.Stopwatch.GetTimestamp() / TickFreq;
 
-        if (!NetworkAccess.IsAllowed(_mode, path, ip, _extra, _publicLeaderboard, _publicStatus, _publicPlayerList, _publicFederation))
+        if (!NetworkAccess.IsAllowed(_mode, path, ip, _extra, _publicLeaderboard, _publicStatus, _publicPlayerList, _publicFederation, _publicHubPass))
         {
             Refuse(context, StatusCodes.Status403Forbidden, ip, "not allowed from this network", now);
             return;
@@ -89,7 +94,8 @@ public sealed class SecurityGuardMiddleware
             : NetworkAccess.IsLeaderboardPath(path) ? _leaderboardLimiter
             : NetworkAccess.IsStatusPath(path) ? _statusLimiter
             : NetworkAccess.IsPlayersPath(path) ? _playersLimiter
-            : NetworkAccess.IsFederationPath(path) ? _fedLimiter : null;
+            : NetworkAccess.IsFederationPath(path) ? _fedLimiter
+            : NetworkAccess.IsHubPassPath(path) ? _hubPassLimiter : null;
         if (limiter != null && !(_exemptLoopback && NetworkAccess.IsLoopback(ip)) &&
             !limiter.TryAcquire(ip?.ToString() ?? "?", now))
         {
@@ -97,7 +103,8 @@ public sealed class SecurityGuardMiddleware
             Refuse(context, StatusCodes.Status429TooManyRequests, ip,
                 isTag ? "/tag rate limit" : NetworkAccess.IsLeaderboardPath(path) ? "/leaderboard rate limit"
                     : NetworkAccess.IsStatusPath(path) ? "/status rate limit"
-                    : NetworkAccess.IsPlayersPath(path) ? "/players rate limit" : "/match rate limit", now);
+                    : NetworkAccess.IsPlayersPath(path) ? "/players rate limit"
+                    : NetworkAccess.IsHubPassPath(path) ? "/hub/pass rate limit" : "/match rate limit", now);
             return;
         }
 

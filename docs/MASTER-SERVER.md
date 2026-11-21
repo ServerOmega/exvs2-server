@@ -121,6 +121,9 @@ section of `appsettings.json` (see `MasterOptions.cs`).
 | `ShareLms` | `true` | Include public LMs. |
 | `SharedQueues` | `false` | Phase 2 hint only; nothing changes yet. |
 | `HeartbeatSeconds` / `TimeoutSeconds` | `30` / `10` | The master's requested interval wins. |
+| `ShareHub` | `false` | [2026-11-20] Publish the relay hub's address so players can pick its LMs from the list. |
+| `HubHost` / `HubPort` | `""` / `48100` | The hub's public address (a name or public IP; private addresses are refused unless the master allows them). |
+| `HubKey` | `""` | The hub's key fingerprint (43 characters, printed by the hub at start with `--card-signin`). Needed for `cardSignin`. |
 
 ### Tests and end-to-end check
 
@@ -177,3 +180,12 @@ Goal: servers that opt in (`SharedQueues`) can match players across each other w
 - Server-Infinite can publish to several masters (`MasterServer.Urls`, docs/FEDERATION.md "F1 as built").
   [2026-11-20] Settings > Master server > "Extra master servers": paste each extra master's address and the key it
   issued (write-only; saved as `master_server.N.key`, owner-only). Removing one deletes its key file; the main key is never touched.
+
+## 2026-11-20: hub address and card sign-in
+
+With `ShareHub` on, heartbeats and list rows carry `hub: {host, port, cardSignin, hubKey}`. The master cleans it like the
+other fields: the host must be a name or a public IP (private only with `AllowPrivateEndpoints`), the port 1-65535, and
+`cardSignin` is kept only with a valid 43-character `hubKey`. No token, pass, key file or issuer secret is ever in it.
+`cardSignin` is true when `HubPass.Enabled` is on and `HubKey` is set.
+
+Card sign-in itself is docs/LM-HUB.md "Card sign-in"; the hub side is the standin's docs/CARD-SIGNIN.md.

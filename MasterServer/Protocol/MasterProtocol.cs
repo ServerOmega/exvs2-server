@@ -48,6 +48,44 @@ public sealed class HeartbeatRequest
     /// <summary>[2026-11-20 F2] The server's self-signed descriptor (FedDescriptor), stored and gossiped by masters that
     /// know it. Older masters ignore it.</summary>
     [JsonPropertyName("descriptor")] public JsonObject? Descriptor { get; set; }
+    /// <summary>[2026-11-20 card sign-in] The relay hub's public address (opt-in, MasterServer.ShareHub), so a player with
+    /// only the master list can fill in the hub. Never a token or code: only host, port, the hub's public key
+    /// fingerprint and whether it takes card sign-in (passes from this server's POST /hub/pass).</summary>
+    [JsonPropertyName("hub")] public HubInfo? Hub { get; set; }
+}
+
+/// <summary>[2026-11-20 card sign-in] Where a server's LM relay hub is, for the Client's Relay mode (docs/LM-HUB.md "Card sign-in").</summary>
+public sealed class HubInfo
+{
+    /// <summary>Host name or IP players connect to (no scheme, no port).</summary>
+    [JsonPropertyName("host")] public string Host { get; set; } = "";
+    [JsonPropertyName("port")] public int Port { get; set; } = 48100;
+    /// <summary>The hub accepts card sign-in (no relay token needed): get a pass from this server's endpoint + /hub/pass.</summary>
+    [JsonPropertyName("cardSignin")] public bool CardSignin { get; set; }
+    /// <summary>base64url(SHA-256(hub identity public key)), 43 chars; the Client checks the hub's handshake signature against it.</summary>
+    [JsonPropertyName("hubKey")] public string? HubKey { get; set; }
+
+    public static bool IsFingerprint(string? s) => s is { Length: 43 } && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    /// <summary>Host rule: a DNS name (letters, digits, '-', '.', at least one dot) or an IP literal, at most 253 chars.</summary>
+    public static string? CleanHost(string? raw)
+    {
+        var h = (raw ?? "").Trim().TrimEnd('.').ToLowerInvariant();
+        if (h.StartsWith('[') && h.EndsWith(']')) h = h[1..^1];
+        if (h.Length is 0 or > 253) return null;
+        if (System.Net.IPAddress.TryParse(h, out var ip)) return ip.ToString();
+        if (!h.Contains('.') || h.Split('.').Any(l => l.Length is 0 or > 63 || l.StartsWith('-') || l.EndsWith('-') || !l.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))) return null;
+        return h;
+    }
+
+    /// <summary>A cleaned copy, or null when the host or port is unusable. Card sign-in needs a valid key fingerprint.</summary>
+    public HubInfo? Cleaned()
+    {
+        var host = CleanHost(Host);
+        if (host is null || Port is < 1 or > 65535) return null;
+        var key = IsFingerprint(HubKey) ? HubKey : null;
+        return new HubInfo { Host = host, Port = Port, HubKey = key, CardSignin = CardSignin && key is not null };
+    }
 }
 
 /// <summary>[2026-11-20 F1] Capability tokens a server may announce (docs/FEDERATION.md section 12).</summary>
@@ -139,6 +177,8 @@ public sealed class ServerListEntry
     [JsonPropertyName("regionCode")] public string RegionCode { get; set; } = "";
     /// <summary>[2026-11-20 F1] Capability tokens (FedCaps).</summary>
     [JsonPropertyName("caps")] public List<string> Caps { get; set; } = new();
+    /// <summary>[2026-11-20 card sign-in] The server's relay hub (null = not shared).</summary>
+    [JsonPropertyName("hub")] public HubInfo? Hub { get; set; }
 }
 
 public sealed class ServerListReply
