@@ -1,0 +1,16 @@
+@* exvs2-lobbies 2026-11-19: small "new name" dialog (game folders). *@
+<MudDialog>
+    <DialogContent>
+        <MudTextField T="string" @bind-Value="Value" Label="@Title" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="30" Immediate="true" AutoFocus="true" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">@localizer["op_cancel"]</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@string.IsNullOrWhiteSpace(Value)" OnClick="() => Dialog.Close(DialogResult.Ok(Value))">@localizer["op_save"]</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public string Title { get; set; } = "";
+}

@@ -1,0 +1,119 @@
+using System.Text.Json;
+using Exvs2.Master.Auth;
+using Exvs2.Master.Registry;
+using Microsoft.Extensions.Options;
+
+namespace Exvs2.Master.Web;
+
+/// <summary>Operator page API (/api/operator/*): issue, disable, rename and remove server keys; see every
+/// registration (also unlisted and stale ones); forget a registration. POSTs need the X-Master-Operator header (CSRF).</summary>
+public static class OperatorApi
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private sealed record LoginBody(string? Password);
+    private sealed record LabelBody(string? Label);
+
+    private static bool Csrf(HttpContext h) => h.Request.Headers[OperatorAuth.CsrfHeader] == "1";
+
+    public static void Map(WebApplication app)
+    {
+        var g = app.MapGroup("/api/operator");
+
+        g.MapGet("/me", (HttpContext h, OperatorAuth auth) =>
+            Results.Json(new { @operator = auth.IsOperator(h), loopback = auth.IsLoopback(h), passwordSet = auth.PasswordSet }, Json));
+
+        g.MapPost("/login", async (HttpContext h, OperatorAuth auth, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
+        {
+            if (!Csrf(h)) return Results.StatusCode(403);
+            if (!lim.Login.TryTake(MasterApi.ClientAddress(h, opt.CurrentValue))) return Results.StatusCode(429);
+            LoginBody? b;
+            try { b = await JsonSerializer.DeserializeAsync<LoginBody>(h.Request.Body, Json); } catch (JsonException) { b = null; }
+            var tok = auth.Login(b?.Password);
+            if (tok is null) return Results.Json(new { ok = false, error = auth.PasswordSet ? "Wrong password." : "No operator password is set (run: set-password)." }, Json, statusCode: 401);
+            h.Response.Cookies.Append(OperatorAuth.Cookie, tok, new CookieOptions
+            {
+                HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = h.Request.IsHttps, Path = "/",
+                MaxAge = TimeSpan.FromHours(Math.Clamp(opt.CurrentValue.SessionHours, 1, 168)),
+            });
+            return Results.Json(new { ok = true }, Json);
+        });
+
+        g.MapPost("/logout", (HttpContext h, OperatorAuth auth) =>
+        {
+            if (!Csrf(h)) return Results.StatusCode(403);
+            auth.Logout(h.Request.Cookies[OperatorAuth.Cookie]);
+            h.Response.Cookies.Delete(OperatorAuth.Cookie);
+            return Results.Json(new { ok = true }, Json);
+        });
+
+        g.MapGet("/state", (HttpContext h, OperatorAuth auth, KeyStore keys, ServerRegistry reg, IOptionsMonitor<MasterOptions> opt, IClock clock) =>
+        {
+            if (!auth.IsOperator(h)) return Results.StatusCode(403);
+            var o = opt.CurrentValue;
+            var now = clock.UtcNow;
+            var entries = reg.All();
+            var keyList = keys.List();
+            return Results.Json(new
+            {
+                now,
+                settings = new
+                {
+                    o.HeartbeatSeconds, o.StaleAfterSeconds, o.ForgetAfterSeconds, o.AllowPrivateEndpoints, o.VerifyEndpoints, o.RequireVerified,
+                    o.MaxServers, o.ListRequestsPerMinute, o.HeartbeatsPerMinutePerServer, o.LatestServerVersion, o.LatestGameDataVersion,
+                },
+                keys = keyList.Select(k => new
+                {
+                    k.Id, k.Label, k.Enabled, k.CreatedAt,
+                    lastSeen = entries.FirstOrDefault(e => e.Id == k.Id)?.LastSeen,
+                }),
+                servers = entries.OrderBy(e => e.Data.Name, StringComparer.OrdinalIgnoreCase).Select(e => new
+                {
+                    e.Id, label = keyList.FirstOrDefault(k => k.Id == e.Id)?.Label ?? "(removed key)",
+                    keyEnabled = keyList.FirstOrDefault(k => k.Id == e.Id)?.Enabled == true,
+                    e.Data.Name, e.Data.Region, e.Data.Description, e.Endpoint, e.Data.Version, e.Data.GameVersion,
+                    e.Data.Online, e.Data.Searching, e.Data.InMatch, e.Data.Matches, lms = e.Data.Lms, e.Data.Listed, e.Data.SharedQueues,
+                    e.FirstSeen, e.LastSeen, ageSeconds = (int)(now - e.LastSeen).TotalSeconds, stale = reg.IsStale(e),
+                    e.Heartbeats, e.Verified, e.VerifyError, remote = e.RemoteAddress,
+                }),
+            }, Json);
+        });
+
+        g.MapPost("/keys", async (HttpContext h, OperatorAuth auth, KeyStore keys) =>
+        {
+            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            LabelBody? b;
+            try { b = await JsonSerializer.DeserializeAsync<LabelBody>(h.Request.Body, Json); } catch (JsonException) { b = null; }
+            var issued = keys.Add(b?.Label);
+            // The credential is shown once and never again.
+            return Results.Json(new { ok = true, issued.Id, issued.Label, credential = issued.Credential }, Json);
+        });
+
+        g.MapPost("/keys/{id}/{action}", async (HttpContext h, string id, string action, OperatorAuth auth, KeyStore keys, ServerRegistry reg, ListCache cache) =>
+        {
+            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            bool ok;
+            switch (action)
+            {
+                case "enable": ok = keys.SetEnabled(id, true); break;
+                case "disable": ok = keys.SetEnabled(id, false); break;
+                case "remove": ok = keys.Remove(id); reg.Remove(id); break;
+                case "rename":
+                    LabelBody? b;
+                    try { b = await JsonSerializer.DeserializeAsync<LabelBody>(h.Request.Body, Json); } catch (JsonException) { b = null; }
+                    ok = keys.Rename(id, b?.Label);
+                    break;
+                default: return Results.NotFound();
+            }
+            cache.Clear();
+            return ok ? Results.Json(new { ok = true }, Json) : Results.NotFound();
+        });
+
+        g.MapPost("/servers/{id}/forget", (HttpContext h, string id, OperatorAuth auth, ServerRegistry reg, ListCache cache) =>
+        {
+            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            cache.Clear();
+            return reg.Remove(id) ? Results.Json(new { ok = true }, Json) : Results.NotFound();
+        });
+    }
+}

@@ -1,0 +1,38 @@
+@using WebUIInfinite.Shared.Dto.Common
+<MudDialog>
+    <DialogContent>
+        <MudText>@localizer["team_delete_dialog_text"]</MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">@localizer["team_delete_dialog_cancel"]</MudButton>
+        <MudButton Color="Color.Error" Variant="Variant.Filled" OnClick="RemoveTeam">@localizer["team_delete_dialog_proceed"]</MudButton>
+    </DialogActions>
+</MudDialog>
+@code {
+    [CascadingParameter] 
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public EventCallback CallBackAfterDelete { get; set; }
+    
+    [Parameter]
+    public List<Team> TagTeams { get; set; } = new();
+
+    [Parameter]
+    public Team CurrentTeam { get; set; } = new();
+
+    /// <summary>Collects deleted ids so the save can delete the card's last team (an empty list alone is ignored).</summary>
+    [Parameter]
+    public List<uint>? DeletedTeamIds { get; set; }
+    
+    void Cancel() => MudDialog.Cancel();
+    
+    private async void RemoveTeam()
+    {
+        if (CurrentTeam.Id != 0 && DeletedTeamIds != null && !DeletedTeamIds.Contains(CurrentTeam.Id))
+            DeletedTeamIds.Add(CurrentTeam.Id);
+        TagTeams.RemoveAll(x => x.Id == CurrentTeam.Id);
+        await CallBackAfterDelete.InvokeAsync();
+        MudDialog.Close(DialogResult.Ok(true));
+    }
+}

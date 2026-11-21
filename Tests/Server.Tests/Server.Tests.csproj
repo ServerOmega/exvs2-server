@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- exvs2-lobbies 2026-11-16: card-server handler tests against a real (in-memory SQLite) database with all
+       migrations applied. Needs the Server-Infinite build: on Linux run
+       `dotnet test Tests/Server.Tests -p:LinuxHost=true`; on Windows `dotnet test Tests/Server.Tests`. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CS8618</NoWarn>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(LinuxHost)' == 'true'">
+    <TargetFramework>net9.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="protobuf-net" Version="3.2.45" />
+    <PackageReference Include="protobuf-net.AspNetCore" Version="3.2.12" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Server-Infinite\Server-Infinite.csproj" />
+  </ItemGroup>
+</Project>

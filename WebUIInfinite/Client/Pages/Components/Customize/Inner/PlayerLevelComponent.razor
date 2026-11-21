@@ -1,0 +1,44 @@
+@using WebUIInfinite.Client.Context.CustomizeCard
+
+<MudCard Outlined="true" Class="my-2" Elevation="5">
+    <MudCardHeader>
+        <MudText>@localizer["player_level_info"]</MudText>
+    </MudCardHeader>
+    <MudCardContent>
+        <MudGrid>
+            <MudItem xs="12" sm="3" Class="my-auto">
+                @{
+                    var levelImage = $"images/player_level/0/{CustomizeCardContext.PlayerLevelProfile.PlayerLevel}.webp";
+                }
+                @if (CustomizeCardContext.PlayerLevelProfile.PlayerLevel is >= 1 and <= 1000)
+                {
+                    <MudImage ObjectPosition="ObjectPosition.Center" Src="@levelImage" Width="150" Fluid="true" ObjectFit="ObjectFit.Cover"/>
+                }
+                <MudText Align="Align.Center">Lv. @CustomizeCardContext.PlayerLevelProfile.PlayerLevel</MudText>
+            </MudItem>
+            <MudItem xs="12" sm="9" Class="mx-auto my-auto">
+                @{
+                    var targetExp = CustomizeCardContext.PlayerLevelProfile.ExpRequirement.Round1Exp;
+                    var currentExp = CustomizeCardContext.PlayerLevelProfile.CurrentExp;
+                }
+                <MudProgressLinear Rounded="true" Color="Color.Tertiary" Striped="true" Size="Size.Large"
+                                   Min="0" Max="@(Math.Max(1u, targetExp))"
+                                   Value="@currentExp" Class="my-2"/>
+                <MudText Typo="Typo.subtitle2" Align="Align.Center">
+                    <b>EXP: @currentExp / @targetExp</b>
+                </MudText>
+            </MudItem>
+        </MudGrid>
+    </MudCardContent>
+</MudCard>
+
+@code {
+    [Parameter]
+    public CustomizeCardContext CustomizeCardContext { get; set; } = new();
+
+    [Parameter]
+    public bool EnableImagePreview { get; set; } = true;
+
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+}

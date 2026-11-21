@@ -1,0 +1,61 @@
+@* [2026-11-20 region] This server's region tag (docs/REGIONS.md), shown next to its players' names. Pre-filled with the
+   offline guess (time zone); the operator confirms by saving. "Look up" asks one outside service for this server's OWN
+   country (operator click only; never players' addresses). *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+
+<MudSelect T="string" Value="@(string.IsNullOrEmpty(Value) ? NoneKey : Value)" ValueChanged="@OnSelect" Label="@localizer["rg_label"]" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Class="mt-3">
+    <MudSelectItem T="string" Value="@NoneKey">@localizer["rg_none"]</MudSelectItem>
+    @foreach (var r in View.Regions)
+    {
+        <MudSelectItem T="string" Value="@r.Code"><b>@r.Code</b> · @r.Name <span class="mud-text-secondary" style="font-size:.8em">(@r.Covers)</span></MudSelectItem>
+    }
+</MudSelect>
+<MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2" Class="mt-1">
+    @if (!string.IsNullOrEmpty(View.RegionSuggestion))
+    {
+        <MudText Typo="Typo.caption">@string.Format(localizer[View.RegionSuggestionSource == "roomTimeZone" ? "rg_suggest_room" : "rg_suggest_system"], View.RegionSuggestion, View.RegionSuggestionDetail)</MudText>
+        @if (Value != View.RegionSuggestion)
+        {
+            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="@(() => OnChanged(View.RegionSuggestion))">@localizer["rg_use"]</MudButton>
+        }
+    }
+    else
+    {
+        <MudText Typo="Typo.caption">@localizer["rg_suggest_none"]</MudText>
+    }
+    <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="Lookup" StartIcon="@Icons.Material.Filled.TravelExplore">@localizer["rg_lookup"]</MudButton>
+</MudStack>
+@if (_lookup is not null)
+{
+    <MudText Typo="Typo.caption" Class="d-block" Color="@(_lookup.Success ? Color.Success : Color.Warning)">
+        @(_lookup.Success ? string.Format(localizer["rg_lookup_ok"], _lookup.Country, _lookup.Code) : string.Format(localizer["rg_lookup_fail"], _lookup.Error))
+    </MudText>
+}
+<MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["rg_help"]</MudText>
+
+@code {
+    [Parameter, EditorRequired] public OperatorSettingsView View { get; set; } = default!;
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    private bool _busy;
+    private RegionLookupResponse? _lookup;
+
+    // An empty value would leave the label sitting on top of "— none —"; use a key that is never a region code.
+    private const string NoneKey = "-";
+    private Task OnSelect(string v) => OnChanged(v == NoneKey ? "" : v);
+
+    private Task OnChanged(string v) { Value = v ?? ""; return ValueChanged.InvokeAsync(Value); }
+
+    private async Task Lookup()
+    {
+        _busy = true;
+        _lookup = await Api.Send<RegionLookupResponse>(HttpMethod.Post, "ui/operator/master/region-lookup", new { })
+                  ?? new RegionLookupResponse { Error = "no answer" };
+        _busy = false;
+        // Pre-select only; nothing is saved until the operator saves.
+        if (_lookup.Success && _lookup.Code.Length > 0) await OnChanged(_lookup.Code);
+    }
+}

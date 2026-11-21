@@ -1,0 +1,9 @@
+@* exvs2-lobbies 2026-11-18: seat map legend *@
+<MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-3">
+    @foreach (var s in new[] { "Free", "Taken", "Held", "Yours", "Full" })
+    {
+        <MudTooltip Text="@localizer[$"lmb_legend_{s}"]">
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Style="@($"border-color: {LmSeatGrid.Color(s)}; color: {LmSeatGrid.Color(s)}")">@localizer[$"lmb_seat_{s}"]</MudChip>
+        </MudTooltip>
+    }
+</MudStack>

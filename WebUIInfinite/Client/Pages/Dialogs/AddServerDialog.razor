@@ -1,0 +1,77 @@
+@* exvs2-lobbies 2026-11-19: server browser "Add server". The operator adds to the shared list (Settings); everyone else
+   keeps their own list in this browser. The address is checked through this server first (players: public addresses
+   only, a few checks a minute). *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.AddCircleOutline" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@localizer["sb_add_title"]</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-3">@localizer[IsOperator ? "sb_add_help_op" : "sb_add_help_player"]</MudText>
+        <MudTextField T="string" @bind-Value="_name" Label="@localizer["sb_add_name"]" Placeholder="LA (Los Angeles)" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="60" Immediate="true" AutoFocus="true" />
+        <MudTextField T="string" @bind-Value="_url" Label="@localizer["sb_add_url"]" Placeholder="la.example.org:28090" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Class="mt-2"
+                      HelperText="@localizer["sb_add_url_help"]" autocomplete="off" TextChanged="_ => _checked = null" />
+        <MudSelect T="string" Value="@(_region.Length == 0 ? "auto" : _region)" ValueChanged="@((string v) => _region = v == "auto" ? "" : v)" Label="@localizer["sb_add_region"]" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Class="mt-2">
+            <MudSelectItem T="string" Value="@("auto")">@localizer["sb_region_auto"]</MudSelectItem>
+            @foreach (var r in RegionDialog.Known) { <MudSelectItem T="string" Value="@r.Code">@r.Code — @r.Label</MudSelectItem> }
+        </MudSelect>
+        @if (_checked is { } c)
+        {
+            <MudAlert Severity="@(c.Success ? Severity.Success : c.Status is "Blocked" or "Invalid" or "RateLimited" ? Severity.Error : Severity.Warning)" Dense="true" Class="mt-3">
+                @(c.Success ? string.Format(localizer["sb_check_ok"], c.Item?.Online ?? 0, c.Item?.PingMs ?? 0) : c.Message ?? c.Status)
+            </MudAlert>
+            @if (!c.Success && CanAddAnyway)
+            {
+                <MudText Typo="Typo.caption" Class="d-block">@localizer["sb_add_anyway_help"]</MudText>
+            }
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">@localizer["op_cancel"]</MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(_busy || !Ready)" OnClick="Check">@localizer["sb_check"]</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !Ready || (_checked is { Success: false } && !CanAddAnyway))" OnClick="AddClicked">
+            @localizer[_checked is { Success: false } ? "sb_add_anyway" : IsOperator ? "sb_add_shared" : "sb_add_mine"]
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter] public bool IsOperator { get; set; }
+
+    public sealed record Added(string Name, string Url, string Region, ServerBrowserItem? Item);
+
+    private string _name = "", _url = "", _region = "";
+    private ServerProbeResponse? _checked;
+    private bool _busy;
+
+    private bool Ready => _name.Trim().Length > 0 && _url.Trim().Length > 0;
+    private bool CanAddAnyway => _checked is { Status: "Offline" or "Unknown" };
+
+    private async Task Check()
+    {
+        _busy = true;
+        _checked = await Api.Send<ServerProbeResponse>(HttpMethod.Post, "ui/servers/probe", new ServerProbeRequest { Name = _name.Trim(), Url = _url.Trim(), Region = _region })
+                   ?? new ServerProbeResponse { Status = "Unknown", Message = localizer["lmb_unavailable"] };
+        _busy = false;
+    }
+
+    /// <summary>Checks first. A failed check turns the button into "Add anyway" (Offline / Unknown only): clicking it confirms.</summary>
+    private async Task AddClicked()
+    {
+        if (_checked is null)
+        {
+            await Check();
+            if (_checked is not { Success: true }) return;
+        }
+        if (_checked is { Success: true } || CanAddAnyway)
+            Dialog.Close(DialogResult.Ok(new Added(_name.Trim(), _url.Trim(), _region, _checked?.Item)));
+    }
+}

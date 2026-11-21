@@ -1,0 +1,2080 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="index_update" xml:space="preserve">
+    <value>アップデート情報はこちら: </value>
+  </data>
+  <data name="index_warn" xml:space="preserve">
+    <value>このプロジェクトはオープンソースであり、今後も永続的に無料でアクセス可能です。収益化を試みる行為は本プロジェクトの方針に反しており、専用のプラットフォームを通じて速やかに報告してください。</value>
+  </data>
+  <data name="accesscode" xml:space="preserve">
+    <value>Access Code</value>
+  </data>
+  <data name="cardid" xml:space="preserve">
+    <value>Card ID</value>
+  </data>
+  <data name="cards" xml:space="preserve">
+    <value>カード</value>
+  </data>
+  <data name="darktheme" xml:space="preserve">
+    <value>ダークテーマ</value>
+  </data>
+  <data name="enteraccesscode" xml:space="preserve">
+    <value>Enter Access Code</value>
+  </data>
+  <data name="fromcardini" xml:space="preserve">
+    <value>from card.ini</value>
+  </data>
+  <data name="home" xml:space="preserve">
+    <value>Home</value>
+  </data>
+  <data name="id" xml:space="preserve">
+    <value>Id</value>
+  </data>
+  <data name="lighttheme" xml:space="preserve">
+    <value>ライトテーマ</value>
+  </data>
+  <data name="cardseditoptions" xml:space="preserve">
+    <value>プレイヤー設定</value>
+  </data>
+  <data name="customizationheader" xml:space="preserve">
+    <value>カスタマイズ設定</value>
+  </data>
+  <data name="saveall" xml:space="preserve">
+    <value>全て保存</value>
+  </data>
+
+  <!-- Title Domain -->
+  <data name="titles" xml:space="preserve">
+    <value>称号</value>
+  </data>
+  <data name="titles_textid" xml:space="preserve">
+     <value>文字ID</value>
+  </data>
+  <data name="titles_backgroundid" xml:space="preserve">
+    <value>背景ID</value>
+  </data>
+  <data name="titles_effectid" xml:space="preserve">
+    <value>ワンポイントエフェクトID</value>
+  </data>
+  <data name="titles_ornamentid" xml:space="preserve">
+    <value>オーナメントID</value>
+  </data>
+  <data name="titles_hint" xml:space="preserve">
+    <value>詳細は:</value>
+  </data>
+  <data name="titles_hintbackground" xml:space="preserve">
+    <value>背景</value>
+  </data>
+  <data name="titles_hinteffect" xml:space="preserve">
+    <value>ワンポイントエフェクト</value>
+  </data>
+  <data name="titles_hintornament" xml:space="preserve">
+    <value>オーナメント</value>
+  </data>
+  <data name="titles_hinttext" xml:space="preserve">
+    <value>文字</value>
+  </data>
+  <data name="default_titles" xml:space="preserve">
+    <value>デフォルト称号</value>
+  </data>
+  <data name="triad_titles" xml:space="preserve">
+    <value>トライアドバトル称号</value>
+  </data>
+  <data name="class_match_titles" xml:space="preserve">
+    <value>クラスマッチ称号</value>
+  </data>
+  <data name="titles_title" xml:space="preserve">
+    <value>称号</value>
+  </data>
+  <data name="titles_background" xml:space="preserve">
+    <value>背景</value>
+  </data>
+  <data name="titles_effect" xml:space="preserve">
+    <value>ワンポイントエフェクト</value>
+  </data>
+  <data name="titles_ornament" xml:space="preserve">
+    <value>オーナメント</value>
+  </data>
+  <data name="title_custom_text" xml:space="preserve">
+    <value>カスタム称号</value>
+  </data>
+  <data name="dialogtitle_changetitle" xml:space="preserve">
+    <value>称号設定</value>
+  </data>
+  <data name="dialogtitle_changebackground" xml:space="preserve">
+    <value>背景設定</value>
+  </data>
+  <data name="dialogtitle_changeeffect" xml:space="preserve">
+    <value>ワンポイントエフェクト設定</value>
+  </data>
+  <data name="dialogtitle_changeornament" xml:space="preserve">
+    <value>オーナメント設定</value>
+  </data>
+  <data name="unknown_title" xml:space="preserve">
+    <value>Unknown Title</value>
+  </data>
+  <data name="unknown_background" xml:space="preserve">
+    <value>Unknown Background</value>
+  </data>
+  <data name="unknown_effect" xml:space="preserve">
+    <value>Unknown Effect</value>
+  </data>
+  <data name="unknown_ornament" xml:space="preserve">
+    <value>Unknown Ornament</value>
+  </data>
+
+  <!-- Validation Domain -->
+  <data name="validateplayername" xml:space="preserve">
+    <value>プレイヤーネーム</value>
+  </data>
+  <data name="validate_custom_title" xml:space="preserve">
+    <value>カスタム称号</value>
+  </data>
+  <data name="validation_invalidchar" xml:space="preserve">
+    <value>に無効な文字が含まれています！</value>
+  </data>
+  <data name="validation_length_1" xml:space="preserve">
+    <value>は最大</value>
+  </data>
+  <data name="validation_length_2" xml:space="preserve">
+    <value>文字までです!</value>
+  </data>
+  <data name="validation_required" xml:space="preserve">
+    <value>は空にできません!</value>
+  </data>
+
+  <!-- BGM Dialog -->
+  <data name="bgm_dialog_name" xml:space="preserve">
+    <value>曲名</value>
+  </data>
+  <data name="bgm_dialog_series" xml:space="preserve">
+    <value>シリーズ</value>
+  </data>
+  <data name="bgm_custom_id" xml:space="preserve">
+    <value>カスタム BGM ID</value>
+  </data>
+
+  <!-- General Info UI -->
+  <data name="generalcardinfo" xml:space="preserve">
+    <value>カードの基本情報</value>
+  </data>
+  <data name="playername" xml:space="preserve">
+    <value>プレイヤーネーム</value>
+  </data>
+  <data name="playerrecorddisplay" xml:space="preserve">
+    <value>戦績表示設定</value>
+  </data>
+  <data name="playerleveldisplay" xml:space="preserve">
+    <value>プレイヤーレベル表示設定</value>
+  </data>
+  <data name="bgmlistorder" xml:space="preserve">
+    <value>対戦BGM設定</value>
+  </data>
+  <data name="dialogtitle_bgmorder" xml:space="preserve">
+    <value>BGM順序を編集</value>
+  </data>
+  <data name="bgmplaytype" xml:space="preserve">
+    <value>再生設定</value>
+  </data>
+  <data name="is_fixed_radar_angle" xml:space="preserve">
+    <value>レーダー表示設定</value>
+  </data>
+  <data name="enable_quick_start" xml:space="preserve">
+    <value>クイックスタートを有効化</value>
+  </data>
+  <data name="gauge" xml:space="preserve">
+    <value>ゲージデザイン</value>
+  </data>
+
+  <!-- Save Hint -->
+  <data name="save_hint_update" xml:space="preserve">
+    <value>Updating </value>
+  </data>
+  <data name="save_hint_successful" xml:space="preserve">
+    <value> successful!</value>
+  </data>
+  <data name="save_hint_failed" xml:space="preserve">
+    <value> failed!</value>
+  </data>
+  <data name="save_hint_cardinfo" xml:space="preserve">
+    <value>card infos</value>
+  </data>
+  <data name="save_hint_navcostume" xml:space="preserve">
+    <value>navigator costumes</value>
+  </data>
+  <data name="save_hint_navinfo" xml:space="preserve">
+    <value>navigatior infos</value>
+  </data>
+  <data name="save_hint_favms" xml:space="preserve">
+    <value>favourite mobile suit infos</value>
+  </data>
+  <data name="save_hint_mscostume" xml:space="preserve">
+    <value>mobile suit costume</value>
+  </data>
+  <data name="save_hint_msskin" xml:space="preserve">
+    <value>mobile suit skin</value>
+  </data>
+  <data name="save_hint_commconfig" xml:space="preserve">
+    <value>communication message config</value>
+  </data>
+  <data name="save_hint_default_sticker" xml:space="preserve">
+    <value>Default Sticker setting</value>
+  </data>
+  <data name="save_hint_ms_sticker" xml:space="preserve">
+    <value>Mobile Suit Sticker setting</value>
+  </data>
+  <data name="save_hint_cpulimit" xml:space="preserve">
+    <value>Sum of CPU Level cannot exceed 500</value>
+  </data>
+  <data name="save_hint_triadcpupartner" xml:space="preserve">
+    <value>Triad CPU Partner</value>
+  </data>
+  <data name="save_hint_gamepadconfig" xml:space="preserve">
+    <value>gamepad config</value>
+  </data>
+  
+  <!-- Gauge Dialog -->
+  <data name="dialogtitle_gauge" xml:space="preserve">
+    <value>ゲージデザイン変更</value>
+  </data>
+
+  <!-- Navi UI-->
+  <data name="navisetting" xml:space="preserve">
+    <value>サポートナビ</value>
+  </data>
+  <data name="navisetting_uinavigator" xml:space="preserve">
+    <value>プレイヤーナビ</value>
+  </data>
+  <data name="navisetting_battlenavigator" xml:space="preserve">
+    <value>バトルナビ</value>
+  </data>
+  <data name="navigator_battle_advise" xml:space="preserve">
+    <value>ゲームアドバイス</value>
+  </data>
+  <data name="navigator_battle_notify" xml:space="preserve">
+    <value>お知らせ</value>
+  </data>
+  <data name="navisetting_navicostume" xml:space="preserve">
+    <value>衣装変更</value>
+  </data>
+  <data name="navisetting_navicostumehint" xml:space="preserve">
+    <value>衣装のないナビはリストに含まれていません。</value>
+  </data>
+  <data name="search" xml:space="preserve">
+    <value>検索</value>
+  </data>
+  <data name="navisetting_navi" xml:space="preserve">
+    <value>ナビ</value>
+  </data>
+  <data name="navisetting_costume" xml:space="preserve">
+    <value>衣装</value>
+  </data>
+  <data name="navidialog_navi" xml:space="preserve">
+    <value>ナビ</value>
+  </data>
+  <data name="navidialog_series" xml:space="preserve">
+    <value>シリーズ</value>
+  </data>
+  <data name="navidialog_seiyuu" xml:space="preserve">
+    <value>声優</value>
+  </data>
+  <data name="navidialog_closeness" xml:space="preserve">
+    <value>親密度</value>
+  </data>
+  <data name="navisetting_navi_series" xml:space="preserve">
+    <value>シリーズ</value>
+  </data>
+  <data name="navisetting_navi_seiyuu" xml:space="preserve">
+    <value>声優</value>
+  </data>
+  <data name="dialogtitle_navibattle" xml:space="preserve">
+    <value>バトルナビの変更</value>
+  </data>
+  <data name="dialogtitle_navimenu" xml:space="preserve">
+    <value>プレイヤーナビの変更</value>
+  </data>
+
+  <!-- Favourite MS Setting -->
+  <data name="favmssetting" xml:space="preserve">
+    <value>お気に入り機体</value>
+  </data>
+  <data name="additem" xml:space="preserve">
+    <value>追加</value>
+  </data>
+  <data name="favmsdialog_mstitle" xml:space="preserve">
+    <value>機体</value>
+  </data>
+  <data name="favmsdialog_pilottitle" xml:space="preserve">
+    <value>パイロット</value>
+  </data>
+  <data name="unknownms" xml:space="preserve">
+    <value>Unknown Mobile Suit</value>
+  </data>
+  <data name="unknownnavi" xml:space="preserve">
+    <value>Unknown Navigator</value>
+  </data>
+  <data name="favmsdialog_bursttype" xml:space="preserve">
+    <value>EXバーストタイプ</value>
+  </data>
+  <data name="favmsdialog_inbattlenavi" xml:space="preserve">
+    <value>バトルナビ</value>
+  </data>
+  <data name="validate_addrow_1" xml:space="preserve">
+    <value>Cannot add more than </value>
+  </data>
+  <data name="validate_addrow_2" xml:space="preserve">
+    <value> entries!</value>
+  </data>
+  <data name="dialogtitle_favms" xml:space="preserve">
+    <value>お気に入り機体設定</value>
+  </data>
+  <data name="favmsdialog_gauge" xml:space="preserve">
+    <value>ゲージデザイン</value>
+  </data>
+  <data name="favmsdialog_bgmreplaytype" xml:space="preserve">
+    <value>BGM再生設定</value>
+  </data>
+  <data name="favmsdialog_bgmlistorder" xml:space="preserve">
+    <value>対戦BGM設定</value>
+  </data>
+  <data name="bgmtype_None" xml:space="preserve">
+    <value>使用しない</value>
+  </data>
+  <data name="bgmtype_Sequential" xml:space="preserve">
+    <value>リピート再生</value>
+  </data>
+  <data name="bgmtype_Random" xml:space="preserve">
+    <value>ランダム再生</value>
+  </data>
+
+  <!-- MS Dialog -->
+  <data name="msdialog_ms" xml:space="preserve">
+    <value>機体</value>
+  </data>
+  <data name="msdialog_pilot" xml:space="preserve">
+    <value>パイロット</value>
+  </data>
+  <data name="msdialog_series" xml:space="preserve">
+    <value>シリーズ</value>
+  </data>
+  <data name="msdialog_pilot_seiyuu" xml:space="preserve">
+    <value>声優</value>
+  </data>
+  <data name="msdialog_mastery" xml:space="preserve">
+    <value>機体熟練度</value>
+  </data>
+  <data name="random_ms_selected" xml:space="preserve">
+    <value>You can't select a Random MS!</value>
+  </data>
+
+  <!-- MS Costume and Skin -->
+  <data name="mscostumesetting" xml:space="preserve">
+    <value>パイロット衣装</value>
+  </data>
+  <data name="mscostumehint" xml:space="preserve">
+    <value>Mobile Suits without alternate costumes are not in the list.</value>
+  </data>
+  <data name="mscostumemsheader" xml:space="preserve">
+    <value>機体</value>
+  </data>
+  <data name="mscostumecostumeheader" xml:space="preserve">
+    <value>衣装</value>
+  </data>
+  <data name="mscostumepilotheader" xml:space="preserve">
+    <value>パイロット</value>
+  </data>
+  <data name="msskinsetting" xml:space="preserve">
+    <value>機体スキン</value>
+  </data>
+  <data name="msskinhint" xml:space="preserve">
+    <value>Mobile Suits without alternate skins are not in the list.</value>
+  </data>
+  <data name="msskinmsheader" xml:space="preserve">
+    <value>機体</value>
+  </data>
+  <data name="msskinskinheader" xml:space="preserve">
+    <value>スキン</value>
+  </data>
+  <data name="msskinpilotheader" xml:space="preserve">
+    <value>パイロット</value>
+  </data>
+
+  <!-- Communication Message -->
+  <data name="communicationmessage" xml:space="preserve">
+    <value>通信メッセージ</value>
+  </data>
+  <data name="communicationmessage_position" xml:space="preserve">
+    <value>表示位置</value>
+  </data>
+  <data name="communicationmessage_position_type_center" xml:space="preserve">
+    <value>中央</value>
+  </data>
+  <data name="communicationmessage_position_type_left_bottom" xml:space="preserve">
+    <value>左</value>
+  </data>
+  <data name="communicationmessage_allow_receive_message" xml:space="preserve">
+    <value>メッセージの受信を許可する</value>
+  </data>
+  <data name="communicationmessage_inbattle" xml:space="preserve">
+    <value>戦闘中メッセージ</value>
+  </data>
+  <data name="communicationmessage_postbattle" xml:space="preserve">
+    <value>決着時メッセージ</value>
+  </data>
+  <data name="communicationmessage_prebattle" xml:space="preserve">
+    <value>開始前メッセージ</value>
+  </data>
+  <data name="communicationmessage_online_shuffle_inbattle" xml:space="preserve">
+    <value>オンラインソロ戦闘中メッセージ</value>
+  </data>
+  <data name="communicationmessage_online_shuffle_postbattle" xml:space="preserve">
+    <value>オンラインソロ決着時メッセージ</value>
+  </data>
+  <data name="communicationmessage_online_shuffle_prebattle" xml:space="preserve">
+    <value>オンラインソロ開始前メッセージ</value>
+  </data>
+  <data name="communicationmessage_hint" xml:space="preserve">
+    <value>スタンプ: 0=無効、1=カスタム文、画像スタンプは ID 10001+（ファイル名と一致）。</value>
+  </data>
+  <data name="communication_stamp_disable" xml:space="preserve">
+    <value>Disable</value>
+  </data>
+  <data name="communication_message_customize_text" xml:space="preserve">
+    <value>Using Customize Message Text</value>
+  </data>
+  <data name="communicationmessage_verbalmessagedown" xml:space="preserve">
+    <value>↓ メッセージ</value>
+  </data>
+  <data name="communicationmessage_verbalmessageleft" xml:space="preserve">
+    <value>← メッセージ</value>
+  </data>
+  <data name="communicationmessage_verbalmessageright" xml:space="preserve">
+    <value>→ メッセージ</value>
+  </data>
+  <data name="communicationmessage_verbalmessageup" xml:space="preserve">
+    <value>↑ メッセージ</value>
+  </data>
+  <data name="communicationmessage_stampiddown" xml:space="preserve">
+    <value>Down Stamp ID</value>
+  </data>
+  <data name="communicationmessage_stampidleft" xml:space="preserve">
+    <value>Left Stamp ID</value>
+  </data>
+  <data name="communicationmessage_stampidright" xml:space="preserve">
+    <value>Right Stamp ID</value>
+  </data>
+  <data name="communicationmessage_stampidup" xml:space="preserve">
+    <value>Up Stamp ID</value>
+  </data>
+  <data name="communicationmessage_solo" xml:space="preserve">
+    <value>ソロモード メッセージ</value>
+  </data>
+  <data name="communicationmessage_team" xml:space="preserve">
+    <value>チームモード メッセージ</value>
+  </data>
+  <data name="communicationmessage_instant_team" xml:space="preserve">
+    <value>インスタントチーム メッセージ</value>
+  </data>
+  <data name="communicationmessage_command_auto_flag" xml:space="preserve">
+    <value>自動コマンドメッセージ</value>
+  </data>
+  <data name="communicationmessage_command_auto_flag_hint" xml:space="preserve">
+    <value>Enabling this setting will ignore four verbal custom messages</value>
+  </data>
+  <data name="communicationmessage_verbalmessagestart" xml:space="preserve">
+    <value>カスタムメッセージ (開始)</value>
+  </data>
+  <data name="communicationmessage_verbalmessageend" xml:space="preserve">
+    <value>カスタムメッセージ (終了)</value>
+  </data>
+  <data name="communicationmessage_stampidstart" xml:space="preserve">
+    <value>開始 スタンプID</value>
+  </data>
+  <data name="communicationmessage_stampidend" xml:space="preserve">
+    <value>終了 スタンプID</value>
+  </data>
+  <data name="bgm_safe_mode" xml:space="preserve">
+    <value>ゲーム実況モード</value>
+  </data>
+  <data name="bgm_safe_mode_hint" xml:space="preserve">
+    <value>注意：ゲーム実況モードを有効にすると、BGM再生設定が無効になります</value>
+  </data>
+  <data name="gamepad_style" xml:space="preserve">
+    <value>Operation Mode</value>
+  </data>
+  <data name="gamepad_command_display" xml:space="preserve">
+    <value>Command Display</value>
+  </data>
+  <data name="gamepad_style_default" xml:space="preserve">
+    <value>デフォルト</value>
+  </data>
+  <data name="gamepad_style_xbox" xml:space="preserve">
+    <value>Xbox スタイル</value>
+  </data>
+  <data name="gamepad_style_playstation" xml:space="preserve">
+    <value>PlayStation スタイル</value>
+  </data>
+  <data name="gamepad_style_switch" xml:space="preserve">
+    <value>Switch スタイル</value>
+  </data>
+  <data name="training_profile_armor" xml:space="preserve">
+    <value>Armor</value>
+  </data>
+  <data name="training_profile_armor_revive_hint" xml:space="preserve">
+    <value>"Revive" can only be selected in game</value>
+  </data>
+  <data name="training_profile_cpu_auto_heal" xml:space="preserve">
+    <value>CPU 自動回復</value>
+  </data>
+  <data name="training_profile_ex_over_limit" xml:space="preserve">
+    <value>EX ゲージ無限</value>
+  </data>
+  <data name="training_profile_fast_reload" xml:space="preserve">
+    <value>高速リロード</value>
+  </data>
+  <data name="dialogtitle_changestamp" xml:space="preserve">
+    <value>スタンプ変更</value>
+  </data>
+  <data name="unknown_stamp" xml:space="preserve">
+    <value>Unknown Stamp</value>
+  </data>
+  <data name="using_customize_message" xml:space="preserve">
+    <value>メッセージを使用する</value>
+  </data>
+  <data name="validatemessage" xml:space="preserve">
+    <value>メッセージ</value>
+  </data>
+
+  <!-- Sticker Domain -->
+  <data name="default_sticker" xml:space="preserve">
+    <value>共通ステッカー</value>
+  </data>
+  <data name="sticker_background" xml:space="preserve">
+    <value>背景</value>
+  </data>
+  <data name="sticker_sub_background" xml:space="preserve">
+    <value>サブ背景</value>
+  </data>
+  <data name="sticker_effect" xml:space="preserve">
+    <value>エフェクト</value>
+  </data>
+  <data name="sticker_none" xml:space="preserve">
+    <value>なし</value>
+  </data>
+  <data name="unknown_sticker_background" xml:space="preserve">
+    <value>Unknown Sticker Background</value>
+  </data>
+  <data name="unknown_sticker_effect" xml:space="preserve">
+    <value>Unknown Sticker Effect</value>
+  </data>
+  <data name="tracker_1" xml:space="preserve">
+    <value>トラッカー 1</value>
+  </data>
+  <data name="tracker_2" xml:space="preserve">
+    <value>トラッカー 2</value>
+  </data>
+  <data name="tracker_3" xml:space="preserve">
+    <value>トラッカー 3</value>
+  </data>
+  <data name="tracker_custom_text" xml:space="preserve">
+    <value>トラッカーカスタムテキスト</value>
+  </data>
+  <data name="tracker_type" xml:space="preserve">
+    <value>トラッカー種別 (type)</value>
+  </data>
+  <data name="tracker_text_id" xml:space="preserve">
+    <value>トラッカーテキストID (text_id)</value>
+  </data>
+  <data name="dialogtitle_change_sticker_background" xml:space="preserve">
+    <value>ステッカー背景変更</value>
+  </data>
+  <data name="dialogtitle_change_sticker_effect" xml:space="preserve">
+    <value>ステッカーエフェクト変更</value>
+  </data>
+  <data name="comment_hint" xml:space="preserve">
+    <value>Detail refer to:</value>
+  </data>
+  <data name="comment_wiki" xml:space="preserve">
+    <value>Wiki</value>
+  </data>
+  <data name="comment_part1id" xml:space="preserve">
+    <value>Part 1 ID</value>
+  </data>
+  <data name="comment_part2id" xml:space="preserve">
+    <value>Part 2 ID</value>
+  </data>
+  <data name="comment_parts_example" xml:space="preserve">
+    <value>Example of Parts include:</value>
+  </data>
+  <data name="comment_sentenceid" xml:space="preserve">
+    <value>Sentence ID</value>
+  </data>
+  <data name="comment_sentence_example" xml:space="preserve">
+    <value>Example of Sentence include:</value>
+  </data>
+  <data name="dialogtitle_customizecommentsentence" xml:space="preserve">
+    <value>カスタマイズコメントベース変更</value>
+  </data>
+  <data name="dialogtitle_customizecommentphrase" xml:space="preserve">
+    <value>カスタマイズコメントパーツ1変更</value>
+  </data>
+  <data name="dialogtitle_customizecommentphrase2" xml:space="preserve">
+    <value>カスタマイズコメントパーツ2変更</value>
+  </data>
+  <data name="customizecommentpreview" xml:space="preserve">
+    <value>カスタマイズコメントプレビュー</value>
+  </data>
+  <data name="mobile_suit_sticker" xml:space="preserve">
+    <value>機体別ステッカー</value>
+  </data>
+  <data name="sticker_ms_selected" xml:space="preserve">
+    <value>変更モビルスーツ選択</value>
+  </data>
+  <data name="dialogtitle_sticker_ms" xml:space="preserve">
+    <value>変更モビルスーツ選択</value>
+  </data>
+  <data name="has_ms_sticker_pose_title" xml:space="preserve">
+    <value>機体</value>
+  </data>
+  <data name="sticker_pilot_image_disp" xml:space="preserve">
+    <value>パイロット画像の表示</value>
+  </data>
+  <data name="sticker_cutin_image_use_pilot" xml:space="preserve">
+    <value>カットインをパイロット画像に使用</value>
+  </data>
+  <data name="sticker_costume_for_pilot" xml:space="preserve">
+    <value>パイロット画像のコスチューム</value>
+  </data>
+  <data name="sticker_costume_for_pilot_empty" xml:space="preserve">
+    <value>この機体に選択できるコスチュームはありません。</value>
+  </data>
+  <data name="sticker_pose_pool" xml:space="preserve">
+    <value>選択中のポーズ</value>
+  </data>
+  <data name="sticker_pool_default" xml:space="preserve">
+    <value>デフォルト</value>
+  </data>
+  <data name="has_no_pose" xml:space="preserve">
+    <value>No</value>
+  </data>
+  <data name="has_pose" xml:space="preserve">
+    <value>Yes</value>
+  </data>
+
+  <!-- Triad Partner -->
+  <data name="cputriadpartner" xml:space="preserve">
+    <value>トライアドバトルCPU僚機</value>
+  </data>
+  <data name="triad_ai" xml:space="preserve">
+    <value>AI</value>
+  </data>
+  <data name="triad_armor" xml:space="preserve">
+    <value>耐久値</value>
+  </data>
+  <data name="triad_boost" xml:space="preserve">
+    <value>ブースト</value>
+  </data>
+  <data name="triad_bursttype" xml:space="preserve">
+    <value>EXバーストタイプ</value>
+  </data>
+  <data name="triad_cpums" xml:space="preserve">
+    <value>CPU僚機</value>
+  </data>
+  <data name="triad_cpuskill1" xml:space="preserve">
+    <value>スキルスロット1</value>
+  </data>
+  <data name="triad_cpuskill2" xml:space="preserve">
+    <value>スキルスロット2</value>
+  </data>
+  <data name="triad_exgauge" xml:space="preserve">
+    <value>EXゲージ</value>
+  </data>
+  <data name="triad_infight" xml:space="preserve">
+    <value>格闘・攻</value>
+  </data>
+  <data name="triad_shooting" xml:space="preserve">
+    <value>射撃・攻</value>
+  </data>
+  <data name="triad_teambanner" xml:space="preserve">
+    <value>トライアドチームバーナー</value>
+  </data>
+  <data name="triad_teamname" xml:space="preserve">
+    <value>トライアドチームネーム</value>
+  </data>
+
+  <!-- Team Formation -->
+  <data name="teamtag" xml:space="preserve">
+    <value>タッグチーム</value>
+  </data>
+  <data name="teamtag_yourinfo" xml:space="preserve">
+    <value>あなたのID</value>
+  </data>
+  <data name="teamtag_youruserid" xml:space="preserve">
+    <value>フレンドID</value>
+  </data>
+  <data name="teamtag_yourinvit" xml:space="preserve">
+    <value>フレンドコード</value>
+  </data>
+  <data name="teamtag_addteam" xml:space="preserve">
+    <value>タッグチーム申請</value>
+  </data>
+  <data name="teamtag_frienduserid" xml:space="preserve">
+    <value>フレンドID</value>
+  </data>
+  <data name="teamtag_friendinvit" xml:space="preserve">
+    <value>フレンドコード入力</value>
+  </data>
+  <data name="add_team_button" xml:space="preserve">
+    <value>追加</value>
+  </data>
+  <data name="teamtag_edit_team" xml:space="preserve">
+    <value>タッグチーム設定</value>
+  </data>
+  <data name="add_team_warning_blank_friend_user_id" xml:space="preserve">
+    <value>Friend's User ID can't be blank!</value>
+  </data>
+  <data name="add_team_warning_self_user_id" xml:space="preserve">
+    <value>Friend's User ID can't be your ID!</value>
+  </data>
+  <data name="add_team_warning_already_form_team" xml:space="preserve">
+    <value>You already formed Team with this User ID!</value>
+  </data>
+  <data name="add_team_warning_blank_friend_invitation_code" xml:space="preserve">
+    <value>Friend's Invitation Code can't be blank!</value>
+  </data>
+  <data name="add_team_warning_invalid_player_profile" xml:space="preserve">
+    <value>The player is invalid!</value>
+  </data>
+  <data name="teamtag_team_name" xml:space="preserve">
+    <value>チーム名</value>
+  </data>
+  <data name="teamtag_team_online_team" xml:space="preserve">
+    <value>オンラインタッグ出撃</value>
+  </data>
+  <data name="teamtag_team_bgm" xml:space="preserve">
+    <value>チームBGM</value>
+  </data>
+  <data name="teamtag_name_color" xml:space="preserve">
+    <value>チーム名カラー</value>
+  </data>
+  <data name="teamtag_background" xml:space="preserve">
+    <value>チーム背景</value>
+  </data>
+  <data name="teamtag_effect" xml:space="preserve">
+    <value>チームエフェクト</value>
+  </data>
+  <data name="teamtag_emblem" xml:space="preserve">
+    <value>チームエンブレム</value>
+  </data>
+  <data name="remove_team_button" xml:space="preserve">
+    <value>タッグ解散</value>
+  </data>
+  <data name="validatepvpteamname" xml:space="preserve">
+    <value>Team Name</value>
+  </data>
+  <data name="dialogtitle_singlebgm" xml:space="preserve">
+    <value>BGM選択</value>
+  </data>
+  <data name="team_delete_dialog_text" xml:space="preserve">
+    <value>この操作は元に戻せません。実行しますか？</value>
+  </data>
+  <data name="team_delete_dialog_cancel" xml:space="preserve">
+    <value>いいえ</value>
+  </data>
+  <data name="team_delete_dialog_proceed" xml:space="preserve">
+    <value>はい</value>
+  </data>
+  <data name="save_hint_team" xml:space="preserve">
+    <value>Teams</value>
+  </data>
+  <data name="save_hint_team_online" xml:space="preserve">
+    <value>Count of Online Team should be at most 5.</value>
+  </data>
+  <data name="unknown_team_name_color" xml:space="preserve">
+    <value>Unknown Team Name Font Color</value>
+  </data>
+  <data name="unknown_team_background" xml:space="preserve">
+    <value>Unknown Background</value>
+  </data>
+  <data name="unknown_team_effect" xml:space="preserve">
+    <value>Unknown Effect</value>
+  </data>
+  <data name="unknown_team_emblem" xml:space="preserve">
+    <value>Unknown Emblem</value>
+  </data>
+
+  <!-- Gamepad -->
+  <data name="gamepadconfig" xml:space="preserve">
+    <value>ゲームパッドキーコンフィグ</value>
+  </data>
+  <data name="gamepadhint1" xml:space="preserve">
+    <value>ラベル表示は Xbox / PS の表記に基づいています。</value>
+  </data>
+  <data name="gamepadhint2" xml:space="preserve">
+    <value>XInput や PC モードに対応したアーケードスティック（例：Victrix Pro FS）を使用する際に特に便利です。</value>
+  </data>
+  <data name="gamepadsquare" xml:space="preserve">
+    <value>X / □ ボタン</value>
+  </data>
+  <data name="gamepadtriangle" xml:space="preserve">
+    <value>Y / △ ボタン</value>
+  </data>
+  <data name="gamepadcross" xml:space="preserve">
+    <value>A / × ボタン</value>
+  </data>
+  <data name="gamepadcircle" xml:space="preserve">
+    <value>B / ○ ボタン</value>
+  </data>
+  <data name="gamepadl1" xml:space="preserve">
+    <value>LB / L1 ボタン</value>
+  </data>
+  <data name="gamepadr1" xml:space="preserve">
+    <value>RB / R1 ボタン</value>
+  </data>
+  <data name="gamepadl2" xml:space="preserve">
+    <value>LT / L2 ボタン</value>
+  </data>
+  <data name="gamepadr2" xml:space="preserve">
+    <value>RT / R2 ボタン</value>
+  </data>
+  <data name="gamepadl3" xml:space="preserve">
+    <value>LSB / L3 ボタン</value>
+  </data>
+  <data name="gamepadr3" xml:space="preserve">
+    <value>RSB / R3 ボタン</value>
+  </data>
+  
+  <!-- Player Level -->
+  <data name="player_level_info" xml:space="preserve">
+    <value>プレイヤーレベル</value>
+  </data>
+  <data name="player_level_next_round" xml:space="preserve">
+    <value>Proceed to Next Round of Player Level!</value>
+  </data>
+  <data name="player_level_next_round_success" xml:space="preserve">
+    <value>Successfully Proceed to Next Round of Player Level!</value>
+  </data>
+
+  <data name="viewcarddetailtitle" xml:space="preserve">
+    <value>戦績</value>
+  </data>
+  <data name="cardviewdetail" xml:space="preserve">
+    <value>戦績</value>
+  </data>
+  <data name="triadcoursescores" xml:space="preserve">
+    <value>トライアドコース戦績</value>
+  </data>
+  <data name="triad_high_score" xml:space="preserve">
+    <value>ハイスコア</value>
+  </data>
+  <!-- Stage -->
+  <data name="random_stage_setting" xml:space="preserve">
+    <value>ランダムステージ設定</value>
+  </data>
+  <data name="dialogtitle_stage" xml:space="preserve">
+    <value>ステージ</value>
+  </data>
+  <data name="stage" xml:space="preserve">
+    <value>ステージ</value>
+  </data>
+  <data name="unknown_stage" xml:space="preserve">
+    <value>Unknown Battle Stage</value>
+  </data>
+  <!-- Player Level Rank -->
+  <data name="server_player_level_ranks" xml:space="preserve">
+    <value>プレイヤーランキング</value>
+  </data>
+  <data name="server_player_level_ranks_note" xml:space="preserve">
+    <value>レベル・経験値順のトップ100プレイヤー一覧</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_ranking" xml:space="preserve">
+    <value>Rank</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_name" xml:space="preserve">
+    <value>プレイヤーネーム</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_level" xml:space="preserve">
+    <value>Level</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_exp" xml:space="preserve">
+    <value>EXP</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_total_battles" xml:space="preserve">
+    <value>対戦回数</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_win" xml:space="preserve">
+    <value>勝利数</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_win_rate" xml:space="preserve">
+    <value>勝率</value>
+  </data>
+  <!-- MS Usage View -->
+  <data name="server_mobile_suit_usages" xml:space="preserve">
+    <value>機体使用率</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_ms" xml:space="preserve">
+    <value>機体</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_cost" xml:space="preserve">
+    <value>コスト</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_total_battles" xml:space="preserve">
+    <value>使用数</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_win" xml:space="preserve">
+    <value>勝利数</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_win_rate" xml:space="preserve">
+    <value>勝利数</value>
+  </data>
+  <data name="server_mobile_suit_usages_cost" xml:space="preserve">
+    <value>コスト</value>
+  </data>
+  <data name="server_mobile_suit_usages_cost_usage_rate" xml:space="preserve">
+    <value>使用率</value>
+  </data>
+  <data name="server_mobile_suit_usages_cost_win_rate" xml:space="preserve">
+    <value>勝率</value>
+  </data>
+  <data name="server_mobile_suit_usages_burst_type" xml:space="preserve">
+    <value>バースト</value>
+  </data>
+  <data name="server_mobile_suit_usages_burst_type_usage_rate" xml:space="preserve">
+    <value>使用率</value>
+  </data>
+  <data name="server_mobile_suit_usages_burst_type_win_rate" xml:space="preserve">
+    <value>勝率</value>
+  </data>
+
+  <!-- Battle History -->
+  <data name="battle_history_action_log_show_details" xml:space="preserve">
+    <value>詳細を開く</value>
+  </data>
+  <data name="battle_history_action_log_hide_details" xml:space="preserve">
+    <value>詳細を閉じる</value>
+  </data>
+  <data name="battle_histories" xml:space="preserve">
+    <value>対戦戦績</value>
+  </data>
+  <data name="battle_time_line" xml:space="preserve">
+    <value>タイムライン</value>
+  </data>
+  <data name="battle_history_action_log_1" xml:space="preserve">
+    <value>撃墜</value>
+  </data>
+  <data name="battle_history_action_log_2" xml:space="preserve">
+    <value>EXバースト発動可能</value>
+  </data>
+  <data name="battle_history_action_log_3" xml:space="preserve">
+    <value>EXバースト発動</value>
+  </data>
+  <data name="battle_history_action_log_4" xml:space="preserve">
+    <value>EXバースト終了</value>
+  </data>
+  <!-- Training -->
+  <data name="training_profile" xml:space="preserve">
+    <value>トレーニング</value>
+  </data>
+  <data name="training_profile_ms" xml:space="preserve">
+    <value>CPU機体</value>
+  </data>
+  <data name="dialogtitle_training_ms" xml:space="preserve">
+    <value>CPU機体</value>
+  </data>
+  <data name="training_profile_bursttype" xml:space="preserve">
+    <value>EXバースト</value>
+  </data>
+  <data name="training_cpu_levels" xml:space="preserve">
+    <value>CPUレベル</value>
+  </data>
+  <data name="training_ex_burst_levels" xml:space="preserve">
+    <value>EXバースト設定</value>
+  </data>
+  <data name="training_profile_damage_display" xml:space="preserve">
+    <value>ダメージ表示</value>
+  </data>
+  <data name="training_profile_cpu_auto_guard" xml:space="preserve">
+    <value>オートガード</value>
+  </data>
+  <data name="training_profile_command_hint" xml:space="preserve">
+    <value>コマンドヒント</value>
+  </data>
+  <data name="save_hint_training_profile" xml:space="preserve">
+    <value>training settings</value>
+  </data>
+  
+  <!-- New Login UI -->
+  <data name="login" xml:space="preserve">
+    <value>ログイン</value>
+  </data>
+  <data name="login_hint" xml:space="preserve">
+    <value>ログイン方法</value>
+  </data>
+  <data name="access_code_can_be_found_from" xml:space="preserve">
+    <value>アクセスコードの確認方法</value>
+  </data>
+  <data name="access_code_source_1" xml:space="preserve">
+    <value>1. バナパスポートの裏面</value>
+  </data>
+  <data name="access_code_or" xml:space="preserve">
+    <value>もしくは</value>
+  </data>
+  <data name="access_code_source_2" xml:space="preserve">
+    <value>2. card.ini内</value>
+  </data>
+  <data name="invalid_user_login" xml:space="preserve">
+    <value>Login Failed!</value>
+  </data>
+  <data name="marker_color" xml:space="preserve"><value>ロックオンマーカーカラー</value></data>
+  <data name="main_title" xml:space="preserve"><value>メイン称号</value></data>
+  <data name="sub_title_1" xml:space="preserve"><value>サブ称号1</value></data>
+  <data name="sub_title_2" xml:space="preserve"><value>サブ称号2</value></data>
+  <data name="teamtag_yourpilotid" xml:space="preserve">
+    <value>オンラインタグID（自動設定、参考表示）</value>
+  </data>
+  <data name="teamtag_crossserver" xml:space="preserve">
+    <value>別のカードサーバーのパートナー</value>
+  </data>
+  <data name="teamtag_crossserver_help" xml:space="preserve">
+    <value>各自が別のカードサーバーで自分のカードを使い、両方のサーバーが同じマッチメーカーを指しているときに使います。どちらかが「コードを作成」を押し、そのコードを相手に伝えます。相手は「相手のパートナーコード」に入力して「参加」を押します。その後、このタブを開き直す（または再読み込みする）と、両方にチームが表示されます。同じカードサーバーの友人は、下の「フレンドのユーザーID」と「招待コード」を使ってください。</value>
+  </data>
+  <data name="teamtag_crossserver_create" xml:space="preserve">
+    <value>コードを作成</value>
+  </data>
+  <data name="teamtag_crossserver_yourcode" xml:space="preserve">
+    <value>あなたのパートナーコード（相手が「参加」欄に入力）</value>
+  </data>
+  <data name="teamtag_crossserver_joinlabel" xml:space="preserve">
+    <value>相手のパートナーコード</value>
+  </data>
+  <data name="teamtag_crossserver_join" xml:space="preserve">
+    <value>参加</value>
+  </data>
+  <data name="teamtag_crossserver_remote" xml:space="preserve">
+    <value>別のカードサーバー</value>
+  </data>
+  <data name="teamtag_crossserver_failed" xml:space="preserve">
+    <value>パートナーコードの作成または参加に失敗しました。両方のカードサーバーが同じマッチメーカーを使っているか確認してください。</value>
+  </data>
+  <data name="teamtag_crossserver_created" xml:space="preserve">
+    <value>このコードを相手に伝えてください。相手は「相手のパートナーコード」に入力して「参加」を押します。</value>
+  </data>
+  <data name="teamtag_crossserver_joined" xml:space="preserve">
+    <value>チームに参加しました。相手にもチームズタブを開き直してもらうと、相手側にも表示されます。</value>
+  </data>
+  <data name="teamtag_crossserver_blank" xml:space="preserve">
+    <value>相手が作成したパートナーコードを入力してください。</value>
+  </data>
+  <data name="friends_title" xml:space="preserve">
+    <value>フレンド</value>
+  </data>
+  <data name="friends_your_id" xml:space="preserve">
+    <value>あなたのパイロットID</value>
+  </data>
+  <data name="friends_copy_id" xml:space="preserve">
+    <value>パイロットIDをコピー</value>
+  </data>
+  <data name="friends_copied" xml:space="preserve">
+    <value>パイロットIDをコピーしました。</value>
+  </data>
+  <data name="friends_help" xml:space="preserve">
+    <value>リザルト画面（スタートボタン長押し → フレンド申請）で送った申請がここに表示されます。お互いに申請するか、ここで承認するとフレンドになり、オンラインタッグのチームが作成されます。ブロックしたプレイヤーからは申請が届かず、パートナー急募のマッチングからも外れます。</value>
+  </data>
+  <data name="friends_tab_friends" xml:space="preserve">
+    <value>フレンド</value>
+  </data>
+  <data name="friends_tab_requests" xml:space="preserve">
+    <value>申請</value>
+  </data>
+  <data name="friends_tab_blocked" xml:space="preserve">
+    <value>ブロック</value>
+  </data>
+  <data name="friends_requests_filter" xml:space="preserve">
+    <value>申請の表示</value>
+  </data>
+  <data name="friends_requests_all" xml:space="preserve">
+    <value>すべて</value>
+  </data>
+  <data name="friends_requests_incoming" xml:space="preserve">
+    <value>受信</value>
+  </data>
+  <data name="friends_requests_outgoing" xml:space="preserve">
+    <value>送信</value>
+  </data>
+  <data name="friends_search" xml:space="preserve">
+    <value>検索</value>
+  </data>
+  <data name="friends_search_hint" xml:space="preserve">
+    <value>名前またはパイロットID</value>
+  </data>
+  <data name="friends_sort" xml:space="preserve">
+    <value>並び順</value>
+  </data>
+  <data name="friends_sort_added" xml:space="preserve">
+    <value>追加日</value>
+  </data>
+  <data name="friends_sort_name" xml:space="preserve">
+    <value>名前</value>
+  </data>
+  <data name="friends_sort_lastplayed" xml:space="preserve">
+    <value>最終対戦</value>
+  </data>
+  <data name="friends_sort_asc" xml:space="preserve">
+    <value>昇順（クリックで降順）</value>
+  </data>
+  <data name="friends_sort_desc" xml:space="preserve">
+    <value>降順（クリックで昇順）</value>
+  </data>
+  <data name="friends_per_page" xml:space="preserve">
+    <value>表示件数</value>
+  </data>
+  <data name="friends_bulk_actions" xml:space="preserve">
+    <value>選択したプレイヤーへの操作</value>
+  </data>
+  <data name="friends_selected" xml:space="preserve">
+    <value>{0}件選択中</value>
+  </data>
+  <data name="friends_clear_selection" xml:space="preserve">
+    <value>選択解除</value>
+  </data>
+  <data name="friends_remove" xml:space="preserve">
+    <value>フレンド解除</value>
+  </data>
+  <data name="friends_block" xml:space="preserve">
+    <value>ブロック</value>
+  </data>
+  <data name="friends_unblock" xml:space="preserve">
+    <value>ブロック解除</value>
+  </data>
+  <data name="friends_accept" xml:space="preserve">
+    <value>承認</value>
+  </data>
+  <data name="friends_decline" xml:space="preserve">
+    <value>拒否</value>
+  </data>
+  <data name="friends_cancel_request" xml:space="preserve">
+    <value>申請を取り消す</value>
+  </data>
+  <data name="friends_decline_cancel" xml:space="preserve">
+    <value>拒否／取り消し</value>
+  </data>
+  <data name="friends_send_request" xml:space="preserve">
+    <value>申請を送る</value>
+  </data>
+  <data name="friends_cancel" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="friends_col_name" xml:space="preserve">
+    <value>名前</value>
+  </data>
+  <data name="friends_col_pilotid" xml:space="preserve">
+    <value>パイロットID</value>
+  </data>
+  <data name="friends_col_direction" xml:space="preserve">
+    <value>種類</value>
+  </data>
+  <data name="friends_col_since" xml:space="preserve">
+    <value>フレンド登録日</value>
+  </data>
+  <data name="friends_col_sent" xml:space="preserve">
+    <value>申請日</value>
+  </data>
+  <data name="friends_col_blocked_on" xml:space="preserve">
+    <value>ブロック日</value>
+  </data>
+  <data name="friends_col_lastplayed" xml:space="preserve">
+    <value>最終対戦</value>
+  </data>
+  <data name="friends_col_tagteam" xml:space="preserve">
+    <value>チーム</value>
+  </data>
+  <data name="friends_col_actions" xml:space="preserve">
+    <value>操作</value>
+  </data>
+  <data name="friends_has_tagteam" xml:space="preserve">
+    <value>オンラインタッグのチームがあります</value>
+  </data>
+  <data name="friends_unknown_name" xml:space="preserve">
+    <value>（名前未取得）</value>
+  </data>
+  <data name="friends_empty_friends" xml:space="preserve">
+    <value>フレンドはまだいません。パートナーとして対戦した後にリザルト画面から申請するか、下でパイロットIDを入力してください。</value>
+  </data>
+  <data name="friends_empty_requests" xml:space="preserve">
+    <value>保留中の申請はありません。</value>
+  </data>
+  <data name="friends_empty_blocked" xml:space="preserve">
+    <value>ブロックしているプレイヤーはいません。</value>
+  </data>
+  <data name="friends_no_match" xml:space="preserve">
+    <value>「{0}」に一致するプレイヤーはいません。</value>
+  </data>
+  <data name="friends_loading" xml:space="preserve">
+    <value>読み込み中…</value>
+  </data>
+  <data name="friends_showing" xml:space="preserve">
+    <value>{2}件中 {0}～{1}件を表示</value>
+  </data>
+  <data name="friends_pages" xml:space="preserve">
+    <value>ページ</value>
+  </data>
+  <data name="friends_add_title" xml:space="preserve">
+    <value>フレンド申請を送る</value>
+  </data>
+  <data name="friends_add_help" xml:space="preserve">
+    <value>相手のフレンドページ上部に表示されているパイロットIDを教えてもらってください。同じマッチングサーバーを使うカードサーバー間で使えます。</value>
+  </data>
+  <data name="friends_add_block_title" xml:space="preserve">
+    <value>プレイヤーをブロック</value>
+  </data>
+  <data name="friends_add_block_help" xml:space="preserve">
+    <value>ブロックしたいプレイヤーのパイロットIDを入力してください。</value>
+  </data>
+  <data name="friends_add_label" xml:space="preserve">
+    <value>パイロットID</value>
+  </data>
+  <data name="friends_add_invalid" xml:space="preserve">
+    <value>パイロットIDを数字で入力してください。</value>
+  </data>
+  <data name="friends_unavailable" xml:space="preserve">
+    <value>現在フレンドリストを利用できません。</value>
+  </data>
+  <data name="friends_confirm_title" xml:space="preserve">
+    <value>よろしいですか？</value>
+  </data>
+  <data name="friends_confirm_remove" xml:space="preserve">
+    <value>{0}人のフレンドを解除しますか？</value>
+  </data>
+  <data name="friends_confirm_block" xml:space="preserve">
+    <value>{0}人のプレイヤーをブロックしますか？フレンドや申請も解除されます。</value>
+  </data>
+  <data name="friends_confirm_decline" xml:space="preserve">
+    <value>{0}件の申請を拒否／取り消ししますか？</value>
+  </data>
+  <data name="friends_confirm_unblock" xml:space="preserve">
+    <value>{0}人のブロックを解除しますか？</value>
+  </data>
+  <data name="friends_confirm_delete_tagteams" xml:space="preserve">
+    <value>オンラインタッグのチームも削除する</value>
+  </data>
+  <data name="friends_confirm_delete_tagteams_help" xml:space="preserve">
+    <value>チェックしなければ、オンラインタッグは引き続き一緒に遊べます。</value>
+  </data>
+  <data name="friends_bulk_done" xml:space="preserve">
+    <value>{1}件中{0}件を処理しました。</value>
+  </data>
+  <data name="friends_tagteam_created" xml:space="preserve">
+    <value>オンラインタッグのチームを作成しました。次にカードを読み込んだときにゲームに表示されます。</value>
+  </data>
+  <data name="friends_tagteams_deleted" xml:space="preserve">
+    <value>オンラインタッグのチームを{0}件削除しました。</value>
+  </data>
+  <data name="friends_result_Sent" xml:space="preserve">
+    <value>フレンド申請を送りました。</value>
+  </data>
+  <data name="friends_result_AlreadyPending" xml:space="preserve">
+    <value>このプレイヤーには申請済みです。</value>
+  </data>
+  <data name="friends_result_BecameFriends" xml:space="preserve">
+    <value>相手からも申請が届いていたため、フレンドになりました。</value>
+  </data>
+  <data name="friends_result_AlreadyFriends" xml:space="preserve">
+    <value>すでにフレンドです。</value>
+  </data>
+  <data name="friends_result_Accepted" xml:space="preserve">
+    <value>申請を承認しました。フレンドになりました。</value>
+  </data>
+  <data name="friends_result_Removed" xml:space="preserve">
+    <value>完了しました。</value>
+  </data>
+  <data name="friends_result_NotFound" xml:space="preserve">
+    <value>変更はありません（すでに更新されている可能性があります）。</value>
+  </data>
+  <data name="friends_result_Blocked" xml:space="preserve">
+    <value>ブロックしました。</value>
+  </data>
+  <data name="friends_result_AlreadyBlocked" xml:space="preserve">
+    <value>すでにブロックしています。</value>
+  </data>
+  <data name="friends_result_Unblocked" xml:space="preserve">
+    <value>ブロックを解除しました。</value>
+  </data>
+  <data name="friends_result_RefusedBlocked" xml:space="preserve">
+    <value>このプレイヤーには申請できません。</value>
+  </data>
+  <data name="friends_result_RefusedYouBlocked" xml:space="preserve">
+    <value>このプレイヤーをブロック中です。先にブロックを解除してください。</value>
+  </data>
+  <data name="friends_result_RefusedSelf" xml:space="preserve">
+    <value>自分のパイロットIDです。</value>
+  </data>
+  <data name="friends_result_RefusedInvalid" xml:space="preserve">
+    <value>パイロットIDが正しくありません。</value>
+  </data>
+  <data name="friends_result_RefusedLimit" xml:space="preserve">
+    <value>フレンド・申請・ブロックの上限に達しました。</value>
+  </data>
+  <data name="friends_result_Disabled" xml:space="preserve">
+    <value>このサーバーではフレンド機能が無効です。</value>
+  </data>
+  <data name="teams_title" xml:space="preserve">
+    <value>タッグチーム</value>
+  </data>
+  <data name="teams_help" xml:space="preserve">
+    <value>オンラインタッグのチーム一覧です。チームを選ぶと名前の変更・見た目の変更・削除ができます。</value>
+  </data>
+  <data name="teams_col_team" xml:space="preserve">
+    <value>チーム</value>
+  </data>
+  <data name="teams_col_partner" xml:space="preserve">
+    <value>パートナー</value>
+  </data>
+  <data name="teams_col_pilotid" xml:space="preserve">
+    <value>パートナーのパイロットID</value>
+  </data>
+  <data name="teams_col_kind" xml:space="preserve">
+    <value>種類</value>
+  </data>
+  <data name="teams_kind_remote" xml:space="preserve">
+    <value>他のサーバー</value>
+  </data>
+  <data name="teams_kind_local" xml:space="preserve">
+    <value>このサーバー</value>
+  </data>
+  <data name="teams_online_tag" xml:space="preserve">
+    <value>オンラインタッグ</value>
+  </data>
+  <data name="teams_unnamed" xml:space="preserve">
+    <value>チーム #{0}</value>
+  </data>
+  <data name="teams_unknown_partner" xml:space="preserve">
+    <value>不明なパイロット</value>
+  </data>
+  <data name="teams_empty" xml:space="preserve">
+    <value>タッグチームはまだありません。フレンドになるか、編集画面でチームを作成してください。</value>
+  </data>
+  <data name="teams_loading" xml:space="preserve">
+    <value>チームを読み込み中…</value>
+  </data>
+  <data name="teams_unavailable" xml:space="preserve">
+    <value>チームを読み込めませんでした。しばらくしてからもう一度お試しください。</value>
+  </data>
+  <data name="teams_edit" xml:space="preserve">
+    <value>チームを編集</value>
+  </data>
+  <data name="teams_open_editor" xml:space="preserve">
+    <value>チームを作成・参加</value>
+  </data>
+  <data name="teams_count" xml:space="preserve">
+    <value>{0} チーム</value>
+  </data>
+  <data name="friends_tab_teams" xml:space="preserve">
+    <value>チーム</value>
+  </data>
+  <data name="friends_open_team" xml:space="preserve">
+    <value>チーム {0} を開く</value>
+  </data>
+  <data name="friends_tagteam_pending" xml:space="preserve">
+    <value>チームを準備中</value>
+  </data>
+  <data name="teams_list" xml:space="preserve">
+    <value>タッグチーム</value>
+  </data>
+  <data name="teams_col_level" xml:space="preserve">
+    <value>レベル</value>
+  </data>
+  <data name="teams_col_online" xml:space="preserve">
+    <value>オンライン / ローカル</value>
+  </data>
+  <data name="teams_col_server" xml:space="preserve">
+    <value>カードサーバー</value>
+  </data>
+  <data name="teams_kind_offline" xml:space="preserve">
+    <value>ローカル</value>
+  </data>
+  <data name="teams_back" xml:space="preserve">
+    <value>チーム一覧に戻る</value>
+  </data>
+  <data name="teams_save" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="teams_not_found" xml:space="preserve">
+    <value>そのチームは見つかりませんでした。削除された可能性があります。</value>
+  </data>
+  <data name="teams_moved_help" xml:space="preserve">
+    <value>チームはフレンドと同じように、専用のページになりました。一覧からチームを開くと、名前や見た目の変更、削除ができます。</value>
+  </data>
+  <data name="teams_open_page" xml:space="preserve">
+    <value>チームページを開く</value>
+  </data>
+  <data name="rooms_title" xml:space="preserve">
+    <value>カスタムマッチ ルーム</value>
+  </data>
+  <data name="rooms_help" xml:space="preserve">
+    <value>ルームコードを作って共有するか、フレンドのコードで参加します。作成・参加したルームはそのまま筐体で使うルームに選ばれるので、筐体でカスタムマッチを選ぶだけで遊べます（LMで選んだ場合はそちらが優先）。複数参加中なら「このルームを使う」を押してください。ルームは日替わり時刻に閉じます。</value>
+  </data>
+  <data name="rooms_clock" xml:space="preserve">
+    <value>現在 {0} ・ 終了 {1} ({2})</value>
+  </data>
+  <data name="rooms_join_title" xml:space="preserve">
+    <value>ルームに参加</value>
+  </data>
+  <data name="rooms_code" xml:space="preserve">
+    <value>ルームコード</value>
+  </data>
+  <data name="rooms_join" xml:space="preserve">
+    <value>参加</value>
+  </data>
+  <data name="rooms_your_class" xml:space="preserve">
+    <value>あなたのクラス: シャッフル {0} / チーム {1}</value>
+  </data>
+  <data name="rooms_create_title" xml:space="preserve">
+    <value>ルームを作成</value>
+  </data>
+  <data name="rooms_name" xml:space="preserve">
+    <value>ルーム名</value>
+  </data>
+  <data name="rooms_name_hint" xml:space="preserve">
+    <value>筐体のカードタッチ画面に表示（全角12文字まで）。空欄ならコード。</value>
+  </data>
+  <data name="rooms_kind" xml:space="preserve">
+    <value>ルーム種別</value>
+  </data>
+  <data name="rooms_kind_private" xml:space="preserve">
+    <value>プライベート</value>
+  </data>
+  <data name="rooms_kind_public" xml:space="preserve">
+    <value>パブリック</value>
+  </data>
+  <data name="rooms_mode" xml:space="preserve">
+    <value>モード</value>
+  </data>
+  <data name="rooms_mode_solo" xml:space="preserve">
+    <value>シャッフル</value>
+  </data>
+  <data name="rooms_mode_team" xml:space="preserve">
+    <value>チーム</value>
+  </data>
+  <data name="rooms_mode_mix" xml:space="preserve">
+    <value>ミックス</value>
+  </data>
+  <data name="rooms_members" xml:space="preserve">
+    <value>最大人数</value>
+  </data>
+  <data name="rooms_start" xml:space="preserve">
+    <value>開始</value>
+  </data>
+  <data name="rooms_start_hint" xml:space="preserve">
+    <value>空欄＝今すぐ</value>
+  </data>
+  <data name="rooms_end" xml:space="preserve">
+    <value>終了</value>
+  </data>
+  <data name="rooms_end_hint" xml:space="preserve">
+    <value>空欄＝日替わり</value>
+  </data>
+  <data name="rooms_class_min" xml:space="preserve">
+    <value>クラス（下限）</value>
+  </data>
+  <data name="rooms_class_max" xml:space="preserve">
+    <value>クラス（上限）</value>
+  </data>
+  <data name="rooms_class_1" xml:space="preserve">
+    <value>パイロット</value>
+  </data>
+  <data name="rooms_class_2" xml:space="preserve">
+    <value>ヴァリアント</value>
+  </data>
+  <data name="rooms_class_3" xml:space="preserve">
+    <value>エース</value>
+  </data>
+  <data name="rooms_class_4" xml:space="preserve">
+    <value>オーバー</value>
+  </data>
+  <data name="rooms_winrate_low" xml:space="preserve">
+    <value>勝率（下限）</value>
+  </data>
+  <data name="rooms_winrate_high" xml:space="preserve">
+    <value>勝率（上限）</value>
+  </data>
+  <data name="rooms_winrate" xml:space="preserve">
+    <value>勝率</value>
+  </data>
+  <data name="rooms_fes" xml:space="preserve">
+    <value>フェスルール</value>
+  </data>
+  <data name="rooms_fes_none" xml:space="preserve">
+    <value>なし</value>
+  </data>
+  <data name="rooms_fes_1" xml:space="preserve">
+    <value>デュアル</value>
+  </data>
+  <data name="rooms_fes_2" xml:space="preserve">
+    <value>スコア</value>
+  </data>
+  <data name="rooms_fes_3" xml:space="preserve">
+    <value>バースト</value>
+  </data>
+  <data name="rooms_fes_4" xml:space="preserve">
+    <value>Aスコア</value>
+  </data>
+  <data name="rooms_fes_5" xml:space="preserve">
+    <value>Aブースト</value>
+  </data>
+  <data name="rooms_fes_6" xml:space="preserve">
+    <value>アンリミテッド</value>
+  </data>
+  <data name="rooms_fes_7" xml:space="preserve">
+    <value>無限</value>
+  </data>
+  <data name="rooms_fes_one" xml:space="preserve">
+    <value>ワン ({0})</value>
+  </data>
+  <data name="rooms_fes_onexu" xml:space="preserve">
+    <value>ワンXU ({0})</value>
+  </data>
+  <data name="rooms_comment" xml:space="preserve">
+    <value>コメント</value>
+  </data>
+  <data name="rooms_comment_none" xml:space="preserve">
+    <value>なし</value>
+  </data>
+  <data name="rooms_comment_n" xml:space="preserve">
+    <value>定型メッセージ {0}</value>
+  </data>
+  <data name="rooms_unit_rule" xml:space="preserve">
+    <value>機体設定ルール（LMで「あり」表示）</value>
+  </data>
+  <data name="rooms_unit_rule_short" xml:space="preserve">
+    <value>機体設定ルール</value>
+  </data>
+  <data name="rooms_unit_rule_hint" xml:space="preserve">
+    <value>LM表示のみ。機体リストは送らないため全機体使用可能です。</value>
+  </data>
+  <data name="rooms_advanced" xml:space="preserve">
+    <value>実験的（筐体側）</value>
+  </data>
+  <data name="rooms_advanced_hint" xml:space="preserve">
+    <value>LMには表示されず筐体が読み取ります。実戦では未検証です。</value>
+  </data>
+  <data name="rooms_timer" xml:space="preserve">
+    <value>対戦タイマー（秒）</value>
+  </data>
+  <data name="rooms_timer_hint" xml:space="preserve">
+    <value>0＝通常</value>
+  </data>
+  <data name="rooms_timer_short" xml:space="preserve">
+    <value>タイマー {0}秒</value>
+  </data>
+  <data name="rooms_revenge" xml:space="preserve">
+    <value>リベンジ</value>
+  </data>
+  <data name="rooms_random_stage" xml:space="preserve">
+    <value>ランダムステージのみ</value>
+  </data>
+  <data name="rooms_create" xml:space="preserve">
+    <value>ルームコードを作成</value>
+  </data>
+  <data name="rooms_today" xml:space="preserve">
+    <value>本日のルーム</value>
+  </data>
+  <data name="rooms_refresh" xml:space="preserve">
+    <value>更新</value>
+  </data>
+  <data name="rooms_empty" xml:space="preserve">
+    <value>参加中のルームはありません。作成するかコードで参加してください。</value>
+  </data>
+  <data name="rooms_unnamed" xml:space="preserve">
+    <value>（名前なし）</value>
+  </data>
+  <data name="rooms_copy" xml:space="preserve">
+    <value>コードをコピー</value>
+  </data>
+  <data name="rooms_copied" xml:space="preserve">
+    <value>ルームコードをコピーしました。</value>
+  </data>
+  <data name="rooms_open" xml:space="preserve">
+    <value>開催中</value>
+  </data>
+  <data name="rooms_scheduled" xml:space="preserve">
+    <value>開始前</value>
+  </data>
+  <data name="rooms_owner" xml:space="preserve">
+    <value>オーナー</value>
+  </data>
+  <data name="rooms_selected" xml:space="preserve">
+    <value>筐体で使用中</value>
+  </data>
+  <data name="rooms_hours" xml:space="preserve">
+    <value>開催時間</value>
+  </data>
+  <data name="rooms_players" xml:space="preserve">
+    <value>人数</value>
+  </data>
+  <data name="rooms_class" xml:space="preserve">
+    <value>クラス</value>
+  </data>
+  <data name="rooms_on" xml:space="preserve">
+    <value>あり</value>
+  </data>
+  <data name="rooms_off" xml:space="preserve">
+    <value>なし</value>
+  </data>
+  <data name="rooms_member_list" xml:space="preserve">
+    <value>メンバー</value>
+  </data>
+  <data name="rooms_close" xml:space="preserve">
+    <value>ルームを閉じる</value>
+  </data>
+  <data name="rooms_leave" xml:space="preserve">
+    <value>退出</value>
+  </data>
+  <data name="rooms_cancel" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="rooms_confirm_close" xml:space="preserve">
+    <value>「{0}」を全員分閉じますか？</value>
+  </data>
+  <data name="rooms_confirm_leave" xml:space="preserve">
+    <value>「{0}」から退出しますか？</value>
+  </data>
+  <data name="rooms_created" xml:space="preserve">
+    <value>ルームを作成しました。コードを共有してください。</value>
+  </data>
+  <data name="rooms_joined" xml:space="preserve">
+    <value>参加しました。LMでルームを選んでください。</value>
+  </data>
+  <data name="rooms_range_invalid" xml:space="preserve">
+    <value>クラスと勝率の範囲を確認してください。</value>
+  </data>
+  <data name="rooms_unavailable" xml:space="preserve">
+    <value>現在ルームを利用できません。</value>
+  </data>
+  <data name="rooms_disabled" xml:space="preserve">
+    <value>このサーバーではカスタムマッチルームは無効です。</value>
+  </data>
+  <data name="rooms_status_NotFound" xml:space="preserve">
+    <value>そのコードの開催中ルームはありません。</value>
+  </data>
+  <data name="rooms_status_Full" xml:space="preserve">
+    <value>そのルームは満員です。</value>
+  </data>
+  <data name="rooms_status_NotMember" xml:space="preserve">
+    <value>そのルームに参加していません。</value>
+  </data>
+  <data name="rooms_status_TooManyRooms" xml:space="preserve">
+    <value>ルーム数の上限です。</value>
+  </data>
+  <data name="rooms_status_NotOwner" xml:space="preserve">
+    <value>オーナーのみ操作できます。</value>
+  </data>
+  <data name="rooms_status_NotAllowed" xml:space="preserve">
+    <value>クラスがこのルームの範囲外です。</value>
+  </data>
+  <data name="rooms_use" xml:space="preserve">
+    <value>このルームを使う</value>
+  </data>
+  <data name="rooms_use_done" xml:space="preserve">
+    <value>ルームを選択しました。筐体でカードをタッチし直してカスタムマッチを選んでください。</value>
+  </data>
+  <data name="rooms_created_selected" xml:space="preserve">
+    <value>ルームを作成し、筐体で使うルームに選びました。コードを共有してください。</value>
+  </data>
+  <data name="rooms_joined_selected" xml:space="preserve">
+    <value>参加し、筐体で使うルームに選びました。筐体でカードをタッチし直してカスタムマッチを選んでください。</value>
+  </data>
+  <data name="lmb_browser_title" xml:space="preserve">
+    <value>サーバーブラウザ</value>
+  </data>
+  <data name="lmb_browser_help" xml:space="preserve">
+    <value>マッチングサーバーと、リレーハブの公開LM（空席・使用中の席）の一覧です。自分のリレーのLMはカードメニューの「LM席」かランチャーで選べます。</value>
+  </data>
+  <data name="lmb_tab_servers" xml:space="preserve">
+    <value>マッチングサーバー</value>
+  </data>
+  <data name="lmb_tab_lms" xml:space="preserve">
+    <value>LM</value>
+  </data>
+  <data name="lmb_refresh" xml:space="preserve">
+    <value>更新</value>
+  </data>
+  <data name="lmb_updated" xml:space="preserve">
+    <value>更新 {0}</value>
+  </data>
+  <data name="lmb_stale" xml:space="preserve">
+    <value>ハブが応答なし：前回の一覧</value>
+  </data>
+  <data name="lmb_col_region" xml:space="preserve">
+    <value>地域</value>
+  </data>
+  <data name="lmb_col_server" xml:space="preserve">
+    <value>サーバー</value>
+  </data>
+  <data name="lmb_col_status" xml:space="preserve">
+    <value>状態</value>
+  </data>
+  <data name="lmb_col_ping" xml:space="preserve">
+    <value>Ping</value>
+  </data>
+  <data name="lmb_col_players" xml:space="preserve">
+    <value>オンライン</value>
+  </data>
+  <data name="lmb_col_searching" xml:space="preserve">
+    <value>検索中</value>
+  </data>
+  <data name="lmb_col_inmatch" xml:space="preserve">
+    <value>対戦中</value>
+  </data>
+  <data name="lmb_col_matches" xml:space="preserve">
+    <value>対戦数</value>
+  </data>
+  <data name="lmb_col_version" xml:space="preserve">
+    <value>バージョン</value>
+  </data>
+  <data name="lmb_in_use" xml:space="preserve">
+    <value>使用中</value>
+  </data>
+  <data name="lmb_reach_Online" xml:space="preserve">
+    <value>オンライン</value>
+  </data>
+  <data name="lmb_reach_Offline" xml:space="preserve">
+    <value>オフライン</value>
+  </data>
+  <data name="lmb_reach_Unknown" xml:space="preserve">
+    <value>状態なし</value>
+  </data>
+  <data name="lmb_reach_NoAddress" xml:space="preserve">
+    <value>アドレスなし</value>
+  </data>
+  <data name="lmb_ping_note" xml:space="preserve">
+    <value>このカードサーバーからの往復時間です（ブラウザからではありません）。</value>
+  </data>
+  <data name="lmb_servers_note" xml:space="preserve">
+    <value>「使用中」はこのカードサーバーが設定しているマッチングサーバーです。変更はサーバー管理者が行います。ランチャーでは自分のカードサーバー用に選べます。</value>
+  </data>
+  <data name="lmb_servers_disabled" xml:space="preserve">
+    <value>このサーバーではサーバーブラウザがオフです。</value>
+  </data>
+  <data name="lmb_servers_empty" xml:space="preserve">
+    <value>このサーバーにはまだマッチングサーバーが登録されていません。</value>
+  </data>
+  <data name="lmb_disabled" xml:space="preserve">
+    <value>このサーバーではLM一覧がオフです。</value>
+  </data>
+  <data name="lmb_unavailable" xml:space="preserve">
+    <value>LM一覧を取得できません。</value>
+  </data>
+  <data name="lmb_empty" xml:space="preserve">
+    <value>現在、ハブに公開LMはありません。</value>
+  </data>
+  <data name="lmb_pick_hint" xml:space="preserve">
+    <value>使用中・保留中の席は選べません。プレイ中の筐体はそのまま席を保持します。</value>
+  </data>
+  <data name="lmb_default" xml:space="preserve">
+    <value>既定</value>
+  </data>
+  <data name="lmb_private" xml:space="preserve">
+    <value>非公開</value>
+  </data>
+  <data name="lmb_your_pick" xml:space="preserve">
+    <value>選択中</value>
+  </data>
+  <data name="lmb_you_here" xml:space="preserve">
+    <value>接続中</value>
+  </data>
+  <data name="lmb_cabs_free" xml:space="preserve">
+    <value>{0}/{1} 台 · 空き {2}</value>
+  </data>
+  <data name="lmb_shared" xml:space="preserve">
+    <value>共有店舗</value>
+  </data>
+  <data name="lmb_isolated" xml:space="preserve">
+    <value>個別</value>
+  </data>
+  <data name="lmb_you" xml:space="preserve">
+    <value>あなた</value>
+  </data>
+  <data name="lmb_other_cabs" xml:space="preserve">
+    <value>標準の席にない筐体: {0}</value>
+  </data>
+  <data name="lmb_seat_Free" xml:space="preserve">
+    <value>空き</value>
+  </data>
+  <data name="lmb_seat_Taken" xml:space="preserve">
+    <value>使用中</value>
+  </data>
+  <data name="lmb_seat_Held" xml:space="preserve">
+    <value>保留</value>
+  </data>
+  <data name="lmb_seat_Yours" xml:space="preserve">
+    <value>あなた</value>
+  </data>
+  <data name="lmb_seat_Full" xml:space="preserve">
+    <value>満席</value>
+  </data>
+  <data name="lmb_seat_Picked" xml:space="preserve">
+    <value>選択</value>
+  </data>
+  <data name="lmb_legend_Free" xml:space="preserve">
+    <value>誰もいません。選べます。</value>
+  </data>
+  <data name="lmb_legend_Taken" xml:space="preserve">
+    <value>他の家の筐体がプレイ中です。席はそのままです。</value>
+  </data>
+  <data name="lmb_legend_Held" xml:space="preserve">
+    <value>その家のリレーが切断。ハブが約1分間席を保持します。</value>
+  </data>
+  <data name="lmb_legend_Yours" xml:space="preserve">
+    <value>あなたのリレー経由の筐体です。</value>
+  </data>
+  <data name="lmb_legend_Full" xml:space="preserve">
+    <value>空いていますが、LMに空きがありません。</value>
+  </data>
+  <data name="lmb_tip_free" xml:space="preserve">
+    <value>席 {0} は空いています。</value>
+  </data>
+  <data name="lmb_tip_taken" xml:space="preserve">
+    <value>席 {0} は {1} が {2} から使用中です。プレイ中の筐体はそのまま席を保持します。</value>
+  </data>
+  <data name="lmb_tip_held" xml:space="preserve">
+    <value>席 {0} は再接続中の {1} のために保留されています。</value>
+  </data>
+  <data name="lmb_tip_yours" xml:space="preserve">
+    <value>席 {0}: あなたの筐体（{1} から）。</value>
+  </data>
+  <data name="lmb_tip_full" xml:space="preserve">
+    <value>席 {0} は空いていますが、LMが満員です。</value>
+  </data>
+  <data name="lmb_picker_title" xml:space="preserve">
+    <value>LM席</value>
+  </data>
+  <data name="lmb_picker_help" xml:space="preserve">
+    <value>リレーが参加するLMを選びます。このカードでサインインしたランチャーが自動でペアリングし、選択を使います（公開LMはコード不要）。使用中の席は選べず、プレイ中の筐体が移動されることはありません。</value>
+  </data>
+  <data name="lmb_your_relay" xml:space="preserve">
+    <value>あなたのリレー</value>
+  </data>
+  <data name="lmb_paired_as" xml:space="preserve">
+    <value>ペアリング済み: リレー '{0}'</value>
+  </data>
+  <data name="lmb_playing_on" xml:space="preserve">
+    <value>{0} の席 {1} でプレイ中</value>
+  </data>
+  <data name="lmb_no_cab" xml:space="preserve">
+    <value>現在、LMに接続中の筐体はありません。</value>
+  </data>
+  <data name="lmb_not_paired" xml:space="preserve">
+    <value>まだペアリングされていません。ランチャーの「LM席」タブでこのカードでサインインすると自動でペアリングします。今LMを選んでおくと、ペアリング後にランチャーが使います。</value>
+  </data>
+  <data name="lmb_your_pick_title" xml:space="preserve">
+    <value>あなたの選択</value>
+  </data>
+  <data name="lmb_pick_seat" xml:space="preserve">
+    <value>席 {0}: テストメニューで筐体の TERMINAL No. をこの番号にしてください。</value>
+  </data>
+  <data name="lmb_when_idle" xml:space="preserve">
+    <value>筐体が別のLMでプレイ中でした。終了後にランチャーが切り替えます。</value>
+  </data>
+  <data name="lmb_clear" xml:space="preserve">
+    <value>選択を解除</value>
+  </data>
+  <data name="lmb_no_pick" xml:space="preserve">
+    <value>未選択: ハブの既定LM、またはランチャーで選んだLMを使います。</value>
+  </data>
+  <data name="lmb_private_title" xml:space="preserve">
+    <value>非公開LM</value>
+  </data>
+  <data name="lmb_private_help" xml:space="preserve">
+    <value>LMのIDと参加コードを持ち主からもらった場合に入力します。コードはハブで一度だけ確認され、保存も表示もされません。参加時にランチャーが入力を求めます。</value>
+  </data>
+  <data name="lmb_private_id" xml:space="preserve">
+    <value>LM ID</value>
+  </data>
+  <data name="lmb_private_code" xml:space="preserve">
+    <value>参加コード</value>
+  </data>
+  <data name="lmb_seat_optional" xml:space="preserve">
+    <value>席（任意）</value>
+  </data>
+  <data name="lmb_use_private" xml:space="preserve">
+    <value>非公開LMを使う</value>
+  </data>
+  <data name="lmb_seat_click_hint" xml:space="preserve">
+    <value>空き席をクリックすると筐体の席を予定できます（任意）。</value>
+  </data>
+  <data name="lmb_terminal_hint" xml:space="preserve">
+    <value>席 {0}: 筐体の TERMINAL No. を {0} にしてください。</value>
+  </data>
+  <data name="lmb_use_lm" xml:space="preserve">
+    <value>このLMを使う</value>
+  </data>
+  <data name="lmb_update_pick" xml:space="preserve">
+    <value>選択を更新</value>
+  </data>
+  <data name="lmb_pick_lost" xml:space="preserve">
+    <value>席 {0} は先に使われました。別の席を選んでください。</value>
+  </data>
+  <data name="lmb_confirm_title" xml:space="preserve">
+    <value>筐体がプレイ中です</value>
+  </data>
+  <data name="lmb_confirm_yes" xml:space="preserve">
+    <value>終了後に切り替える</value>
+  </data>
+  <data name="lmb_confirm_no" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="lmb_saved" xml:space="preserve">
+    <value>保存しました。</value>
+  </data>
+  <data name="lmb_sc_title" xml:space="preserve">
+    <value>あなたの筐体の席</value>
+  </data>
+  <data name="lmb_sc_signin" xml:space="preserve">
+    <value>カード（Cards）でログインすると、リレーのLMの空席をクリックして筐体の席を設定できます。</value>
+  </data>
+  <data name="lmb_sc_state_On" xml:space="preserve">
+    <value>席の変更：オン。筐体の席は {0} です。</value>
+  </data>
+  <data name="lmb_sc_state_On_running" xml:space="preserve">
+    <value>席の変更：オン。筐体の席は {0} で起動中です。変更する前に閉じてください。</value>
+  </data>
+  <data name="lmb_sc_state_Off" xml:space="preserve">
+    <value>リレーで席の変更がオフです。空席をクリックすると、テストメニューで設定するTERMINAL No.が表示されます。</value>
+  </data>
+  <data name="lmb_sc_state_NotConfigured" xml:space="preserve">
+    <value>リレーに筐体の設定ファイルの場所（--pcb-config）が設定されていません。</value>
+  </data>
+  <data name="lmb_sc_state_NotPaired" xml:space="preserve">
+    <value>未ペアリング：カードのLM Seatsページでリレーとペアリングしてください。</value>
+  </data>
+  <data name="lmb_sc_state_NeedCode" xml:space="preserve">
+    <value>ペアコードなしでペアリングされています。リレーに表示されるコードで再ペアリングしてください（LM Seatsページ）。</value>
+  </data>
+  <data name="lmb_sc_state_PairCodeWrong" xml:space="preserve">
+    <value>リレーのペアコードが変わりました。表示されているコードで再ペアリングしてください。</value>
+  </data>
+  <data name="lmb_sc_state_RelayOffline" xml:space="preserve">
+    <value>リレーがハブに接続されていません。</value>
+  </data>
+  <data name="lmb_sc_state_Unsupported" xml:space="preserve">
+    <value>リレーが古いため席の変更に対応していません。更新してください。</value>
+  </data>
+  <data name="lmb_sc_state_HubDown" xml:space="preserve">
+    <value>現在リレーハブに接続できません。</value>
+  </data>
+  <data name="lmb_sc_state_Unavailable" xml:space="preserve">
+    <value>このサーバーでは席の変更が設定されていません。テストメニューでTERMINAL No.を設定してください。</value>
+  </data>
+  <data name="lmb_sc_click_hint" xml:space="preserve">
+    <value>{0} の空席をクリックすると、筐体をその席に設定します。</value>
+  </data>
+  <data name="lmb_sc_other_lm" xml:space="preserve">
+    <value>リレーは別のLMにいるため、ここでは席を設定できません。</value>
+  </data>
+  <data name="lmb_sc_confirm_title" xml:space="preserve">
+    <value>筐体の席を設定しますか？</value>
+  </data>
+  <data name="lmb_sc_confirm" xml:space="preserve">
+    <value>筐体のTERMINAL No.を {0} に設定しますか？リレーはこの設定だけを、筐体が閉じている間に、バックアップを取ってから変更します。次回起動時に席 {0} になります。</value>
+  </data>
+  <data name="lmb_sc_confirm_yes" xml:space="preserve">
+    <value>席を設定</value>
+  </data>
+  <data name="lmb_sc_test_menu" xml:space="preserve">
+    <value>テストメニューで筐体を席 {0}（TERMINAL No.）に設定してください。</value>
+  </data>
+  <data name="lmb_sc_not_free" xml:space="preserve">
+    <value>設定できるのは空席だけです。</value>
+  </data>
+  <data name="lmb_sc_set_button" xml:space="preserve">
+    <value>筐体を席 {0} に設定</value>
+  </data>
+  <data name="lmb_pair_title" xml:space="preserve">
+    <value>リレーのコードでペアリング</value>
+  </data>
+  <data name="lmb_pair_help" xml:space="preserve">
+    <value>席の変更をオンにしてリレーを起動すると、ペアコードが表示されます（トークンファイルと同じ場所のseat-pair.codeにもあります）。リレー名（--relay-id）とコードを入力してください。この方法でペアリングしたカードだけが筐体の席を変更できます。</value>
+  </data>
+  <data name="lmb_pair_relay" xml:space="preserve">
+    <value>リレー名</value>
+  </data>
+  <data name="lmb_pair_code" xml:space="preserve">
+    <value>ペアコード</value>
+  </data>
+  <data name="lmb_pair_button" xml:space="preserve">
+    <value>ペアリング</value>
+  </data>
+  <data name="op_setup_title" xml:space="preserve">
+    <value>サーバー初期設定</value>
+  </data>
+  <data name="op_settings_title" xml:space="preserve">
+    <value>サーバー設定</value>
+  </data>
+  <data name="op_skip_all" xml:space="preserve">
+    <value>すべてスキップ</value>
+  </data>
+  <data name="op_skip_all_help" xml:space="preserve">
+    <value>今は設定せず、あとで「サーバー設定」から変更します。</value>
+  </data>
+  <data name="op_setup_banner_player" xml:space="preserve">
+    <value>このサーバーはまだ初期設定が終わっていません。管理者がサーバーのPCで設定できます。</value>
+  </data>
+</root>

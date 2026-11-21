@@ -1,0 +1,571 @@
+@page "/Cards/Friends/{ChipId}"
+@* exvs2-lobbies 2026-11-15: friends, friend requests and block list. Built for big lists: search, sort and paging
+   happen on the server (only one page is ever loaded), bulk select works per page, every destructive action asks first. *@
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@using WebUIInfinite.Client.Pages.Dialogs
+@using WebUIInfinite.Client.Pages.Components.Teams
+@using WebUIInfinite.Shared.Dto.Common
+@using WebUIInfinite.Shared.Models
+@inject ISnackbar Snackbar
+@inject HttpClient Http
+@inject IDialogService DialogService
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+<PageTitle>@localizer["friends_title"]</PageTitle>
+<MudBreadcrumbs Items="_breadcrumbs" Class="px-0"></MudBreadcrumbs>
+
+@if (_errorMessage is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="my-4">@_errorMessage</MudAlert>
+    return;
+}
+
+<MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
+    <MudText Typo="Typo.h4" HtmlTag="h1">@localizer["friends_title"]</MudText>
+    @if (_page.YourPilotId != 0)
+    {
+        <MudPaper Outlined="true" Class="px-3 py-1 d-flex align-center gap-2">
+            <MudText Typo="Typo.body2">@localizer["friends_your_id"]</MudText>
+            <MudText Typo="Typo.subtitle1" Style="font-family: monospace">@_page.YourPilotId</MudText>
+            <MudTooltip Text="@localizer["friends_copy_id"]">
+                <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" aria-label="@localizer["friends_copy_id"]" OnClick="CopyId" />
+            </MudTooltip>
+        </MudPaper>
+    }
+</MudStack>
+<MudText Typo="Typo.body2" Class="mb-2">@localizer["friends_help"]</MudText>
+
+<MudTabs Outlined="true" Rounded="true" Border="true" Class="mt-4" PanelClass="pa-0"
+         ActivePanelIndex="_tabIndex" ActivePanelIndexChanged="OnTabChanged">
+    <MudTabPanel Text="@($"{localizer["friends_tab_friends"]} ({_page.Counts.Friends})")" />
+    @* exvs2-lobbies 2026-11-15: Teams tab right next to Friends (the card's tag teams; a row opens the team editor) *@
+    <MudTabPanel Text="@(_teamsLoaded ? $"{localizer["friends_tab_teams"]} ({_teams.Count})" : localizer["friends_tab_teams"].Value)" />
+    <MudTabPanel Text="@($"{localizer["friends_tab_requests"]} ({_page.Counts.Incoming + _page.Counts.Outgoing})")"
+                 BadgeData="@(_page.Counts.Incoming > 0 ? _page.Counts.Incoming : null)" BadgeColor="Color.Error" />
+    <MudTabPanel Text="@($"{localizer["friends_tab_blocked"]} ({_page.Counts.Blocked})")" />
+</MudTabs>
+
+<MudPaper Outlined="true" Class="pa-4 mt-n1">
+    @if (_tab == "teams")
+    {
+        <MudText Typo="Typo.body2" Class="mb-2">@localizer["teams_help"]</MudText>
+        <TeamsManagePanel ChipId="@ChipId" AccessCode="@_accessCode" OnTeamsChanged="OnManageTeamsChanged" />
+        <TeamsList @ref="_teamsList" ChipId="@ChipId" AccessCode="@_accessCode" OnLoaded="OnTeamsLoaded" />
+    }
+    else
+    {
+    @if (_tab == "requests")
+    {
+        <MudButtonGroup Variant="Variant.Outlined" Color="Color.Primary" Class="mb-3" aria-label="@localizer["friends_requests_filter"]">
+            <MudButton Variant="@(_requestsView == "requests" ? Variant.Filled : Variant.Outlined)" OnClick="@(() => SetRequestsView("requests"))">@localizer["friends_requests_all"] (@(_page.Counts.Incoming + _page.Counts.Outgoing))</MudButton>
+            <MudButton Variant="@(_requestsView == "incoming" ? Variant.Filled : Variant.Outlined)" OnClick="@(() => SetRequestsView("incoming"))">@localizer["friends_requests_incoming"] (@_page.Counts.Incoming)</MudButton>
+            <MudButton Variant="@(_requestsView == "outgoing" ? Variant.Filled : Variant.Outlined)" OnClick="@(() => SetRequestsView("outgoing"))">@localizer["friends_requests_outgoing"] (@_page.Counts.Outgoing)</MudButton>
+        </MudButtonGroup>
+    }
+
+    <MudGrid Spacing="2">
+        <MudItem xs="12" md="6">
+            <MudTextField T="string" Value="_q" ValueChanged="OnSearchChanged" DebounceInterval="350" Immediate="true" Clearable="true"
+                          Label="@localizer["friends_search"]" Placeholder="@localizer["friends_search_hint"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" aria-label="@localizer["friends_search"]" />
+        </MudItem>
+        <MudItem xs="7" sm="5" md="3">
+            <MudSelect T="string" Value="_sort" ValueChanged="OnSortChanged" Label="@localizer["friends_sort"]" Variant="Variant.Outlined" Margin="Margin.Dense">
+                <MudSelectItem T="string" Value="@("added")">@localizer["friends_sort_added"]</MudSelectItem>
+                <MudSelectItem T="string" Value="@("name")">@localizer["friends_sort_name"]</MudSelectItem>
+                @if (_tab != "blocked")
+                {
+                    <MudSelectItem T="string" Value="@("lastPlayed")">@localizer["friends_sort_lastplayed"]</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="2" sm="2" md="1" Class="d-flex align-center">
+            <MudTooltip Text="@(_dir == "asc" ? localizer["friends_sort_asc"] : localizer["friends_sort_desc"])">
+                <MudIconButton Icon="@(_dir == "asc" ? Icons.Material.Filled.ArrowUpward : Icons.Material.Filled.ArrowDownward)"
+                               aria-label="@(_dir == "asc" ? localizer["friends_sort_asc"] : localizer["friends_sort_desc"])" OnClick="ToggleDir" />
+            </MudTooltip>
+        </MudItem>
+        <MudItem xs="3" sm="5" md="2">
+            <MudSelect T="int" Value="_pageSize" ValueChanged="OnPageSizeChanged" Label="@localizer["friends_per_page"]" Variant="Variant.Outlined" Margin="Margin.Dense">
+                @foreach (var n in new[] { 10, 25, 50, 100 })
+                {
+                    <MudSelectItem T="int" Value="@n">@n</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+    </MudGrid>
+
+    @if (_selected.Count > 0)
+    {
+        <MudPaper Elevation="0" Class="d-flex flex-wrap align-center gap-2 pa-2 mt-3 mud-theme-primary" Style="border-radius: 6px" role="region" aria-label="@localizer["friends_bulk_actions"]">
+            <MudText Typo="Typo.body2" Class="mr-2">@string.Format(localizer["friends_selected"], _selected.Count)</MudText>
+            @if (_tab == "friends")
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" StartIcon="@Icons.Material.Filled.PersonRemove" OnClick="@(() => Remove(Selected()))">@localizer["friends_remove"]</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Error" StartIcon="@Icons.Material.Filled.Block" OnClick="@(() => Block(Selected()))">@localizer["friends_block"]</MudButton>
+            }
+            else if (_tab == "requests")
+            {
+                @if (Selected().Any(i => i.Kind == "incoming"))
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Check" OnClick="@(() => Accept(Selected().Where(i => i.Kind == "incoming").ToList()))">@localizer["friends_accept"]</MudButton>
+                }
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" StartIcon="@Icons.Material.Filled.Close" OnClick="@(() => Decline(Selected()))">@localizer["friends_decline_cancel"]</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Error" StartIcon="@Icons.Material.Filled.Block" OnClick="@(() => Block(Selected()))">@localizer["friends_block"]</MudButton>
+            }
+            else
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Secondary" StartIcon="@Icons.Material.Filled.LockOpen" OnClick="@(() => Unblock(Selected()))">@localizer["friends_unblock"]</MudButton>
+            }
+            <MudSpacer />
+            <MudButton Size="Size.Small" Variant="Variant.Text" Style="color: inherit" OnClick="ClearSelection">@localizer["friends_clear_selection"]</MudButton>
+        </MudPaper>
+    }
+
+    <MudTable T="FriendItem" Items="_page.Items" MultiSelection="true" SelectedItems="_selected" SelectedItemsChanged="OnSelectionChanged"
+              Hover="true" Dense="true" Breakpoint="Breakpoint.Sm" Loading="_busy" Elevation="0" Class="mt-3"
+              aria-label="@TabLabel()">
+        <HeaderContent>
+            <MudTh>@localizer["friends_col_name"]</MudTh>
+            <MudTh>@localizer["friends_col_pilotid"]</MudTh>
+            @if (_tab == "requests")
+            {
+                <MudTh>@localizer["friends_col_direction"]</MudTh>
+            }
+            <MudTh>@(_tab == "friends" ? localizer["friends_col_since"] : _tab == "blocked" ? localizer["friends_col_blocked_on"] : localizer["friends_col_sent"])</MudTh>
+            @if (_tab != "blocked")
+            {
+                <MudTh>@localizer["friends_col_lastplayed"]</MudTh>
+            }
+            @if (_tab == "friends")
+            {
+                <MudTh>@localizer["friends_col_tagteam"]</MudTh>
+            }
+            <MudTh Style="text-align: right">@localizer["friends_col_actions"]</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="@localizer["friends_col_name"]">
+                <MudStack Spacing="0">
+                    @if (string.IsNullOrEmpty(context.Name))
+                    {
+                        <MudText Typo="Typo.body2" Style="font-style: italic; opacity: .7">@localizer["friends_unknown_name"]</MudText>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Style="word-break: break-word">@context.Name</MudText>
+                    }
+                    @if (_tab == "friends")
+                    {
+                        var nameTeams = _teamsByPartner.GetValueOrDefault(context.PilotId);
+                        <FriendTeamLinks ChipId="@ChipId" Teams="@nameTeams" HasTagTeam="@context.HasTagTeam" Typo="Typo.caption" />
+                    }
+                </MudStack>
+            </MudTd>
+            <MudTd DataLabel="@localizer["friends_col_pilotid"]"><span style="font-family: monospace">@context.PilotId</span></MudTd>
+            @if (_tab == "requests")
+            {
+                <MudTd DataLabel="@localizer["friends_col_direction"]">
+                    @if (context.Kind == "incoming")
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Info" Icon="@Icons.Material.Filled.CallReceived">@localizer["friends_requests_incoming"]</MudChip>
+                    }
+                    else
+                    {
+                        <MudChip T="string" Size="Size.Small" Icon="@Icons.Material.Filled.CallMade">@localizer["friends_requests_outgoing"]</MudChip>
+                    }
+                </MudTd>
+            }
+            <MudTd DataLabel="@(_tab == "friends" ? localizer["friends_col_since"] : _tab == "blocked" ? localizer["friends_col_blocked_on"] : localizer["friends_col_sent"])">
+                <span title="@context.AddedUtc.ToLocalTime().ToString("F")" style="white-space: nowrap">@context.AddedUtc.ToLocalTime().ToString("g")</span>
+            </MudTd>
+            @if (_tab != "blocked")
+            {
+                <MudTd DataLabel="@localizer["friends_col_lastplayed"]"><span style="white-space: nowrap">@(context.LastPlayedUtc?.ToLocalTime().ToString("g") ?? "—")</span></MudTd>
+            }
+            @if (_tab == "friends")
+            {
+                <MudTd DataLabel="@localizer["friends_col_tagteam"]">
+                    @{
+                        var friendTeams = _teamsByPartner.GetValueOrDefault(context.PilotId);
+                    }
+                    <FriendTeamLinks ChipId="@ChipId" Teams="@friendTeams" HasTagTeam="@context.HasTagTeam" ShowDash="true" />
+                </MudTd>
+            }
+            <MudTd DataLabel="@localizer["friends_col_actions"]" Style="text-align: right; white-space: nowrap">
+                @if (context.Kind == "friend")
+                {
+                    <MudTooltip Text="@localizer["friends_remove"]"><MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.PersonRemove" aria-label="@($"{localizer["friends_remove"]} {Label(context)}")" OnClick="@(() => Remove(new() { context }))" /></MudTooltip>
+                    <MudTooltip Text="@localizer["friends_block"]"><MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.Block" aria-label="@($"{localizer["friends_block"]} {Label(context)}")" OnClick="@(() => Block(new() { context }))" /></MudTooltip>
+                }
+                else if (context.Kind == "incoming")
+                {
+                    <MudTooltip Text="@localizer["friends_accept"]"><MudIconButton Size="Size.Small" Color="Color.Success" Icon="@Icons.Material.Filled.Check" aria-label="@($"{localizer["friends_accept"]} {Label(context)}")" OnClick="@(() => Accept(new() { context }))" /></MudTooltip>
+                    <MudTooltip Text="@localizer["friends_decline"]"><MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="@($"{localizer["friends_decline"]} {Label(context)}")" OnClick="@(() => Decline(new() { context }))" /></MudTooltip>
+                    <MudTooltip Text="@localizer["friends_block"]"><MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.Block" aria-label="@($"{localizer["friends_block"]} {Label(context)}")" OnClick="@(() => Block(new() { context }))" /></MudTooltip>
+                }
+                else if (context.Kind == "outgoing")
+                {
+                    <MudTooltip Text="@localizer["friends_cancel_request"]"><MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Undo" aria-label="@($"{localizer["friends_cancel_request"]} {Label(context)}")" OnClick="@(() => Decline(new() { context }))" /></MudTooltip>
+                }
+                else
+                {
+                    <MudTooltip Text="@localizer["friends_unblock"]"><MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.LockOpen" aria-label="@($"{localizer["friends_unblock"]} {Label(context)}")" OnClick="@(() => Unblock(new() { context }))" /></MudTooltip>
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudText Class="pa-4">@(string.IsNullOrEmpty(_q) ? EmptyText() : string.Format(localizer["friends_no_match"], _q))</MudText>
+        </NoRecordsContent>
+        <LoadingContent>
+            <MudText Class="pa-4">@localizer["friends_loading"]</MudText>
+        </LoadingContent>
+    </MudTable>
+
+    <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-3">
+        <MudText Typo="Typo.body2" role="status" aria-live="polite">
+            @if (_page.Total > 0)
+            {
+                @string.Format(localizer["friends_showing"], (_page.Page - 1) * _page.PageSize + 1, Math.Min(_page.Page * _page.PageSize, _page.Total), _page.Total)
+            }
+        </MudText>
+        @if (_page.TotalPages > 1)
+        {
+            <MudPagination Count="_page.TotalPages" Selected="_page.Page" SelectedChanged="OnPageChanged" ShowFirstButton="true" ShowLastButton="true"
+                           BoundaryCount="1" MiddleCount="3" Size="Size.Small" Color="Color.Primary" aria-label="@localizer["friends_pages"]" />
+        }
+    </MudStack>
+    }
+</MudPaper>
+
+@if (_tab != "teams")
+{
+<MudPaper Outlined="true" Class="pa-4 mt-4">
+    @if (_tab == "blocked")
+    {
+        <MudText Typo="Typo.h6" HtmlTag="h2">@localizer["friends_add_block_title"]</MudText>
+        <MudText Typo="Typo.body2" Class="mb-2">@localizer["friends_add_block_help"]</MudText>
+    }
+    else
+    {
+        <MudText Typo="Typo.h6" HtmlTag="h2">@localizer["friends_add_title"]</MudText>
+        <MudText Typo="Typo.body2" Class="mb-2">@localizer["friends_add_help"]</MudText>
+    }
+    <MudGrid Spacing="2">
+        <MudItem xs="12" sm="8">
+            <MudTextField T="string" @bind-Value="_addId" Label="@localizer["friends_add_label"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          InputMode="InputMode.numeric" Pattern="[0-9]*" MaxLength="10" OnKeyUp="OnAddKey" />
+        </MudItem>
+        <MudItem xs="12" sm="4" Class="d-flex align-center">
+            @if (_tab == "blocked")
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Error" FullWidth="true" StartIcon="@Icons.Material.Filled.Block" OnClick="AddById">@localizer["friends_block"]</MudButton>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="AddById">@localizer["friends_send_request"]</MudButton>
+            }
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+}
+
+@code {
+    [Parameter] public string ChipId { get; set; } = string.Empty;
+
+    private readonly List<BreadcrumbItem> _breadcrumbs = new();
+    private string _accessCode = "";
+    private string? _errorMessage;
+    private bool _busy;
+
+    private int _tabIndex;
+    private string _tab = "friends";            // friends | teams | requests | blocked
+    private string _requestsView = "requests";  // requests (all) | incoming | outgoing
+    private string? _q;
+    private string _sort = "added";
+    private string _dir = "desc";
+    private int _pageSize = 25;
+    private int _pageNo = 1;
+    private string _addId = "";
+
+    private FriendsListResponse _page = new();
+    // exvs2-lobbies 2026-11-15: the card's tag teams (Teams tab + team links in the friends list)
+    private List<Team> _teams = new();
+    private Dictionary<uint, List<Team>> _teamsByPartner = new();
+    private bool _teamsLoaded;
+    private TeamsList? _teamsList;
+    private HashSet<FriendItem> _selected = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _breadcrumbs.Add(new BreadcrumbItem("Menu", href: $"Cards/SingularCardMenu/{ChipId}"));
+        _breadcrumbs.Add(new BreadcrumbItem(localizer["friends_title"], href: null, disabled: true));
+        _accessCode = await JS.InvokeAsync<string>("accessCode.get", ChipId) ?? "";
+        if (string.IsNullOrEmpty(_accessCode))
+        {
+            _errorMessage = localizer["invalid_user_login"];
+            return;
+        }
+        // deep link: Cards/Friends/{chip}?tab=teams opens the Teams tab
+        var q = new Uri(Nav.Uri).Query;
+        if (TagTeamLinks.ParseEditQuery(q).TeamsTab)
+        {
+            _tabIndex = 1;
+            _tab = "teams";
+        }
+        await Task.WhenAll(Load(), LoadTeams());
+    }
+
+    private async Task LoadTeams()
+    {
+        try
+        {
+            var r = await Http.GetFromJsonAsync<TeamResponse>($"/ui/team/getTeams/{Uri.EscapeDataString(_accessCode)}/{Uri.EscapeDataString(ChipId)}");
+            OnTeamsLoaded(r?.Teams ?? new List<Team>());
+        }
+        catch (Exception) { /* the friends list still works without team links */ }
+        StateHasChanged();
+    }
+
+    private void OnTeamsLoaded(List<Team> teams)
+    {
+        _teams = teams;
+        _teamsByPartner = TagTeamLinks.ByPartner(teams);
+        _teamsLoaded = true;
+    }
+
+    private async Task OnManageTeamsChanged()
+    {
+        if (_teamsList is not null) await _teamsList.Reload();
+        else await LoadTeams();
+    }
+
+    private string ApiTab() => _tab == "requests" ? _requestsView : _tab;
+
+    private async Task Load()
+    {
+        _busy = true;
+        StateHasChanged();
+        try
+        {
+            var res = await Http.PostAsJsonAsync("ui/friends/list", new FriendsListRequest
+            {
+                AccessCode = _accessCode, ChipId = ChipId, Tab = ApiTab(), Q = _q, Sort = _sort, Dir = _dir,
+                Page = _pageNo, PageSize = _pageSize,
+            });
+            var body = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<FriendsListResponse>() : null;
+            if (body is null)
+            {
+                Snackbar.Add(localizer["friends_unavailable"], Severity.Error);
+                return;
+            }
+            if (!body.Success)
+            {
+                if (body.YourPilotId == 0) _errorMessage = localizer["invalid_user_login"];
+                else Snackbar.Add($"{localizer["friends_unavailable"]} {body.Message}", Severity.Warning);
+                _page = new FriendsListResponse { YourPilotId = body.YourPilotId, YourName = body.YourName };
+                return;
+            }
+            _page = body;
+            _pageNo = body.Page;
+            _selected = new HashSet<FriendItem>();
+        }
+        catch (Exception)
+        {
+            Snackbar.Add(localizer["friends_unavailable"], Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
+
+    private Task OnTabChanged(int i)
+    {
+        _tabIndex = i;
+        _tab = i switch { 1 => "teams", 2 => "requests", 3 => "blocked", _ => "friends" };
+        if (_tab == "teams") return Task.CompletedTask;   // TeamsList loads itself
+        if (_tab == "blocked" && _sort == "lastPlayed") _sort = "added";
+        _pageNo = 1;
+        _addId = "";
+        return Load();
+    }
+
+    private Task SetRequestsView(string v) { _requestsView = v; _pageNo = 1; return Load(); }
+    private Task OnSearchChanged(string? v) { _q = string.IsNullOrWhiteSpace(v) ? null : v.Trim(); _pageNo = 1; return Load(); }
+    private Task OnSortChanged(string v) { _sort = v; _dir = v == "name" ? "asc" : "desc"; _pageNo = 1; return Load(); }
+    private Task ToggleDir() { _dir = _dir == "asc" ? "desc" : "asc"; _pageNo = 1; return Load(); }
+    private Task OnPageSizeChanged(int v) { _pageSize = v; _pageNo = 1; return Load(); }
+    private Task OnPageChanged(int p) { _pageNo = p; return Load(); }
+    private void OnSelectionChanged(HashSet<FriendItem> s) => _selected = s;
+    private void ClearSelection() => _selected = new HashSet<FriendItem>();
+    private List<FriendItem> Selected() => _selected.ToList();
+
+    private string Label(FriendItem i) => string.IsNullOrEmpty(i.Name) ? i.PilotId.ToString() : $"{i.Name} ({i.PilotId})";
+
+    private string TabLabel() => _tab switch
+    {
+        "teams" => localizer["friends_tab_teams"],
+        "requests" => localizer["friends_tab_requests"],
+        "blocked" => localizer["friends_tab_blocked"],
+        _ => localizer["friends_tab_friends"],
+    };
+
+    private string EmptyText() => ApiTab() switch
+    {
+        "incoming" or "outgoing" or "requests" => localizer["friends_empty_requests"],
+        "blocked" => localizer["friends_empty_blocked"],
+        _ => localizer["friends_empty_friends"],
+    };
+
+    private async Task CopyId()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _page.YourPilotId.ToString());
+            Snackbar.Add(localizer["friends_copied"], Severity.Info);
+        }
+        catch (Exception) { }
+    }
+
+    private async Task<(bool Ok, bool DeleteTagTeams)> Confirm(string text, List<FriendItem> items, string confirm, Color color, bool tagTeamsOption)
+    {
+        var p = new DialogParameters<FriendsConfirmDialog>
+        {
+            { x => x.Text, text },
+            { x => x.Names, items.Select(Label).ToList() },
+            { x => x.ConfirmText, confirm },
+            { x => x.ConfirmColor, color },
+            { x => x.ShowDeleteTagTeams, tagTeamsOption },
+        };
+        var dlg = await DialogService.ShowAsync<FriendsConfirmDialog>(localizer["friends_confirm_title"], p,
+            new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is null || r.Canceled) return (false, false);
+        return (true, r.Data is bool b && b);
+    }
+
+    private async Task Accept(List<FriendItem> items)
+    {
+        if (items.Count == 0) return;
+        await Bulk("ui/friends/accept", items, false);
+    }
+
+    private async Task Decline(List<FriendItem> items)
+    {
+        if (items.Count == 0) return;
+        var (ok, _) = await Confirm(string.Format(localizer["friends_confirm_decline"], items.Count), items, localizer["friends_decline_cancel"], Color.Warning, false);
+        if (ok) await Bulk("ui/friends/decline", items, false);
+    }
+
+    private async Task Remove(List<FriendItem> items)
+    {
+        if (items.Count == 0) return;
+        var (ok, del) = await Confirm(string.Format(localizer["friends_confirm_remove"], items.Count), items, localizer["friends_remove"], Color.Warning, true);
+        if (ok) await Bulk("ui/friends/remove", items, del);
+    }
+
+    private async Task Block(List<FriendItem> items)
+    {
+        if (items.Count == 0) return;
+        var (ok, del) = await Confirm(string.Format(localizer["friends_confirm_block"], items.Count), items, localizer["friends_block"], Color.Error, true);
+        if (ok) await Bulk("ui/friends/block", items, del);
+    }
+
+    private async Task Unblock(List<FriendItem> items)
+    {
+        if (items.Count == 0) return;
+        if (items.Count > 1)
+        {
+            var (ok, _) = await Confirm(string.Format(localizer["friends_confirm_unblock"], items.Count), items, localizer["friends_unblock"], Color.Primary, false);
+            if (!ok) return;
+        }
+        await Bulk("ui/friends/unblock", items, false);
+    }
+
+    private async Task Bulk(string url, List<FriendItem> items, bool deleteTagTeams)
+    {
+        await Send(url, new FriendsBulkRequest
+        {
+            AccessCode = _accessCode, ChipId = ChipId, PilotIds = items.Select(i => i.PilotId).Distinct().Take(100).ToList(),
+            DeleteTagTeams = deleteTagTeams,
+        });
+    }
+
+    private async Task OnAddKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await AddById();
+    }
+
+    private async Task AddById()
+    {
+        if (!uint.TryParse((_addId ?? "").Trim(), out var id) || id == 0)
+        {
+            Snackbar.Add(localizer["friends_add_invalid"], Severity.Warning);
+            return;
+        }
+        if (id == _page.YourPilotId)
+        {
+            Snackbar.Add(localizer["friends_result_RefusedSelf"], Severity.Warning);
+            return;
+        }
+        var del = false;
+        if (_tab == "blocked")
+        {
+            var (ok, d) = await Confirm(string.Format(localizer["friends_confirm_block"], 1), new() { new FriendItem { PilotId = id } },
+                localizer["friends_block"], Color.Error, true);
+            if (!ok) return;
+            del = d;
+        }
+        var sent = await Send(_tab == "blocked" ? "ui/friends/blockId" : "ui/friends/request",
+            new FriendsTargetRequest { AccessCode = _accessCode, ChipId = ChipId, PilotId = id, DeleteTagTeams = del });
+        if (sent) _addId = "";
+    }
+
+    private async Task<bool> Send<T>(string url, T body)
+    {
+        _busy = true;
+        StateHasChanged();
+        FriendsActionResponse? r = null;
+        try
+        {
+            var res = await Http.PostAsJsonAsync(url, body);
+            r = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<FriendsActionResponse>() : null;
+        }
+        catch (Exception) { }
+        _busy = false;
+        if (r is null)
+        {
+            Snackbar.Add(localizer["friends_unavailable"], Severity.Error);
+            return false;
+        }
+        if (r.Results.Count == 0)
+        {
+            Snackbar.Add(r.Message ?? localizer["friends_unavailable"].Value, Severity.Warning);
+            return false;
+        }
+        if (r.Results.Count == 1)
+        {
+            var one = r.Results[0];
+            Snackbar.Add(ResultText(one.Result), one.Ok ? Severity.Success : Severity.Warning);
+        }
+        else
+        {
+            var ok = r.Results.Count(x => x.Ok);
+            Snackbar.Add(string.Format(localizer["friends_bulk_done"], ok, r.Results.Count), ok == r.Results.Count ? Severity.Success : Severity.Warning);
+        }
+        if (r.TagTeamsCreated > 0) Snackbar.Add(localizer["friends_tagteam_created"], Severity.Info);
+        if (r.TagTeamsDeleted > 0) Snackbar.Add(string.Format(localizer["friends_tagteams_deleted"], r.TagTeamsDeleted), Severity.Info);
+        await Load();
+        if (r.TagTeamsCreated > 0 || r.TagTeamsDeleted > 0 || r.Results.Any(x => x.TagTeamCreated)) await LoadTeams();
+        return r.Results.Any(x => x.Ok);
+    }
+
+    private string ResultText(string result)
+    {
+        var s = localizer["friends_result_" + result];
+        return s.ResourceNotFound ? result : s.Value;
+    }
+}

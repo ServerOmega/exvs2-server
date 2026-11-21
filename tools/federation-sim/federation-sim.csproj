@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- exvs2-lobbies 2026-11-20 federation F2/F3: multi-server simulation (masters + matchmakers + latency proxies + fake cabs).
+       Runs everything on 127.0.0.1 from a scratch run directory; never touches a live server. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS8618;CS8632;CS1998</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Server-Infinite\Proto\Match.cs" Link="Proto\Match.cs" />
+    <Compile Include="..\..\MasterServer\Protocol\FedIdentity.cs" Link="Fed\FedIdentity.cs" />
+    <PackageReference Include="protobuf-net" Version="3.2.45" />
+  </ItemGroup>
+</Project>

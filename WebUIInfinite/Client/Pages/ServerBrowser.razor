@@ -1,0 +1,617 @@
+@page "/ServerBrowser"
+@* exvs2-lobbies 2026-11-18: server browser (matchmaking servers, the same /status data as the launcher's server browser)
+   and the relay hub's public LMs with free / taken seats. Pick an LM for your own relay from your card's menu (LM
+   seats) or in the launcher. 2026-11-18 seat change: with a card logged in on this browser and a relay paired with its
+   pair code, clicking a free seat on your relay's LM sets your own cab's TERMINAL No. (your relay makes the change,
+   only if turned on there and only while the cab is closed). No hosts, IPs, codes or tokens are shown. *@
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@using WebUIInfinite.Shared.Dto.PlayerList
+@using WebUIInfinite.Client.Pages.Components.Lm
+@using WebUIInfinite.Client.Pages.Dialogs
+@using WebUIInfinite.Client.Services
+@implements IDisposable
+@inject OperatorApi Operator
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+@inject WebUIInfinite.Client.Services.MS.IMobileSuitDataService MobileSuits
+
+<PageTitle>@localizer["lmb_browser_title"]</PageTitle>
+<MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
+    <MudText Typo="Typo.h4" HtmlTag="h1">@localizer["lmb_browser_title"]</MudText>
+    <MudStack Row="true" AlignItems="AlignItems.Center">
+        @if (_updated is DateTime u)
+        {
+            <MudChip T="string" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Schedule">@string.Format(localizer["lmb_updated"], u.ToLocalTime().ToString("HH:mm:ss"))</MudChip>
+        }
+        <MudIconButton Icon="@Icons.Material.Filled.Refresh" aria-label="@localizer["lmb_refresh"]" Disabled="_busy" OnClick="Load" />
+    </MudStack>
+</MudStack>
+<MudText Typo="Typo.body2" Class="mb-4">@localizer["lmb_browser_help"]</MudText>
+
+<MudTabs Outlined="true" Rounded="true" Border="true" PanelClass="pa-4" @bind-ActivePanelIndex="_tab">
+    <MudTabPanel Text="@localizer["lmb_tab_servers"]" Icon="@Icons.Material.Filled.Dns">
+        @if (_servers is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (!_serversEnabled)
+        {
+            <MudAlert Severity="Severity.Info">@localizer["lmb_servers_disabled"]</MudAlert>
+        }
+        else
+        {
+            <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2">
+                <MudText Typo="Typo.body2">@localizer[IsOperator ? "sb_list_op" : "sb_list_player"]</MudText>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="AddServer">@localizer["sb_add_button"]</MudButton>
+            </MudStack>
+            @if (IsOperator && _settings?.RestartNeeded.Count > 0)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@string.Format(localizer["op_restart_needed"], string.Join(", ", _settings.RestartNeeded))</MudAlert>
+            }
+            @if (!Rows.Any())
+            {
+                <MudAlert Severity="Severity.Info">@localizer["lmb_servers_empty"]</MudAlert>
+            }
+            else
+            {
+            <MudTable Items="Rows" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+                <HeaderContent>
+                    <MudTh>@localizer["lmb_col_region"]</MudTh>
+                    <MudTh>@localizer["lmb_col_server"]</MudTh>
+                    <MudTh>@localizer["lmb_col_status"]</MudTh>
+                    <MudTh>@localizer["lmb_col_ping"]</MudTh>
+                    <MudTh>@localizer["lmb_col_players"]</MudTh>
+                    <MudTh>@localizer["lmb_col_searching"]</MudTh>
+                    <MudTh>@localizer["lmb_col_inmatch"]</MudTh>
+                    <MudTh>@localizer["lmb_col_matches"]</MudTh>
+                    <MudTh>@localizer["lmb_col_version"]</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="@localizer["lmb_col_region"]">
+                        <MudTooltip Text="@(IsOperator && context.Listed ? context.RegionLabel + " · " + localizer["sb_region_edit"] : context.RegionLabel)">
+                            @if (IsOperator && context.Listed)
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Icon="@Icons.Material.Filled.Edit" OnClick="@(() => EditRegion(context))">@context.RegionCode</MudChip>
+                            }
+                            else
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@context.RegionCode</MudChip>
+                            }
+                        </MudTooltip>
+                    </MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_server"]">
+                        <MudIconButton Size="Size.Small" Icon="@(IsOpen(context.Name) ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)"
+                                       aria-label="@localizer["pl_expand"]" Disabled="@(context.Reachability != "Online")" OnClick="@(() => TogglePlayers(context))" />
+                        @context.Name
+                        @if (context.InUse) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Class="ml-1">@localizer["lmb_in_use"]</MudChip> }
+                        @if (context.Mine)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Outlined" Class="ml-1">@localizer["sb_mine"]</MudChip>
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="@localizer["op_remove"]" OnClick="@(() => RemoveMine(context.Name))" />
+                        }
+                        <MudTooltip Text="@UseHint(context)">
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Class="ml-2"
+                                       Disabled="@(!IsOperator || context.InUse || _busy)" OnClick="@(() => UseServer(context))">@localizer["sb_use"]</MudButton>
+                        </MudTooltip>
+                        @if (IsOperator)
+                        {
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.VpnKey" Class="ml-1"
+                                           Color="@(SecretSet(context) ? Color.Success : Color.Default)"
+                                           aria-label="@string.Format(localizer["sb_tag_aria"], context.Name)"
+                                           Disabled="_busy" OnClick="@(() => OpenTagSecret(context))" />
+                        }
+                    </MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_status"]"><MudChip T="string" Size="Size.Small" Color="@StatusColor(context)" Variant="Variant.Text">@localizer[$"lmb_reach_{(context.Reachability.Length == 0 ? "Unknown" : context.Reachability)}"]</MudChip></MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_ping"]">
+                        <MudTooltip Text="@localizer["lmb_ping_note"]">
+                            <span style="font-family: monospace; letter-spacing: -1px; color: @BarsColor(context.SignalBars)">@Bars(context.SignalBars)</span>
+                            @(context.PingMs is int ms ? $" {ms} ms" : " —")
+                        </MudTooltip>
+                    </MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_players"]">@Num(context.Online)</MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_searching"]">@Num(context.Searching)</MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_inmatch"]">@Num(context.InMatch)</MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_matches"]">@Num(context.Matches)</MudTd>
+                    <MudTd DataLabel="@localizer["lmb_col_version"]">@(context.Version ?? "—")</MudTd>
+                </RowTemplate>
+                <ChildRowContent>
+                    @if (IsOpen(context.Name))
+                    {
+                        <MudTr>
+                            <MudTd ColSpan="9">
+                                @{
+                                    var _n = context.Name;
+                                    var _loading = _loadingLists.Contains(_n) && !_lists.ContainsKey(_n);
+                                    var _list = _lists.TryGetValue(_n, out var _hit) ? _hit : null;
+                                }
+                                @if (_loading)
+                                {
+                                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                                }
+                                else if (_list is null || !_list.Success)
+                                {
+                                    <MudAlert Severity="Severity.Info">@(_list?.Message ?? localizer["pl_unavailable"])</MudAlert>
+                                }
+                                else if (_list.Players.Count == 0)
+                                {
+                                    <MudAlert Severity="Severity.Info">@localizer["pl_empty"]</MudAlert>
+                                }
+                                else
+                                {
+                                    <MudTable Items="_list.Players" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+                                        <HeaderContent>
+                                            <MudTh>@localizer["pl_col_name"]</MudTh>
+                                            <MudTh>@localizer["pl_col_state"]</MudTh>
+                                            <MudTh>@localizer["pl_col_mode"]</MudTh>
+                                            <MudTh>@localizer["pl_col_connection"]</MudTh>
+                                            <MudTh>@localizer["pl_col_quality"]</MudTh>
+                                            <MudTh>@localizer["pl_col_favsuit"]</MudTh>
+                                            <MudTh>@localizer["pl_col_badge"]</MudTh>
+                                            <MudTh>@localizer["pl_col_class"]</MudTh>
+                                            <MudTh>@localizer["pl_col_client"]</MudTh>
+                                            <MudTh>@localizer["pl_col_game"]</MudTh>
+                                        </HeaderContent>
+                                        <RowTemplate Context="player">
+                                            <MudTd DataLabel="@localizer["pl_col_name"]">@(string.IsNullOrEmpty(player.Name) ? localizer["pl_unnamed"] : player.Name)</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_state"]">
+                                                <MudChip T="string" Size="Size.Small" Color="@(player.State == "searching" ? Color.Info : player.State == "inMatch" ? Color.Success : Color.Default)" Variant="Variant.Text">@localizer[$"pl_state_{player.State}"]</MudChip>
+                                            </MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_mode"]">@(player.Mode ?? "—")</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_connection"]">
+                                                <MudTooltip Text="@ConnLabel(player.Connection)">
+                                                    <span tabindex="0" role="img" aria-label="@ConnLabel(player.Connection)">
+                                                        <MudIcon Icon="@ConnIcon(player.Connection)" Color="@ConnColor(player.Connection)" Size="Size.Small" />
+                                                    </span>
+                                                </MudTooltip>
+                                            </MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_quality"]">
+                                                <MudChip T="string" Size="Size.Small" Color="@(player.Quality == "unstable" ? Color.Warning : player.Quality == "stable" ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[$"pl_qual_{player.Quality}"]</MudChip>
+                                            </MudTd>
+                                            @* 2026-11-19 flair: numbers from the player's card server, named from the operator's labels file *@
+                                            <MudTd DataLabel="@localizer["pl_col_favsuit"]">@_labels.Suit(player.FavMsId, SuitFromTable)</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_badge"]">@_labels.Badge(player.BadgeId)</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_class"]">@(player.ClassId is >= 1 and <= 4 ? localizer[$"pl_class_{player.ClassId}"] + (player.Grade is >= 1 and <= 10 ? $" {player.Grade}" : "") : "—")</MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_client"]"><MudText Typo="Typo.caption">@player.ClientVersion</MudText></MudTd>
+                                            <MudTd DataLabel="@localizer["pl_col_game"]"><MudText Typo="Typo.caption">@player.GameVersion</MudText></MudTd>
+                                        </RowTemplate>
+                                    </MudTable>
+                                    @if (_list.Truncated) { <MudText Typo="Typo.caption">@localizer["pl_truncated"]</MudText> }
+                                    <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["pl_note"]</MudText>
+                                }
+                            </MudTd>
+                        </MudTr>
+                    }
+                </ChildRowContent>
+            </MudTable>
+            }
+            <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["lmb_servers_note"]</MudText>
+        }
+    </MudTabPanel>
+    <MudTabPanel Text="@localizer["lmb_tab_lms"]" Icon="@Icons.Material.Filled.Hub">
+        @if (_lms is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (!_lmsEnabled)
+        {
+            <MudAlert Severity="Severity.Info">@localizer["lmb_disabled"]</MudAlert>
+        }
+        else
+        {
+            @if (!string.IsNullOrEmpty(_lms.Message))
+            {
+                <MudAlert Severity="@(_lms.Success ? Severity.Warning : Severity.Error)" Class="mb-3">@_lms.Message</MudAlert>
+            }
+            <MudPaper Outlined="true" Class="pa-3 mb-3">
+                <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudIcon Icon="@Icons.Material.Filled.EventSeat" Color="@(_lms.You?.SeatChange == "On" ? Color.Success : Color.Default)" />
+                    <MudText Typo="Typo.subtitle2">@localizer["lmb_sc_title"]</MudText>
+                    <MudText Typo="Typo.body2">@SeatLine()</MudText>
+                </MudStack>
+            </MudPaper>
+            <LmLegend />
+            @if (_lms.Success && _lms.Lms.Count == 0)
+            {
+                <MudPaper Outlined="true" Class="pa-4"><MudText Typo="Typo.body2">@localizer["lmb_empty"]</MudText></MudPaper>
+            }
+            <MudGrid Spacing="3">
+                @foreach (var lm in _lms.Lms)
+                {
+                    var l = lm;
+                    var mine = SeatLm(l);
+                    <MudItem xs="12" md="6">
+                        <LmCard Lm="l" Interactive="mine" OnSeatClick="@(s => SeatClicked(l, s))">
+                            @if (mine)
+                            {
+                                <MudStack Spacing="0">
+                                    <MudText Typo="Typo.caption">@string.Format(localizer["lmb_sc_click_hint"], l.Name)</MudText>
+                                    <MudText Typo="Typo.caption">@localizer["lmb_seat_restart_hint"]</MudText>
+                                </MudStack>
+                            }
+                        </LmCard>
+                    </MudItem>
+                }
+            </MudGrid>
+            <MudText Typo="Typo.caption" Class="d-block">@localizer["lmb_pick_hint"]</MudText>
+        }
+    </MudTabPanel>
+</MudTabs>
+
+@code {
+    private ServerBrowserResponse? _servers;
+    private LmListResponse? _lms;
+    private bool _serversEnabled = true, _lmsEnabled = true, _busy;
+    private DateTime? _updated;
+    private int _tab;
+    private System.Threading.Timer? _timer;
+    private string _chipId = "", _accessCode = "";
+
+    // 2026-11-19 "My servers": this browser's own list (localStorage), checked through this server at most once a minute each.
+    private const string MineKey = "exvs2.myServers";
+    private const int MaxMine = 20;
+    private sealed record MyServer(string Name, string Url, string Region);
+    private List<MyServer> _mine = new();
+    private readonly Dictionary<string, (ServerBrowserItem Item, DateTime At)> _mineProbe = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PlayerListResponse?> _lists = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _open = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _loadingLists = new(StringComparer.OrdinalIgnoreCase);
+    private bool IsOperator => Operator.Status?.IsOperator == true;
+    private OperatorSettingsView? _settings;
+
+    private bool IsOpen(string name) => _open.Contains(name);
+
+    private IEnumerable<ServerBrowserItem> Rows => (_servers?.Servers ?? new()).Concat(_mine.Select(MineRow));
+
+    private ServerBrowserItem MineRow(MyServer m)
+    {
+        if (_mineProbe.TryGetValue(m.Name, out var p)) { p.Item.Mine = true; p.Item.Name = m.Name; return p.Item; }
+        var (code, label) = RegionOf(m);
+        return new ServerBrowserItem { Name = m.Name, RegionCode = code, RegionLabel = label, Reachability = "Unknown", Mine = true };
+    }
+
+    private static (string, string) RegionOf(MyServer m)
+    {
+        var k = RegionDialog.Known.FirstOrDefault(x => x.Code == m.Region);
+        return k.Code is null ? ("\u2014", "Unknown") : (k.Code, k.Label);
+    }
+
+    private async Task LoadMine()
+    {
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("localStorage.getItem", MineKey);
+            _mine = string.IsNullOrEmpty(json) ? new() : (System.Text.Json.JsonSerializer.Deserialize<List<MyServer>>(json) ?? new()).Take(MaxMine).ToList();
+        }
+        catch (Exception) { _mine = new(); }
+    }
+
+    private async Task SaveMine()
+    {
+        try { await JS.InvokeVoidAsync("localStorage.setItem", MineKey, System.Text.Json.JsonSerializer.Serialize(_mine)); } catch (Exception) { }
+    }
+
+    private async Task RefreshMine()
+    {
+        foreach (var m in _mine.ToList())
+        {
+            if (_mineProbe.TryGetValue(m.Name, out var p) && DateTime.UtcNow - p.At < TimeSpan.FromSeconds(60)) continue;
+            var r = await Operator.Send<ServerProbeResponse>(HttpMethod.Post, "ui/servers/probe", new ServerProbeRequest { Name = m.Name, Url = m.Url, Region = m.Region });
+            if (r is null || r.Status == "RateLimited") break;
+            var item = r.Item ?? new ServerBrowserItem { Name = m.Name, Reachability = r.Status == "Blocked" ? "NoAddress" : "Unknown" };
+            if (r.Item is null) { var (code, label) = RegionOf(m); item.RegionCode = code; item.RegionLabel = label; }
+            _mineProbe[m.Name] = (item, DateTime.UtcNow);
+        }
+    }
+
+    private async Task LoadOperatorSettings()
+    {
+        _settings = IsOperator ? await Operator.Settings() : null;
+    }
+
+    private string UseHint(ServerBrowserItem row)
+    {
+        if (!IsOperator) return localizer["sb_use_hint"];
+        if (!row.InUse) return localizer["sb_use"];
+        return _settings?.RestartNeeded.Contains("Matchmaking server") == true ? localizer["sb_use_saved"] : localizer["sb_use_current"];
+    }
+
+    private bool SecretSet(ServerBrowserItem row)
+    {
+        if (_settings is null) return false;
+        var listed = _settings.Servers.FirstOrDefault(s => string.Equals(s.Name, row.Name, StringComparison.OrdinalIgnoreCase));
+        if (listed is not null) return listed.TagSecretSet;
+        var url = MineUrl(row.Name);
+        return url is not null && _settings.TagSecretOrigins.Any(o => OriginLooksLike(o, url));
+    }
+
+    private string? MineUrl(string name) =>
+        _mine.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase))?.Url;
+
+    private static bool OriginLooksLike(string origin, string url)
+    {
+        var u = (url ?? "").Trim();
+        if (u.Length == 0) return false;
+        if (!u.Contains("://", StringComparison.Ordinal)) u = "http://" + u;
+        if (!Uri.TryCreate(u, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host)) return false;
+        var port = uri.IsDefaultPort ? 28090 : uri.Port;
+        var key = $"{uri.Scheme}://{uri.Host}:{port}";
+        return string.Equals(origin, key, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(origin, uri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ShowSave(OperatorSaveResponse? res)
+    {
+        if (res is null) { Snackbar.Add(localizer["op_error"], Severity.Error); return; }
+        if (res.Settings is not null) _settings = res.Settings;
+        var text = string.Join(" ", res.Messages);
+        if (res.Success)
+        {
+            if (res.RestartNeeded.Count > 0) text = (text + " " + string.Format(localizer["op_restart_needed"], string.Join(", ", res.RestartNeeded))).Trim();
+            Snackbar.Add(text.Length > 0 ? text : localizer["op_saved"], res.RestartNeeded.Count > 0 ? Severity.Warning : Severity.Success);
+        }
+        else Snackbar.Add(text.Length > 0 ? text : res.Status, Severity.Warning);
+    }
+
+    private async Task UseServer(ServerBrowserItem row)
+    {
+        if (!IsOperator || row.InUse || _busy) return;
+        _busy = true;
+        var res = await Operator.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/use-server",
+            new OperatorUseServerRequest { Name = row.Name, Url = row.Mine ? MineUrl(row.Name) : null });
+        _busy = false;
+        ShowSave(res);
+        if (res is { Success: true } && row.Mine) await RemoveMine(row.Name);
+        if (res is { Success: true }) await Reload();
+    }
+
+    private async Task OpenTagSecret(ServerBrowserItem row)
+    {
+        if (!IsOperator) return;
+        var parameters = new DialogParameters<TagSecretDialog>
+        {
+            { x => x.Name, row.Name },
+            { x => x.Url, row.Mine ? MineUrl(row.Name) : null },
+            { x => x.Listed, !row.Mine },
+            { x => x.TagSecretSet, SecretSet(row) },
+            { x => x.FromEnvironment, _settings?.TagSecretFromEnvironment == true && row.InUse },
+        };
+        var dlg = await DialogService.ShowAsync<TagSecretDialog>(localizer["sb_tag"], parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        var result = await dlg.Result;
+        if (result is not { Canceled: false, Data: OperatorSaveResponse res }) return;
+        ShowSave(res);
+        StateHasChanged();
+    }
+
+    private async Task AddServer()
+    {
+        var parameters = new DialogParameters<AddServerDialog> { { x => x.IsOperator, IsOperator } };
+        var dlg = await DialogService.ShowAsync<AddServerDialog>(localizer["sb_add_title"], parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        var result = await dlg.Result;
+        if (result is not { Canceled: false, Data: AddServerDialog.Added a }) return;
+        if (IsOperator)
+        {
+            var res = await Operator.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/servers", new OperatorServerListRequest { Op = "add", Name = a.Name, Url = a.Url, Region = a.Region });
+            Snackbar.Add(res is null ? localizer["op_error"] : string.Join(" ", res.Messages), res?.Success == true ? Severity.Success : Severity.Warning);
+        }
+        else
+        {
+            if (_mine.Count >= MaxMine) { Snackbar.Add(string.Format(localizer["sb_mine_full"], MaxMine), Severity.Warning); return; }
+            if (_mine.Any(m => string.Equals(m.Name, a.Name, StringComparison.OrdinalIgnoreCase))) { Snackbar.Add(localizer["sb_mine_dup"], Severity.Warning); return; }
+            _mine.Add(new MyServer(a.Name, a.Url, a.Region));
+            if (a.Item is not null) _mineProbe[a.Name] = (a.Item, DateTime.UtcNow);
+            await SaveMine();
+            Snackbar.Add(localizer["sb_mine_added"], Severity.Success);
+        }
+        await Reload();
+    }
+
+    private async Task RemoveMine(string name)
+    {
+        _mine.RemoveAll(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+        _mineProbe.Remove(name);
+        await SaveMine();
+    }
+
+    private async Task EditRegion(ServerBrowserItem item)
+    {
+        var current = RegionDialog.Known.Any(k => k.Code == item.RegionCode) ? item.RegionCode : item.RegionCode == "\u2014" ? "" : item.RegionLabel;
+        var parameters = new DialogParameters<RegionDialog> { { x => x.Value, current } };
+        var dlg = await DialogService.ShowAsync<RegionDialog>(string.Format(localizer["sb_region_title"], item.Name), parameters);
+        var result = await dlg.Result;
+        if (result is not { Canceled: false, Data: string region }) return;
+        var res = await Operator.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/servers", new OperatorServerListRequest { Op = "update", Name = item.Name, Region = region });
+        Snackbar.Add(res is null ? localizer["op_error"] : string.Join(" ", res.Messages), res?.Success == true ? Severity.Success : Severity.Warning);
+        await Reload();
+    }
+
+    // 2026-11-19 flair names: the operator's data/playerlist-labels.json first, then this WebUI's own suit table.
+    private PlayerFlairLabels _labels = PlayerFlairLabels.Empty;
+
+    private string? SuitFromTable(uint id)
+    {
+        try { return MobileSuits.GetMobileSuitById(id)?.Value; } catch (Exception) { return null; }
+    }
+
+    private async Task LoadLabels()
+    {
+        try { _labels = PlayerFlairLabels.Parse(await Http.GetStringAsync(PlayerFlairLabels.File)); }
+        catch (Exception) { _labels = PlayerFlairLabels.Empty; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadLabels();
+        try
+        {
+            _chipId = await JS.InvokeAsync<string>("accessCode.currentChip") ?? "";
+            if (_chipId.Length > 0) _accessCode = await JS.InvokeAsync<string>("accessCode.get", _chipId) ?? "";
+        }
+        catch (Exception) { _chipId = _accessCode = ""; }
+        await LoadMine();
+        if (Operator.Status is null) await Operator.RefreshStatus();
+        await LoadOperatorSettings();
+        await Load();
+        var every = Math.Max(10, Math.Max(_servers?.RefreshSeconds ?? 15, _lms?.RefreshSeconds ?? 10));
+        _timer = new System.Threading.Timer(_ => InvokeAsync(Load), null, TimeSpan.FromSeconds(every), TimeSpan.FromSeconds(every));
+    }
+
+    /// <summary>After an add / region change: wait for a refresh already running, then load again.</summary>
+    private async Task Reload()
+    {
+        for (var i = 0; i < 50 && _busy; i++) await Task.Delay(100);
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        if (_busy) return;
+        _busy = true;
+        StateHasChanged();
+        try
+        {
+            var s = Http.GetAsync("ui/servers");
+            var l = _accessCode.Length > 0
+                ? Http.PostAsJsonAsync("ui/lms/mine", new LmMineRequest { AccessCode = _accessCode, ChipId = _chipId })
+                : Http.GetAsync("ui/lms");
+            var sr = await s;
+            _serversEnabled = sr.StatusCode != System.Net.HttpStatusCode.NotFound;
+            _servers = sr.IsSuccessStatusCode ? await sr.Content.ReadFromJsonAsync<ServerBrowserResponse>() : new ServerBrowserResponse();
+            var lr = await l;
+            _lmsEnabled = lr.StatusCode != System.Net.HttpStatusCode.NotFound;
+            _lms = lr.IsSuccessStatusCode ? await lr.Content.ReadFromJsonAsync<LmListResponse>() : new LmListResponse { Message = _lmsEnabled ? localizer["lmb_unavailable"] : null };
+            if (_lms?.Status == "Invalid" && _accessCode.Length > 0)
+            {
+                // The saved login no longer matches a card here: show the public list instead.
+                _accessCode = "";
+                var pub = await Http.GetAsync("ui/lms");
+                _lms = pub.IsSuccessStatusCode ? await pub.Content.ReadFromJsonAsync<LmListResponse>() : new LmListResponse { Message = localizer["lmb_unavailable"] };
+            }
+            await RefreshMine();
+            _updated = DateTime.UtcNow;
+        }
+        catch (Exception)
+        {
+            _servers ??= new ServerBrowserResponse();
+            _lms ??= new LmListResponse { Message = localizer["lmb_unavailable"] };
+        }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Seats on this LM are clickable: signed in, paired, and it's the LM your relay is on (or the hub didn't
+    /// say which, then the hub refuses a wrong LM).</summary>
+    private bool SeatLm(LmItem lm) =>
+        _accessCode.Length > 0 && _lms?.You is { Paired: true } y && (y.RelayLmId is null ? y.PlayingLmId is null || y.PlayingLmId == lm.Id : y.RelayLmId == lm.Id);
+
+    private string SeatLine()
+    {
+        if (_accessCode.Length == 0 || _lms?.You is null) return localizer["lmb_sc_signin"];
+        var y = _lms.You;
+        if (y.SeatChange == "On")
+            return string.Format(localizer[y.CabRunning ? "lmb_sc_state_On_running" : "lmb_sc_state_On"], y.CabSeat is int cs ? LmSeatLabel.Format(localizer, cs) : "?");
+        return localizer[$"lmb_sc_state_{y.SeatChange}"];
+    }
+
+    private async Task SeatClicked(LmItem lm, LmSeatItem s)
+    {
+        if (s.Seat is not int seat) return;
+        if (s.State != "Free")
+        {
+            Snackbar.Add(s.State == "Yours" ? string.Format(localizer["lmb_tip_yours"], LmSeatLabel.Format(localizer, seat), s.SinceUtc?.ToLocalTime().ToString("HH:mm") ?? "") : localizer["lmb_sc_not_free"], Severity.Info);
+            return;
+        }
+        var y = _lms?.You;
+        if (y is null || y.SeatChange is not ("On" or "HubDown" or "RelayOffline"))
+        {
+            // Seat change isn't available for this relay: say which TERMINAL No. to set by hand, plus why.
+            Snackbar.Add(string.Format(localizer["lmb_sc_test_menu"], LmSeatLabel.Format(localizer, seat)) + (y is null ? "" : " " + localizer[$"lmb_sc_state_{y.SeatChange}"]), Severity.Info);
+            return;
+        }
+        var yes = await DialogService.ShowMessageBox(localizer["lmb_sc_confirm_title"], string.Format(localizer["lmb_sc_confirm"], LmSeatLabel.Format(localizer, seat)),
+            yesText: localizer["lmb_sc_confirm_yes"], cancelText: localizer["lmb_confirm_no"]);
+        if (yes != true) return;
+        _busy = true;
+        StateHasChanged();
+        try
+        {
+            var res = await Http.PostAsJsonAsync("ui/lms/seat", new LmSeatRequest { AccessCode = _accessCode, ChipId = _chipId, LmId = lm.Id, Seat = seat });
+            var r = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<LmSeatChangeResponse>() : null;
+            if (r is null) Snackbar.Add(localizer["lmb_unavailable"], Severity.Error);
+            else Snackbar.Add(r.Message ?? r.Status, r.Success ? Severity.Success : Severity.Warning);
+        }
+        catch (Exception) { Snackbar.Add(localizer["lmb_unavailable"], Severity.Error); }
+        finally { _busy = false; }
+        await Load();
+    }
+
+    private static string Num(int? n) => n?.ToString() ?? "—";
+    private static string Bars(int n) => new string('▮', n) + new string('▯', 4 - Math.Clamp(n, 0, 4));
+    private static string BarsColor(int n) => n >= 3 ? "var(--mud-palette-success)" : n == 2 ? "var(--mud-palette-warning)" : n == 1 ? "var(--mud-palette-error)" : "var(--mud-palette-text-disabled)";
+    private static Color StatusColor(ServerBrowserItem s) => s.Reachability switch
+    {
+        "Online" => Color.Success,
+        "Offline" => Color.Error,
+        "Unknown" => Color.Warning,
+        _ => Color.Default,
+    };
+
+    // Connection badges: Ethernet / Wi-Fi icons (muted help for unknown). Tooltip and aria-label keep the text.
+    private static string ConnIcon(string? c) => c switch
+    {
+        "wired" => Icons.Material.Filled.SettingsEthernet,
+        "wifi" => Icons.Material.Filled.Wifi,
+        _ => Icons.Material.Filled.HelpOutline,
+    };
+
+    private static Color ConnColor(string? c) => c switch
+    {
+        "wired" => Color.Success,
+        "wifi" => Color.Warning,
+        _ => Color.Default,
+    };
+
+    private string ConnLabel(string? c) => c switch
+    {
+        "wired" => localizer["pl_conn_wired"],
+        "wifi" => localizer["pl_conn_wifi"],
+        _ => localizer["pl_conn_unknown"],
+    };
+
+    private async Task TogglePlayers(ServerBrowserItem row)
+    {
+        if (row.Reachability != "Online") return;
+        if (_open.Contains(row.Name)) { _open.Remove(row.Name); return; }
+        _open.Add(row.Name);
+        await LoadPlayers(row);
+    }
+
+    private async Task LoadPlayers(ServerBrowserItem row)
+    {
+        if (_loadingLists.Contains(row.Name)) return;
+        _loadingLists.Add(row.Name);
+        try
+        {
+            var req = new ServerProbeRequest { Name = row.Name };
+            if (row.Mine)
+            {
+                var mine = _mine.FirstOrDefault(m => string.Equals(m.Name, row.Name, StringComparison.OrdinalIgnoreCase));
+                if (mine is not null) req.Url = mine.Url;
+            }
+            var r = await Operator.Send<PlayerListResponse>(HttpMethod.Post, "ui/servers/players", req);
+            _lists[row.Name] = r ?? new PlayerListResponse { Status = "Unknown", Message = localizer["pl_unavailable"] };
+        }
+        catch (Exception)
+        {
+            _lists[row.Name] = new PlayerListResponse { Status = "Unknown", Message = localizer["pl_unavailable"] };
+        }
+        finally { _loadingLists.Remove(row.Name); }
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

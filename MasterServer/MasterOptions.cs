@@ -1,0 +1,53 @@
+namespace Exvs2.Master;
+
+/// <summary>"Master" section of appsettings.json (docs/MASTER-SERVER.md). Secrets are never here: server keys live in
+/// {DataDir}/keys.json and the operator password hash in {DataDir}/operator.json, both written by the CLI or the
+/// operator page with owner-only permissions.</summary>
+public sealed class MasterOptions
+{
+    public string DataDir { get; set; } = "./data";
+    /// <summary>Heartbeat interval the master asks servers for.</summary>
+    public int HeartbeatSeconds { get; set; } = 30;
+    /// <summary>No heartbeat for this long = hidden from the list.</summary>
+    public int StaleAfterSeconds { get; set; } = 95;
+    /// <summary>No heartbeat for this long = forgotten.</summary>
+    public int ForgetAfterSeconds { get; set; } = 900;
+    public int MaxClockSkewSeconds { get; set; } = 120;
+    public int MaxServers { get; set; } = 500;
+    public int MaxBodyBytes { get; set; } = 16384;
+    public int ListCacheSeconds { get; set; } = 5;
+    public int ListRequestsPerMinute { get; set; } = 60;
+    public int ListBurst { get; set; } = 30;
+    public int HeartbeatsPerMinutePerServer { get; set; } = 12;
+    public int HeartbeatBurstPerServer { get; set; } = 6;
+    public int SignedRequestsPerMinutePerIp { get; set; } = 120;
+    public int SignedBurstPerIp { get; set; } = 40;
+    public int AuthFailuresPerMinutePerIp { get; set; } = 10;
+    /// <summary>Accept endpoints on loopback / LAN addresses (tests and private LAN masters only).</summary>
+    public bool AllowPrivateEndpoints { get; set; }
+    /// <summary>The master GETs each endpoint's /status itself and marks it verified.</summary>
+    public bool VerifyEndpoints { get; set; } = true;
+    public int VerifyEverySeconds { get; set; } = 300;
+    public int VerifyTimeoutMs { get; set; } = 3000;
+    /// <summary>Only list servers whose endpoint answered (needs VerifyEndpoints).</summary>
+    public bool RequireVerified { get; set; }
+    public bool LoopbackIsOperator { get; set; } = true;
+    /// <summary>Behind a reverse proxy on this machine: take the client address from X-Forwarded-For.</summary>
+    public bool TrustForwardedFor { get; set; }
+    public int SessionHours { get; set; } = 12;
+    public bool PublicPage { get; set; } = true;
+    /// <summary>Phase 4 hook: newest Server-Infinite version, echoed in heartbeat replies (empty = unknown).</summary>
+    public string LatestServerVersion { get; set; } = "";
+    /// <summary>Phase 3 hook: newest game-data version, echoed in heartbeat replies (empty = unknown).</summary>
+    public string LatestGameDataVersion { get; set; } = "";
+    /// <summary>[2026-11-20 F3] Other masters to pull signed server descriptors from (their base URLs). Empty = no gossip.</summary>
+    public List<string> GossipPeers { get; set; } = new();
+    public int GossipEverySeconds { get; set; } = 30;
+
+    public string KeysPath => Path.Combine(Path.GetFullPath(DataDir), "keys.json");
+    public string OperatorPath => Path.Combine(Path.GetFullPath(DataDir), "operator.json");
+}
+
+/// <summary>Swappable clock (tests).</summary>
+public interface IClock { DateTime UtcNow { get; } }
+public sealed class SystemClock : IClock { public DateTime UtcNow => DateTime.UtcNow; }

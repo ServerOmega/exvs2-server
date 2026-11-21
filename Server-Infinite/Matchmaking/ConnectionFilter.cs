@@ -1,0 +1,172 @@
+namespace ServerInfinite.Matchmaking;
+
+/// <summary>Link kind used for filtering. Ordered worst → best so a team's effective kind is its minimum.</summary>
+public enum LinkKind { Wifi = 0, Unknown = 1, Wired = 2 }
+
+/// <summary>A player's connection filter (who they agree to be matched with).</summary>
+public enum ConnPref { Anyone = 0, WiredOrUnknown = 1, WiredOnly = 2 }
+
+/// <summary>Server-side probe verdict for a session.</summary>
+public enum ProbeVerdict { None = 0, Pending = 1, WiredLike = 2, WirelessLike = 3 }
+
+/// <summary>The kind the matchmaker filters on (after probe verification) and the player's own filter.</summary>
+public readonly record struct PlayerConn(LinkKind Kind, ConnPref Pref)
+{
+    public static readonly PlayerConn Default = new(LinkKind.Unknown, ConnPref.Anyone);
+
+    /// <summary>[2026-11-20 quality] Connection bars from this server's probes: 1–5, 0 = not measured.</summary>
+    public int Bars { get; init; }
+    /// <summary>[2026-11-20 quality] The player's "minimum bars" filter: 0 = any, else 1–5 (the other side must have at least this).</summary>
+    public int MinBars { get; init; }
+    /// <summary>[2026-11-20 quality] Median RTT to this matchmaker (null = not measured).</summary>
+    public double? RttMs { get; init; }
+    /// <summary>[2026-11-20 quality] The player keeps their filter however long they search.</summary>
+    public bool NoWiden { get; init; }
+    /// <summary>[2026-11-20 player region] The region this side matches as (player's pick, else the server's); null =
+    /// None / not set / a team of mixed regions, which counts as "any".</summary>
+    public string? Region { get; init; }
+    /// <summary>[2026-11-20 player region] "Same region only" (after widening).</summary>
+    public bool SameRegion { get; init; }
+}
+
+/// <summary>
+/// [exvs2-lobbies 2026-11-20] Connection filter rules (ONLINE_MATCHMAKING.md "Connection filter").
+/// Symmetric: a pair may meet only if each side's filter allows the other side's effective kind.
+/// A team (or any multi-cabinet unit) counts as its worst member and its strictest member's filter.
+/// </summary>
+public static class ConnectionFilter
+{
+    public static LinkKind ParseKind(string? s) => (s ?? "").Trim().ToLowerInvariant() switch
+    {
+        "wired" => LinkKind.Wired,
+        "wifi" => LinkKind.Wifi,
+        _ => LinkKind.Unknown,
+    };
+
+    public static ConnPref ParsePref(string? s) => (s ?? "").Trim().ToLowerInvariant().Replace("_", "-").Replace(" ", "-") switch
+    {
+        "wired-or-unknown" or "wiredorunknown" or "no-wifi" => ConnPref.WiredOrUnknown,
+        "wired-only" or "wiredonly" or "wired" => ConnPref.WiredOnly,
+        _ => ConnPref.Anyone,
+    };
+
+    public static string Name(LinkKind k) => k switch { LinkKind.Wired => "wired", LinkKind.Wifi => "wifi", _ => "unknown" };
+
+    public static string Name(ConnPref p) => p switch
+    {
+        ConnPref.WiredOrUnknown => "wired-or-unknown",
+        ConnPref.WiredOnly => "wired-only",
+        _ => "anyone",
+    };
+
+    public static string Name(ProbeVerdict v) => v switch
+    {
+        ProbeVerdict.Pending => "checking",
+        ProbeVerdict.WiredLike => "stable",
+        ProbeVerdict.WirelessLike => "wireless-like",
+        _ => "none",
+    };
+
+    public static bool Allows(ConnPref pref, LinkKind other) => pref switch
+    {
+        ConnPref.WiredOrUnknown => other != LinkKind.Wifi,
+        ConnPref.WiredOnly => other == LinkKind.Wired,
+        _ => true,
+    };
+
+    public static bool PairAllowed(PlayerConn a, PlayerConn b) => Allows(a.Pref, b.Kind) && Allows(b.Pref, a.Kind);
+
+    /// <summary>
+    /// What the matchmaker filters on. Only "wired" can be changed by the probes (a client can claim to be wired; it
+    /// can't make a Wi-Fi link look stable). Wi-Fi and unknown are taken as reported (claiming worse only hurts the claimer).
+    /// </summary>
+    public static LinkKind Effective(LinkKind reported, ProbeVerdict verdict, bool requireVerified)
+    {
+        if (reported != LinkKind.Wired) return reported;
+        return verdict switch
+        {
+            ProbeVerdict.WirelessLike => LinkKind.Unknown,
+            ProbeVerdict.WiredLike => LinkKind.Wired,
+            _ => requireVerified ? LinkKind.Unknown : LinkKind.Wired,
+        };
+    }
+
+    /// <summary>
+    /// A unit (team) as one side: its worst human's kind, bars and RTT and its strictest human's filters. Each member's
+    /// filter is first loosened by <paramref name="widenLevel"/> (unless that member chose "never widen"), so a team
+    /// widens together. An unmeasured member makes the team's bars 0 and RTT unknown.
+    /// </summary>
+    public static PlayerConn Combine(IEnumerable<PlayerConn> members, int widenLevel = 0, int steps = 0)
+    {
+        var any = false;
+        var kind = LinkKind.Wired;
+        var pref = ConnPref.Anyone;
+        int bars = 5, minBars = 0;
+        double? rtt = 0;
+        string? region = null;
+        bool mixed = false, same = false;
+        foreach (var m in members)
+        {
+            // [2026-11-20 player region] a team has a region only when every member has the same one; "same region
+            // only" holds if any member keeps it (it widens away at the first step unless that member never widens)
+            if (!any) region = m.Region; else if (region != m.Region) mixed = true;
+            if (m.SameRegion && (m.NoWiden || widenLevel <= 0)) same = true;
+            any = true;
+            if (m.Kind < kind) kind = m.Kind;
+            var (p, mb) = Widen(m.Pref, m.MinBars, m.NoWiden ? 0 : widenLevel, steps);
+            if (p > pref) pref = p;
+            if (mb > minBars) minBars = mb;
+            if (m.Bars < bars) bars = m.Bars;
+            rtt = rtt is null || m.RttMs is null ? null : Math.Max(rtt.Value, m.RttMs.Value);
+        }
+        return any ? new PlayerConn(kind, pref) { Bars = bars, MinBars = minBars, RttMs = rtt, Region = mixed ? null : region, SameRegion = same } : PlayerConn.Default;
+    }
+
+    /// <summary>[2026-11-20 quality] The filter after <paramref name="level"/> widening steps out of <paramref name="steps"/>:
+    /// one level looser per step, dropped entirely at the last step.</summary>
+    public static (ConnPref Pref, int MinBars) Widen(ConnPref pref, int minBars, int level, int steps)
+    {
+        if (level <= 0) return (pref, minBars);
+        if (steps > 0 && level >= steps) return (ConnPref.Anyone, 0);
+        var p = (ConnPref)Math.Max(0, (int)pref - level);
+        var b = minBars <= 0 ? 0 : Math.Max(1, minBars - level);
+        return (p, b == 1 ? 0 : b);
+    }
+
+    /// <summary>Widening steps passed after <paramref name="waited"/> seconds of searching.</summary>
+    public static int WidenLevel(double waited, IReadOnlyList<double>? steps)
+    {
+        if (steps is null) return 0;
+        var n = 0;
+        foreach (var s in steps) if (s > 0 && waited >= s) n++;
+        return n;
+    }
+
+    /// <summary>[2026-11-20 quality] Both sides' minimum bars must be met by the other side's bars (0 = unknown fails any minimum).</summary>
+    public static bool BarsAllowed(PlayerConn a, PlayerConn b) =>
+        (a.MinBars <= 0 || b.Bars >= a.MinBars) && (b.MinBars <= 0 || a.Bars >= b.MinBars);
+
+    /// <summary>[2026-11-20 player region] A side that wants "same region only" meets only the same region; a side
+    /// without a region (None, not set, mixed team) is "unknown" and counts as any, both ways.</summary>
+    public static bool RegionAllowed(PlayerConn a, PlayerConn b) =>
+        !(a.SameRegion || b.SameRegion) || a.Region is null || b.Region is null || a.Region == b.Region;
+
+    /// <summary>
+    /// [2026-11-20 quality] Connection bars (1–5) from this server's own probe numbers; 0 when there is no verdict yet.
+    /// Start from the median RTT to the matchmaker, take off bars for jitter and loss, cap wireless-like links (and links
+    /// the Client reports as Wi-Fi). A Client can only make its numbers worse, never better.
+    /// </summary>
+    public static int Bars(LinkStats st, LinkKind reported, ServerInfinite.Models.Config.ConnectionBarsConfigurations o)
+    {
+        if (st.Verdict is ProbeVerdict.None or ProbeVerdict.Pending || st.Answered == 0) return 0;
+        var r = st.RttMs;
+        var bars = r <= o.Rtt5Ms ? 5 : r <= o.Rtt4Ms ? 4 : r <= o.Rtt3Ms ? 3 : r <= o.Rtt2Ms ? 2 : 1;
+        if (st.JitterMs > o.JitterMinus2Ms) bars -= 2; else if (st.JitterMs > o.JitterMinus1Ms) bars -= 1;
+        if (st.LossPercent > o.LossMinus2Percent) bars -= 2; else if (st.LossPercent > o.LossMinus1Percent) bars -= 1;
+        if (st.Verdict == ProbeVerdict.WirelessLike) bars = Math.Min(bars, Math.Clamp(o.WirelessLikeCap, 1, 5));
+        if (reported == LinkKind.Wifi) bars = Math.Min(bars, Math.Clamp(o.WifiCap, 1, 5));
+        return Math.Clamp(bars, 1, 5);
+    }
+
+    public static int CleanMinBars(int? v) => v is >= 2 and <= 5 ? v.Value : 0;
+}

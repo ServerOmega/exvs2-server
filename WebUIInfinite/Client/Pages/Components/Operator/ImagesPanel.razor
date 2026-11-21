@@ -1,0 +1,50 @@
+@* exvs2-lobbies 2026-11-18: images folder (filled by the operator; nothing is bundled or downloaded) and the bulk
+   labeler hook. The labeler is a STUB in this server for now: the button says so and changes nothing. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+
+<MudTextField T="string" Value="Folder" ValueChanged="SetFolder" Label="@localizer["op_img_folder"]" Placeholder="D:\EXVS2\images"
+              Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
+<MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_img_help"]</MudText>
+<MudStack Row="true" Spacing="2" Class="mt-2" Wrap="Wrap.Wrap">
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Search" Disabled="@(_busy || string.IsNullOrWhiteSpace(Folder))" OnClick="Scan">@localizer["op_img_scan"]</MudButton>
+    <MudButton Variant="Variant.Outlined" Color="Color.Default" StartIcon="@Icons.Material.Filled.Label" Disabled="@(_busy || !Saved)" OnClick="Label">@localizer["op_img_label"]</MudButton>
+</MudStack>
+@if (!LabelerAvailable)
+{
+    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">@localizer["op_img_stub"]</MudAlert>
+}
+@if (_result is not null)
+{
+    <MudAlert Severity="@(_result.Success ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-2">@_result.Message</MudAlert>
+}
+
+@code {
+    [Parameter] public string Folder { get; set; } = "";
+    [Parameter] public EventCallback<string> FolderChanged { get; set; }
+    [Parameter] public bool LabelerAvailable { get; set; }
+    /// <summary>The labeler runs on the saved folder, so it's enabled once one is saved.</summary>
+    [Parameter] public bool Saved { get; set; }
+    private OperatorImagesResponse? _result;
+    private bool _busy;
+
+    private Task SetFolder(string v) { Folder = v; return FolderChanged.InvokeAsync(v); }
+
+    private async Task Scan()
+    {
+        _busy = true;
+        _result = await Api.Send<OperatorImagesResponse>(HttpMethod.Post, "ui/operator/images/scan", new OperatorImagesRequest { Folder = Folder })
+                  ?? new OperatorImagesResponse { Message = localizer["op_error"] };
+        _busy = false;
+    }
+
+    private async Task Label()
+    {
+        _busy = true;
+        _result = await Api.Send<OperatorImagesResponse>(HttpMethod.Post, "ui/operator/images/label", new { })
+                  ?? new OperatorImagesResponse { Message = localizer["op_error"] };
+        _busy = false;
+    }
+}

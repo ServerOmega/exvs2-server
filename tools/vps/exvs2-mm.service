@@ -1,0 +1,35 @@
+[Unit]
+Description=EXVS2 IB universal matchmaker (Server-Infinite, OnlineMatching + built-in STUN)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=exvs2mm
+Group=exvs2mm
+WorkingDirectory=/opt/exvs2-mm
+ExecStart=/opt/exvs2-mm/Server-Infinite
+Restart=always
+RestartSec=3
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+Environment=DOTNET_gcServer=0
+# stdout/stderr go to journald: journalctl -u exvs2-mm -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=exvs2-mm
+# hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/exvs2-mm
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# files the server writes (tag_invites.json = partner codes, the database, logs) are readable by this user only
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

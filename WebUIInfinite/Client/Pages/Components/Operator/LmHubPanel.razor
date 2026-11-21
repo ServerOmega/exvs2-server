@@ -1,0 +1,312 @@
+@* exvs2-lobbies 2026-11-19: the relay hub's LMs (lms.json) and the LM browser / hub settings (docs/LM-HUB.md).
+   Operator only (ui/operator/lms). Join codes and serials are write-only: this page only shows whether one is set. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+@if (_view is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    var hub = _view.Hub;
+    <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
+        @if (hub.Mode == "managed")
+        {
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(hub.Running ? Color.Success : Color.Error)">
+                @(hub.Running ? string.Format(localizer["lmh_hub_running"], hub.Pid) : localizer["lmh_hub_stopped"])
+            </MudChip>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(_busy || hub.Running)" OnClick="@(() => Hub("start"))">@localizer["lmh_start"]</MudButton>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Disabled="_busy" OnClick="@(() => Hub("restart"))">@localizer["lmh_restart"]</MudButton>
+            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Disabled="@(_busy || !hub.Running)" OnClick="StopHub">@localizer["lmh_stop"]</MudButton>
+        }
+        else
+        {
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@localizer["lmh_hub_standalone"]</MudChip>
+            @if (hub.RestartCommandSet)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Disabled="_busy" OnClick="@(() => Hub("apply"))">@localizer["lmh_apply"]</MudButton>
+            }
+        }
+    </MudStack>
+    @if (hub.PendingApply)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@localizer[hub.Mode == "managed" || hub.RestartCommandSet ? "lmh_pending" : "lmh_pending_manual"]</MudAlert>
+    }
+    @if (!string.IsNullOrEmpty(hub.LastError))
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">@hub.LastError</MudAlert>
+    }
+    @if (_view.RestartNeeded.Count > 0)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@string.Format(localizer["op_restart_needed"], string.Join(", ", _view.RestartNeeded))</MudAlert>
+    }
+
+    @if (!_view.Configured)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@localizer["lmh_not_configured"]</MudAlert>
+    }
+    else if (!_view.FileExists)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@localizer["lmh_no_file"]
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Class="ml-2" Disabled="_busy" OnClick="CreateFile">@localizer["lmh_create_file"]</MudButton>
+        </MudAlert>
+    }
+    else
+    {
+        @if (_view.Error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">@_view.Error</MudAlert>
+        }
+        <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+            <thead><tr><th>@localizer["lmh_col_id"]</th><th>@localizer["op_col_name"]</th><th>@localizer["lmh_col_access"]</th><th>@localizer["lmh_col_cabs"]</th><th>@localizer["lmh_col_sharing"]</th><th>@localizer["lmh_col_on"]</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var l in _view.Lms)
+                {
+                    var lm = l;
+                    <tr style="@(lm.Enabled ? "" : "opacity:.6")">
+                        <td><code>@lm.Id</code> @if (lm.IsDefault) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">@localizer["lmh_default"]</MudChip> }</td>
+                        <td>@lm.Name<br /><MudText Typo="Typo.caption">@lm.Description</MudText></td>
+                        <td>
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(lm.Visibility == "private" ? Color.Warning : Color.Default)">@localizer["lmh_vis_" + lm.Visibility]</MudChip>
+                            @if (lm.Visibility == "private")
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(lm.JoinCodeSet ? Color.Success : Color.Error)">@localizer[lm.JoinCodeSet ? "lmh_code_set" : "lmh_code_missing"]</MudChip>
+                            }
+                        </td>
+                        <td>@lm.MaxCabs</td>
+                        <td>@lm.Sharing@(lm.Group is uint g ? $" · g{g}" : "")</td>
+                        <td><MudSwitch T="bool" Value="lm.Enabled" ValueChanged="@(v => Edit(new LmCatalogEditRequest { Op = v ? "enable" : "disable", Id = lm.Id }))" Disabled="_busy" Color="Color.Primary" /></td>
+                        <td style="white-space:nowrap">
+                            @if (!lm.IsDefault)
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="@(() => Edit(new LmCatalogEditRequest { Op = "default", Id = lm.Id }))">@localizer["lmh_make_default"]</MudButton>
+                            }
+                            <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@localizer["op_edit"]" OnClick="@(() => StartEdit(lm))" />
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@localizer["op_remove"]" Disabled="_busy" OnClick="@(() => Remove(lm))" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+
+        <MudPaper Outlined="true" Class="pa-3 mt-3">
+            <MudText Typo="Typo.subtitle2" Class="mb-2">@(_editId is null ? localizer["lmh_add_title"] : string.Format(localizer["lmh_edit_title"], _editId))</MudText>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_f.Id" Label="@localizer["lmh_col_id"]" Placeholder="casual" Disabled="@(_editId is not null)" MaxLength="32" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_f.Name" Label="@localizer["op_col_name"]" MaxLength="40" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_f.Description" Label="@localizer["lmh_description"]" MaxLength="120" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudSelect T="string" @bind-Value="_f.Visibility" Label="@localizer["lmh_col_access"]" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+                        <MudSelectItem T="string" Value="@("public")">@localizer["lmh_vis_public"]</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("private")">@localizer["lmh_vis_private"]</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudTextField T="string" @bind-Value="_f.JoinCode" Label="@localizer[_f.CodeSet ? "lmh_code_replace" : "lmh_code"]" Disabled="@(_f.Visibility != "private")" InputType="InputType.Password" autocomplete="off" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
+                </MudItem>
+                <MudItem xs="6" sm="2"><MudNumericField T="int" @bind-Value="_f.MaxCabs" Label="@localizer["lmh_col_cabs"]" Min="1" Max="@_view.MaxSeats" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="6" sm="2"><MudTextField T="string" @bind-Value="_f.Group" Label="@localizer["lmh_group"]" Placeholder="—" MaxLength="3" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="6" sm="2">
+                    <MudSelect T="string" @bind-Value="_f.Sharing" Label="@localizer["lmh_col_sharing"]" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+                        <MudSelectItem T="string" Value="@("isolated")">isolated</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("shared-experimental")">shared-experimental</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudSelect T="string" @bind-Value="_f.SeatConflict" Label="@localizer["lmh_seat_conflict"]" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+                        <MudSelectItem T="string" Value="@("keep")">keep</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("replace")">replace</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudTextField T="string" @bind-Value="_f.Serial" Label="@localizer[_f.SerialSet ? "lmh_serial_replace" : "lmh_serial"]" InputType="InputType.Password" autocomplete="off" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
+                    @if (_f.SerialSet) { <MudCheckBox T="bool" @bind-Value="_f.ClearSerial" Label="@localizer["lmh_serial_clear"]" Dense="true" /> }
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudCheckBox T="bool" @bind-Value="_f.MakeDefault" Label="@localizer["lmh_make_default"]" Dense="true" />
+                    <MudCheckBox T="bool" @bind-Value="_f.Apply" Label="@localizer["lmh_apply_now"]" Dense="true" Disabled="@(hub.Mode != "managed" && !hub.RestartCommandSet)" />
+                </MudItem>
+            </MudGrid>
+            <MudStack Row="true" Spacing="2" Class="mt-2">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_f.Id))" OnClick="SaveForm">@localizer[_editId is null ? "op_add" : "op_save"]</MudButton>
+                @if (_editId is not null) { <MudButton Variant="Variant.Text" OnClick="ResetForm">@localizer["op_cancel"]</MudButton> }
+            </MudStack>
+            <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["lmh_secret_note"]</MudText>
+        </MudPaper>
+    }
+
+    @if (hub.Mode == "managed" && hub.RecentLog.Count > 0)
+    {
+        <MudExpansionPanels Class="mt-3" Elevation="0">
+            <MudExpansionPanel Text="@localizer["lmh_hub_log"]">
+                <pre style="white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto">@string.Join("\n", hub.RecentLog)</pre>
+            </MudExpansionPanel>
+        </MudExpansionPanels>
+    }
+
+    <MudExpansionPanels Class="mt-3" Elevation="0">
+        <MudExpansionPanel Text="@localizer["lmh_settings"]">
+            @{ var s = _s; }
+            <MudText Typo="Typo.subtitle2" Class="mb-1">@localizer["lmh_sec_hub"]</MudText>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="8"><MudTextField T="string" @bind-Value="s.LmsFile" Label="@localizer["lmh_lms_file"]" Placeholder="/opt/exvs2-hub-seat/lms.json" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="4"><MudSwitch T="bool" @bind-Value="s.HubManaged" Color="Color.Primary" Label="@localizer["lmh_managed"]" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.HubProgram" Label="@localizer["lmh_hub_program"]" Disabled="@(!s.CanEditPrograms)" HelperText="@(s.CanEditPrograms ? "" : localizer["lmh_programs_local"].Value)" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="6" sm="3"><MudTextField T="string" @bind-Value="s.HubListen" Label="@localizer["lmh_listen"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="int" @bind-Value="s.HubMaxRelays" Label="@localizer["lmh_max_relays"]" Min="1" Max="4096" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.HubTokenFile" Label="@localizer["lmh_hub_token_file"]" HelperText="@FileHint(s.HubTokenFileExists)" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.HubRelaysFile" Label="@localizer["lmh_relays_file"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.HubControlTokenFile" Label="@localizer["lmh_control_token_file"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="int" @bind-Value="s.HubSeatHoldSeconds" Label="@localizer["lmh_seat_hold"]" Min="0" Max="3600" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="int" @bind-Value="s.HubRestartDelaySeconds" Label="@localizer["lmh_restart_delay"]" Min="0" Max="300" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.HubSeatStateFile" Label="@localizer["lmh_seat_state"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.HubLogDir" Label="@localizer["lmh_log_dir"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12"><MudSwitch T="bool" @bind-Value="s.HubRestartOnSave" Color="Color.Primary" Label="@localizer["lmh_restart_on_save"]" /></MudItem>
+            </MudGrid>
+
+            <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">@localizer["lmh_sec_browser"]</MudText>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="4"><MudSwitch T="bool" @bind-Value="s.Enabled" Color="Color.Primary" Label="@localizer["lmh_browser_on"]" /></MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudSelect T="string" @bind-Value="s.Source" Label="@localizer["lmh_source"]" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+                        <MudSelectItem T="string" Value="@("Cli")">Cli</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("Http")">Http</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("File")">File</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="4"><MudSwitch T="bool" @bind-Value="s.AllowPrivate" Color="Color.Primary" Label="@localizer["lmh_allow_private"]" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.RelayProgram" Label="@localizer["lmh_relay_program"]" Disabled="@(!s.CanEditPrograms)" HelperText="@(s.CanEditPrograms ? "" : localizer["lmh_programs_local"].Value)" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.HubAddress" Label="@localizer["lmh_hub_address"]" Placeholder="@(s.HubManaged ? localizer["lmh_from_managed"].Value : "HOST:48100")" InputType="@(ShowAddresses ? InputType.Text : InputType.Password)" autocomplete="off" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.TokenFile" Label="@localizer["lmh_token_file"]" HelperText="@FileHint(s.TokenFileExists)" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="s.SeatControlTokenFile" Label="@localizer["lmh_seat_token_file"]" HelperText="@FileHint(s.SeatControlTokenFileExists)" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="s.ListRelayId" Label="@localizer["lmh_list_relay_id"]" MaxLength="32" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="s.HttpUrl" Label="@localizer["lmh_http_url"]" Disabled="@(s.Source != "Http")" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="s.FilePath" Label="@localizer["lmh_file_path"]" Disabled="@(s.Source != "File")" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="int" @bind-Value="s.RefreshSeconds" Label="@localizer["lmh_refresh"]" Min="3" Max="300" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="int" @bind-Value="s.PickFreshSeconds" Label="@localizer["lmh_pick_fresh"]" Min="0" Max="60" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="int" @bind-Value="s.TimeoutSeconds" Label="@localizer["lmh_timeout"]" Min="2" Max="60" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="int" @bind-Value="s.SeatStatusSeconds" Label="@localizer["lmh_seat_status"]" Min="1" Max="300" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+            </MudGrid>
+
+            <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">@localizer["lmh_sec_server_browser"]</MudText>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6"><MudSwitch T="bool" @bind-Value="s.ServerBrowserEnabled" Color="Color.Primary" Label="@localizer["lmh_sb_on"]" /></MudItem>
+                <MudItem xs="12" sm="6"><MudSwitch T="bool" @bind-Value="s.IncludeConfiguredMatchmaker" Color="Color.Primary" Label="@localizer["lmh_sb_include"]" /></MudItem>
+                <MudItem xs="4"><MudNumericField T="int" @bind-Value="s.ProbeSeconds" Label="@localizer["lmh_sb_probe"]" Min="5" Max="600" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="4"><MudNumericField T="int" @bind-Value="s.ProbeTimeoutMs" Label="@localizer["lmh_sb_timeout"]" Min="500" Max="30000" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="4"><MudNumericField T="int" @bind-Value="s.PlayerProbesPerMinute" Label="@localizer["lmh_sb_player_probes"]" Min="0" Max="120" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+            </MudGrid>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="_busy" OnClick="SaveSettings">@localizer["op_save"]</MudButton>
+        </MudExpansionPanel>
+    </MudExpansionPanels>
+}
+
+@code {
+    [Parameter] public bool ShowAddresses { get; set; }
+
+    private sealed class Form
+    {
+        public string Id = "", Name = "", Description = "", Visibility = "public", JoinCode = "", Group = "", Sharing = "isolated", SeatConflict = "keep", Serial = "";
+        public int MaxCabs = 16;
+        public bool CodeSet, SerialSet, ClearSerial, MakeDefault, Apply = true;
+    }
+
+    private LmCatalogView? _view;
+    private LmSettingsView _s = new();
+    private Form _f = new();
+    private string? _editId;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => Fill(await Api.Send<LmCatalogView>(HttpMethod.Get, "ui/operator/lms", null));
+
+    private void Fill(LmCatalogView? v)
+    {
+        if (v is null) return;
+        _view = v;
+        _s = v.Settings;
+    }
+
+    private string FileHint(bool exists) => exists ? localizer["lmh_file_found"] : localizer["lmh_file_missing"];
+
+    private void StartEdit(LmCatalogEntryView l)
+    {
+        _editId = l.Id;
+        _f = new Form
+        {
+            Id = l.Id, Name = l.Name, Description = l.Description, Visibility = l.Visibility, MaxCabs = l.MaxCabs, Group = l.Group?.ToString() ?? "",
+            Sharing = l.Sharing, SeatConflict = l.SeatConflict, CodeSet = l.JoinCodeSet, SerialSet = l.SerialSet, Apply = _view?.Settings.HubRestartOnSave ?? true,
+        };
+    }
+
+    private void ResetForm() { _editId = null; _f = new Form { Apply = _view?.Settings.HubRestartOnSave ?? true }; }
+
+    private async Task SaveForm()
+    {
+        uint? group = null;
+        if (_f.Group.Trim().Length > 0)
+        {
+            if (!uint.TryParse(_f.Group.Trim(), out var g)) { Snackbar.Add(localizer["lmh_group_bad"], Severity.Warning); return; }
+            group = g;
+        }
+        var r = new LmCatalogEditRequest
+        {
+            Op = _editId is null ? "add" : "update", Id = _f.Id.Trim(), Name = _f.Name, Description = _f.Description, Visibility = _f.Visibility,
+            JoinCode = _f.Visibility == "private" && _f.JoinCode.Length > 0 ? _f.JoinCode : null, MaxCabs = _f.MaxCabs,
+            Group = group, ClearGroup = group is null, Sharing = _f.Sharing, SeatConflict = _f.SeatConflict,
+            Serial = _f.Serial.Length > 0 ? _f.Serial : null, ClearSerial = _f.ClearSerial, MakeDefault = _f.MakeDefault, Apply = _f.Apply,
+        };
+        if (await Edit(r)) ResetForm();
+    }
+
+    private async Task Remove(LmCatalogEntryView l)
+    {
+        if (await DialogService.ShowMessageBox(localizer["op_remove"], string.Format(localizer["lmh_remove_confirm"], l.Id), yesText: localizer["op_remove"], cancelText: localizer["op_cancel"]) != true) return;
+        await Edit(new LmCatalogEditRequest { Op = "remove", Id = l.Id });
+    }
+
+    private async Task StopHub()
+    {
+        if (await DialogService.ShowMessageBox(localizer["lmh_stop"], localizer["lmh_stop_confirm"], yesText: localizer["lmh_stop"], cancelText: localizer["op_cancel"]) != true) return;
+        await Hub("stop");
+    }
+
+    private Task CreateFile() => Settings(new LmSettingsRequest { CreateLmsFile = true });
+
+    private Task SaveSettings()
+    {
+        var s = _s;
+        return Settings(new LmSettingsRequest
+        {
+            Enabled = s.Enabled, Source = s.Source, RelayProgram = s.CanEditPrograms ? s.RelayProgram : null, HubAddress = s.HubAddress, TokenFile = s.TokenFile,
+            ListRelayId = s.ListRelayId, HttpUrl = s.HttpUrl, FilePath = s.FilePath, RefreshSeconds = s.RefreshSeconds, PickFreshSeconds = s.PickFreshSeconds,
+            TimeoutSeconds = s.TimeoutSeconds, AllowPrivate = s.AllowPrivate, SeatControlTokenFile = s.SeatControlTokenFile, SeatStatusSeconds = s.SeatStatusSeconds,
+            ServerBrowserEnabled = s.ServerBrowserEnabled, IncludeConfiguredMatchmaker = s.IncludeConfiguredMatchmaker, ProbeSeconds = s.ProbeSeconds,
+            ProbeTimeoutMs = s.ProbeTimeoutMs, PlayerProbesPerMinute = s.PlayerProbesPerMinute,
+            LmsFile = s.LmsFile, HubManaged = s.HubManaged, HubProgram = s.CanEditPrograms ? s.HubProgram : null, HubListen = s.HubListen,
+            HubTokenFile = s.HubTokenFile, HubRelaysFile = s.HubRelaysFile, HubControlTokenFile = s.HubControlTokenFile, HubSeatHoldSeconds = s.HubSeatHoldSeconds,
+            HubMaxRelays = s.HubMaxRelays, HubSeatStateFile = s.HubSeatStateFile, HubLogDir = s.HubLogDir, HubRestartOnSave = s.HubRestartOnSave,
+            HubRestartDelaySeconds = s.HubRestartDelaySeconds,
+        });
+    }
+
+    private Task<bool> Edit(LmCatalogEditRequest r) => Post("ui/operator/lms", r);
+    private Task Hub(string action) => Post("ui/operator/lms/hub", new LmHubActionRequest { Action = action });
+    private Task Settings(LmSettingsRequest r) => Post("ui/operator/lms/settings", r);
+
+    private async Task<bool> Post(string url, object body)
+    {
+        _busy = true;
+        var res = await Api.Send<LmCatalogSaveResponse>(HttpMethod.Post, url, body);
+        _busy = false;
+        if (res is null) { Snackbar.Add(localizer["op_error"], Severity.Error); return false; }
+        Fill(res.View);
+        var text = string.Join(" ", res.Messages);
+        Snackbar.Add(text.Length > 0 ? text : res.Status, res.Success ? Severity.Success : Severity.Warning);
+        return res.Success;
+    }
+}

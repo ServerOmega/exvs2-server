@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>WebUI</title>
+    <base href="/" />
+    <link href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700&display=swap" rel="stylesheet" />
+    <link href="_content/MudBlazor/MudBlazor.min.css" rel="stylesheet" />
+    <link href="_content/Blazorise.Icons.FontAwesome/v6/css/all.min.css" rel="stylesheet">
+</head>
+
+<body>
+<div id="app">Loading...</div>
+
+<div id="blazor-error-ui">
+    An unhandled error has occurred.
+    <a href="" class="reload">Reload</a>
+    <a class="dismiss">🗙</a>
+</div>
+<script src="_framework/blazor.webassembly.js"></script>
+<script src="_content/MudBlazor/MudBlazor.min.js"></script>
+<script src="js/image-error-policy.js"></script>
+
+<script>
+    window.blazorCulture = {
+        get: () => localStorage['BlazorCulture'],
+        set: (value) => localStorage['BlazorCulture'] = value
+    };
+
+    // exvs2-lobbies 2026-11-15: Teams list / Friends list links open the team editor scrolled to that team
+    window.exvsUi = {
+        scrollToId: (id) => {
+            const el = document.getElementById(id);
+            if (!el) return false;
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            return true;
+        }
+    };
+
+    window.blazorDarkTheme = {
+        get: () => localStorage['BlazorDarkTheme'],
+        set: (value) => localStorage['BlazorDarkTheme'] = value
+    };
+
+    // fix2 2026-11-15: the access code is saved together with the chip id it belongs to, and only one card at a
+    // time. A page for another card (stale tab, reload after logging in to a different card) gets "" and must log in
+    // again, so an access code is never sent with another card's chip id.
+    window.accessCode = {
+        get: (chipId) => {
+            localStorage.removeItem('accessCode');   // pre-fix2 value without a chip id: never trusted
+            try {
+                const saved = JSON.parse(localStorage['cardLogin'] || 'null');
+                if (saved && chipId && saved.chipId === chipId && saved.accessCode) return saved.accessCode;
+            } catch (e) { }
+            return '';
+        },
+        set: (chipId, value) => {
+            localStorage.removeItem('accessCode');
+            if (!chipId || !value) { localStorage.removeItem('cardLogin'); return; }
+            localStorage['cardLogin'] = JSON.stringify({ chipId: chipId, accessCode: value });
+        },
+        clear: () => { localStorage.removeItem('accessCode'); localStorage.removeItem('cardLogin'); },
+        // exvs2-lobbies 2026-11-18: the chip id of the card logged in on this browser ('' = none), for pages that
+        // aren't per-card (Server Browser seat change). The access code still comes from get(chipId).
+        currentChip: () => {
+            try { const saved = JSON.parse(localStorage['cardLogin'] || 'null'); return (saved && saved.chipId) || ''; } catch (e) { return ''; }
+        }
+    };
+</script>
+</body>
+
+</html>

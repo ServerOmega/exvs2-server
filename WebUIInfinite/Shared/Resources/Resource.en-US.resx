@@ -1,0 +1,3406 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="index_update" xml:space="preserve">
+    <value>Please check for updates on: </value>
+  </data>
+  <data name="index_warn" xml:space="preserve">
+    <value>This project is open source and will forever remain freely accessible. Any attempts at monetization are not endorsed by the project and should be promptly reported through the designated platform.</value>
+  </data>
+  <data name="accesscode" xml:space="preserve">
+    <value>Access Code</value>
+  </data>
+  <data name="cardid" xml:space="preserve">
+    <value>Card ID</value>
+  </data>
+  <data name="cards" xml:space="preserve">
+    <value>Cards</value>
+  </data>
+  <data name="darktheme" xml:space="preserve">
+    <value>Change to dark theme</value>
+  </data>
+  <data name="enteraccesscode" xml:space="preserve">
+    <value>Enter Access Code</value>
+  </data>
+  <data name="fromcardini" xml:space="preserve">
+    <value>from card.ini</value>
+  </data>
+  <data name="home" xml:space="preserve">
+    <value>Home</value>
+  </data>
+  <data name="id" xml:space="preserve">
+    <value>Id</value>
+  </data>
+  <data name="lighttheme" xml:space="preserve">
+    <value>Change to light theme</value>
+  </data>
+  <data name="cardseditoptions" xml:space="preserve">
+    <value>Edit Options</value>
+  </data>
+  <data name="customizationheader" xml:space="preserve">
+    <value>Customization Options</value>
+  </data>
+  <data name="saveall" xml:space="preserve">
+    <value>Save All</value>
+  </data>
+
+  <!-- Title Domain -->
+  <data name="titles" xml:space="preserve">
+    <value>Titles</value>
+  </data>
+  <data name="titles_textid" xml:space="preserve">
+     <value>Text ID</value>
+  </data>
+  <data name="titles_backgroundid" xml:space="preserve">
+    <value>Background ID</value>
+  </data>
+  <data name="titles_effectid" xml:space="preserve">
+    <value>Effect ID</value>
+  </data>
+  <data name="titles_ornamentid" xml:space="preserve">
+    <value>Ornament ID</value>
+  </data>
+  <data name="titles_hint" xml:space="preserve">
+    <value>Detail refer to:</value>
+  </data>
+  <data name="titles_hintbackground" xml:space="preserve">
+    <value>Background</value>
+  </data>
+  <data name="titles_hinteffect" xml:space="preserve">
+    <value>Effect</value>
+  </data>
+  <data name="titles_hintornament" xml:space="preserve">
+    <value>Ornament</value>
+  </data>
+  <data name="titles_hinttext" xml:space="preserve">
+    <value>Text</value>
+  </data>
+  <data name="default_titles" xml:space="preserve">
+    <value>Default Titles</value>
+  </data>
+  <data name="triad_titles" xml:space="preserve">
+    <value>Triad Titles</value>
+  </data>
+  <data name="class_match_titles" xml:space="preserve">
+    <value>Class Match Titles</value>
+  </data>
+  <data name="titles_title" xml:space="preserve">
+    <value>Title</value>
+  </data>
+  <data name="titles_background" xml:space="preserve">
+    <value>Background</value>
+  </data>
+  <data name="titles_effect" xml:space="preserve">
+    <value>Effect</value>
+  </data>
+  <data name="titles_ornament" xml:space="preserve">
+    <value>Ornament</value>
+  </data>
+  <data name="title_custom_text" xml:space="preserve">
+    <value>Title Custom Text</value>
+  </data>
+  <data name="dialogtitle_changetitle" xml:space="preserve">
+    <value>Change Title</value>
+  </data>
+  <data name="dialogtitle_changebackground" xml:space="preserve">
+    <value>Change Background</value>
+  </data>
+  <data name="dialogtitle_changeeffect" xml:space="preserve">
+    <value>Change Effect</value>
+  </data>
+  <data name="dialogtitle_changeornament" xml:space="preserve">
+    <value>Change Ornament</value>
+  </data>
+  <data name="unknown_title" xml:space="preserve">
+    <value>Unknown Title</value>
+  </data>
+  <data name="unknown_background" xml:space="preserve">
+    <value>Unknown Background</value>
+  </data>
+  <data name="unknown_effect" xml:space="preserve">
+    <value>Unknown Effect</value>
+  </data>
+  <data name="unknown_ornament" xml:space="preserve">
+    <value>Unknown Ornament</value>
+  </data>
+  
+  <!-- Validation Domain -->
+  <data name="validateplayername" xml:space="preserve">
+    <value>Player name</value>
+  </data>
+  <data name="validate_custom_title" xml:space="preserve">
+    <value>Title Custom Text</value>
+  </data>
+  <data name="validation_invalidchar" xml:space="preserve">
+    <value>contains invalid character!</value>
+  </data>
+  <data name="validation_length_1" xml:space="preserve">
+    <value> cannot be longer than</value>
+  </data>
+  <data name="validation_length_2" xml:space="preserve">
+    <value>characters!</value>
+  </data>
+  <data name="validation_required" xml:space="preserve">
+    <value>cannot be empty!</value>
+  </data>
+  
+  <!-- BGM Dialog -->
+  <data name="bgm_dialog_name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="bgm_dialog_series" xml:space="preserve">
+    <value>Series</value>
+  </data>
+  <data name="bgm_custom_id" xml:space="preserve">
+    <value>Custom BGM ID</value>
+  </data>
+
+  <!-- General Info UI -->
+  <data name="generalcardinfo" xml:space="preserve">
+    <value>General Card Info</value>
+  </data>
+  <data name="playername" xml:space="preserve">
+    <value>Player Name</value>
+  </data>
+  <data name="playerrecorddisplay" xml:space="preserve">
+    <value>Player Record Display</value>
+  </data>
+  <data name="playerleveldisplay" xml:space="preserve">
+    <value>Player Level Display</value>
+  </data>
+  <data name="bgmlistorder" xml:space="preserve">
+    <value>BGM Play List / Order</value>
+  </data>
+  <data name="dialogtitle_bgmorder" xml:space="preserve">
+    <value>Edit BGM Order</value>
+  </data>
+  <data name="bgmplaytype" xml:space="preserve">
+    <value>BGM Play Type</value>
+  </data>
+  <data name="is_fixed_radar_angle" xml:space="preserve">
+    <value>Fixed Radar Angle</value>
+  </data>
+  <data name="enable_quick_start" xml:space="preserve">
+    <value>Enable Quick Start</value>
+  </data>
+  <data name="gauge" xml:space="preserve">
+    <value>Gauge UI</value>
+  </data>
+
+  <!-- Save Hint -->
+  <data name="save_hint_update" xml:space="preserve">
+    <value>Updating </value>
+  </data>
+  <data name="save_hint_successful" xml:space="preserve">
+    <value> successful!</value>
+  </data>
+  <data name="save_hint_failed" xml:space="preserve">
+    <value> failed!</value>
+  </data>
+  <data name="save_hint_cardinfo" xml:space="preserve">
+    <value>card infos</value>
+  </data>
+  <data name="save_hint_navcostume" xml:space="preserve">
+    <value>navigator costumes</value>
+  </data>
+  <data name="save_hint_navinfo" xml:space="preserve">
+    <value>navigatior infos</value>
+  </data>
+  <data name="save_hint_favms" xml:space="preserve">
+    <value>favourite mobile suit infos</value>
+  </data>
+  <data name="save_hint_mscostume" xml:space="preserve">
+    <value>mobile suit costume</value>
+  </data>
+  <data name="save_hint_msskin" xml:space="preserve">
+    <value>mobile suit skin</value>
+  </data>
+  <data name="save_hint_commconfig" xml:space="preserve">
+    <value>communication message config</value>
+  </data>
+  <data name="save_hint_default_sticker" xml:space="preserve">
+    <value>Default Sticker setting</value>
+  </data>
+  <data name="save_hint_ms_sticker" xml:space="preserve">
+    <value>Mobile Suit Sticker setting</value>
+  </data>
+  <data name="save_hint_cpulimit" xml:space="preserve">
+    <value>Sum of CPU Level cannot exceed 500</value>
+  </data>
+  <data name="save_hint_triadcpupartner" xml:space="preserve">
+    <value>Triad CPU Partner</value>
+  </data>
+  <data name="save_hint_gamepadconfig" xml:space="preserve">
+    <value>gamepad config</value>
+  </data>
+  
+  <!-- Gauge Dialog -->
+  <data name="dialogtitle_gauge" xml:space="preserve">
+    <value>Change Gauge UI</value>
+  </data>
+  
+  <!-- Navi UI-->
+  <data name="navisetting" xml:space="preserve">
+    <value>Navigator</value>
+  </data>
+  <data name="navisetting_uinavigator" xml:space="preserve">
+    <value>UI Navigator</value>
+  </data>
+  <data name="navisetting_battlenavigator" xml:space="preserve">
+    <value>In Battle Navigator</value>
+  </data>
+  <data name="navigator_battle_advise" xml:space="preserve">
+    <value>Advise During Battle</value>
+  </data>
+  <data name="navigator_battle_notify" xml:space="preserve">
+    <value>Notify During Battle</value>
+  </data>
+  <data name="navisetting_navicostume" xml:space="preserve">
+    <value>Navigator Alternative Costumes</value>
+  </data>
+  <data name="navisetting_navicostumehint" xml:space="preserve">
+    <value>Navis without alternate costumes are not in the list.</value>
+  </data>
+  <data name="search" xml:space="preserve">
+    <value>Search</value>
+  </data>
+  <data name="navisetting_navi" xml:space="preserve">
+    <value>Navigator</value>
+  </data>
+  <data name="navisetting_costume" xml:space="preserve">
+    <value>Costume</value>
+  </data>
+  <data name="navidialog_navi" xml:space="preserve">
+    <value>Navigator</value>
+  </data>
+  <data name="navidialog_series" xml:space="preserve">
+    <value>Series</value>
+  </data>
+  <data name="navidialog_seiyuu" xml:space="preserve">
+    <value>Seiyuu</value>
+  </data>
+  <data name="navidialog_closeness" xml:space="preserve">
+    <value>Closeness</value>
+  </data>
+  <data name="navisetting_navi_series" xml:space="preserve">
+    <value>Series</value>
+  </data>
+  <data name="navisetting_navi_seiyuu" xml:space="preserve">
+    <value>Seiyuu</value>
+  </data>
+  <data name="dialogtitle_navibattle" xml:space="preserve">
+    <value>Change in battle navigator</value>
+  </data>
+  <data name="dialogtitle_navimenu" xml:space="preserve">
+    <value>Change UI navigator</value>
+  </data>
+  
+  <!-- Favourite MS Setting -->
+  <data name="favmssetting" xml:space="preserve">
+    <value>Favourite Mobile Suits</value>
+  </data>
+  <data name="additem" xml:space="preserve">
+    <value>Add Item</value>
+  </data>
+  <data name="favmsdialog_mstitle" xml:space="preserve">
+    <value>Mobile Suit</value>
+  </data>
+  <data name="favmsdialog_pilottitle" xml:space="preserve">
+    <value>Pilot</value>
+  </data>
+  <data name="unknownms" xml:space="preserve">
+    <value>Unknown Mobile Suit</value>
+  </data>
+  <data name="unknownnavi" xml:space="preserve">
+    <value>Unknown Navigator</value>
+  </data>
+  <data name="favmsdialog_bursttype" xml:space="preserve">
+    <value>Burst Type</value>
+  </data>
+  <data name="favmsdialog_inbattlenavi" xml:space="preserve">
+    <value>In Battle Navi</value>
+  </data>
+  <data name="validate_addrow_1" xml:space="preserve">
+    <value>Cannot add more than </value>
+  </data>
+  <data name="validate_addrow_2" xml:space="preserve">
+    <value> entries!</value>
+  </data>
+  <data name="dialogtitle_favms" xml:space="preserve">
+    <value>Customize favourite mobile suit</value>
+  </data>
+  <data name="favmsdialog_gauge" xml:space="preserve">
+    <value>Gauge</value>
+  </data>
+  <data name="favmsdialog_bgmreplaytype" xml:space="preserve">
+    <value>Bgm Play Type</value>
+  </data>
+  <data name="favmsdialog_bgmlistorder" xml:space="preserve">
+    <value>Bgm Play List Order</value>
+  </data>
+  <data name="bgmtype_None" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="bgmtype_Sequential" xml:space="preserve">
+    <value>Sequential</value>
+  </data>
+  <data name="bgmtype_Random" xml:space="preserve">
+    <value>Random</value>
+  </data>
+
+  <!-- MS Dialog -->
+  <data name="msdialog_ms" xml:space="preserve">
+    <value>Mobile Suit</value>
+  </data>
+  <data name="msdialog_pilot" xml:space="preserve">
+    <value>Pilot</value>
+  </data>
+  <data name="msdialog_series" xml:space="preserve">
+    <value>Series</value>
+  </data>
+  <data name="msdialog_pilot_seiyuu" xml:space="preserve">
+    <value>Seiyuu</value>
+  </data>
+  <data name="msdialog_mastery" xml:space="preserve">
+    <value>Mastery</value>
+  </data>
+  <data name="random_ms_selected" xml:space="preserve">
+    <value>You can't select a Random MS!</value>
+  </data>
+  
+  <!-- MS Costume and Skin -->
+  <data name="mscostumesetting" xml:space="preserve">
+    <value>Pilot Alternative Costumes</value>
+  </data>
+  <data name="mscostumehint" xml:space="preserve">
+    <value>Mobile Suits without alternate costumes are not in the list.</value>
+  </data>
+  <data name="mscostumemsheader" xml:space="preserve">
+    <value>Mobile Suit</value>
+  </data>
+  <data name="mscostumecostumeheader" xml:space="preserve">
+    <value>Costume</value>
+  </data>
+  <data name="mscostumepilotheader" xml:space="preserve">
+    <value>Pilot</value>
+  </data>
+  <data name="msskinsetting" xml:space="preserve">
+    <value>MS Alternative Skins</value>
+  </data>
+  <data name="msskinhint" xml:space="preserve">
+    <value>Mobile Suits without alternate skins are not in the list.</value>
+  </data>
+  <data name="msskinmsheader" xml:space="preserve">
+    <value>Mobile Suit</value>
+  </data>
+  <data name="msskinskinheader" xml:space="preserve">
+    <value>Costume</value>
+  </data>
+  <data name="msskinpilotheader" xml:space="preserve">
+    <value>Pilot</value>
+  </data>
+
+  <!-- Communication Message -->
+  <data name="communicationmessage" xml:space="preserve">
+    <value>Communication Message Config</value>
+  </data>
+  <data name="communicationmessage_position" xml:space="preserve">
+    <value>Message Position</value>
+  </data>
+  <data name="communicationmessage_position_type_center" xml:space="preserve">
+    <value>Center</value>
+  </data>
+  <data name="communicationmessage_position_type_left_bottom" xml:space="preserve">
+    <value>Left Bottom</value>
+  </data>
+  <data name="communicationmessage_allow_receive_message" xml:space="preserve">
+    <value>Allow Receive Message</value>
+  </data>
+  <data name="communicationmessage_inbattle" xml:space="preserve">
+    <value>In Battle Message</value>
+  </data>
+  <data name="communicationmessage_postbattle" xml:space="preserve">
+    <value>Post Battle Message</value>
+  </data>
+  <data name="communicationmessage_prebattle" xml:space="preserve">
+    <value>Pre Battle Message</value>
+  </data>
+  <data name="communicationmessage_online_shuffle_inbattle" xml:space="preserve">
+    <value>Online Solo In Battle Message</value>
+  </data>
+  <data name="communicationmessage_online_shuffle_postbattle" xml:space="preserve">
+    <value>Online Solo Post Battle Message</value>
+  </data>
+  <data name="communicationmessage_online_shuffle_prebattle" xml:space="preserve">
+    <value>Online Solo Pre Battle Message</value>
+  </data>
+  <data name="communicationmessage_hint" xml:space="preserve">
+    <value>Stamp mode: 0 = Disable, 1 = Custom text, image stamps use ID 10001+ (filename on disk).</value>
+  </data>
+  <data name="communication_stamp_disable" xml:space="preserve">
+    <value>Disable</value>
+  </data>
+  <data name="communication_message_customize_text" xml:space="preserve">
+    <value>Using Customize Message Text</value>
+  </data>
+  <data name="communicationmessage_verbalmessagedown" xml:space="preserve">
+    <value>Down Verbal Message</value>
+  </data>
+  <data name="communicationmessage_verbalmessageleft" xml:space="preserve">
+    <value>Left Verbal Message</value>
+  </data>
+  <data name="communicationmessage_verbalmessageright" xml:space="preserve">
+    <value>Right Verbal Message</value>
+  </data>
+  <data name="communicationmessage_verbalmessageup" xml:space="preserve">
+    <value>Up Verbal Message</value>
+  </data>
+  <data name="communicationmessage_stampiddown" xml:space="preserve">
+    <value>Down Stamp ID</value>
+  </data>
+  <data name="communicationmessage_stampidleft" xml:space="preserve">
+    <value>Left Stamp ID</value>
+  </data>
+  <data name="communicationmessage_stampidright" xml:space="preserve">
+    <value>Right Stamp ID</value>
+  </data>
+  <data name="communicationmessage_stampidup" xml:space="preserve">
+    <value>Up Stamp ID</value>
+  </data>
+  <data name="communicationmessage_solo" xml:space="preserve">
+    <value>Solo Mode Message</value>
+  </data>
+  <data name="communicationmessage_team" xml:space="preserve">
+    <value>Team Mode Message</value>
+  </data>
+  <data name="communicationmessage_instant_team" xml:space="preserve">
+    <value>Instant Team Mode Message</value>
+  </data>
+  <data name="communicationmessage_command_auto_flag" xml:space="preserve">
+    <value>Auto Command Message</value>
+  </data>
+  <data name="communicationmessage_command_auto_flag_hint" xml:space="preserve">
+    <value>Enabling this setting will ignore four verbal custom messages</value>
+  </data>
+  <data name="communicationmessage_verbalmessagestart" xml:space="preserve">
+    <value>Custom Message (Start)</value>
+  </data>
+  <data name="communicationmessage_verbalmessageend" xml:space="preserve">
+    <value>Custom Message (End)</value>
+  </data>
+  <data name="communicationmessage_stampidstart" xml:space="preserve">
+    <value>Start Stamp ID</value>
+  </data>
+  <data name="communicationmessage_stampidend" xml:space="preserve">
+    <value>End Stamp ID</value>
+  </data>
+  <data name="bgm_safe_mode" xml:space="preserve">
+    <value>Game Commentary Mode</value>
+  </data>
+  <data name="bgm_safe_mode_hint" xml:space="preserve">
+    <value>Tips: Enabling Game Commentary Mode will disable BGM play settings.</value>
+  </data>
+  <data name="gamepad_style" xml:space="preserve">
+    <value>Operation Mode</value>
+  </data>
+  <data name="gamepad_command_display" xml:space="preserve">
+    <value>Command Display</value>
+  </data>
+  <data name="gamepad_style_default" xml:space="preserve">
+    <value>Default</value>
+  </data>
+  <data name="gamepad_style_xbox" xml:space="preserve">
+    <value>Xbox Style</value>
+  </data>
+  <data name="gamepad_style_playstation" xml:space="preserve">
+    <value>PlayStation Style</value>
+  </data>
+  <data name="gamepad_style_switch" xml:space="preserve">
+    <value>Switch Style</value>
+  </data>
+  <data name="training_profile_armor" xml:space="preserve">
+    <value>Armor</value>
+  </data>
+  <data name="training_profile_armor_revive_hint" xml:space="preserve">
+    <value>"Revive" can only be selected in game</value>
+  </data>
+  <data name="training_profile_cpu_auto_heal" xml:space="preserve">
+    <value>CPU Auto Heal</value>
+  </data>
+  <data name="training_profile_ex_over_limit" xml:space="preserve">
+    <value>Infinite EX Gauge</value>
+  </data>
+  <data name="training_profile_fast_reload" xml:space="preserve">
+    <value>Fast Reload</value>
+  </data>
+  <data name="dialogtitle_changestamp" xml:space="preserve">
+    <value>Change Stamp</value>
+  </data>
+  <data name="unknown_stamp" xml:space="preserve">
+    <value>Unknown Stamp</value>
+  </data>
+  <data name="using_customize_message" xml:space="preserve">
+    <value>Using Customize Message</value>
+  </data>
+  <data name="validatemessage" xml:space="preserve">
+    <value>Message</value>
+  </data>
+
+  <!-- Sticker Domain -->
+  <data name="default_sticker" xml:space="preserve">
+    <value>Default Sticker</value>
+  </data>
+  <data name="sticker_background" xml:space="preserve">
+    <value>Sticker Background</value>
+  </data>
+  <data name="sticker_sub_background" xml:space="preserve">
+    <value>Sub Background</value>
+  </data>
+  <data name="sticker_effect" xml:space="preserve">
+    <value>Sticker Effect</value>
+  </data>
+  <data name="sticker_none" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="unknown_sticker_background" xml:space="preserve">
+    <value>Unknown Sticker Background</value>
+  </data>
+  <data name="unknown_sticker_effect" xml:space="preserve">
+    <value>Unknown Sticker Effect</value>
+  </data>
+  <data name="tracker_1" xml:space="preserve">
+    <value>Sticker Tracker 1</value>
+  </data>
+  <data name="tracker_2" xml:space="preserve">
+    <value>Sticker Tracker 2</value>
+  </data>
+  <data name="tracker_3" xml:space="preserve">
+    <value>Sticker Tracker 3</value>
+  </data>
+  <data name="tracker_custom_text" xml:space="preserve">
+    <value>Tracker custom text</value>
+  </data>
+  <data name="tracker_type" xml:space="preserve">
+    <value>Tracker type</value>
+  </data>
+  <data name="tracker_text_id" xml:space="preserve">
+    <value>Tracker text id</value>
+  </data>
+  <data name="dialogtitle_change_sticker_background" xml:space="preserve">
+    <value>Edit Sticker Background</value>
+  </data>
+  <data name="dialogtitle_change_sticker_effect" xml:space="preserve">
+    <value>Edit Sticker Effect</value>
+  </data>
+  <data name="comment_hint" xml:space="preserve">
+    <value>Detail refer to:</value>
+  </data>
+  <data name="comment_wiki" xml:space="preserve">
+    <value>Wiki</value>
+  </data>
+  <data name="comment_part1id" xml:space="preserve">
+    <value>Part 1 ID</value>
+  </data>
+  <data name="comment_part2id" xml:space="preserve">
+    <value>Part 2 ID</value>
+  </data>
+  <data name="comment_parts_example" xml:space="preserve">
+    <value>Example of Parts include:</value>
+  </data>
+  <data name="comment_sentenceid" xml:space="preserve">
+    <value>Sentence ID</value>
+  </data>
+  <data name="comment_sentence_example" xml:space="preserve">
+    <value>Example of Sentence include:</value>
+  </data>
+  <data name="dialogtitle_customizecommentsentence" xml:space="preserve">
+    <value>Change Customize Comment Sentence Template</value>
+  </data>
+  <data name="dialogtitle_customizecommentphrase" xml:space="preserve">
+    <value>Change Customize Comment Word (1st)</value>
+  </data>
+  <data name="dialogtitle_customizecommentphrase2" xml:space="preserve">
+    <value>Change Customize Comment Word (2nd)</value>
+  </data>
+  <data name="customizecommentpreview" xml:space="preserve">
+    <value>Preview Final Result</value>
+  </data>
+  <data name="mobile_suit_sticker" xml:space="preserve">
+    <value>Mobile Suit Sticker</value>
+  </data>
+  <data name="sticker_ms_selected" xml:space="preserve">
+    <value>Selected Mobile Suit for Editing</value>
+  </data>
+  <data name="dialogtitle_sticker_ms" xml:space="preserve">
+    <value>Select Mobile Suit to Edit its Sticker</value>
+  </data>
+  <data name="has_ms_sticker_pose_title" xml:space="preserve">
+    <value>Extra Sticker Pose</value>
+  </data>
+  <data name="sticker_pilot_image_disp" xml:space="preserve">
+    <value>Pilot Image Display</value>
+  </data>
+  <data name="sticker_cutin_image_use_pilot" xml:space="preserve">
+    <value>Use Cutin as Pilot Image</value>
+  </data>
+  <data name="sticker_costume_for_pilot" xml:space="preserve">
+    <value>Costume for Pilot Image</value>
+  </data>
+  <data name="sticker_costume_for_pilot_empty" xml:space="preserve">
+    <value>No selectable costumes for this Mobile Suit.</value>
+  </data>
+  <data name="sticker_pose_pool" xml:space="preserve">
+    <value>Selected Poses</value>
+  </data>
+  <data name="sticker_pool_default" xml:space="preserve">
+    <value>Default</value>
+  </data>
+  <data name="has_no_pose" xml:space="preserve">
+    <value>No</value>
+  </data>
+  <data name="has_pose" xml:space="preserve">
+    <value>Yes</value>
+  </data>
+  
+  <!-- Triad Partner -->
+  <data name="cputriadpartner" xml:space="preserve">
+    <value>Triad Mode CPU Partner</value>
+  </data>
+  <data name="triad_ai" xml:space="preserve">
+    <value>AI</value>
+  </data>
+  <data name="triad_armor" xml:space="preserve">
+    <value>Armor</value>
+  </data>
+  <data name="triad_boost" xml:space="preserve">
+    <value>Boost</value>
+  </data>
+  <data name="triad_bursttype" xml:space="preserve">
+    <value>Burst Type</value>
+  </data>
+  <data name="triad_cpums" xml:space="preserve">
+    <value>CPU Mobile Suit</value>
+  </data>
+  <data name="triad_cpuskill1" xml:space="preserve">
+    <value>CPU Skill 1</value>
+  </data>
+  <data name="triad_cpuskill2" xml:space="preserve">
+    <value>CPU Skill 2</value>
+  </data>
+  <data name="triad_exgauge" xml:space="preserve">
+    <value>EX Gauge</value>
+  </data>
+  <data name="triad_infight" xml:space="preserve">
+    <value>Infight</value>
+  </data>
+  <data name="triad_shooting" xml:space="preserve">
+    <value>Shooting</value>
+  </data>
+  <data name="triad_teambanner" xml:space="preserve">
+    <value>Triad Team Banner</value>
+  </data>
+  <data name="triad_teamname" xml:space="preserve">
+    <value>Triad Team Name</value>
+  </data>
+
+  <!-- Team Formation -->
+  <data name="teamtag" xml:space="preserve">
+    <value>Teams</value>
+  </data>
+  <data name="teamtag_yourinfo" xml:space="preserve">
+    <value>Your Information</value>
+  </data>
+  <data name="teamtag_youruserid" xml:space="preserve">
+    <value>Your User ID</value>
+  </data>
+  <data name="teamtag_yourinvit" xml:space="preserve">
+    <value>Your Invitation Code</value>
+  </data>
+  <data name="teamtag_addteam" xml:space="preserve">
+    <value>Add Team</value>
+  </data>
+  <data name="teamtag_frienduserid" xml:space="preserve">
+    <value>Friend's User ID</value>
+  </data>
+  <data name="teamtag_friendinvit" xml:space="preserve">
+    <value>Friend's Invitation Code</value>
+  </data>
+  <data name="add_team_button" xml:space="preserve">
+    <value>Add</value>
+  </data>
+  <data name="teamtag_edit_team" xml:space="preserve">
+    <value>Edit Team</value>
+  </data>
+  <data name="add_team_warning_blank_friend_user_id" xml:space="preserve">
+    <value>Friend's User ID can't be blank!</value>
+  </data>
+  <data name="add_team_warning_self_user_id" xml:space="preserve">
+    <value>Friend's User ID can't be your ID!</value>
+  </data>
+  <data name="add_team_warning_already_form_team" xml:space="preserve">
+    <value>You already formed Team with this User ID!</value>
+  </data>
+  <data name="add_team_warning_blank_friend_invitation_code" xml:space="preserve">
+    <value>Friend's Invitation Code can't be blank!</value>
+  </data>
+  <data name="add_team_warning_invalid_player_profile" xml:space="preserve">
+    <value>The player is invalid!</value>
+  </data>
+  <data name="teamtag_team_name" xml:space="preserve">
+    <value>Team Name</value>
+  </data>
+  <data name="teamtag_team_online_team" xml:space="preserve">
+    <value>Online Team</value>
+  </data>
+  <data name="teamtag_team_bgm" xml:space="preserve">
+    <value>Team BGM</value>
+  </data>
+  <data name="teamtag_name_color" xml:space="preserve">
+    <value>Team Name Font Color</value>
+  </data>
+  <data name="teamtag_background" xml:space="preserve">
+    <value>Team Background</value>
+  </data>
+  <data name="teamtag_effect" xml:space="preserve">
+    <value>Team Effect</value>
+  </data>
+  <data name="teamtag_emblem" xml:space="preserve">
+    <value>Team Emblem</value>
+  </data>
+  <data name="remove_team_button" xml:space="preserve">
+    <value>Remove Team</value>
+  </data>
+  <data name="validatepvpteamname" xml:space="preserve">
+    <value>Team Name</value>
+  </data>
+  <data name="dialogtitle_singlebgm" xml:space="preserve">
+    <value>Select BGM</value>
+  </data>
+  <data name="team_delete_dialog_text" xml:space="preserve">
+    <value>This action can't be recovered. Proceed?</value>
+  </data>
+  <data name="team_delete_dialog_cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="team_delete_dialog_proceed" xml:space="preserve">
+    <value>Proceed</value>
+  </data>
+  <data name="save_hint_team" xml:space="preserve">
+    <value>Teams</value>
+  </data>
+  <data name="save_hint_team_online" xml:space="preserve">
+    <value>Count of Online Team should be at most 5.</value>
+  </data>
+  <data name="unknown_team_name_color" xml:space="preserve">
+    <value>Unknown Team Name Font Color</value>
+  </data>
+  <data name="unknown_team_background" xml:space="preserve">
+    <value>Unknown Background</value>
+  </data>
+  <data name="unknown_team_effect" xml:space="preserve">
+    <value>Unknown Effect</value>
+  </data>
+  <data name="unknown_team_emblem" xml:space="preserve">
+    <value>Unknown Emblem</value>
+  </data>
+  
+  <!-- Gamepad -->
+  <data name="gamepadconfig" xml:space="preserve">
+    <value>Gamepad Config</value>
+  </data>
+  <data name="gamepadhint1" xml:space="preserve">
+    <value>Labels are based on Xbox / PS</value>
+  </data>
+  <data name="gamepadhint2" xml:space="preserve">
+    <value>Especially useful for the Arcade Stick that support XInput / PC mode (e.g. Victrix Pro FS)</value>
+  </data>
+  <data name="gamepadsquare" xml:space="preserve">
+    <value>X / □ Button</value>
+  </data>
+  <data name="gamepadtriangle" xml:space="preserve">
+    <value>Y / △ Button</value>
+  </data>
+  <data name="gamepadcross" xml:space="preserve">
+    <value>A / × Button</value>
+  </data>
+  <data name="gamepadcircle" xml:space="preserve">
+    <value>B / ○ Button</value>
+  </data>
+  <data name="gamepadl1" xml:space="preserve">
+    <value>LB / L1 Button</value>
+  </data>
+  <data name="gamepadr1" xml:space="preserve">
+    <value>RB / R1 Button</value>
+  </data>
+  <data name="gamepadl2" xml:space="preserve">
+    <value>LT / L2 Button</value>
+  </data>
+  <data name="gamepadr2" xml:space="preserve">
+    <value>RT / R2 Button</value>
+  </data>
+  <data name="gamepadl3" xml:space="preserve">
+    <value>LSB / L3 Button</value>
+  </data>
+  <data name="gamepadr3" xml:space="preserve">
+    <value>RSB / R3 Button</value>
+  </data>
+  
+  <!-- Player Level -->
+  <data name="player_level_info" xml:space="preserve">
+    <value>Player Level</value>
+  </data>
+  <data name="player_level_next_round" xml:space="preserve">
+    <value>Proceed to Next Round of Player Level!</value>
+  </data>
+  <data name="player_level_next_round_success" xml:space="preserve">
+    <value>Successfully Proceed to Next Round of Player Level!</value>
+  </data>
+
+  <data name="viewcarddetailtitle" xml:space="preserve">
+    <value>View Player Detail</value>
+  </data>
+  <data name="cardviewdetail" xml:space="preserve">
+    <value>View Player Detail</value>
+  </data>
+  <data name="triadcoursescores" xml:space="preserve">
+    <value>Triad Course Scores</value>
+  </data>
+  <data name="triad_high_score" xml:space="preserve">
+    <value>High Score</value>
+  </data>
+  <!-- Stage -->
+  <data name="random_stage_setting" xml:space="preserve">
+    <value>Preferred Random Battle Stages</value>
+  </data>
+  <data name="dialogtitle_stage" xml:space="preserve">
+    <value>Battle Stage</value>
+  </data>
+  <data name="stage" xml:space="preserve">
+    <value>Battle Stage</value>
+  </data>
+  <data name="unknown_stage" xml:space="preserve">
+    <value>Unknown Battle Stage</value>
+  </data>
+  <!-- Player Level Rank -->
+  <data name="server_player_level_ranks" xml:space="preserve">
+    <value>Player Level Ranking</value>
+  </data>
+  <data name="server_player_level_ranks_note" xml:space="preserve">
+    <value>Shows Top 100 players in terms of Player Level and EXP</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_ranking" xml:space="preserve">
+    <value>Rank</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_name" xml:space="preserve">
+    <value>Player Name</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_level" xml:space="preserve">
+    <value>Level</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_exp" xml:space="preserve">
+    <value>EXP</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_total_battles" xml:space="preserve">
+    <value>Total Battles</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_win" xml:space="preserve">
+    <value>Wins</value>
+  </data>
+  <data name="server_player_level_ranks_leaderboard_win_rate" xml:space="preserve">
+    <value>Win Rate</value>
+  </data>
+  <!-- MS Usage View -->
+  <data name="server_mobile_suit_usages" xml:space="preserve">
+    <value>Mobile Suit Usage</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_ms" xml:space="preserve">
+    <value>Mobile Suit</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_cost" xml:space="preserve">
+    <value>Cost</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_total_battles" xml:space="preserve">
+    <value>Total Battles</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_win" xml:space="preserve">
+    <value>Wins</value>
+  </data>
+  <data name="server_mobile_suit_usages_table_win_rate" xml:space="preserve">
+    <value>Win Rate</value>
+  </data>
+  <data name="server_mobile_suit_usages_cost" xml:space="preserve">
+    <value>Cost</value>
+  </data>
+  <data name="server_mobile_suit_usages_cost_usage_rate" xml:space="preserve">
+    <value>Usage Rate</value>
+  </data>
+  <data name="server_mobile_suit_usages_cost_win_rate" xml:space="preserve">
+    <value>Win Rate</value>
+  </data>
+  <data name="server_mobile_suit_usages_burst_type" xml:space="preserve">
+    <value>Burst Type</value>
+  </data>
+  <data name="server_mobile_suit_usages_burst_type_usage_rate" xml:space="preserve">
+    <value>Usage Rate</value>
+  </data>
+  <data name="server_mobile_suit_usages_burst_type_win_rate" xml:space="preserve">
+    <value>Win Rate</value>
+  </data>
+
+  <!-- Battle History -->
+  <data name="battle_history_action_log_show_details" xml:space="preserve">
+    <value>Show Battle Details</value>
+  </data>
+  <data name="battle_history_action_log_hide_details" xml:space="preserve">
+    <value>Hide Battle Details</value>
+  </data>
+  <data name="battle_histories" xml:space="preserve">
+    <value>Battle Histories</value>
+  </data>
+  <data name="battle_time_line" xml:space="preserve">
+    <value>Battle Time Line</value>
+  </data>
+  <data name="battle_history_action_log_1" xml:space="preserve">
+    <value>Being shot down</value>
+  </data>
+  <data name="battle_history_action_log_2" xml:space="preserve">
+    <value>EX Burst Gauge fully / half filled</value>
+  </data>
+  <data name="battle_history_action_log_3" xml:space="preserve">
+    <value>EX Burst started</value>
+  </data>
+  <data name="battle_history_action_log_4" xml:space="preserve">
+    <value>EX Burst ended</value>
+  </data>
+  <data name="battle_statistics" xml:space="preserve">
+    <value>Battle Statistics</value>
+  </data>
+  <data name="battle_history_basic_detail" xml:space="preserve">
+    <value>Basic</value>
+  </data>
+  <data name="battle_history_score" xml:space="preserve">
+    <value>Score</value>
+  </data>
+  <data name="battle_history_score_rank" xml:space="preserve">
+    <value>Score Rank</value>
+  </data>
+  <data name="battle_history_time_elapsed" xml:space="preserve">
+    <value>Time</value>
+  </data>
+  <data name="battle_history_overheat" xml:space="preserve">
+    <value>Overheat Count</value>
+  </data>
+  <data name="battle_history_damage" xml:space="preserve">
+    <value>Damage</value>
+  </data>
+  <data name="battle_history_given_damage" xml:space="preserve">
+    <value>Damage Given</value>
+  </data>
+  <data name="battle_history_taken_damage" xml:space="preserve">
+    <value>Damage Taken</value>
+  </data>
+  <data name="battle_history_combo_damage" xml:space="preserve">
+    <value>Max Combo Damage</value>
+  </data>
+  <data name="battle_history_burst" xml:space="preserve">
+    <value>EX Burst</value>
+  </data>
+  <data name="battle_history_burst_count" xml:space="preserve">
+    <value>Burst Count</value>
+  </data>
+  <data name="battle_history_total_ex_burst_damage" xml:space="preserve">
+    <value>Total Burst Damage</value>
+  </data>
+  <!-- Training -->
+  <data name="training_profile" xml:space="preserve">
+    <value>Training Setting</value>
+  </data>
+  <data name="training_profile_ms" xml:space="preserve">
+    <value>CPU Mobile Suit</value>
+  </data>
+  <data name="dialogtitle_training_ms" xml:space="preserve">
+    <value>CPU Mobile Suit</value>
+  </data>
+  <data name="training_profile_bursttype" xml:space="preserve">
+    <value>Burst Type</value>
+  </data>
+  <data name="training_cpu_levels" xml:space="preserve">
+    <value>CPU Level</value>
+  </data>
+  <data name="training_ex_burst_levels" xml:space="preserve">
+    <value>EX Burst Level</value>
+  </data>
+  <data name="training_profile_damage_display" xml:space="preserve">
+    <value>Damage Display</value>
+  </data>
+  <data name="training_profile_cpu_auto_guard" xml:space="preserve">
+    <value>CPU Auto Guard</value>
+  </data>
+  <data name="training_profile_command_hint" xml:space="preserve">
+    <value>Command Hint</value>
+  </data>
+  <data name="save_hint_training_profile" xml:space="preserve">
+    <value>training settings</value>
+  </data>
+  
+  <!-- New Login UI -->
+  <data name="login" xml:space="preserve">
+    <value>Login</value>
+  </data>
+  <data name="login_hint" xml:space="preserve">
+    <value>Hints for Login</value>
+  </data>
+  <data name="access_code_can_be_found_from" xml:space="preserve">
+    <value>Access Code for Login can be found from</value>
+  </data>
+  <data name="access_code_source_1" xml:space="preserve">
+    <value>1. Back of your Banapass</value>
+  </data>
+  <data name="access_code_or" xml:space="preserve">
+    <value>or</value>
+  </data>
+  <data name="access_code_source_2" xml:space="preserve">
+    <value>2. card.ini</value>
+  </data>
+  <data name="invalid_user_login" xml:space="preserve">
+    <value>Login Failed!</value>
+  </data>
+  <data name="marker_color" xml:space="preserve"><value>Lock-on Marker Color</value></data>
+  <data name="main_title" xml:space="preserve"><value>Main Title</value></data>
+  <data name="sub_title_1" xml:space="preserve"><value>Sub Title 1</value></data>
+  <data name="sub_title_2" xml:space="preserve"><value>Sub Title 2</value></data>
+  <data name="teamtag_yourpilotid" xml:space="preserve">
+    <value>Your Online Tag ID (set automatically; shown for reference)</value>
+  </data>
+  <data name="teamtag_crossserver" xml:space="preserve">
+    <value>Partner on another card server</value>
+  </data>
+  <data name="teamtag_crossserver_help" xml:space="preserve">
+    <value>Use this when each of you keeps your own cards on a different card server, and both servers point at the same matchmaker. One partner taps Create a code and sends that code to the other. The other partner types it under Join a partner's code and taps Join. Then open this tab again (or reload) so the team appears on both sides. Same-server friends should still use Friend's User ID and Invitation Code below.</value>
+  </data>
+  <data name="teamtag_crossserver_create" xml:space="preserve">
+    <value>Create a code</value>
+  </data>
+  <data name="teamtag_crossserver_yourcode" xml:space="preserve">
+    <value>Your partner code (the other person enters this under Join)</value>
+  </data>
+  <data name="teamtag_crossserver_joinlabel" xml:space="preserve">
+    <value>Partner's code</value>
+  </data>
+  <data name="teamtag_crossserver_join" xml:space="preserve">
+    <value>Join</value>
+  </data>
+  <data name="teamtag_crossserver_remote" xml:space="preserve">
+    <value>On another card server</value>
+  </data>
+  <data name="teamtag_crossserver_failed" xml:space="preserve">
+    <value>Could not create or join that partner code. Check that both card servers use the same matchmaker.</value>
+  </data>
+  <data name="teamtag_crossserver_created" xml:space="preserve">
+    <value>Send this code to your partner. They enter it under Partner's code and tap Join.</value>
+  </data>
+  <data name="teamtag_crossserver_joined" xml:space="preserve">
+    <value>You joined the team. Ask your partner to reopen the Teams tab so the team appears on their side too.</value>
+  </data>
+  <data name="teamtag_crossserver_blank" xml:space="preserve">
+    <value>Enter the partner code your teammate created.</value>
+  </data>
+  <data name="friends_title" xml:space="preserve">
+    <value>Friends</value>
+  </data>
+  <data name="friends_your_id" xml:space="preserve">
+    <value>Your pilot ID</value>
+  </data>
+  <data name="friends_copy_id" xml:space="preserve">
+    <value>Copy your pilot ID</value>
+  </data>
+  <data name="friends_copied" xml:space="preserve">
+    <value>Pilot ID copied.</value>
+  </data>
+  <data name="friends_help" xml:space="preserve">
+    <value>Friend requests you send from the results screen (hold Start → Friend Request) show up here. When both players ask, or one accepts here, you become friends and an online tag team is made for you. Players you block cannot send you requests and are kept out of your partner-recruit matches.</value>
+  </data>
+  <data name="friends_tab_friends" xml:space="preserve">
+    <value>Friends</value>
+  </data>
+  <data name="friends_tab_requests" xml:space="preserve">
+    <value>Requests</value>
+  </data>
+  <data name="friends_tab_blocked" xml:space="preserve">
+    <value>Blocked</value>
+  </data>
+  <data name="friends_requests_filter" xml:space="preserve">
+    <value>Show requests</value>
+  </data>
+  <data name="friends_requests_all" xml:space="preserve">
+    <value>All</value>
+  </data>
+  <data name="friends_requests_incoming" xml:space="preserve">
+    <value>Received</value>
+  </data>
+  <data name="friends_requests_outgoing" xml:space="preserve">
+    <value>Sent</value>
+  </data>
+  <data name="friends_search" xml:space="preserve">
+    <value>Search</value>
+  </data>
+  <data name="friends_search_hint" xml:space="preserve">
+    <value>Name or pilot ID</value>
+  </data>
+  <data name="friends_sort" xml:space="preserve">
+    <value>Sort by</value>
+  </data>
+  <data name="friends_sort_added" xml:space="preserve">
+    <value>Date added</value>
+  </data>
+  <data name="friends_sort_name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="friends_sort_lastplayed" xml:space="preserve">
+    <value>Last played</value>
+  </data>
+  <data name="friends_sort_asc" xml:space="preserve">
+    <value>Ascending (click for descending)</value>
+  </data>
+  <data name="friends_sort_desc" xml:space="preserve">
+    <value>Descending (click for ascending)</value>
+  </data>
+  <data name="friends_per_page" xml:space="preserve">
+    <value>Per page</value>
+  </data>
+  <data name="friends_bulk_actions" xml:space="preserve">
+    <value>Actions for the selected players</value>
+  </data>
+  <data name="friends_selected" xml:space="preserve">
+    <value>{0} selected</value>
+  </data>
+  <data name="friends_clear_selection" xml:space="preserve">
+    <value>Clear selection</value>
+  </data>
+  <data name="friends_remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="friends_block" xml:space="preserve">
+    <value>Block</value>
+  </data>
+  <data name="friends_unblock" xml:space="preserve">
+    <value>Unblock</value>
+  </data>
+  <data name="friends_accept" xml:space="preserve">
+    <value>Accept</value>
+  </data>
+  <data name="friends_decline" xml:space="preserve">
+    <value>Decline</value>
+  </data>
+  <data name="friends_cancel_request" xml:space="preserve">
+    <value>Cancel request</value>
+  </data>
+  <data name="friends_decline_cancel" xml:space="preserve">
+    <value>Decline / cancel</value>
+  </data>
+  <data name="friends_send_request" xml:space="preserve">
+    <value>Send request</value>
+  </data>
+  <data name="friends_cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="friends_col_name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="friends_col_pilotid" xml:space="preserve">
+    <value>Pilot ID</value>
+  </data>
+  <data name="friends_col_direction" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="friends_col_since" xml:space="preserve">
+    <value>Friends since</value>
+  </data>
+  <data name="friends_col_sent" xml:space="preserve">
+    <value>Sent</value>
+  </data>
+  <data name="friends_col_blocked_on" xml:space="preserve">
+    <value>Blocked on</value>
+  </data>
+  <data name="friends_col_lastplayed" xml:space="preserve">
+    <value>Last played</value>
+  </data>
+  <data name="friends_col_tagteam" xml:space="preserve">
+    <value>Team</value>
+  </data>
+  <data name="friends_col_actions" xml:space="preserve">
+    <value>Actions</value>
+  </data>
+  <data name="friends_has_tagteam" xml:space="preserve">
+    <value>You have an online tag team together</value>
+  </data>
+  <data name="friends_unknown_name" xml:space="preserve">
+    <value>(name not known yet)</value>
+  </data>
+  <data name="friends_empty_friends" xml:space="preserve">
+    <value>No friends yet. Send a request from the results screen after playing as partners, or add a pilot ID below.</value>
+  </data>
+  <data name="friends_empty_requests" xml:space="preserve">
+    <value>No pending requests.</value>
+  </data>
+  <data name="friends_empty_blocked" xml:space="preserve">
+    <value>You haven't blocked anyone.</value>
+  </data>
+  <data name="friends_no_match" xml:space="preserve">
+    <value>Nobody matches "{0}".</value>
+  </data>
+  <data name="friends_loading" xml:space="preserve">
+    <value>Loading…</value>
+  </data>
+  <data name="friends_showing" xml:space="preserve">
+    <value>Showing {0}–{1} of {2}</value>
+  </data>
+  <data name="friends_pages" xml:space="preserve">
+    <value>Pages</value>
+  </data>
+  <data name="friends_add_title" xml:space="preserve">
+    <value>Send a friend request</value>
+  </data>
+  <data name="friends_add_help" xml:space="preserve">
+    <value>Ask your friend for the pilot ID shown at the top of their Friends page. It works across card servers that share a matchmaker.</value>
+  </data>
+  <data name="friends_add_block_title" xml:space="preserve">
+    <value>Block a player</value>
+  </data>
+  <data name="friends_add_block_help" xml:space="preserve">
+    <value>Enter the pilot ID of the player you want to block.</value>
+  </data>
+  <data name="friends_add_label" xml:space="preserve">
+    <value>Pilot ID</value>
+  </data>
+  <data name="friends_add_invalid" xml:space="preserve">
+    <value>Enter a pilot ID (numbers only).</value>
+  </data>
+  <data name="friends_unavailable" xml:space="preserve">
+    <value>The friend list is not available right now.</value>
+  </data>
+  <data name="friends_confirm_title" xml:space="preserve">
+    <value>Are you sure?</value>
+  </data>
+  <data name="friends_confirm_remove" xml:space="preserve">
+    <value>Remove {0} friend(s)?</value>
+  </data>
+  <data name="friends_confirm_block" xml:space="preserve">
+    <value>Block {0} player(s)? This also removes any friendship or request with them.</value>
+  </data>
+  <data name="friends_confirm_decline" xml:space="preserve">
+    <value>Decline or cancel {0} request(s)?</value>
+  </data>
+  <data name="friends_confirm_unblock" xml:space="preserve">
+    <value>Unblock {0} player(s)?</value>
+  </data>
+  <data name="friends_confirm_delete_tagteams" xml:space="preserve">
+    <value>Also delete our online tag teams</value>
+  </data>
+  <data name="friends_confirm_delete_tagteams_help" xml:space="preserve">
+    <value>Leave this unticked to keep playing online tag together.</value>
+  </data>
+  <data name="friends_bulk_done" xml:space="preserve">
+    <value>Done for {0} of {1}.</value>
+  </data>
+  <data name="friends_tagteam_created" xml:space="preserve">
+    <value>An online tag team was created. It shows up in the game on your next card insert.</value>
+  </data>
+  <data name="friends_tagteams_deleted" xml:space="preserve">
+    <value>Deleted {0} online tag team(s).</value>
+  </data>
+  <data name="friends_result_Sent" xml:space="preserve">
+    <value>Friend request sent.</value>
+  </data>
+  <data name="friends_result_AlreadyPending" xml:space="preserve">
+    <value>You already sent this player a request.</value>
+  </data>
+  <data name="friends_result_BecameFriends" xml:space="preserve">
+    <value>They had already asked you, so you are now friends.</value>
+  </data>
+  <data name="friends_result_AlreadyFriends" xml:space="preserve">
+    <value>You are already friends.</value>
+  </data>
+  <data name="friends_result_Accepted" xml:space="preserve">
+    <value>Request accepted. You are now friends.</value>
+  </data>
+  <data name="friends_result_Removed" xml:space="preserve">
+    <value>Done.</value>
+  </data>
+  <data name="friends_result_NotFound" xml:space="preserve">
+    <value>Nothing to change (it may have been updated already).</value>
+  </data>
+  <data name="friends_result_Blocked" xml:space="preserve">
+    <value>Player blocked.</value>
+  </data>
+  <data name="friends_result_AlreadyBlocked" xml:space="preserve">
+    <value>That player is already blocked.</value>
+  </data>
+  <data name="friends_result_Unblocked" xml:space="preserve">
+    <value>Player unblocked.</value>
+  </data>
+  <data name="friends_result_RefusedBlocked" xml:space="preserve">
+    <value>This player isn't accepting requests from you.</value>
+  </data>
+  <data name="friends_result_RefusedYouBlocked" xml:space="preserve">
+    <value>You blocked this player. Unblock them first.</value>
+  </data>
+  <data name="friends_result_RefusedSelf" xml:space="preserve">
+    <value>That is your own pilot ID.</value>
+  </data>
+  <data name="friends_result_RefusedInvalid" xml:space="preserve">
+    <value>That pilot ID is not valid.</value>
+  </data>
+  <data name="friends_result_RefusedLimit" xml:space="preserve">
+    <value>A friend, request or block list limit was reached.</value>
+  </data>
+  <data name="friends_result_Disabled" xml:space="preserve">
+    <value>Friends are turned off on this server.</value>
+  </data>
+  <data name="teams_title" xml:space="preserve">
+    <value>Teams</value>
+  </data>
+  <data name="teams_help" xml:space="preserve">
+    <value>Your online tag teams. Select a team to rename it, change its look, or delete it.</value>
+  </data>
+  <data name="teams_col_team" xml:space="preserve">
+    <value>Team</value>
+  </data>
+  <data name="teams_col_partner" xml:space="preserve">
+    <value>Partner</value>
+  </data>
+  <data name="teams_col_pilotid" xml:space="preserve">
+    <value>Partner pilot ID</value>
+  </data>
+  <data name="teams_col_kind" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="teams_kind_remote" xml:space="preserve">
+    <value>Other server</value>
+  </data>
+  <data name="teams_kind_local" xml:space="preserve">
+    <value>This server</value>
+  </data>
+  <data name="teams_online_tag" xml:space="preserve">
+    <value>Online tag</value>
+  </data>
+  <data name="teams_unnamed" xml:space="preserve">
+    <value>Team #{0}</value>
+  </data>
+  <data name="teams_unknown_partner" xml:space="preserve">
+    <value>Unknown pilot</value>
+  </data>
+  <data name="teams_empty" xml:space="preserve">
+    <value>No tag teams yet. Become friends with someone, or create a team from the editor.</value>
+  </data>
+  <data name="teams_loading" xml:space="preserve">
+    <value>Loading teams…</value>
+  </data>
+  <data name="teams_unavailable" xml:space="preserve">
+    <value>Could not load your teams. Try again in a moment.</value>
+  </data>
+  <data name="teams_edit" xml:space="preserve">
+    <value>Edit team</value>
+  </data>
+  <data name="teams_open_editor" xml:space="preserve">
+    <value>Create or join a team</value>
+  </data>
+  <data name="teams_count" xml:space="preserve">
+    <value>{0} teams</value>
+  </data>
+  <data name="friends_tab_teams" xml:space="preserve">
+    <value>Teams</value>
+  </data>
+  <data name="friends_open_team" xml:space="preserve">
+    <value>Open team {0}</value>
+  </data>
+  <data name="friends_tagteam_pending" xml:space="preserve">
+    <value>Team is being set up</value>
+  </data>
+  <data name="teams_list" xml:space="preserve">
+    <value>Tag teams</value>
+  </data>
+  <data name="teams_col_level" xml:space="preserve">
+    <value>Level</value>
+  </data>
+  <data name="teams_col_online" xml:space="preserve">
+    <value>Online / Local</value>
+  </data>
+  <data name="teams_col_server" xml:space="preserve">
+    <value>Card server</value>
+  </data>
+  <data name="teams_kind_offline" xml:space="preserve">
+    <value>Local</value>
+  </data>
+  <data name="teams_back" xml:space="preserve">
+    <value>Back to Teams</value>
+  </data>
+  <data name="teams_save" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="teams_not_found" xml:space="preserve">
+    <value>That team could not be found. It may have been removed.</value>
+  </data>
+  <data name="teams_moved_help" xml:space="preserve">
+    <value>Teams now have their own page, like Friends. Open a team from the list to rename it, change its look, or delete it.</value>
+  </data>
+  <data name="teams_open_page" xml:space="preserve">
+    <value>Open Teams page</value>
+  </data>
+  <data name="card_stats" xml:space="preserve">
+    <value>Stats</value>
+  </data>
+  <data name="card_stats_unavailable" xml:space="preserve">
+    <value>Stats could not be loaded for this card.</value>
+  </data>
+  <data name="card_stats_summary" xml:space="preserve">
+    <value>Win rate by mode</value>
+  </data>
+  <data name="card_stats_w" xml:space="preserve">
+    <value>W</value>
+  </data>
+  <data name="card_stats_l" xml:space="preserve">
+    <value>L</value>
+  </data>
+  <data name="card_stats_battles" xml:space="preserve">
+    <value>Battles</value>
+  </data>
+  <data name="card_stats_wins" xml:space="preserve">
+    <value>Wins</value>
+  </data>
+  <data name="card_stats_losses" xml:space="preserve">
+    <value>Losses</value>
+  </data>
+  <data name="card_stats_win_rate" xml:space="preserve">
+    <value>Win rate</value>
+  </data>
+  <data name="card_stats_total_damage" xml:space="preserve">
+    <value>Total damage dealt</value>
+  </data>
+  <data name="card_stats_avg_damage" xml:space="preserve">
+    <value>Avg damage</value>
+  </data>
+  <data name="card_stats_avg_taken" xml:space="preserve">
+    <value>Avg taken</value>
+  </data>
+  <data name="card_stats_defeated" xml:space="preserve">
+    <value>Kills</value>
+  </data>
+  <data name="card_stats_defeated_per_battle" xml:space="preserve">
+    <value>Kills / battle</value>
+  </data>
+  <data name="card_stats_no_damage" xml:space="preserve">
+    <value>No-damage battles</value>
+  </data>
+  <data name="card_stats_ex_burst_damage" xml:space="preserve">
+    <value>EX burst damage</value>
+  </data>
+  <data name="card_stats_class_streaks" xml:space="preserve">
+    <value>Class 10-win streaks</value>
+  </data>
+  <data name="card_stats_burst" xml:space="preserve">
+    <value>Burst type</value>
+  </data>
+  <data name="card_stats_burst_extend" xml:space="preserve">
+    <value>Extend</value>
+  </data>
+  <data name="card_stats_burst_fighting" xml:space="preserve">
+    <value>Fighting</value>
+  </data>
+  <data name="card_stats_burst_shooting" xml:space="preserve">
+    <value>Shooting</value>
+  </data>
+  <data name="card_stats_by_suit" xml:space="preserve">
+    <value>By mobile suit</value>
+  </data>
+  <data name="card_stats_mode" xml:space="preserve">
+    <value>Mode</value>
+  </data>
+  <data name="card_stats_note_lifetime" xml:space="preserve">
+    <value>All modes: the card's lifetime per-suit totals. Avg taken and last played come from saved battle history.</value>
+  </data>
+  <data name="card_stats_note_history" xml:space="preserve">
+    <value>Single mode: counted from saved battle history only (online battles are saved from the online results build on).</value>
+  </data>
+  <data name="card_stats_suit" xml:space="preserve">
+    <value>Mobile suit</value>
+  </data>
+  <data name="card_stats_cost" xml:space="preserve">
+    <value>Cost</value>
+  </data>
+  <data name="card_stats_last_played" xml:space="preserve">
+    <value>Last played</value>
+  </data>
+  <data name="card_stats_no_battles" xml:space="preserve">
+    <value>No battles yet.</value>
+  </data>
+  <data name="card_stats_recent" xml:space="preserve">
+    <value>Recent battles</value>
+  </data>
+  <data name="card_stats_date" xml:space="preserve">
+    <value>Date</value>
+  </data>
+  <data name="card_stats_result" xml:space="preserve">
+    <value>Result</value>
+  </data>
+  <data name="card_stats_damage_dealt" xml:space="preserve">
+    <value>Damage dealt</value>
+  </data>
+  <data name="card_stats_damage_taken" xml:space="preserve">
+    <value>Damage taken</value>
+  </data>
+  <data name="card_stats_time" xml:space="preserve">
+    <value>Time</value>
+  </data>
+  <data name="card_stats_mode_All" xml:space="preserve">
+    <value>All modes (lifetime)</value>
+  </data>
+  <data name="card_stats_mode_Total" xml:space="preserve">
+    <value>Total</value>
+  </data>
+  <data name="card_stats_mode_Offline" xml:space="preserve">
+    <value>Offline</value>
+  </data>
+  <data name="card_stats_mode_OfflineSolo" xml:space="preserve">
+    <value>Offline (solo)</value>
+  </data>
+  <data name="card_stats_mode_OfflineTeam" xml:space="preserve">
+    <value>Offline (team)</value>
+  </data>
+  <data name="card_stats_mode_ClassSolo" xml:space="preserve">
+    <value>Class (solo)</value>
+  </data>
+  <data name="card_stats_mode_ClassTeam" xml:space="preserve">
+    <value>Class (team)</value>
+  </data>
+  <data name="card_stats_mode_Mix" xml:space="preserve">
+    <value>Mix</value>
+  </data>
+  <data name="card_stats_mode_Fes" xml:space="preserve">
+    <value>Fes</value>
+  </data>
+  <data name="card_stats_mode_Other" xml:space="preserve">
+    <value>Other</value>
+  </data>
+  <data name="leaderboard_title" xml:space="preserve">
+    <value>Online leaderboards</value>
+  </data>
+  <data name="leaderboard_note" xml:space="preserve">
+    <value>Global boards for everyone on this matchmaker (one board per region). Rows show only the player name and online record.</value>
+  </data>
+  <data name="leaderboard_class_solo" xml:space="preserve">
+    <value>Class (solo)</value>
+  </data>
+  <data name="leaderboard_class_team" xml:space="preserve">
+    <value>Class (team)</value>
+  </data>
+  <data name="leaderboard_mix" xml:space="preserve">
+    <value>Mix</value>
+  </data>
+  <data name="leaderboard_unavailable" xml:space="preserve">
+    <value>The leaderboards are not available right now.</value>
+  </data>
+  <data name="leaderboard_meta" xml:space="preserve">
+    <value>{0} ranked players (at least {1} matches)</value>
+  </data>
+  <data name="leaderboard_player" xml:space="preserve">
+    <value>Player</value>
+  </data>
+  <data name="leaderboard_class" xml:space="preserve">
+    <value>Class</value>
+  </data>
+  <data name="leaderboard_rate" xml:space="preserve">
+    <value>Rate</value>
+  </data>
+  <data name="leaderboard_matches" xml:space="preserve">
+    <value>Matches</value>
+  </data>
+  <data name="leaderboard_top_suit" xml:space="preserve">
+    <value>Top suit</value>
+  </data>
+  <data name="leaderboard_hidden_name" xml:space="preserve">
+    <value>(hidden)</value>
+  </data>
+  <data name="leaderboard_empty" xml:space="preserve">
+    <value>Nobody has enough matches on this board yet.</value>
+  </data>
+  <data name="leaderboard_show_name" xml:space="preserve">
+    <value>Show my name on the online leaderboards</value>
+  </data>
+  <data name="leaderboard_show_name_note" xml:space="preserve">
+    <value>When off, your record still counts but your row shows (hidden). Takes effect at the next update (within a few minutes).</value>
+  </data>
+  <data name="leaderboard_name_shown" xml:space="preserve">
+    <value>Your name will be shown on the leaderboards.</value>
+  </data>
+  <data name="leaderboard_name_hidden" xml:space="preserve">
+    <value>Your name will be hidden on the leaderboards.</value>
+  </data>
+  <data name="rooms_title" xml:space="preserve">
+    <value>Custom Match Rooms</value>
+  </data>
+  <data name="rooms_help" xml:space="preserve">
+    <value>Make a room code and share it, or join a friend's room by code. Making or joining a room also picks it for your cab, so you can go straight to Custom Match on the cab (picking a room on the LM still works and overrides). In several rooms? Press "Use this room". Rooms close at the daily reset.</value>
+  </data>
+  <data name="rooms_clock" xml:space="preserve">
+    <value>Now {0} · rooms close {1} ({2})</value>
+  </data>
+  <data name="rooms_join_title" xml:space="preserve">
+    <value>Join a room</value>
+  </data>
+  <data name="rooms_code" xml:space="preserve">
+    <value>Room code</value>
+  </data>
+  <data name="rooms_join" xml:space="preserve">
+    <value>Join</value>
+  </data>
+  <data name="rooms_your_class" xml:space="preserve">
+    <value>Your class: solo {0}, team {1}</value>
+  </data>
+  <data name="rooms_create_title" xml:space="preserve">
+    <value>Make a room</value>
+  </data>
+  <data name="rooms_name" xml:space="preserve">
+    <value>Room name</value>
+  </data>
+  <data name="rooms_name_hint" xml:space="preserve">
+    <value>Shown on the cab's card-touch screen (about 12 Japanese or 36 Latin characters). Empty = the code.</value>
+  </data>
+  <data name="rooms_kind" xml:space="preserve">
+    <value>Room type</value>
+  </data>
+  <data name="rooms_kind_private" xml:space="preserve">
+    <value>Private</value>
+  </data>
+  <data name="rooms_kind_public" xml:space="preserve">
+    <value>Public</value>
+  </data>
+  <data name="rooms_mode" xml:space="preserve">
+    <value>Mode</value>
+  </data>
+  <data name="rooms_mode_solo" xml:space="preserve">
+    <value>Solo (shuffle)</value>
+  </data>
+  <data name="rooms_mode_team" xml:space="preserve">
+    <value>Team</value>
+  </data>
+  <data name="rooms_mode_mix" xml:space="preserve">
+    <value>Mix</value>
+  </data>
+  <data name="rooms_members" xml:space="preserve">
+    <value>Max players</value>
+  </data>
+  <data name="rooms_start" xml:space="preserve">
+    <value>Opens</value>
+  </data>
+  <data name="rooms_start_hint" xml:space="preserve">
+    <value>Empty = now</value>
+  </data>
+  <data name="rooms_end" xml:space="preserve">
+    <value>Closes</value>
+  </data>
+  <data name="rooms_end_hint" xml:space="preserve">
+    <value>Empty = reset</value>
+  </data>
+  <data name="rooms_class_min" xml:space="preserve">
+    <value>Class from</value>
+  </data>
+  <data name="rooms_class_max" xml:space="preserve">
+    <value>Class to</value>
+  </data>
+  <data name="rooms_class_1" xml:space="preserve">
+    <value>Pilot</value>
+  </data>
+  <data name="rooms_class_2" xml:space="preserve">
+    <value>Valiant</value>
+  </data>
+  <data name="rooms_class_3" xml:space="preserve">
+    <value>Ace</value>
+  </data>
+  <data name="rooms_class_4" xml:space="preserve">
+    <value>Over</value>
+  </data>
+  <data name="rooms_winrate_low" xml:space="preserve">
+    <value>Win rate from</value>
+  </data>
+  <data name="rooms_winrate_high" xml:space="preserve">
+    <value>Win rate to</value>
+  </data>
+  <data name="rooms_winrate" xml:space="preserve">
+    <value>Win rate</value>
+  </data>
+  <data name="rooms_fes" xml:space="preserve">
+    <value>Fes rule</value>
+  </data>
+  <data name="rooms_fes_none" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="rooms_fes_1" xml:space="preserve">
+    <value>Dual</value>
+  </data>
+  <data name="rooms_fes_2" xml:space="preserve">
+    <value>Score</value>
+  </data>
+  <data name="rooms_fes_3" xml:space="preserve">
+    <value>Burst</value>
+  </data>
+  <data name="rooms_fes_4" xml:space="preserve">
+    <value>A-Score</value>
+  </data>
+  <data name="rooms_fes_5" xml:space="preserve">
+    <value>A-Boost</value>
+  </data>
+  <data name="rooms_fes_6" xml:space="preserve">
+    <value>Unlimited</value>
+  </data>
+  <data name="rooms_fes_7" xml:space="preserve">
+    <value>Mugen</value>
+  </data>
+  <data name="rooms_fes_one" xml:space="preserve">
+    <value>One ({0})</value>
+  </data>
+  <data name="rooms_fes_onexu" xml:space="preserve">
+    <value>One XU ({0})</value>
+  </data>
+  <data name="rooms_comment" xml:space="preserve">
+    <value>Comment</value>
+  </data>
+  <data name="rooms_comment_none" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="rooms_comment_n" xml:space="preserve">
+    <value>Preset message {0}</value>
+  </data>
+  <data name="rooms_unit_rule" xml:space="preserve">
+    <value>Unit setting rule (shown as ON on the LM)</value>
+  </data>
+  <data name="rooms_unit_rule_short" xml:space="preserve">
+    <value>Unit setting rule</value>
+  </data>
+  <data name="rooms_unit_rule_hint" xml:space="preserve">
+    <value>The LM only shows it; no unit list is sent, so every unit stays usable.</value>
+  </data>
+  <data name="rooms_advanced" xml:space="preserve">
+    <value>Experimental (cab side)</value>
+  </data>
+  <data name="rooms_advanced_hint" xml:space="preserve">
+    <value>Read by the cab from the room, not shown on the LM. Untested in real matches.</value>
+  </data>
+  <data name="rooms_timer" xml:space="preserve">
+    <value>Battle timer (seconds)</value>
+  </data>
+  <data name="rooms_timer_hint" xml:space="preserve">
+    <value>0 = normal</value>
+  </data>
+  <data name="rooms_timer_short" xml:space="preserve">
+    <value>timer {0}s</value>
+  </data>
+  <data name="rooms_revenge" xml:space="preserve">
+    <value>Rematch</value>
+  </data>
+  <data name="rooms_random_stage" xml:space="preserve">
+    <value>Random stage only</value>
+  </data>
+  <data name="rooms_create" xml:space="preserve">
+    <value>Make room code</value>
+  </data>
+  <data name="rooms_today" xml:space="preserve">
+    <value>Today's rooms</value>
+  </data>
+  <data name="rooms_refresh" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="rooms_empty" xml:space="preserve">
+    <value>You are not in any room yet. Make one or join with a code.</value>
+  </data>
+  <data name="rooms_unnamed" xml:space="preserve">
+    <value>(no name)</value>
+  </data>
+  <data name="rooms_copy" xml:space="preserve">
+    <value>Copy code</value>
+  </data>
+  <data name="rooms_copied" xml:space="preserve">
+    <value>Room code copied.</value>
+  </data>
+  <data name="rooms_open" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="rooms_scheduled" xml:space="preserve">
+    <value>Not open yet</value>
+  </data>
+  <data name="rooms_owner" xml:space="preserve">
+    <value>Owner</value>
+  </data>
+  <data name="rooms_selected" xml:space="preserve">
+    <value>Selected for the cab</value>
+  </data>
+  <data name="rooms_hours" xml:space="preserve">
+    <value>Hours</value>
+  </data>
+  <data name="rooms_players" xml:space="preserve">
+    <value>Players</value>
+  </data>
+  <data name="rooms_class" xml:space="preserve">
+    <value>Class</value>
+  </data>
+  <data name="rooms_on" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="rooms_off" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="rooms_member_list" xml:space="preserve">
+    <value>Members</value>
+  </data>
+  <data name="rooms_close" xml:space="preserve">
+    <value>Close room</value>
+  </data>
+  <data name="rooms_leave" xml:space="preserve">
+    <value>Leave</value>
+  </data>
+  <data name="rooms_cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="rooms_confirm_close" xml:space="preserve">
+    <value>Close "{0}" for everyone?</value>
+  </data>
+  <data name="rooms_confirm_leave" xml:space="preserve">
+    <value>Leave "{0}"?</value>
+  </data>
+  <data name="rooms_created" xml:space="preserve">
+    <value>Room made. Share the code.</value>
+  </data>
+  <data name="rooms_joined" xml:space="preserve">
+    <value>Joined. Pick the room on the LM.</value>
+  </data>
+  <data name="rooms_range_invalid" xml:space="preserve">
+    <value>Check the class and win-rate ranges (from must not be above to).</value>
+  </data>
+  <data name="rooms_unavailable" xml:space="preserve">
+    <value>Rooms are unavailable right now.</value>
+  </data>
+  <data name="rooms_disabled" xml:space="preserve">
+    <value>Custom Match rooms are turned off on this server.</value>
+  </data>
+  <data name="rooms_status_NotFound" xml:space="preserve">
+    <value>No open room with that code.</value>
+  </data>
+  <data name="rooms_status_Full" xml:space="preserve">
+    <value>That room is full.</value>
+  </data>
+  <data name="rooms_status_NotMember" xml:space="preserve">
+    <value>You are not in that room.</value>
+  </data>
+  <data name="rooms_status_TooManyRooms" xml:space="preserve">
+    <value>Room limit reached.</value>
+  </data>
+  <data name="rooms_status_NotOwner" xml:space="preserve">
+    <value>Only the room owner can do that.</value>
+  </data>
+  <data name="rooms_status_NotAllowed" xml:space="preserve">
+    <value>Your class is outside this room's class range.</value>
+  </data>
+  <data name="rooms_use" xml:space="preserve">
+    <value>Use this room</value>
+  </data>
+  <data name="rooms_use_done" xml:space="preserve">
+    <value>Room selected. Re-touch your card on the cab, then choose Custom Match.</value>
+  </data>
+  <data name="rooms_created_selected" xml:space="preserve">
+    <value>Room made and selected for your cab. Share the code.</value>
+  </data>
+  <data name="rooms_joined_selected" xml:space="preserve">
+    <value>Joined and selected for your cab. Re-touch your card on the cab, then choose Custom Match.</value>
+  </data>
+  <data name="lmb_browser_title" xml:space="preserve">
+    <value>Server Browser</value>
+  </data>
+  <data name="lmb_browser_help" xml:space="preserve">
+    <value>Matchmaking servers and the relay hub's public LMs, with free and taken seats. Pick an LM for your own relay from your card's menu (LM Seats) or in the launcher.</value>
+  </data>
+  <data name="lmb_tab_servers" xml:space="preserve">
+    <value>Matchmaking servers</value>
+  </data>
+  <data name="lmb_tab_lms" xml:space="preserve">
+    <value>LMs</value>
+  </data>
+  <data name="lmb_refresh" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="lmb_updated" xml:space="preserve">
+    <value>Updated {0}</value>
+  </data>
+  <data name="lmb_stale" xml:space="preserve">
+    <value>Hub not answering: last list</value>
+  </data>
+  <data name="lmb_col_region" xml:space="preserve">
+    <value>Region</value>
+  </data>
+  <data name="lmb_col_server" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="lmb_col_status" xml:space="preserve">
+    <value>Status</value>
+  </data>
+  <data name="lmb_col_ping" xml:space="preserve">
+    <value>Ping</value>
+  </data>
+  <data name="lmb_col_players" xml:space="preserve">
+    <value>Online</value>
+  </data>
+  <data name="lmb_col_searching" xml:space="preserve">
+    <value>Searching</value>
+  </data>
+  <data name="lmb_col_inmatch" xml:space="preserve">
+    <value>In match</value>
+  </data>
+  <data name="lmb_col_matches" xml:space="preserve">
+    <value>Matches</value>
+  </data>
+  <data name="lmb_col_version" xml:space="preserve">
+    <value>Version</value>
+  </data>
+  <data name="lmb_in_use" xml:space="preserve">
+    <value>IN USE</value>
+  </data>
+  <data name="lmb_reach_Online" xml:space="preserve">
+    <value>Online</value>
+  </data>
+  <data name="lmb_reach_Offline" xml:space="preserve">
+    <value>Offline</value>
+  </data>
+  <data name="lmb_reach_Unknown" xml:space="preserve">
+    <value>No status</value>
+  </data>
+  <data name="lmb_reach_NoAddress" xml:space="preserve">
+    <value>No address</value>
+  </data>
+  <data name="lmb_ping_note" xml:space="preserve">
+    <value>Round trip from this card server, not from your browser.</value>
+  </data>
+  <data name="lmb_servers_note" xml:space="preserve">
+    <value>IN USE is the matchmaker this card server is set to. The server operator changes it; in the launcher you can pick one for your own card server.</value>
+  </data>
+  <data name="lmb_servers_disabled" xml:space="preserve">
+    <value>The server browser is turned off on this server.</value>
+  </data>
+  <data name="lmb_servers_empty" xml:space="preserve">
+    <value>No matchmaking servers are listed on this server yet.</value>
+  </data>
+  <data name="lmb_disabled" xml:space="preserve">
+    <value>The LM list is turned off on this server.</value>
+  </data>
+  <data name="lmb_unavailable" xml:space="preserve">
+    <value>The LM list isn't available right now.</value>
+  </data>
+  <data name="lmb_empty" xml:space="preserve">
+    <value>No public LMs on the hub right now.</value>
+  </data>
+  <data name="lmb_pick_hint" xml:space="preserve">
+    <value>Taken and held seats can't be picked: the cab already playing keeps its seat.</value>
+  </data>
+  <data name="lmb_default" xml:space="preserve">
+    <value>DEFAULT</value>
+  </data>
+  <data name="lmb_private" xml:space="preserve">
+    <value>PRIVATE</value>
+  </data>
+  <data name="lmb_your_pick" xml:space="preserve">
+    <value>YOUR PICK</value>
+  </data>
+  <data name="lmb_you_here" xml:space="preserve">
+    <value>YOU'RE HERE</value>
+  </data>
+  <data name="lmb_cabs_free" xml:space="preserve">
+    <value>{0}/{1} cabs · {2} free</value>
+  </data>
+  <data name="lmb_shared" xml:space="preserve">
+    <value>shared store</value>
+  </data>
+  <data name="lmb_isolated" xml:space="preserve">
+    <value>isolated</value>
+  </data>
+  <data name="lmb_you" xml:space="preserve">
+    <value>You</value>
+  </data>
+  <data name="lmb_other_cabs" xml:space="preserve">
+    <value>Cabs on no standard seat: {0}</value>
+  </data>
+  <data name="lmb_seat_Free" xml:space="preserve">
+    <value>FREE</value>
+  </data>
+  <data name="lmb_seat_Taken" xml:space="preserve">
+    <value>TAKEN</value>
+  </data>
+  <data name="lmb_seat_Held" xml:space="preserve">
+    <value>HELD</value>
+  </data>
+  <data name="lmb_seat_Yours" xml:space="preserve">
+    <value>YOURS</value>
+  </data>
+  <data name="lmb_seat_Full" xml:space="preserve">
+    <value>FULL</value>
+  </data>
+  <data name="lmb_seat_Picked" xml:space="preserve">
+    <value>PICKED</value>
+  </data>
+  <data name="lmb_seat_label" xml:space="preserve">
+    <value>Seat {0} · PCB_{1:00}</value>
+  </data>
+  <data name="lmb_legend_Free" xml:space="preserve">
+    <value>Nobody on it: you can pick it.</value>
+  </data>
+  <data name="lmb_legend_Taken" xml:space="preserve">
+    <value>A cab from another home is playing on it. It keeps its seat.</value>
+  </data>
+  <data name="lmb_legend_Held" xml:space="preserve">
+    <value>That home's relay dropped; the hub keeps the seat for about a minute.</value>
+  </data>
+  <data name="lmb_legend_Yours" xml:space="preserve">
+    <value>One of your cabs, through your relay.</value>
+  </data>
+  <data name="lmb_legend_Full" xml:space="preserve">
+    <value>Free, but the LM has no room for another cab.</value>
+  </data>
+  <data name="lmb_tip_free" xml:space="preserve">
+    <value>{0} is free.</value>
+  </data>
+  <data name="lmb_tip_taken" xml:space="preserve">
+    <value>{0} is in use by {1} since {2}. The cab already playing keeps its seat.</value>
+  </data>
+  <data name="lmb_tip_held" xml:space="preserve">
+    <value>{0} is held for {1}, whose relay is reconnecting.</value>
+  </data>
+  <data name="lmb_tip_yours" xml:space="preserve">
+    <value>{0}: your cab (since {1}).</value>
+  </data>
+  <data name="lmb_tip_full" xml:space="preserve">
+    <value>{0} is free, but the LM is full.</value>
+  </data>
+  <data name="lmb_picker_title" xml:space="preserve">
+    <value>LM Seats</value>
+  </data>
+  <data name="lmb_picker_help" xml:space="preserve">
+    <value>Pick the LM your relay joins. The launcher, signed in with this card, pairs by itself and uses your pick: public LMs need no code. Taken seats can't be picked, and a cab that is playing is never moved.</value>
+  </data>
+  <data name="lmb_your_relay" xml:space="preserve">
+    <value>Your relay</value>
+  </data>
+  <data name="lmb_paired_as" xml:space="preserve">
+    <value>Paired: relay '{0}'</value>
+  </data>
+  <data name="lmb_playing_on" xml:space="preserve">
+    <value>Playing on {0}, {1}</value>
+  </data>
+  <data name="lmb_no_cab" xml:space="preserve">
+    <value>None of your cabs is on an LM right now.</value>
+  </data>
+  <data name="lmb_not_paired" xml:space="preserve">
+    <value>Not paired yet. Open the launcher's LM Seats tab and sign in with this card: it pairs automatically. You can pick an LM now; the launcher uses it once paired.</value>
+  </data>
+  <data name="lmb_your_pick_title" xml:space="preserve">
+    <value>Your pick</value>
+  </data>
+  <data name="lmb_pick_seat" xml:space="preserve">
+    <value>{0}: set your cab's TERMINAL No. to this in the test menu.</value>
+  </data>
+  <data name="lmb_when_idle" xml:space="preserve">
+    <value>Your cab was playing elsewhere: the launcher switches after it leaves.</value>
+  </data>
+  <data name="lmb_clear" xml:space="preserve">
+    <value>Clear pick</value>
+  </data>
+  <data name="lmb_no_pick" xml:space="preserve">
+    <value>No pick: your relay uses the hub's default LM, or what you choose in the launcher.</value>
+  </data>
+  <data name="lmb_private_title" xml:space="preserve">
+    <value>Private LM</value>
+  </data>
+  <data name="lmb_private_help" xml:space="preserve">
+    <value>Got an LM id and join code from its owner? The code is checked with the hub once and never stored or shown. The launcher asks for it when it joins.</value>
+  </data>
+  <data name="lmb_private_id" xml:space="preserve">
+    <value>LM id</value>
+  </data>
+  <data name="lmb_private_code" xml:space="preserve">
+    <value>Join code</value>
+  </data>
+  <data name="lmb_seat_optional" xml:space="preserve">
+    <value>Seat (optional)</value>
+  </data>
+  <data name="lmb_use_private" xml:space="preserve">
+    <value>Use private LM</value>
+  </data>
+  <data name="lmb_seat_click_hint" xml:space="preserve">
+    <value>Click a free seat to plan your cab's seat (optional).</value>
+  </data>
+  <data name="lmb_seat_restart_hint" xml:space="preserve">
+    <value>After changing TERMINAL No. in the test menu, restart the cab so the seat takes effect.</value>
+  </data>
+  <data name="lmb_terminal_hint" xml:space="preserve">
+    <value>{0}: set your cab's TERMINAL No. to this.</value>
+  </data>
+  <data name="lmb_use_lm" xml:space="preserve">
+    <value>Use this LM</value>
+  </data>
+  <data name="lmb_update_pick" xml:space="preserve">
+    <value>Update pick</value>
+  </data>
+  <data name="lmb_pick_lost" xml:space="preserve">
+    <value>{0} was taken in the meantime; pick another one.</value>
+  </data>
+  <data name="lmb_confirm_title" xml:space="preserve">
+    <value>Your cab is playing</value>
+  </data>
+  <data name="lmb_confirm_yes" xml:space="preserve">
+    <value>Switch after it leaves</value>
+  </data>
+  <data name="lmb_confirm_no" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="lmb_saved" xml:space="preserve">
+    <value>Saved.</value>
+  </data>
+  <data name="lmb_sc_title" xml:space="preserve">
+    <value>Your cab's seat</value>
+  </data>
+  <data name="lmb_sc_signin" xml:space="preserve">
+    <value>Sign in with your card (Cards) to set your cab's seat by clicking a free seat on your relay's LM.</value>
+  </data>
+  <data name="lmb_sc_state_On" xml:space="preserve">
+    <value>Seat change is on. Your cab is set to {0}.</value>
+  </data>
+  <data name="lmb_sc_state_On_running" xml:space="preserve">
+    <value>Seat change is on. Your cab is set to {0} and is running: close it before changing seats.</value>
+  </data>
+  <data name="lmb_sc_state_Off" xml:space="preserve">
+    <value>Seat change is off in your relay. Click a free seat to see which TERMINAL No. to set in the test menu.</value>
+  </data>
+  <data name="lmb_sc_state_NotConfigured" xml:space="preserve">
+    <value>Your relay doesn't know where your cab's settings are (--pcb-config).</value>
+  </data>
+  <data name="lmb_sc_state_NotPaired" xml:space="preserve">
+    <value>Not paired: pair your relay on your card's LM Seats page.</value>
+  </data>
+  <data name="lmb_sc_state_NeedCode" xml:space="preserve">
+    <value>Paired without your relay's pair code: pair again with the code your relay shows (LM Seats page).</value>
+  </data>
+  <data name="lmb_sc_state_PairCodeWrong" xml:space="preserve">
+    <value>Your relay's pair code changed: pair again with the code it shows.</value>
+  </data>
+  <data name="lmb_sc_state_RelayOffline" xml:space="preserve">
+    <value>Your relay isn't connected to the hub.</value>
+  </data>
+  <data name="lmb_sc_state_Unsupported" xml:space="preserve">
+    <value>Your relay is too old for seat change. Update it.</value>
+  </data>
+  <data name="lmb_sc_state_HubDown" xml:space="preserve">
+    <value>Can't reach the relay hub right now.</value>
+  </data>
+  <data name="lmb_sc_state_Unavailable" xml:space="preserve">
+    <value>Seat change isn't set up on this server: set your cab's TERMINAL No. in the test menu.</value>
+  </data>
+  <data name="lmb_sc_click_hint" xml:space="preserve">
+    <value>Click a free seat on {0} to set your cab to it.</value>
+  </data>
+  <data name="lmb_sc_other_lm" xml:space="preserve">
+    <value>Your relay is on another LM; seats here can't be set.</value>
+  </data>
+  <data name="lmb_sc_confirm_title" xml:space="preserve">
+    <value>Set your cab's seat?</value>
+  </data>
+  <data name="lmb_sc_confirm" xml:space="preserve">
+    <value>Set your cab's TERMINAL No. to {0}? Your relay changes only that setting, makes a backup first, and only while your cab is closed. Your next boot takes {0}.</value>
+  </data>
+  <data name="lmb_sc_confirm_yes" xml:space="preserve">
+    <value>Set seat</value>
+  </data>
+  <data name="lmb_sc_test_menu" xml:space="preserve">
+    <value>Set your cab to {0} in the test menu (TERMINAL No.).</value>
+  </data>
+  <data name="lmb_sc_not_free" xml:space="preserve">
+    <value>Only free seats can be set.</value>
+  </data>
+  <data name="lmb_sc_set_button" xml:space="preserve">
+    <value>Set my cab to {0}</value>
+  </data>
+  <data name="lmb_pair_title" xml:space="preserve">
+    <value>Pair with your relay's code</value>
+  </data>
+  <data name="lmb_pair_help" xml:space="preserve">
+    <value>Start your relay with seat change on: it shows a pair code (also in seat-pair.code next to its token file). Enter your relay's name (--relay-id) and that code. Only a card paired this way can change your cab's seat.</value>
+  </data>
+  <data name="lmb_pair_relay" xml:space="preserve">
+    <value>Relay name</value>
+  </data>
+  <data name="lmb_pair_code" xml:space="preserve">
+    <value>Pair code</value>
+  </data>
+  <data name="lmb_pair_button" xml:space="preserve">
+    <value>Pair</value>
+  </data>
+  <data name="op_setup_title" xml:space="preserve">
+    <value>Server setup</value>
+  </data>
+  <data name="op_setup_help" xml:space="preserve">
+    <value>Set up this server in a few steps. Each step can be skipped and changed later in Settings.</value>
+  </data>
+  <data name="op_settings_title" xml:space="preserve">
+    <value>Server settings</value>
+  </data>
+  <data name="op_settings_help" xml:space="preserve">
+    <value>The launcher's server settings, here. Each save backs up server.json first. Changes apply right away unless it says a restart is needed.</value>
+  </data>
+  <data name="op_setup_banner" xml:space="preserve">
+    <value>This server isn't set up yet.</value>
+  </data>
+  <data name="op_open_setup" xml:space="preserve">
+    <value>Open setup</value>
+  </data>
+  <data name="op_setup_not_done" xml:space="preserve">
+    <value>Setup isn't finished.</value>
+  </data>
+  <data name="op_gate_title" xml:space="preserve">
+    <value>Server operator only</value>
+  </data>
+  <data name="op_gate_password_help" xml:space="preserve">
+    <value>Sign in with the operator password to change this server's settings.</value>
+  </data>
+  <data name="op_gate_local_only" xml:space="preserve">
+    <value>Open this page on the PC running the server (http://localhost:28080). To use it from another device, set an operator password there first.</value>
+  </data>
+  <data name="op_gate_players" xml:space="preserve">
+    <value>Players can't change server settings. Your card's own settings are on your card's page.</value>
+  </data>
+  <data name="op_password" xml:space="preserve">
+    <value>Operator password</value>
+  </data>
+  <data name="op_sign_in" xml:space="preserve">
+    <value>Sign in</value>
+  </data>
+  <data name="op_sign_out" xml:space="preserve">
+    <value>Sign out</value>
+  </data>
+  <data name="op_step_name" xml:space="preserve">
+    <value>Server name</value>
+  </data>
+  <data name="op_step_matchmaking" xml:space="preserve">
+    <value>Matchmaking server</value>
+  </data>
+  <data name="op_step_tagsecret" xml:space="preserve">
+    <value>Online tag secret</value>
+  </data>
+  <data name="op_step_images" xml:space="preserve">
+    <value>Images</value>
+  </data>
+  <data name="op_step_password" xml:space="preserve">
+    <value>Operator password</value>
+  </data>
+  <data name="op_step_finish" xml:space="preserve">
+    <value>Finish</value>
+  </data>
+  <data name="op_name" xml:space="preserve">
+    <value>Server name</value>
+  </data>
+  <data name="op_name_help" xml:space="preserve">
+    <value>Shown at the top of this web page. Up to 40 characters.</value>
+  </data>
+  <data name="op_mm_help" xml:space="preserve">
+    <value>Where your cabs search for online matches. Use the built-in one if this PC is the matchmaker, or pick the server you play on.</value>
+  </data>
+  <data name="op_mm_builtin" xml:space="preserve">
+    <value>Built-in (this server)</value>
+  </data>
+  <data name="op_mm_list" xml:space="preserve">
+    <value>From the server browser</value>
+  </data>
+  <data name="op_mm_custom" xml:space="preserve">
+    <value>Another address</value>
+  </data>
+  <data name="op_mm_builtin_help" xml:space="preserve">
+    <value>This server matches its own cabs. Leave it like this for a LAN or if you run the matchmaker here.</value>
+  </data>
+  <data name="op_mm_pick" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="op_mm_list_help" xml:space="preserve">
+    <value>The servers in the Server Browser list. You can also pick one there with Use this server.</value>
+  </data>
+  <data name="op_mm_address" xml:space="preserve">
+    <value>Matchmaker address</value>
+  </data>
+  <data name="op_mm_custom_help" xml:space="preserve">
+    <value>From the matchmaker's operator, for example host:28090 or http://host:28090/match.</value>
+  </data>
+  <data name="op_mm_more" xml:space="preserve">
+    <value>You can also switch from the Server Browser with Use this server. Changing the matchmaker needs a restart of this server.</value>
+  </data>
+  <data name="op_mm_current" xml:space="preserve">
+    <value>Now: {0}</value>
+  </data>
+  <data name="op_tag_help" xml:space="preserve">
+    <value>The shared secret for online tag, friends, rooms and leaderboards. Each matchmaking server has its own; switching back reuses the one you saved. Get it from the matchmaker's operator.</value>
+  </data>
+  <data name="op_tag_set" xml:space="preserve">
+    <value>Set</value>
+  </data>
+  <data name="op_tag_not_set" xml:space="preserve">
+    <value>Not set</value>
+  </data>
+  <data name="op_tag_secret" xml:space="preserve">
+    <value>Online tag secret</value>
+  </data>
+  <data name="op_tag_replace" xml:space="preserve">
+    <value>New online tag secret (replaces the saved one)</value>
+  </data>
+  <data name="op_tag_writeonly" xml:space="preserve">
+    <value>Saved only in server.json. It is never shown again or written to the log.</value>
+  </data>
+  <data name="op_tag_clear" xml:space="preserve">
+    <value>Clear secret</value>
+  </data>
+  <data name="op_tag_clear_confirm" xml:space="preserve">
+    <value>Clear the online tag secret? Online tag, friends and leaderboards stop working with the matchmaker until a new one is saved.</value>
+  </data>
+  <data name="op_tag_env" xml:space="preserve">
+    <value>An environment variable sets the secret and wins over server.json.</value>
+  </data>
+  <data name="op_img_folder" xml:space="preserve">
+    <value>Images folder</value>
+  </data>
+  <data name="op_img_help" xml:space="preserve">
+    <value>A folder on the server's PC with your suit and pilot images. Nothing is bundled or downloaded.</value>
+  </data>
+  <data name="op_img_step_help" xml:space="preserve">
+    <value>Point the server at the folder with your suit and pilot images. The bulk labeler can then match and rename them.</value>
+  </data>
+  <data name="op_img_scan" xml:space="preserve">
+    <value>Check folder</value>
+  </data>
+  <data name="op_img_label" xml:space="preserve">
+    <value>Run bulk labeler</value>
+  </data>
+  <data name="op_img_stub" xml:space="preserve">
+    <value>The bulk labeler isn't built into this server yet. The button tells you so and changes nothing.</value>
+  </data>
+  <data name="op_pw_help" xml:space="preserve">
+    <value>Optional. Without one, setup and settings open only on the PC running the server. With one, you can sign in from another device on your network.</value>
+  </data>
+  <data name="op_pw_is_set" xml:space="preserve">
+    <value>Password set</value>
+  </data>
+  <data name="op_pw_not_set" xml:space="preserve">
+    <value>No password</value>
+  </data>
+  <data name="op_pw_new" xml:space="preserve">
+    <value>New password (8+ characters)</value>
+  </data>
+  <data name="op_pw_confirm" xml:space="preserve">
+    <value>Repeat the password</value>
+  </data>
+  <data name="op_pw_current" xml:space="preserve">
+    <value>Current password</value>
+  </data>
+  <data name="op_pw_set" xml:space="preserve">
+    <value>Set password</value>
+  </data>
+  <data name="op_pw_change" xml:space="preserve">
+    <value>Change password</value>
+  </data>
+  <data name="op_pw_remove" xml:space="preserve">
+    <value>Remove password</value>
+  </data>
+  <data name="op_pw_remove_confirm" xml:space="preserve">
+    <value>Remove the operator password? Settings will open only on the PC running the server.</value>
+  </data>
+  <data name="op_loopback" xml:space="preserve">
+    <value>The PC running the server needs no password</value>
+  </data>
+  <data name="op_loopback_help" xml:space="preserve">
+    <value>Turn off if a proxy on this PC forwards traffic from outside.</value>
+  </data>
+  <data name="op_finish_help" xml:space="preserve">
+    <value>Here is what's set. Finish to close setup; everything stays editable in Settings.</value>
+  </data>
+  <data name="op_back" xml:space="preserve">
+    <value>Back</value>
+  </data>
+  <data name="op_skip" xml:space="preserve">
+    <value>Skip</value>
+  </data>
+  <data name="op_save_next" xml:space="preserve">
+    <value>Save and continue</value>
+  </data>
+  <data name="op_finish" xml:space="preserve">
+    <value>Finish</value>
+  </data>
+  <data name="op_save" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="op_saved" xml:space="preserve">
+    <value>Saved.</value>
+  </data>
+  <data name="op_cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="op_edit" xml:space="preserve">
+    <value>Edit</value>
+  </data>
+  <data name="op_add" xml:space="preserve">
+    <value>Add</value>
+  </data>
+  <data name="op_remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="op_remove_confirm" xml:space="preserve">
+    <value>Remove '{0}' from the server browser list?</value>
+  </data>
+  <data name="op_new_name" xml:space="preserve">
+    <value>Name (e.g. LA (Los Angeles))</value>
+  </data>
+  <data name="op_col_name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="op_col_address" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="op_in_use" xml:space="preserve">
+    <value>In use</value>
+  </data>
+  <data name="op_show_addresses" xml:space="preserve">
+    <value>Show addresses</value>
+  </data>
+  <data name="op_sec_server" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="op_sec_browser" xml:space="preserve">
+    <value>Server browser list</value>
+  </data>
+  <data name="op_browser_help" xml:space="preserve">
+    <value>Matchmaking servers listed in the Server Browser and the setup step. Players see names only, never addresses.</value>
+  </data>
+  <data name="op_sec_game" xml:space="preserve">
+    <value>Game settings</value>
+  </data>
+  <data name="op_game_help" xml:space="preserve">
+    <value>Test-menu style settings the server sends to cabs. They apply at the next cab boot.</value>
+  </data>
+  <data name="op_training" xml:space="preserve">
+    <value>Training time (minutes, 0 = default)</value>
+  </data>
+  <data name="op_fes" xml:space="preserve">
+    <value>Event (Fes) per weekday</value>
+  </data>
+  <data name="op_rtt" xml:space="preserve">
+    <value>Online RTT limit (ms)</value>
+  </data>
+  <data name="op_delay" xml:space="preserve">
+    <value>Online delay limit (frames)</value>
+  </data>
+  <data name="op_sec_access" xml:space="preserve">
+    <value>Operator access</value>
+  </data>
+  <data name="op_cards_note" xml:space="preserve">
+    <value>Cards: only each card's owner can change it, from the card's own page. Server settings never edit a player's card.</value>
+  </data>
+  <data name="op_restart_needed" xml:space="preserve">
+    <value>Restart the server to use: {0}.</value>
+  </data>
+  <data name="op_applied" xml:space="preserve">
+    <value>Applied now: {0}.</value>
+  </data>
+  <data name="op_error" xml:space="preserve">
+    <value>The server didn't answer. Try again.</value>
+  </data>
+  <data name="op_day_Monday" xml:space="preserve">
+    <value>Monday</value>
+  </data>
+  <data name="op_day_Tuesday" xml:space="preserve">
+    <value>Tuesday</value>
+  </data>
+  <data name="op_day_Wednesday" xml:space="preserve">
+    <value>Wednesday</value>
+  </data>
+  <data name="op_day_Thursday" xml:space="preserve">
+    <value>Thursday</value>
+  </data>
+  <data name="op_day_Friday" xml:space="preserve">
+    <value>Friday</value>
+  </data>
+  <data name="op_day_Saturday" xml:space="preserve">
+    <value>Saturday</value>
+  </data>
+  <data name="op_day_Sunday" xml:space="preserve">
+    <value>Sunday</value>
+  </data>
+  <data name="op_skip_all" xml:space="preserve">
+    <value>Skip all</value>
+  </data>
+  <data name="op_skip_all_help" xml:space="preserve">
+    <value>Finish setup now and change things later in Settings.</value>
+  </data>
+  <data name="op_setup_banner_player" xml:space="preserve">
+    <value>This server isn't set up yet. Its operator can finish setup on the server's PC.</value>
+  </data>
+  <data name="op_step_games" xml:space="preserve">
+    <value>Game folders</value>
+  </data>
+  <data name="gf_title" xml:space="preserve">
+    <value>Game folders</value>
+  </data>
+  <data name="gf_help" xml:space="preserve">
+    <value>Point this server at your EXVS2 game folders (one per cabinet) and change the settings the launcher changes: card server, TERMINAL No., battle mode, IPs and display. Saving only works while that cab's game is closed. Every file is backed up first (last 20 kept) and you see a preview before anything is written.</value>
+  </data>
+  <data name="gf_step_help" xml:space="preserve">
+    <value>Add your game folders: one per cabinet (for example EXVS2IB_V29, _P2, _P3, _P4). You can change each cab's settings here or later in Settings. Typing a path and pressing Save and continue adds that folder; you don't have to click Add folder first. Skip if this server has no game cabinets.</value>
+  </data>
+  <data name="gf_empty" xml:space="preserve">
+    <value>No game folders yet. Add one below.</value>
+  </data>
+  <data name="gf_valid" xml:space="preserve">
+    <value>Game folder</value>
+  </data>
+  <data name="gf_invalid" xml:space="preserve">
+    <value>Not a game folder</value>
+  </data>
+  <data name="gf_closed" xml:space="preserve">
+    <value>Closed</value>
+  </data>
+  <data name="gf_running" xml:space="preserve">
+    <value>Running</value>
+  </data>
+  <data name="gf_settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="gf_rename" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="gf_cab_name" xml:space="preserve">
+    <value>Cab name</value>
+  </data>
+  <data name="gf_remove_confirm" xml:space="preserve">
+    <value>Remove "{0}" from this list? The game files are not touched.</value>
+  </data>
+  <data name="gf_card_server" xml:space="preserve">
+    <value>Card server</value>
+  </data>
+  <data name="gf_keep" xml:space="preserve">
+    <value>Keep as is</value>
+  </data>
+  <data name="gf_custom" xml:space="preserve">
+    <value>Type an address…</value>
+  </data>
+  <data name="gf_also_lm" xml:space="preserve">
+    <value>Also set it for the LM (lmnfig.ini)</value>
+  </data>
+  <data name="gf_now" xml:space="preserve">
+    <value>Now: {0}</value>
+  </data>
+  <data name="gf_terminal" xml:space="preserve">
+    <value>TERMINAL No.</value>
+  </data>
+  <data name="gf_no_pcb" xml:space="preserve">
+    <value>No 29\testmode_pcb.json in this folder.</value>
+  </data>
+  <data name="gf_battle_mode" xml:space="preserve">
+    <value>Battle mode</value>
+  </data>
+  <data name="gf_bm_all_online" xml:space="preserve">
+    <value>All {0} battle modes are online.</value>
+  </data>
+  <data name="gf_bm_some" xml:space="preserve">
+    <value>{0} of {1} battle modes are not online.</value>
+  </data>
+  <data name="gf_bm_none" xml:space="preserve">
+    <value>No battle mode settings found.</value>
+  </data>
+  <data name="gf_battle_online" xml:space="preserve">
+    <value>Set all battle modes to online (like the launcher)</value>
+  </data>
+  <data name="gf_ips" xml:space="preserve">
+    <value>IP addresses</value>
+  </data>
+  <data name="gf_client_ip" xml:space="preserve">
+    <value>Game IpAddress (now {0})</value>
+  </data>
+  <data name="gf_lm_ip" xml:space="preserve">
+    <value>LM IpAddress (now {0})</value>
+  </data>
+  <data name="gf_hook_warn" xml:space="preserve">
+    <value>The LM has DisableSocketHook=True, so it won't connect to the relay.</value>
+  </data>
+  <data name="gf_hook_fix" xml:space="preserve">
+    <value>Set DisableSocketHook=False in lmnfig.ini</value>
+  </data>
+  <data name="gf_display" xml:space="preserve">
+    <value>Display</value>
+  </data>
+  <data name="gf_preview" xml:space="preserve">
+    <value>Preview changes</value>
+  </data>
+  <data name="gf_preview_title" xml:space="preserve">
+    <value>These changes will be written</value>
+  </data>
+  <data name="gf_saved_title" xml:space="preserve">
+    <value>Saved and checked</value>
+  </data>
+  <data name="gf_col_file" xml:space="preserve">
+    <value>File</value>
+  </data>
+  <data name="gf_col_setting" xml:space="preserve">
+    <value>Setting</value>
+  </data>
+  <data name="gf_col_before" xml:space="preserve">
+    <value>Before</value>
+  </data>
+  <data name="gf_col_after" xml:space="preserve">
+    <value>After</value>
+  </data>
+  <data name="gf_confirm" xml:space="preserve">
+    <value>Confirm and save</value>
+  </data>
+  <data name="gf_preview_note" xml:space="preserve">
+    <value>Each file is backed up first. After writing, the files are read back and checked; if anything doesn't match, the backup is put back.</value>
+  </data>
+  <data name="gf_undo" xml:space="preserve">
+    <value>Undo last change</value>
+  </data>
+  <data name="gf_undo_confirm" xml:space="preserve">
+    <value>Put back the files of "{0}" from before the last change made here?</value>
+  </data>
+  <data name="gf_last_change" xml:space="preserve">
+    <value>Last change here: {0}</value>
+  </data>
+  <data name="gf_sum_server" xml:space="preserve">
+    <value>Card server {0}</value>
+  </data>
+  <data name="gf_sum_terminal" xml:space="preserve">
+    <value>TERMINAL No. {0}</value>
+  </data>
+  <data name="gf_add" xml:space="preserve">
+    <value>Add folder</value>
+  </data>
+  <data name="gf_add_title" xml:space="preserve">
+    <value>Add a game folder</value>
+  </data>
+  <data name="gf_folder" xml:space="preserve">
+    <value>Folder path</value>
+  </data>
+  <data name="gf_browse" xml:space="preserve">
+    <value>Browse folders on this computer</value>
+  </data>
+  <data name="gf_up" xml:space="preserve">
+    <value>Up</value>
+  </data>
+  <data name="gf_drives" xml:space="preserve">
+    <value>Drives</value>
+  </data>
+  <data name="gf_game_here" xml:space="preserve">
+    <value>game</value>
+  </data>
+  <data name="gf_use_folder" xml:space="preserve">
+    <value>Use this folder</value>
+  </data>
+  <data name="gf_add_help" xml:space="preserve">
+    <value>The folder that holds vsac29_Release.exe and config.ini. Save or Save and continue will add the path you've typed (same as Add folder). Remove only takes it off this list.</value>
+  </data>
+  <data name="sb_add_button" xml:space="preserve">
+    <value>Add server</value>
+  </data>
+  <data name="sb_add_title" xml:space="preserve">
+    <value>Add a matchmaking server</value>
+  </data>
+  <data name="sb_add_help_op" xml:space="preserve">
+    <value>Adds the server to the list everyone on this server sees. Its status page is checked first.</value>
+  </data>
+  <data name="sb_add_help_player" xml:space="preserve">
+    <value>Adds the server to your own list in this browser only. Its status page is checked through this server.</value>
+  </data>
+  <data name="sb_add_name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="sb_add_url" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="sb_add_url_help" xml:space="preserve">
+    <value>host:port or http(s)://host:port of their matchmaker</value>
+  </data>
+  <data name="sb_add_region" xml:space="preserve">
+    <value>Region</value>
+  </data>
+  <data name="sb_region_auto" xml:space="preserve">
+    <value>Automatic</value>
+  </data>
+  <data name="sb_region_custom" xml:space="preserve">
+    <value>Or type a region</value>
+  </data>
+  <data name="sb_region_edit" xml:space="preserve">
+    <value>click to change</value>
+  </data>
+  <data name="sb_region_title" xml:space="preserve">
+    <value>Region for {0}</value>
+  </data>
+  <data name="sb_check" xml:space="preserve">
+    <value>Check</value>
+  </data>
+  <data name="sb_check_ok" xml:space="preserve">
+    <value>Matchmaker found: {0} online, {1} ms.</value>
+  </data>
+  <data name="sb_add_shared" xml:space="preserve">
+    <value>Add to list</value>
+  </data>
+  <data name="sb_add_mine" xml:space="preserve">
+    <value>Add to my servers</value>
+  </data>
+  <data name="sb_add_anyway" xml:space="preserve">
+    <value>Add anyway</value>
+  </data>
+  <data name="sb_add_anyway_help" xml:space="preserve">
+    <value>It didn't answer right now. You can still add it.</value>
+  </data>
+  <data name="sb_list_op" xml:space="preserve">
+    <value>Shared list for this server. Use this server to switch the matchmaker, and save each server's online tag secret.</value>
+  </data>
+  <data name="sb_use" xml:space="preserve">
+    <value>Use this server</value>
+  </data>
+  <data name="sb_use_hint" xml:space="preserve">
+    <value>Only the operator can change this card server's matchmaker.</value>
+  </data>
+  <data name="sb_use_current" xml:space="preserve">
+    <value>This is the matchmaker this card server is set to use.</value>
+  </data>
+  <data name="sb_use_saved" xml:space="preserve">
+    <value>This card server will use this matchmaker after you restart it.</value>
+  </data>
+  <data name="sb_tag" xml:space="preserve">
+    <value>Online tag secret</value>
+  </data>
+  <data name="sb_tag_help" xml:space="preserve">
+    <value>Saved for this matchmaker only. Switching back reuses it. It is never shown again or written to the log.</value>
+  </data>
+  <data name="sb_tag_aria" xml:space="preserve">
+    <value>Online tag secret for {0}</value>
+  </data>
+  <data name="op_tag_for" xml:space="preserve">
+    <value>For {0}</value>
+  </data>
+  <data name="sb_list_player" xml:space="preserve">
+    <value>Servers from this server's list, plus your own.</value>
+  </data>
+  <data name="sb_mine" xml:space="preserve">
+    <value>My server</value>
+  </data>
+  <data name="sb_mine_added" xml:space="preserve">
+    <value>Added to your servers (saved in this browser).</value>
+  </data>
+  <data name="sb_mine_dup" xml:space="preserve">
+    <value>You already have a server with that name.</value>
+  </data>
+  <data name="sb_mine_full" xml:space="preserve">
+    <value>You can keep up to {0} servers.</value>
+  </data>
+  <data name="playerlist_show_me" xml:space="preserve">
+    <value>Show me on the matchmaking player list</value>
+  </data>
+  <data name="playerlist_show_me_note" xml:space="preserve">
+    <value>When off, you are hidden from the public list on this matchmaking server. This is separate from the leaderboard name switch. Takes effect within about a minute.</value>
+  </data>
+  <data name="playerlist_shown" xml:space="preserve">
+    <value>You will appear on the player list.</value>
+  </data>
+  <data name="playerlist_hidden" xml:space="preserve">
+    <value>You are hidden from the player list.</value>
+  </data>
+  <data name="pl_expand" xml:space="preserve">
+    <value>Player list</value>
+  </data>
+  <data name="pl_hide" xml:space="preserve">
+    <value>Hide list</value>
+  </data>
+  <data name="pl_empty" xml:space="preserve">
+    <value>No one is on the list right now (they may be hidden, or this server is on an older build).</value>
+  </data>
+  <data name="pl_unavailable" xml:space="preserve">
+    <value>This server does not publish a player list.</value>
+  </data>
+  <data name="pl_col_name" xml:space="preserve">
+    <value>Player</value>
+  </data>
+  <data name="pl_col_state" xml:space="preserve">
+    <value>Status</value>
+  </data>
+  <data name="pl_col_mode" xml:space="preserve">
+    <value>Mode</value>
+  </data>
+  <data name="pl_col_connection" xml:space="preserve">
+    <value>Connection</value>
+  </data>
+  <data name="pl_col_quality" xml:space="preserve">
+    <value>Link</value>
+  </data>
+  <data name="pl_col_class" xml:space="preserve">
+    <value>Class/Grade</value>
+  </data>
+  <data name="pl_col_favsuit" xml:space="preserve">
+    <value>Favorite suit</value>
+  </data>
+  <data name="pl_col_badge" xml:space="preserve">
+    <value>Badge</value>
+  </data>
+  <data name="pl_col_client" xml:space="preserve">
+    <value>Client</value>
+  </data>
+  <data name="pl_col_game" xml:space="preserve">
+    <value>Game</value>
+  </data>
+  <data name="ver_server" xml:space="preserve">
+    <value>Server version</value>
+  </data>
+  <data name="pl_state_idle" xml:space="preserve">
+    <value>In</value>
+  </data>
+  <data name="pl_state_searching" xml:space="preserve">
+    <value>Searching</value>
+  </data>
+  <data name="pl_state_inMatch" xml:space="preserve">
+    <value>In a match</value>
+  </data>
+  <data name="pl_conn_wired" xml:space="preserve">
+    <value>Wired (Ethernet)</value>
+  </data>
+  <data name="pl_conn_wifi" xml:space="preserve">
+    <value>Wi-Fi</value>
+  </data>
+  <data name="pl_conn_unknown" xml:space="preserve">
+    <value>Connection unknown</value>
+  </data>
+  <data name="pl_qual_stable" xml:space="preserve">
+    <value>Stable</value>
+  </data>
+  <data name="pl_qual_unstable" xml:space="preserve">
+    <value>Unstable</value>
+  </data>
+  <data name="pl_qual_unknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="pl_class_1" xml:space="preserve">
+    <value>Pilot</value>
+  </data>
+  <data name="pl_class_2" xml:space="preserve">
+    <value>Valiant</value>
+  </data>
+  <data name="pl_class_3" xml:space="preserve">
+    <value>Ace</value>
+  </data>
+  <data name="pl_class_4" xml:space="preserve">
+    <value>Extreme</value>
+  </data>
+  <data name="pl_unnamed" xml:space="preserve">
+    <value>Player</value>
+  </data>
+  <data name="pl_truncated" xml:space="preserve">
+    <value>The list is truncated.</value>
+  </data>
+  <data name="pl_note" xml:space="preserve">
+    <value>Names and connection come from each player's card server or relay. Older servers show unnamed players when they are searching or in a match. Hidden players are not listed. Badges do not affect matchmaking.</value>
+  </data>
+  <data name="lmh_title" xml:space="preserve">
+    <value>LM hub &amp; LMs</value>
+  </data>
+  <data name="lmh_help" xml:space="preserve">
+    <value>The LMs your relay hub hosts (its lms.json): add, change, switch off or remove LMs, pick the default one and apply the list to the hub. Join codes and serials are write-only. The LM browser and hub settings are below.</value>
+  </data>
+  <data name="lmh_hub_running" xml:space="preserve">
+    <value>Hub running (pid {0})</value>
+  </data>
+  <data name="lmh_hub_stopped" xml:space="preserve">
+    <value>Hub stopped</value>
+  </data>
+  <data name="lmh_hub_standalone" xml:space="preserve">
+    <value>Hub runs as its own service</value>
+  </data>
+  <data name="lmh_start" xml:space="preserve">
+    <value>Start hub</value>
+  </data>
+  <data name="lmh_restart" xml:space="preserve">
+    <value>Restart hub</value>
+  </data>
+  <data name="lmh_stop" xml:space="preserve">
+    <value>Stop hub</value>
+  </data>
+  <data name="lmh_stop_confirm" xml:space="preserve">
+    <value>Stop the hub? Relays can't reach any LM until it starts again.</value>
+  </data>
+  <data name="lmh_apply" xml:space="preserve">
+    <value>Apply to hub</value>
+  </data>
+  <data name="lmh_apply_now" xml:space="preserve">
+    <value>Apply to the hub after saving (connected relays reconnect)</value>
+  </data>
+  <data name="lmh_pending" xml:space="preserve">
+    <value>The LM list was changed after the hub started: apply it (restart the hub) to use it.</value>
+  </data>
+  <data name="lmh_pending_manual" xml:space="preserve">
+    <value>The LM list was changed: restart the hub service (for example systemctl restart exvs2-hub-seat) to use it.</value>
+  </data>
+  <data name="lmh_not_configured" xml:space="preserve">
+    <value>No LM list file is set yet. Open the settings below and set the LM list file (the hub's --lms-file).</value>
+  </data>
+  <data name="lmh_no_file" xml:space="preserve">
+    <value>The LM list file doesn't exist yet.</value>
+  </data>
+  <data name="lmh_create_file" xml:space="preserve">
+    <value>Create it</value>
+  </data>
+  <data name="lmh_col_id" xml:space="preserve">
+    <value>Id</value>
+  </data>
+  <data name="lmh_col_access" xml:space="preserve">
+    <value>Access</value>
+  </data>
+  <data name="lmh_col_cabs" xml:space="preserve">
+    <value>Max cabs</value>
+  </data>
+  <data name="lmh_col_sharing" xml:space="preserve">
+    <value>Sharing</value>
+  </data>
+  <data name="lmh_col_on" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="lmh_default" xml:space="preserve">
+    <value>Default</value>
+  </data>
+  <data name="lmh_make_default" xml:space="preserve">
+    <value>Make default</value>
+  </data>
+  <data name="lmh_vis_public" xml:space="preserve">
+    <value>Public</value>
+  </data>
+  <data name="lmh_vis_private" xml:space="preserve">
+    <value>Private</value>
+  </data>
+  <data name="lmh_code_set" xml:space="preserve">
+    <value>Code set</value>
+  </data>
+  <data name="lmh_code_missing" xml:space="preserve">
+    <value>No code</value>
+  </data>
+  <data name="lmh_code" xml:space="preserve">
+    <value>Join code</value>
+  </data>
+  <data name="lmh_code_replace" xml:space="preserve">
+    <value>Replace join code (blank = keep)</value>
+  </data>
+  <data name="lmh_serial" xml:space="preserve">
+    <value>LM serial (optional)</value>
+  </data>
+  <data name="lmh_serial_replace" xml:space="preserve">
+    <value>Replace LM serial (blank = keep)</value>
+  </data>
+  <data name="lmh_serial_clear" xml:space="preserve">
+    <value>Remove the serial</value>
+  </data>
+  <data name="lmh_group" xml:space="preserve">
+    <value>Group</value>
+  </data>
+  <data name="lmh_group_bad" xml:space="preserve">
+    <value>The group must be a number (0-255) or empty.</value>
+  </data>
+  <data name="lmh_seat_conflict" xml:space="preserve">
+    <value>Seat conflict</value>
+  </data>
+  <data name="lmh_description" xml:space="preserve">
+    <value>Description</value>
+  </data>
+  <data name="lmh_add_title" xml:space="preserve">
+    <value>Add an LM</value>
+  </data>
+  <data name="lmh_edit_title" xml:space="preserve">
+    <value>Edit LM {0}</value>
+  </data>
+  <data name="lmh_remove_confirm" xml:space="preserve">
+    <value>Remove the LM {0} from the hub's list? Relays on it move to the default LM after the hub restarts.</value>
+  </data>
+  <data name="lmh_secret_note" xml:space="preserve">
+    <value>Join codes and serials are saved to their own files next to lms.json (user-only) and are never shown again.</value>
+  </data>
+  <data name="lmh_hub_log" xml:space="preserve">
+    <value>Hub output</value>
+  </data>
+  <data name="lmh_settings" xml:space="preserve">
+    <value>LM browser &amp; hub settings</value>
+  </data>
+  <data name="lmh_sec_hub" xml:space="preserve">
+    <value>Relay hub</value>
+  </data>
+  <data name="lmh_lms_file" xml:space="preserve">
+    <value>LM list file (lms.json)</value>
+  </data>
+  <data name="lmh_managed" xml:space="preserve">
+    <value>Run the hub from this server</value>
+  </data>
+  <data name="lmh_hub_program" xml:space="preserve">
+    <value>Hub program (Exvs2LmStandin.Host; empty = LM browser program)</value>
+  </data>
+  <data name="lmh_programs_local" xml:space="preserve">
+    <value>Only changeable on the PC running the server.</value>
+  </data>
+  <data name="lmh_listen" xml:space="preserve">
+    <value>Listen (IP:PORT)</value>
+  </data>
+  <data name="lmh_max_relays" xml:space="preserve">
+    <value>Max relays</value>
+  </data>
+  <data name="lmh_hub_token_file" xml:space="preserve">
+    <value>Hub token file (empty = LM browser token file)</value>
+  </data>
+  <data name="lmh_relays_file" xml:space="preserve">
+    <value>Relays file (instead of one token)</value>
+  </data>
+  <data name="lmh_control_token_file" xml:space="preserve">
+    <value>Control token file (web seat changes; none = off)</value>
+  </data>
+  <data name="lmh_seat_hold" xml:space="preserve">
+    <value>Seat hold (s)</value>
+  </data>
+  <data name="lmh_restart_delay" xml:space="preserve">
+    <value>Restart after exit (s)</value>
+  </data>
+  <data name="lmh_seat_state" xml:space="preserve">
+    <value>Seat state file (empty = next to lms.json)</value>
+  </data>
+  <data name="lmh_log_dir" xml:space="preserve">
+    <value>Hub log folder (empty = next to lms.json)</value>
+  </data>
+  <data name="lmh_restart_on_save" xml:space="preserve">
+    <value>Restart the hub after every LM list change</value>
+  </data>
+  <data name="lmh_sec_browser" xml:space="preserve">
+    <value>LM browser (players' LM list and seat map)</value>
+  </data>
+  <data name="lmh_browser_on" xml:space="preserve">
+    <value>LM browser on</value>
+  </data>
+  <data name="lmh_source" xml:space="preserve">
+    <value>Source</value>
+  </data>
+  <data name="lmh_allow_private" xml:space="preserve">
+    <value>Allow private LMs (by join code)</value>
+  </data>
+  <data name="lmh_relay_program" xml:space="preserve">
+    <value>Relay program (Exvs2LmStandin.Host)</value>
+  </data>
+  <data name="lmh_hub_address" xml:space="preserve">
+    <value>Hub address (HOST:PORT)</value>
+  </data>
+  <data name="lmh_from_managed" xml:space="preserve">
+    <value>empty = the managed hub</value>
+  </data>
+  <data name="lmh_token_file" xml:space="preserve">
+    <value>Relay token file</value>
+  </data>
+  <data name="lmh_seat_token_file" xml:space="preserve">
+    <value>Seat control token file</value>
+  </data>
+  <data name="lmh_list_relay_id" xml:space="preserve">
+    <value>List as relay</value>
+  </data>
+  <data name="lmh_http_url" xml:space="preserve">
+    <value>Hub list URL (Http)</value>
+  </data>
+  <data name="lmh_file_path" xml:space="preserve">
+    <value>List file (File)</value>
+  </data>
+  <data name="lmh_refresh" xml:space="preserve">
+    <value>Refresh (s)</value>
+  </data>
+  <data name="lmh_pick_fresh" xml:space="preserve">
+    <value>Pick freshness (s)</value>
+  </data>
+  <data name="lmh_timeout" xml:space="preserve">
+    <value>Timeout (s)</value>
+  </data>
+  <data name="lmh_seat_status" xml:space="preserve">
+    <value>Seat status (s)</value>
+  </data>
+  <data name="lmh_sec_server_browser" xml:space="preserve">
+    <value>Server browser</value>
+  </data>
+  <data name="lmh_sb_on" xml:space="preserve">
+    <value>Server browser on</value>
+  </data>
+  <data name="lmh_sb_include" xml:space="preserve">
+    <value>Also list this server's matchmaker</value>
+  </data>
+  <data name="lmh_sb_probe" xml:space="preserve">
+    <value>Probe every (s)</value>
+  </data>
+  <data name="lmh_sb_timeout" xml:space="preserve">
+    <value>Probe timeout (ms)</value>
+  </data>
+  <data name="lmh_sb_player_probes" xml:space="preserve">
+    <value>Player checks / min</value>
+  </data>
+  <data name="lmh_file_found" xml:space="preserve">
+    <value>File found (contents never shown).</value>
+  </data>
+  <data name="lmh_file_missing" xml:space="preserve">
+    <value>File not found.</value>
+  </data>
+  <data name="op_step_master" xml:space="preserve">
+    <value>Master server</value>
+  </data>
+  <data name="ms_title" xml:space="preserve">
+    <value>Master server (optional)</value>
+  </data>
+  <data name="ms_help" xml:space="preserve">
+    <value>Publish this matchmaking server to an EXVS2 master server so players can find it in their Client's server browser. Off by default; you can switch it off at any time.</value>
+  </data>
+  <data name="ms_benefit" xml:space="preserve">
+    <value>Joining the master server lists your server in every Client's server browser, so more players can find and join it. Later, linked servers can share queues, which gives you a bigger player pool and faster matches. Off by default; your stats stay on your server.</value>
+  </data>
+  <data name="ms_step_help" xml:space="preserve">
+    <value>Optional. You need the master server's address and a server key from its operator. You can skip this and set it up later in Settings.</value>
+  </data>
+  <data name="ms_enable" xml:space="preserve">
+    <value>Publish this server to the master server</value>
+  </data>
+  <data name="ms_url" xml:space="preserve">
+    <value>Master server address</value>
+  </data>
+  <data name="ms_url_help" xml:space="preserve">
+    <value>Given by the master server's operator.</value>
+  </data>
+  <data name="ms_key" xml:space="preserve">
+    <value>Server key</value>
+  </data>
+  <data name="ms_key_help" xml:space="preserve">
+    <value>Paste the key the master server's operator gave you (srv-…:…). It is stored on this PC only and never shown again.</value>
+  </data>
+  <data name="ms_key_set" xml:space="preserve">
+    <value>Key set ({0}). Paste a new key to replace it.</value>
+  </data>
+  <data name="ms_endpoint" xml:space="preserve">
+    <value>This server's public address</value>
+  </data>
+  <data name="ms_endpoint_help" xml:space="preserve">
+    <value>What players add to their Client, e.g. http://your-host:28080. Must be reachable from the internet.</value>
+  </data>
+  <data name="ms_name" xml:space="preserve">
+    <value>Name in the server list</value>
+  </data>
+  <data name="ms_name_help" xml:space="preserve">
+    <value>Empty = this server's name.</value>
+  </data>
+  <data name="ms_region" xml:space="preserve">
+    <value>Region</value>
+  </data>
+  <data name="ms_description" xml:space="preserve">
+    <value>Short description</value>
+  </data>
+  <data name="ms_listed" xml:space="preserve">
+    <value>Show in the public server list</value>
+  </data>
+  <data name="ms_share_lms" xml:space="preserve">
+    <value>Show my public LMs ({0}) in the list</value>
+  </data>
+  <data name="ms_shared_queues" xml:space="preserve">
+    <value>Join shared queues when available</value>
+  </data>
+  <data name="ms_shared_queues_help" xml:space="preserve">
+    <value>Coming in a later update: linked servers match players together for a bigger player pool. Nothing changes until then.</value>
+  </data>
+  <data name="ms_heartbeat" xml:space="preserve">
+    <value>Heartbeat (seconds)</value>
+  </data>
+  <data name="ms_privacy" xml:space="preserve">
+    <value>Only totals are sent: this server's name, region, address, version and how many players are online, searching and in a match, plus your public LMs' names and seat counts. No cards, player names, codes or secrets ever leave this server.</value>
+  </data>
+  <data name="ms_publish_now" xml:space="preserve">
+    <value>Send heartbeat now</value>
+  </data>
+  <data name="ms_clear_key" xml:space="preserve">
+    <value>Remove key</value>
+  </data>
+  <data name="ms_last_ok" xml:space="preserve">
+    <value>Last heartbeat {0}</value>
+  </data>
+  <data name="ms_newer_version" xml:space="preserve">
+    <value>The master server reports a newer server version ({0}); you run {1}.</value>
+  </data>
+  <data name="ms_phase_off" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="ms_phase_listed" xml:space="preserve">
+    <value>Listed on the master server</value>
+  </data>
+  <data name="ms_phase_unlisted" xml:space="preserve">
+    <value>Registered (not in the public list)</value>
+  </data>
+  <data name="ms_phase_error" xml:space="preserve">
+    <value>Can't publish</value>
+  </data>
+  <data name="ms_phase_incomplete" xml:space="preserve">
+    <value>Settings incomplete</value>
+  </data>
+  <data name="op_step_connfilter" xml:space="preserve">
+    <value>Connection filter</value>
+  </data>
+  <data name="cf_help" xml:space="preserve">
+    <value>Players can ask for wired opponents and a minimum number of connection bars (1–5, measured by this server's UDP probes, like fighting-game signal bars). Both players must accept each other; a team counts as its worst member. Searches widen step by step so nobody waits forever. Only used when this server is the matchmaker. Changes need a restart.</value>
+  </data>
+  <data name="cf_enabled" xml:space="preserve">
+    <value>Use connection filters (probes players' links)</value>
+  </data>
+  <data name="cf_verified" xml:space="preserve">
+    <value>Wired must be verified by the probes</value>
+  </data>
+  <data name="cf_bars_filter" xml:space="preserve">
+    <value>Players can set a minimum number of bars</value>
+  </data>
+  <data name="cf_bars_list" xml:space="preserve">
+    <value>Show each player's bars on the player list</value>
+  </data>
+  <data name="cf_never_widen" xml:space="preserve">
+    <value>Players may choose "never widen"</value>
+  </data>
+  <data name="cf_steps" xml:space="preserve">
+    <value>Widening steps (seconds)</value>
+  </data>
+  <data name="cf_steps_help" xml:space="preserve">
+    <value>Each step loosens filters by one level; the last step drops them. Default 60, 120. Empty = never widen.</value>
+  </data>
+  <data name="cf_advanced" xml:space="preserve">
+    <value>Advanced: bar limits</value>
+  </data>
+  <data name="cf_pair_rtt" xml:space="preserve">
+    <value>Max pair RTT (ms, 0 = off)</value>
+  </data>
+  <data name="cf_pair_rtt_help" xml:space="preserve">
+    <value>Estimated as both players' RTT to this server added together. Dropped at the last widening step.</value>
+  </data>
+  <data name="cf_bars_rules" xml:space="preserve">
+    <value>Bars start from the median RTT to this server; jitter over 4 / 10 ms takes off 1 / 2 bars, loss over 1 / 3 % takes off 1 / 2; a link the probes call wireless-like has at most 3, a reported Wi-Fi at most 4.</value>
+  </data>
+  <data name="cf_port" xml:space="preserve">
+    <value>Open UDP port {0} in the firewall for the probes.</value>
+  </data>
+  <data name="cf_on" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="cf_off" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="ms_extra_title" xml:space="preserve">
+    <value>Extra master servers</value>
+  </data>
+  <data name="ms_extra_help" xml:space="preserve">
+    <value>Publish to more masters too (up to 4 more). Paste each one's address and the server key its operator gave you; keys are saved privately and never shown again.</value>
+  </data>
+  <data name="ms_extra_add" xml:space="preserve">
+    <value>Add a master</value>
+  </data>
+  <data name="ms_extra_remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="ms_masters_title" xml:space="preserve">
+    <value>Masters ({0}): heartbeats go to each one with its own key.</value>
+  </data>
+  <data name="ms_master_nokey" xml:space="preserve">
+    <value>no key file</value>
+  </data>
+  <data name="ms_region_code" xml:space="preserve">
+    <value>Region tag: {0}</value>
+  </data>
+  <data name="ms_region_code_none" xml:space="preserve">
+    <value>Region tag: not set (Settings, Server name)</value>
+  </data>
+  <data name="rg_label" xml:space="preserve">
+    <value>Region tag</value>
+  </data>
+  <data name="rg_none" xml:space="preserve">
+    <value>— none —</value>
+  </data>
+  <data name="rg_suggest_room" xml:space="preserve">
+    <value>Suggested: {0} (from the custom-room time zone {1})</value>
+  </data>
+  <data name="rg_suggest_system" xml:space="preserve">
+    <value>Suggested: {0} (from this PC's time zone {1})</value>
+  </data>
+  <data name="rg_suggest_none" xml:space="preserve">
+    <value>No suggestion from the time zone. Pick one, or look it up.</value>
+  </data>
+  <data name="rg_use" xml:space="preserve">
+    <value>Use</value>
+  </data>
+  <data name="rg_lookup" xml:space="preserve">
+    <value>Look up from this server's address</value>
+  </data>
+  <data name="rg_lookup_ok" xml:space="preserve">
+    <value>This server's address is in {0}: {1}. Save to keep it.</value>
+  </data>
+  <data name="rg_lookup_fail" xml:space="preserve">
+    <value>Lookup failed ({0}). Pick a region from the list.</value>
+  </data>
+  <data name="rg_help" xml:space="preserve">
+    <value>Shown next to your players' names in player lists and the master list. The lookup asks one outside service for this server's own country; players' addresses are never sent.</value>
+  </data>
+</root>

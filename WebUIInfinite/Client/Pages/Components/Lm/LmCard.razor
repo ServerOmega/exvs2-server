@@ -1,0 +1,45 @@
+@* exvs2-lobbies 2026-11-18: one LM in the list: name, badges, cabs / free seats and the seat map. *@
+@using WebUIInfinite.Shared.Dto.Response
+
+<MudPaper Outlined="true" Class="pa-4 mb-3" Style="@(Lm.IsYourPick ? "border-color: var(--mud-palette-primary); border-width: 2px" : "")">
+    <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="1">
+            <MudText Typo="Typo.h6">@Lm.Name</MudText>
+            @if (Lm.IsDefault) { <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">@localizer["lmb_default"]</MudChip> }
+            @if (Lm.IsPrivate) { <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Lock">@localizer["lmb_private"]</MudChip> }
+            @if (Lm.IsYourPick) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Icon="@Icons.Material.Filled.CheckCircle">@localizer["lmb_your_pick"]</MudChip> }
+            @if (Lm.YouAreHere) { <MudChip T="string" Size="Size.Small" Color="Color.Success" Icon="@Icons.Material.Filled.SportsEsports">@localizer["lmb_you_here"]</MudChip> }
+        </MudStack>
+        @if (!Lm.IsPrivate || Lm.Seats.Count > 0)
+        {
+            <MudText Typo="Typo.body2">
+                @string.Format(localizer["lmb_cabs_free"], Lm.Cabs, Lm.MaxCabs, Lm.SeatsFree)
+                · @(Lm.Shared ? localizer["lmb_shared"] : localizer["lmb_isolated"])
+            </MudText>
+        }
+    </MudStack>
+    @if (!string.IsNullOrWhiteSpace(Lm.Description))
+    {
+        <MudText Typo="Typo.body2" Class="mb-2">@Lm.Description</MudText>
+    }
+    @if (Lm.MaxCabs > 0)
+    {
+        <MudProgressLinear Color="@(Lm.SeatsFree == 0 ? Color.Error : Color.Primary)" Value="@(100.0 * Lm.Cabs / Math.Max(1, Lm.MaxCabs))" Class="my-2" Rounded="true" />
+    }
+    @if (Lm.Seats.Count > 0)
+    {
+        <LmSeatGrid Lm="Lm" Picked="Picked" Interactive="Interactive" OnSeatClick="OnSeatClick" />
+    }
+    @if (ChildContent is not null)
+    {
+        <div class="mt-3">@ChildContent</div>
+    }
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired] public LmItem Lm { get; set; } = new();
+    [Parameter] public int? Picked { get; set; }
+    [Parameter] public bool Interactive { get; set; }
+    [Parameter] public EventCallback<LmSeatItem> OnSeatClick { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

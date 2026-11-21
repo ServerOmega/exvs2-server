@@ -1,0 +1,74 @@
+@* exvs2-lobbies 2026-11-18: 4x4 seat map for one LM (same states as the launcher's LM Seats tab: FREE, TAKEN, HELD,
+   YOURS, FULL). Taken and held seats can't be picked; the cab already playing keeps its seat. *@
+@using WebUIInfinite.Shared.Dto.Response
+
+<MudGrid Spacing="1" Class="lm-seat-grid">
+    @foreach (var s in Lm.Seats)
+    {
+        var seat = s;
+        var picked = Picked == seat.Seat;
+        <MudItem xs="3">
+            <MudPaper Outlined="true" Class="@($"pa-1 lm-seat {(Interactive && seat.CanPick ? "lm-seat-pick" : "")}")"
+                      Style="@TileStyle(seat, picked)" title="@Tooltip(seat)" @onclick="() => Click(seat)">
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Style="font-weight: 600; line-height: 1.2; font-size: .7rem">@(seat.Seat is int n ? LmSeatLabel.Format(localizer, n) : "")</MudText>
+                        <MudText Typo="Typo.caption" Style="@($"color: {Color(seat.State)}; font-weight: 700; letter-spacing: .04em")">
+                            @(picked && seat.State == "Free" ? localizer["lmb_seat_Picked"] : localizer[$"lmb_seat_{seat.State}"])
+                        </MudText>
+                        <MudText Typo="Typo.caption" Style="min-height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%">
+                            @(seat.Who == "You" ? localizer["lmb_you"] : seat.Who)
+                        </MudText>
+                </MudStack>
+            </MudPaper>
+        </MudItem>
+    }
+</MudGrid>
+@if (Lm.OtherCabs.Count > 0)
+{
+    <MudText Typo="Typo.caption" Class="d-block mt-1">
+        @string.Format(localizer["lmb_other_cabs"], string.Join(", ", Lm.OtherCabs.Select(c => c.Who == "You" ? localizer["lmb_you"].Value : c.Who)))
+    </MudText>
+}
+
+@code {
+    [Parameter, EditorRequired] public LmItem Lm { get; set; } = new();
+    [Parameter] public int? Picked { get; set; }
+    [Parameter] public bool Interactive { get; set; }
+    [Parameter] public EventCallback<LmSeatItem> OnSeatClick { get; set; }
+
+    private async Task Click(LmSeatItem s)
+    {
+        if (Interactive) await OnSeatClick.InvokeAsync(s);
+    }
+
+    public static string Color(string state) => state switch
+    {
+        "Free" => "var(--mud-palette-success)",
+        "Taken" => "var(--mud-palette-error)",
+        "Held" => "var(--mud-palette-warning)",
+        "Yours" => "var(--mud-palette-primary)",
+        _ => "var(--mud-palette-text-disabled)",
+    };
+
+    private string TileStyle(LmSeatItem s, bool picked)
+    {
+        var border = picked ? "var(--mud-palette-primary)" : Color(s.State);
+        var width = picked || s.State == "Yours" ? "2px" : "1px";
+        var cursor = Interactive && s.CanPick ? "pointer" : "default";
+        return $"border: {width} solid {border}; cursor: {cursor}; text-align: center; opacity: {(s.State == "Full" ? ".6" : "1")}";
+    }
+
+    private string Tooltip(LmSeatItem s)
+    {
+        var since = s.SinceUtc is DateTime t ? t.ToLocalTime().ToString("HH:mm") : "";
+        var name = s.Seat is int n ? LmSeatLabel.Format(localizer, n) : "";
+        return s.State switch
+        {
+            "Free" => string.Format(localizer["lmb_tip_free"], name),
+            "Taken" => string.Format(localizer["lmb_tip_taken"], name, s.Who, since),
+            "Held" => string.Format(localizer["lmb_tip_held"], name, s.Who),
+            "Yours" => string.Format(localizer["lmb_tip_yours"], name, since),
+            _ => string.Format(localizer["lmb_tip_full"], name),
+        };
+    }
+}

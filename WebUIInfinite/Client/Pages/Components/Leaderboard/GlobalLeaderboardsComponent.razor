@@ -1,0 +1,122 @@
+@* exvs2-lobbies 2026-11-16: global online leaderboards (Class solo / Class team / Mix) from the matchmaker. *@
+@using System.Net.Http.Json
+@using WebUIInfinite.Client.Services.MS
+@using WebUIInfinite.Shared.Dto.Leaderboard
+@inject HttpClient Http
+@inject IMobileSuitDataService MobileSuitDataService
+
+<MudStack Spacing="2">
+    <MudTabs Outlined="true" Rounded="true" Border="true" ApplyEffectsToContainer="true" PanelClass="pa-4"
+             ActivePanelIndexChanged="OnTabChanged">
+        <MudTabPanel Text="@localizer["leaderboard_class_solo"]" />
+        <MudTabPanel Text="@localizer["leaderboard_class_team"]" />
+        <MudTabPanel Text="@localizer["leaderboard_mix"]" />
+    </MudTabs>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+    }
+    else if (_page is null || !_page.Available)
+    {
+        <MudAlert Severity="Severity.Info">@(_page?.Message ?? localizer["leaderboard_unavailable"])</MudAlert>
+    }
+    else
+    {
+        <MudText Typo="Typo.caption">
+            @string.Format(localizer["leaderboard_meta"], _page.Ranked, _page.MinMatches)@(string.IsNullOrEmpty(_page.Region) ? "" : " · " + _page.Region)@(_page.UpdatedUtc is { } u ? " · " + u.ToLocalTime().ToString("g") : "")
+        </MudText>
+        <MudTable Items="@_page.Rows" T="GlobalLeaderboardRowDto" Dense="true" Hover="true" Elevation="3" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh Style="text-align:center">#</MudTh>
+                <MudTh>@localizer["leaderboard_player"]</MudTh>
+                @if (IsClass)
+                {
+                    <MudTh Style="text-align:center">@localizer["leaderboard_class"]</MudTh>
+                    <MudTh Style="text-align:center">@localizer["leaderboard_rate"]</MudTh>
+                }
+                <MudTh Style="text-align:center">@localizer["card_stats_wins"]</MudTh>
+                <MudTh Style="text-align:center">@localizer["card_stats_losses"]</MudTh>
+                <MudTh Style="text-align:center">@localizer["card_stats_win_rate"]</MudTh>
+                <MudTh Style="text-align:center">@localizer["leaderboard_matches"]</MudTh>
+                <MudTh>@localizer["leaderboard_top_suit"]</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="#" Style="text-align:center">@context.Rank</MudTd>
+                <MudTd DataLabel="@localizer["leaderboard_player"]">@(context.Hidden || string.IsNullOrEmpty(context.Name) ? localizer["leaderboard_hidden_name"] : context.Name)</MudTd>
+                @if (IsClass)
+                {
+                    <MudTd DataLabel="@localizer["leaderboard_class"]" Style="text-align:center">@GlobalLeaderboardDto.ClassName(context.ClassId)@(context.Grade > 0 ? $" {context.Grade}" : "")</MudTd>
+                    <MudTd DataLabel="@localizer["leaderboard_rate"]" Style="text-align:center">@Math.Round(context.Rate)</MudTd>
+                }
+                <MudTd DataLabel="@localizer["card_stats_wins"]" Style="text-align:center">@context.Wins</MudTd>
+                <MudTd DataLabel="@localizer["card_stats_losses"]" Style="text-align:center">@context.Losses</MudTd>
+                <MudTd DataLabel="@localizer["card_stats_win_rate"]" Style="text-align:center">@context.WinRate.ToString("0.0")%</MudTd>
+                <MudTd DataLabel="@localizer["leaderboard_matches"]" Style="text-align:center">@context.Matches</MudTd>
+                <MudTd DataLabel="@localizer["leaderboard_top_suit"]">
+                    @if (context.TopSuitId != 0)
+                    {
+                        <MudStack Row AlignItems="AlignItems.Center" Spacing="2">
+                            <img src="@($"images/mobile_suits/{context.TopSuitId}.webp")" alt="" style="width:48px" onerror="this.style.display='none'"/>
+                            <span>@SuitName(context.TopSuitId)</span>
+                        </MudStack>
+                    }
+                    else
+                    {
+                        <span>-</span>
+                    }
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <MudText>@localizer["leaderboard_empty"]</MudText>
+            </NoRecordsContent>
+        </MudTable>
+    }
+</MudStack>
+
+@code {
+    private static readonly string[] Boards = { GlobalLeaderboardDto.ClassSolo, GlobalLeaderboardDto.ClassTeam, GlobalLeaderboardDto.Mix };
+    private string _board = GlobalLeaderboardDto.ClassSolo;
+    private GlobalLeaderboardDto? _page;
+    private bool _loading = true;
+
+    private bool IsClass => _board != GlobalLeaderboardDto.Mix;
+
+    protected override Task OnInitializedAsync() => Load();
+
+    private async Task OnTabChanged(int index)
+    {
+        _board = Boards[Math.Clamp(index, 0, Boards.Length - 1)];
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        _loading = true;
+        StateHasChanged();
+        try
+        {
+            _page = await Http.GetFromJsonAsync<GlobalLeaderboardDto>($"/ui/leaderboard/board/{_board}");
+        }
+        catch (Exception)
+        {
+            _page = null;
+        }
+        _loading = false;
+    }
+
+    private string SuitName(uint id)
+    {
+        var ms = MobileSuitDataService.GetMobileSuitById(id);
+        if (ms is null) return $"#{id}";
+        var name = Thread.CurrentThread.CurrentCulture.Name switch
+        {
+            "ja" => ms.ValueJP,
+            "zh-Hans" => ms.ValueCN,
+            "zh-Hant" => ms.ValueTC,
+            "zh-Hant-TW" => ms.ValueTC2,
+            _ => ms.Value,
+        };
+        return string.IsNullOrWhiteSpace(name) ? ms.Value : name;
+    }
+}

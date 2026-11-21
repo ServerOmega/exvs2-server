@@ -1,0 +1,64 @@
+using Microsoft.AspNetCore.Mvc;
+using ServerInfinite.Matchmaking;
+
+namespace ServerInfinite.Controllers;
+
+/// <summary>
+/// [exvs2-lobbies 2026-11-18] Card servers report a card that is in (POST /tag/presence). Same /tag secret as the
+/// rest of /tag. The body may include a wire pilot id for joining; that id is never served on GET /players.
+/// [2026-11-20] With the connection filter on, the reply also carries the pilot's link-probe session (UDP port +
+/// token) and its connection status (reported / effective / probe verdict). No addresses of any kind.
+/// </summary>
+[ApiController]
+[Route("tag")]
+public class PresenceController : ControllerBase
+{
+    private readonly PlayerPresenceStore _store;
+    private readonly ConnectionFilterService? _conn;
+    private readonly Matchmaker? _mm;
+
+    public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null, Matchmaker? mm = null)
+    {
+        _store = store;
+        _conn = conn;
+        _mm = mm;
+    }
+
+    private static double Now() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    private double[] Steps() => _conn?.Options.Steps() ?? Array.Empty<double>();
+
+    private double? Next(double waited) => Steps().Where(x => x > waited).Select(x => (double?)x).FirstOrDefault();
+
+    [HttpPost("presence")]
+    public IActionResult Post([FromBody] PresenceReport? report)
+    {
+        if (report is null || report.PilotId == 0) return BadRequest();
+        var now = Now();
+        _store.Upsert(report, now);
+        // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
+        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, connFilter = new { enabled = false } });
+        var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
+        var o = _conn.Options.Probe;
+        return Ok(new
+        {
+            ok = true,
+            connFilter = new
+            {
+                enabled = true,
+                widenAfterSeconds = _conn.Options.WidenAfterSeconds,
+                requireVerifiedWired = _conn.Options.RequireVerifiedWired,
+                // [2026-11-20 quality]
+                widenSteps = Steps(),
+                allowNeverWiden = _conn.Options.AllowNeverWiden,
+                bars = _conn.Options.Bars.FilterEnabled,
+                regionFilter = _conn.Options.RegionFilter,   // [2026-11-20 player region]
+            },
+            probe = session is null ? null : new { port = o.Port, session, intervalMs = o.IntervalMs },
+            connection = _conn.Status(report.PilotId, now),
+            search = _mm?.SearchState(report.PilotId, now) is { } s
+                ? new { waitedSeconds = s.Waited, level = s.Level, steps = s.Steps, nextStepSeconds = Next(s.Waited) }
+                : null,
+        });
+    }
+}

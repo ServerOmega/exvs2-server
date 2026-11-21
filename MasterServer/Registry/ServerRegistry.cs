@@ -1,0 +1,227 @@
+using Exvs2.Master.Protocol;
+
+namespace Exvs2.Master.Registry;
+
+/// <summary>Filters for the public list (GET /api/v1/servers query string).</summary>
+public sealed class ListFilter
+{
+    public string? Region { get; set; }
+    /// <summary>[2026-11-20 region] Exact region code (NA, EU, ...).</summary>
+    public string? RegionCode { get; set; }
+    public string? GameVersion { get; set; }
+    /// <summary>Server version prefix, e.g. "0.7" or "0.7.0+abc1234".</summary>
+    public string? Version { get; set; }
+    /// <summary>Substring of name, description or region.</summary>
+    public string? Q { get; set; }
+    public int MinOnline { get; set; }
+    public bool HasLms { get; set; }
+    /// <summary>[2026-11-20] Only servers that enforce the connection filter.</summary>
+    public bool ConnFilterOnly { get; set; }
+    public bool VerifiedOnly { get; set; }
+    /// <summary>"players" (default), "name", "region", "newest".</summary>
+    public string? Sort { get; set; }
+    public int Limit { get; set; } = 200;
+}
+
+/// <summary>
+/// Live registrations, one per server key. In memory only: servers re-register with their next heartbeat after a
+/// master restart. Entries go stale (hidden) after StaleAfterSeconds and are forgotten after ForgetAfterSeconds.
+/// </summary>
+public sealed class ServerRegistry
+{
+    public const int NameMax = 40, RegionMax = 24, DescriptionMax = 160, VersionMax = 48, MaxLms = 32, LmIdMax = 32, CountMax = 100_000;
+
+    public sealed class Entry
+    {
+        public string Id = "";
+        public HeartbeatRequest Data = new();
+        public string Endpoint = "";
+        public DateTime FirstSeen, LastSeen;
+        public string RemoteAddress = "";
+        public long Heartbeats;
+        public bool Verified;
+        public DateTime? VerifiedAt, VerifyAttemptAt;
+        public string? VerifyError;
+    }
+
+    public sealed record UpsertResult(bool Ok, string? Error, List<string> Warnings, bool Listed);
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly Func<MasterOptions> _opt;
+    private readonly IClock _clock;
+
+    public ServerRegistry(Func<MasterOptions> options, IClock clock)
+    {
+        _opt = options;
+        _clock = clock;
+    }
+
+    public static string Clean(string? s, int max)
+    {
+        var t = new string((s ?? "").Where(c => !char.IsControl(c) && c != '<' && c != '>').ToArray()).Trim();
+        while (t.Contains("  ", StringComparison.Ordinal)) t = t.Replace("  ", " ", StringComparison.Ordinal);
+        return t.Length > max ? t[..max].TrimEnd() : t;
+    }
+
+    public static string CleanVersion(string? s)
+    {
+        var t = new string((s ?? "").Where(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+' or '_' or '/').ToArray());
+        return t.Length > VersionMax ? t[..VersionMax] : t;
+    }
+
+    private static int Count(int n) => Math.Clamp(n, 0, CountMax);
+
+    /// <summary>[2026-11-20 card sign-in] Hub address: a usable public host and port (private addresses only with
+    /// AllowPrivateEndpoints), else dropped with a warning. Card sign-in is listed only with a valid key fingerprint.</summary>
+    public static HubInfo? CleanHub(HubInfo? h, bool allowPrivate, List<string> warnings)
+    {
+        if (h is null) return null;
+        var c = h.Cleaned();
+        if (c is null) { warnings.Add("hub address is not a usable host and port; not listed"); return null; }
+        if (!allowPrivate && EndpointRules.IsPrivateHost(c.Host)) { warnings.Add("hub address must be a public address; not listed"); return null; }
+        if (h.CardSignin && !c.CardSignin) warnings.Add("card sign-in needs the hub's key fingerprint (43 characters); listed without card sign-in");
+        return c;
+    }
+
+    public UpsertResult Upsert(string serverId, string fallbackName, HeartbeatRequest req, string remoteAddress, Func<string, bool>? keyActive = null)
+    {
+        var o = _opt();
+        var warnings = new List<string>();
+        var endpoint = EndpointRules.Normalize(req.Endpoint, o.AllowPrivateEndpoints, out var problem);
+        if (endpoint is null) return new(false, problem, warnings, false);
+        var name = Clean(req.Name, NameMax);
+        if (name.Length == 0) { name = Clean(fallbackName, NameMax); warnings.Add("name was empty; using the key label"); }
+        var lms = new List<LmSummary>();
+        foreach (var lm in req.Lms ?? new())
+        {
+            if (lms.Count >= MaxLms) { warnings.Add($"only the first {MaxLms} LMs are listed"); break; }
+            var id = Clean(lm.Id, LmIdMax);
+            if (id.Length == 0) continue;
+            var g = Clean(lm.Group, LmIdMax);
+            lms.Add(new LmSummary { Id = id, Name = Clean(lm.Name, NameMax) is { Length: > 0 } n ? n : id, MaxCabs = Math.Clamp(lm.MaxCabs, 1, 16), Group = g.Length > 0 ? g : null });
+        }
+        var clean = new HeartbeatRequest
+        {
+            Name = name, Region = Clean(req.Region, RegionMax), Description = Clean(req.Description, DescriptionMax), Endpoint = endpoint,
+            Version = CleanVersion(req.Version), GameVersion = CleanVersion(req.GameVersion),
+            Online = Count(req.Online), Searching = Count(req.Searching), InMatch = Count(req.InMatch), Matches = Count(req.Matches),
+            Lms = lms, Listed = req.Listed, SharedQueues = req.SharedQueues, Boot = CleanVersion(req.Boot) is { Length: > 0 } b ? b : null,
+            ConnFilter = req.ConnFilter?.Cleaned(),
+            RegionCode = RegionCodes.Clean(req.RegionCode),
+            Caps = FedCaps.Clean(req.Caps),
+            Hub = CleanHub(req.Hub, o.AllowPrivateEndpoints, warnings),
+        };
+        var now = _clock.UtcNow;
+        lock (_gate)
+        {
+            // [exvs2-lobbies 2026-11-20] A registration whose key was removed or disabled (e.g. "keys remove" on the CLI, then
+            // a new key for the same server) no longer holds its endpoint, so a re-issued key works at once instead of
+            // getting 409 until the old row is forgotten.
+            var dup = _entries.Values.FirstOrDefault(e => e.Id != serverId && e.Endpoint == endpoint && !IsStale(e, now, o)
+                && (keyActive?.Invoke(e.Id) ?? true));
+            if (dup is not null) return new(false, "another registered server already uses this endpoint", warnings, false);
+            if (!_entries.TryGetValue(serverId, out var entry))
+            {
+                if (_entries.Count >= Math.Max(1, o.MaxServers)) return new(false, "the master's server list is full", warnings, false);
+                _entries[serverId] = entry = new Entry { Id = serverId, FirstSeen = now };
+            }
+            if (entry.Endpoint != endpoint) { entry.Verified = false; entry.VerifiedAt = null; entry.VerifyAttemptAt = null; entry.VerifyError = null; }
+            entry.Data = clean;
+            entry.Endpoint = endpoint;
+            entry.LastSeen = now;
+            entry.RemoteAddress = remoteAddress;
+            entry.Heartbeats++;
+            if (o.RequireVerified && !entry.Verified) warnings.Add("listed once the master reaches the endpoint's /status");
+            return new(true, null, warnings, clean.Listed);
+        }
+    }
+
+    public bool Remove(string serverId) { lock (_gate) return _entries.Remove(serverId); }
+
+    private static bool IsStale(Entry e, DateTime now, MasterOptions o) => (now - e.LastSeen).TotalSeconds > Math.Max(5, o.StaleAfterSeconds);
+
+
+    /// <summary>Forgets entries silent for ForgetAfterSeconds. Returns how many were removed.</summary>
+    public int Sweep()
+    {
+        var o = _opt();
+        var now = _clock.UtcNow;
+        lock (_gate)
+        {
+            var forget = Math.Max(o.StaleAfterSeconds, o.ForgetAfterSeconds);
+            var old = _entries.Values.Where(e => (now - e.LastSeen).TotalSeconds > forget).Select(e => e.Id).ToList();
+            foreach (var id in old) _entries.Remove(id);
+            return old.Count;
+        }
+    }
+
+    /// <summary>Snapshot of every entry (operator page / verifier).</summary>
+    public List<Entry> All()
+    {
+        lock (_gate) return _entries.Values.Select(Clone).ToList();
+    }
+
+    private static Entry Clone(Entry e) => new()
+    {
+        Id = e.Id, Data = e.Data, Endpoint = e.Endpoint, FirstSeen = e.FirstSeen, LastSeen = e.LastSeen, RemoteAddress = e.RemoteAddress,
+        Heartbeats = e.Heartbeats, Verified = e.Verified, VerifiedAt = e.VerifiedAt, VerifyAttemptAt = e.VerifyAttemptAt, VerifyError = e.VerifyError,
+    };
+
+    public bool IsStale(Entry e) => IsStale(e, _clock.UtcNow, _opt());
+
+    public void MarkVerified(string serverId, string endpoint, bool ok, string? error)
+    {
+        var now = _clock.UtcNow;
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(serverId, out var e) || e.Endpoint != endpoint) return;
+            e.VerifyAttemptAt = now;
+            if (ok) { e.Verified = true; e.VerifiedAt = now; e.VerifyError = null; }
+            else { e.Verified = false; e.VerifyError = error; }
+        }
+    }
+
+    /// <summary>The public list: listed, fresh, key enabled, filters applied.</summary>
+    public List<ServerListEntry> Query(ListFilter f, Func<string, bool> keyEnabled)
+    {
+        var o = _opt();
+        var now = _clock.UtcNow;
+        IEnumerable<Entry> rows;
+        lock (_gate) rows = _entries.Values.Where(e => e.Data.Listed && !IsStale(e, now, o) && keyEnabled(e.Id)).Select(Clone).ToList();
+        if (o.RequireVerified || f.VerifiedOnly) rows = rows.Where(e => e.Verified);
+        if (!string.IsNullOrWhiteSpace(f.Region)) rows = rows.Where(e => e.Data.Region.Equals(f.Region.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(f.RegionCode)) { var rc = RegionCodes.Clean(f.RegionCode); rows = rows.Where(e => rc.Length > 0 && e.Data.RegionCode == rc); }
+        if (!string.IsNullOrWhiteSpace(f.GameVersion)) rows = rows.Where(e => e.Data.GameVersion.Equals(f.GameVersion.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(f.Version)) rows = rows.Where(e => e.Data.Version.StartsWith(f.Version.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(f.Q))
+        {
+            var q = f.Q.Trim();
+            rows = rows.Where(e => e.Data.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || e.Data.Description.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || e.Data.Region.Contains(q, StringComparison.OrdinalIgnoreCase));
+        }
+        if (f.MinOnline > 0) rows = rows.Where(e => e.Data.Online >= f.MinOnline);
+        if (f.HasLms) rows = rows.Where(e => e.Data.Lms.Count > 0);
+        if (f.ConnFilterOnly) rows = rows.Where(e => e.Data.ConnFilter?.Enabled == true);
+        rows = (f.Sort ?? "").Trim().ToLowerInvariant() switch
+        {
+            "name" => rows.OrderBy(e => e.Data.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Id),
+            "region" => rows.OrderBy(e => e.Data.Region, StringComparer.OrdinalIgnoreCase).ThenByDescending(e => e.Data.Online).ThenBy(e => e.Id),
+            "newest" => rows.OrderByDescending(e => e.FirstSeen).ThenBy(e => e.Id),
+            _ => rows.OrderByDescending(e => e.Data.Online).ThenByDescending(e => e.Data.Searching).ThenBy(e => e.Data.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Id),
+        };
+        return rows.Take(Math.Clamp(f.Limit <= 0 ? 200 : f.Limit, 1, 500)).Select(ToPublic).ToList();
+    }
+
+    public static ServerListEntry ToPublic(Entry e) => new()
+    {
+        Id = e.Id, Name = e.Data.Name, Region = e.Data.Region, Description = e.Data.Description, Endpoint = e.Endpoint, MatchUrl = e.Endpoint + "/match",
+        Version = e.Data.Version, GameVersion = e.Data.GameVersion, Online = e.Data.Online, Searching = e.Data.Searching, InMatch = e.Data.InMatch,
+        Matches = e.Data.Matches, Lms = e.Data.Lms.Select(l => new LmSummary { Id = l.Id, Name = l.Name, MaxCabs = l.MaxCabs, Group = l.Group }).ToList(),
+        FirstSeen = e.FirstSeen, LastSeen = e.LastSeen, Verified = e.Verified,
+        ConnFilter = e.Data.ConnFilter?.Cleaned(),
+        RegionCode = RegionCodes.Clean(e.Data.RegionCode),
+        Caps = FedCaps.Clean(e.Data.Caps),
+        Hub = e.Data.Hub?.Cleaned(),
+    };
+}

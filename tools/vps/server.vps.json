@@ -1,0 +1,99 @@
+{
+    "CardServerConfig":  {
+        "IgnoreUploadSaving":  false,
+        "NeedToDataPatchOfflineData":  true,
+        "MaxReplaySaveSlotPerPlayer":  10,
+        "GameConfigurations":  {
+            "TrainingMinutes":  60,
+            "FesConfigurations":  {
+                "MondayType":  "DualSelect",
+                "TuesdayType":  "ScoreBattle",
+                "WednesdayType":  "AttackScoreBattle",
+                "ThursdayType":  "AttackBoost",
+                "FridayType":  "OneOnOneAllCost",
+                "SaturdayType":  "OneOnOneAllCost",
+                "SundayType":  "OneOnOneAllCost"
+            },
+            "TriadConfigurations":  {
+                "TargetMsList":  [ 72 ],
+                "TimeAttackCourse":  212,
+                "HighScoreCourse":  212
+            },
+            "RouteBattleConfigurations":  {
+                "ResetBadgeExpOnChange":  false
+            },
+            "NewMobileSuits":  [ 330, 331, 332, 333, 334, 335 ]
+        },
+        "OnlineMatching":  {
+            "Enabled":  true,
+            "MatchUrl":  "http://__PUBLIC_IP__:28090/match",
+            "StunHost":  "__PUBLIC_IP__",
+            "StunPort":  3478,
+            "StunUser":  "",
+            "StunPass":  "",
+            "PollingIntervalSeconds":  3,
+            "FillAfterSeconds":  3,
+            "FillTimerMode":  "Rolling",
+            "MaxFillWaitSeconds":  3,
+            "AllowPartialRooms":  true,
+            "StaleAfterSeconds":  20,
+            "ClassMatchScheduleMode":  "Both",
+            "VerboseLog":  true,
+            "NetworkRealms":  "",
+            "InStoreScope":  "Site",
+            "ShopKeys":  "",
+            "BuiltinStun":  true,
+            "BuiltinStunPort":  0,
+            "BuiltinStunAltIp":  "",
+            "BuiltinStunAltPort":  0,
+            "InStoreFillAfterSeconds":  3,
+            "InStoreMaxFillWaitSeconds":  3,
+            "OneOnOneWorlds":  "20",
+            "HumansTeamVsCpu":  false,
+            "LoneTeamVsCpu":  false,
+            "NoCpuPartner":  true,
+            "ContinuePairMode":  "VsCpu",
+            "ContinuePairSeconds":  18,
+            "ContinuePairScope":  "AnyDuo",
+            "ContinuePairAfterCpuSeconds":  2,
+            "CpuPartnerCancelSeconds":  5,
+            "PlaceCpuPartnerTeams":  true,
+            "SoloPairVsCpuSeconds":  0,
+            "SoloPairRegroupSeconds":  75,
+            "SoloPairReturnWaitSeconds":  270,
+            "CrossWorldTeamRooms":  false,
+            "PairNeverCpu":  false,
+            "PairCpuFallbackSeconds":  -1,
+            "PairSearchLog":  false,
+            "RematchCooldownSeconds":  30,
+            "LogRoomEnd":  true,
+            "RoomEndTimeoutSeconds":  900
+        },
+        "OnlineTag":  {
+            "OpenCodeExpiryDays":  7,
+            "JoinedCodeExpiryDays":  90
+        },
+        "Security":  {
+            "AccessMode":  "PublicMatchmaker",
+            "MatchRequestsPerMinute":  1200,
+            "MatchBurst":  300,
+            "TagRequestsPerMinute":  240,
+            "TagBurst":  60,
+            "BindMatchNodesToSourceIp":  true,
+            "MaskNetworkInLog":  true
+        },
+        "Leaderboard":  {
+            "Enabled":  true,
+            "AcceptSubmissions":  true,
+            "RegionName":  "",
+            "MinMatches":  5,
+            "MaxRows":  100,
+            "PublicPage":  true,
+            "PublicRequestsPerMinute":  60,
+            "PublicBurst":  20,
+            "MinSubmitIntervalSeconds":  20,
+            "MaxSubmitBytes":  524288,
+            "EntryExpiryDays":  60
+        }
+    }
+}

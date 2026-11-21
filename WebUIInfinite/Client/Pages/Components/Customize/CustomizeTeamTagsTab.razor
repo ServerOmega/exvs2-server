@@ -1,0 +1,37 @@
+@using WebUIInfinite.Shared.Dto.Common
+@using WebUIInfinite.Client.Pages.Components.Teams
+@using WebUIInfinite.Shared.Models
+@inherits BasicCustomizeComponent
+
+<MudGrid xs="12">
+    <MudItem xs="12">
+        <MudCard Class="my-2" Elevation="5">
+            <MudCardHeader>
+                <CardHeaderContent>
+                    <MudText Typo="Typo.h6">@localizer["teamtag"]</MudText>
+                </CardHeaderContent>
+                <CardHeaderActions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Groups"
+                               Href="@TagTeamLinks.ListHref(CustomizeCardContext.ChipId)">@localizer["teams_open_page"]</MudButton>
+                </CardHeaderActions>
+            </MudCardHeader>
+            <MudCardContent>
+                <MudText Typo="Typo.body2" Class="mb-3">@localizer["teams_moved_help"]</MudText>
+                <TeamsManagePanel ChipId="@CustomizeCardContext.ChipId" AccessCode="@CustomizeCardContext.AccessCode" />
+                <TeamsList ChipId="@CustomizeCardContext.ChipId" AccessCode="@CustomizeCardContext.AccessCode" />
+            </MudCardContent>
+        </MudCard>
+    </MudItem>
+</MudGrid>
+
+@code{
+    [Parameter]
+    public BasicProfile BasicProfile { get; set; } = new();
+
+    [Parameter]
+    public bool EnableImagePreview { get; set; } = false;
+
+    /// <summary>Unused: Edit Team is now its own page. Kept so existing CustomizeCard parameters still compile.</summary>
+    [Parameter]
+    public uint FocusTeamId { get; set; } = 0;
+}

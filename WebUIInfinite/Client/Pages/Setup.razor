@@ -1,0 +1,237 @@
+@page "/setup"
+@* exvs2-lobbies 2026-11-18: first-run setup for the server operator (docs/WEBUI-LAUNCHER-PARITY.md). Steps: server
+   name, matchmaking server, online tag secret (write-only), images folder + bulk labeler, operator password. Every step
+   can be skipped and changed later in Settings. Only a browser on the server's PC, or one signed in with the operator
+   password, can open it. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject NavigationManager Nav
+
+<PageTitle>@localizer["op_setup_title"]</PageTitle>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["op_setup_title"]</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">@localizer["op_setup_help"]</MudText>
+
+<OperatorGate OnOperator="Load">
+    @if (_view is null)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1" Class="mb-3">
+            @for (var i = 0; i < Steps.Length; i++)
+            {
+                var idx = i;
+                var key = Steps[idx];
+                var done = key == "finish" ? _view.SetupCompleted : _view.StepsDone.Contains(key);
+                <MudChip T="string" Color="@(idx == _step ? Color.Primary : done ? Color.Success : Color.Default)"
+                         Variant="@(idx == _step ? Variant.Filled : Variant.Outlined)"
+                         Icon="@(done ? Icons.Material.Filled.CheckCircle : null)" OnClick="() => Go(idx)">@($"{idx + 1}. {localizer["op_step_" + key]}")</MudChip>
+            }
+        </MudStack>
+
+        @if (!_view.SetupCompleted)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-3">
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="SkipAll" StartIcon="@Icons.Material.Filled.FastForward">@localizer["op_skip_all"]</MudButton>
+                <MudText Typo="Typo.caption">@localizer["op_skip_all_help"]</MudText>
+            </MudStack>
+        }
+
+        @if (_view.RestartNeeded.Count > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@string.Format(localizer["op_restart_needed"], string.Join(", ", _view.RestartNeeded))</MudAlert>
+        }
+
+        <MudPaper Outlined="true" Class="pa-4" Style="@(Steps[_step] is "games" or "master" ? "max-width:1100px" : "max-width:720px")">
+            <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_step_" + Steps[_step]]</MudText>
+            @switch (Steps[_step])
+            {
+                case "name":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_name_help"]</MudText>
+                    <MudTextField T="string" @bind-Value="_name" Label="@localizer["op_name"]" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="40" Immediate="true" Counter="40" />
+                    <RegionPicker View="_view" @bind-Value="_region" />
+                    break;
+                case "matchmaking":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_mm_help"]</MudText>
+                    <MatchmakingChoice @bind-Mode="_mmMode" @bind-ServerName="_mmServer" @bind-Custom="_mmCustom" Servers="@_view.Servers.Select(s => s.Name).ToList()" />
+                    <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["op_mm_more"]</MudText>
+                    break;
+                case "tagsecret":
+                    <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_tag_help"]</MudText>
+                    <MudChip T="string" Size="Size.Small" Color="@(_view.TagSecretSet ? Color.Success : Color.Default)" Variant="Variant.Outlined" Class="mb-2">@localizer[_view.TagSecretSet ? "op_tag_set" : "op_tag_not_set"]</MudChip>
+                    <MudTextField T="string" @bind-Value="_tagSecret" Label="@localizer["op_tag_secret"]" InputType="InputType.Password" Variant="Variant.Outlined"
+                                  Margin="Margin.Dense" Immediate="true" autocomplete="off" />
+                    <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_tag_writeonly"]</MudText>
+                    break;
+                case "images":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_img_step_help"]</MudText>
+                    <ImagesPanel @bind-Folder="_images" LabelerAvailable="_view.LabelerAvailable" Saved="@(!string.IsNullOrWhiteSpace(_view.ImagesFolder))" />
+                    break;
+                case "games":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["gf_step_help"]</MudText>
+                    <GameFoldersPanel @ref="_games" CountChanged="n => _gameCount = n" DraftChanged="d => _gameDraft = d" />
+                    break;
+                case "connfilter":
+                    <ConnFilterPanel Value="_conn" />
+                    break;
+                case "master":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["ms_step_help"]</MudText>
+                    <MasterServerPanel Compact="true" />
+                    break;
+                case "password":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_pw_help"]</MudText>
+                    @if (_view.PasswordSet)
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined" Class="mb-2">@localizer["op_pw_is_set"]</MudChip>
+                    }
+                    <MudTextField T="string" @bind-Value="_pw1" Label="@localizer["op_pw_new"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" />
+                    <MudTextField T="string" @bind-Value="_pw2" Label="@localizer["op_pw_confirm"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Class="mt-2" />
+                    break;
+                default:
+                    <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_finish_help"]</MudText>
+                    <MudSimpleTable Dense="true" Elevation="0" Class="mb-2">
+                        <tbody>
+                            <tr><td>@localizer["op_name"]</td><td>@(string.IsNullOrEmpty(_view.ServerName) ? "—" : _view.ServerName)</td></tr>
+                            <tr><td>@localizer["rg_label"]</td><td>@(string.IsNullOrEmpty(_view.RegionCode) ? "—" : _view.RegionCode)</td></tr>
+                            <tr><td>@localizer["op_step_matchmaking"]</td><td>@(_view.MatchIsBuiltin ? localizer["op_mm_builtin"] : _view.MatchServerName ?? OperatorApi.Mask(_view.MatchUrl))</td></tr>
+                            <tr><td>@localizer["op_step_tagsecret"]</td><td>@localizer[_view.TagSecretSet ? "op_tag_set" : "op_tag_not_set"]</td></tr>
+                            <tr><td>@localizer["op_img_folder"]</td><td>@(string.IsNullOrEmpty(_view.ImagesFolder) ? "—" : _view.ImagesFolder)</td></tr>
+                            <tr><td>@localizer["op_step_connfilter"]</td><td>@localizer[_view.ConnFilter.Enabled ? "cf_on" : "cf_off"]</td></tr>
+                            <tr><td>@localizer["op_step_password"]</td><td>@localizer[_view.PasswordSet ? "op_pw_is_set" : "op_pw_not_set"]</td></tr>
+                        </tbody>
+                    </MudSimpleTable>
+                    break;
+            }
+
+            @if (_message is not null)
+            {
+                <MudAlert Severity="@(_ok ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-3">@_message</MudAlert>
+            }
+
+            <MudStack Row="true" Justify="Justify.SpaceBetween" Class="mt-4">
+                <MudButton Variant="Variant.Text" Disabled="@(_step == 0 || _busy)" OnClick="() => Go(_step - 1)" StartIcon="@Icons.Material.Filled.ArrowBack">@localizer["op_back"]</MudButton>
+                <MudStack Row="true" Spacing="2">
+                    @if (Steps[_step] != "finish")
+                    {
+                        <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Skip">@localizer["op_skip"]</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanSave)" OnClick="SaveStep" EndIcon="@Icons.Material.Filled.ArrowForward">@localizer["op_save_next"]</MudButton>
+                    }
+                    else
+                    {
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="Finish" StartIcon="@Icons.Material.Filled.Done">@localizer["op_finish"]</MudButton>
+                    }
+                </MudStack>
+            </MudStack>
+        </MudPaper>
+    }
+</OperatorGate>
+
+@code {
+    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "connfilter", "master", "password", "finish" };
+    private OperatorSettingsView? _view;
+    private int _step;
+    private bool _busy, _ok;
+    private string? _message;
+    private string _region = "";
+    private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "", _pw1 = "", _pw2 = "";
+    private string? _mmServer;
+    private int _gameCount;
+    private bool _gameDraft;
+    private GameFoldersPanel? _games;
+    private OperatorConnFilterSettings _conn = new();
+
+    private async Task Load()
+    {
+        _view = await Api.Settings();
+        if (_view is null) return;
+        Fill(_view);
+        // Start at the first step not done yet.
+        var first = Array.FindIndex(Steps, s => s != "finish" && !_view.StepsDone.Contains(s));
+        _step = first < 0 ? Steps.Length - 1 : first;
+        StateHasChanged();
+    }
+
+    private void Fill(OperatorSettingsView v)
+    {
+        _name = v.ServerName;
+        // Pre-fill with the saved tag, else the time-zone guess; saving the step confirms it.
+        _region = !string.IsNullOrEmpty(v.RegionCode) ? v.RegionCode : v.RegionSuggestion;
+        _mmMode = v.MatchIsBuiltin ? "builtin" : v.MatchServerName is not null ? "list" : "custom";
+        _mmServer = v.MatchServerName ?? v.Servers.FirstOrDefault()?.Name;
+        _mmCustom = v.MatchIsBuiltin || v.MatchServerName is not null ? "" : v.MatchUrl;
+        _images = v.ImagesFolder;
+        _conn = v.ConnFilter;
+    }
+
+    private bool CanSave => Steps[_step] switch
+    {
+        "tagsecret" => _tagSecret.Trim().Length > 0,
+        "images" => _images.Trim().Length > 0,
+        "games" => _gameCount > 0 || _gameDraft,
+        "password" => _pw1.Length > 0 && _pw1 == _pw2,
+        "matchmaking" => _mmMode != "list" || !string.IsNullOrEmpty(_mmServer),
+        _ => true,
+    };
+
+    private void Go(int i) { if (i >= 0 && i < Steps.Length) { _step = i; _message = null; } }
+
+    private Task Skip() => Send(new OperatorSetupStepRequest { Step = Steps[_step], Skip = true });
+
+    private async Task SaveStep()
+    {
+        if (Steps[_step] == "games")
+        {
+            if (_gameDraft && _games is not null && !await _games.TryAddDraftAsync()) return;
+            if (_gameCount == 0) return;
+        }
+        var r = new OperatorSetupStepRequest { Step = Steps[_step] };
+        switch (Steps[_step])
+        {
+            case "name": r.ServerName = _name; r.RegionCode = _region; break;
+            case "matchmaking": (r.MatchUrl, r.MatchServerName) = MatchmakingChoice.ToRequest(_mmMode, _mmServer, _mmCustom); break;
+            case "tagsecret": r.TagSecret = _tagSecret; break;
+            case "images": r.ImagesFolder = _images; break;
+            case "connfilter": r.ConnFilter = _conn; break;
+            case "password": r.NewPassword = _pw1; break;
+        }
+        await Send(r);
+    }
+
+    private async Task Send(OperatorSetupStepRequest r)
+    {
+        _busy = true; _message = null;
+        var res = await Api.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/setup", r);
+        _busy = false;
+        if (r.Step == "tagsecret") _tagSecret = "";
+        if (r.Step == "password") { _pw1 = ""; _pw2 = ""; }
+        if (res is null) { _ok = false; _message = localizer["op_error"]; return; }
+        _ok = res.Success;
+        if (res.Settings is not null) { _view = res.Settings; }
+        if (!res.Success) { _message = string.Join(" ", res.Messages); return; }
+        await Api.RefreshStatus(); // server name / password state in the app bar and menu
+        _message = res.Messages.Count > 0 ? string.Join(" ", res.Messages) : null;
+        Go(_step + 1);
+        if (res.Messages.Count > 0) _message = string.Join(" ", res.Messages);
+    }
+
+    // "Skip all" counts as done: no more redirects to /setup; everything stays in Settings.
+    private async Task SkipAll()
+    {
+        await Send(new OperatorSetupStepRequest { Step = "finish" });
+        if (_ok) { await Api.RefreshStatus(); Nav.NavigateTo(""); }
+    }
+
+    private async Task Finish()
+    {
+        await Send(new OperatorSetupStepRequest { Step = "finish" });
+        if (_ok)
+        {
+            await Api.RefreshStatus();
+            Nav.NavigateTo("settings");
+        }
+    }
+}

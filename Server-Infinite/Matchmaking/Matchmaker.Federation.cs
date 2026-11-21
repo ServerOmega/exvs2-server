@@ -1,0 +1,610 @@
+using System.Security.Cryptography;
+using System.Text;
+using nue.protocol.mms;
+
+namespace ServerInfinite.Matchmaking;
+
+/// <summary>[federation F2/F3] Another server's search ticket, as held by a queue host.</summary>
+public sealed class RemoteTicket
+{
+    public string Home = "";
+    public string TicketId = "";
+    /// <summary>One per client of the entry (the home's view of each player's connection; unwidened).</summary>
+    public PlayerConn[] Conns = Array.Empty<PlayerConn>();
+    /// <summary>[2026-11-20 current room] The home's public profile of each player (name, flair), for the room view; empty from older homes.</summary>
+    public SeatProfile?[] Pubs = Array.Empty<SeatProfile?>();
+    public double ExpiresAt;
+}
+
+/// <summary>[federation] One search ticket this server exports to its peers (no card data: the EntryMatching the
+/// cabinet sent, its wait, and the home's connection view of each player).</summary>
+public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null);
+
+/// <summary>[federation] A ticket as received from a peer (already parsed).</summary>
+public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null);
+
+/// <summary>[federation] A cross-server room this server is hosting (two-phase: offer, commit / abort).</summary>
+public sealed class CrossProposal
+{
+    public string OfferId = "";
+    public uint RoomId;
+    public uint World;
+    public string WorldName = "";
+    public double At;
+    public List<Matchmaker.RoomClient> Clients = new();
+    /// <summary>home server id -> its ticket ids in this room</summary>
+    public Dictionary<string, List<string>> Homes = new();
+    public List<Matchmaker.Unit> Local = new();
+    public List<Matchmaker.Unit> Remote = new();
+    /// <summary>offering, committing, committed, aborted</summary>
+    public string State = "offering";
+    public double DecidedAt;
+    public string Reason = "";
+    /// <summary>(team, gid) per human for the signed match record; gid = "{homeServerId}/{wire am_id}".</summary>
+    public List<(uint Team, string Gid)> Sides = new();
+}
+
+public enum ReserveAnswer { Ack, Gone, Matched, Reserved }
+
+public sealed partial class Matchmaker
+{
+    // ---- configuration (set by FederationNode) ----
+    public bool FedEnabled { get; set; }
+    public string FedSelfId { get; set; } = "";
+    /// <summary>Local first: a search is offered to peers (and a local search may take a peer's ticket) only after this wait.</summary>
+    public double CrossAfterSeconds { get; set; } = 10;
+    /// <summary>Room ids of hosted cross-server rooms: high bit + this block (12 bits) + a sequence, so they never meet
+    /// a local room id on either server.</summary>
+    public uint FedRoomBlock { get; set; }
+    /// <summary>Wire blocks of the other peers (not the sender): a ticket may not carry their cards, or ours (FedRoomBlock).</summary>
+    public Func<IReadOnlyCollection<int>>? FedPeerBlocks { get; set; }
+    /// <summary>True when this server should host rooms with tickets from that home (lower server id hosts; the
+    /// other side hosts when the lower one can't hear it).</summary>
+    public Func<string, bool>? FedMayHostWith { get; set; }
+    /// <summary>Server-to-server RTT (ms) to that peer; null = unknown.</summary>
+    public Func<string, double?>? FedHopRttMs { get; set; }
+    /// <summary>Estimated pair RTT cap for cross-server pairs (ms, 0 = off). Dropped at the last widening step.</summary>
+    public double MaxCrossPairRttMs { get; set; }
+    /// <summary>Pair-RTT thresholds (ms) for 5/4/3/2 "pair bars" of a cross-server pair: the per-player bar thresholds
+    /// doubled (two players' RTTs add up).</summary>
+    public double[] PairBarsRttMs { get; set; } = { 80, 160, 260, 400 };
+    /// <summary>Widening steps used for cross pairs when this server has no connection filter of its own.</summary>
+    public double[] FedDefaultWidenSteps { get; set; } = { 60, 120 };
+    public double FedReserveSeconds { get; set; } = 8;
+    public double FedTicketTtl { get; set; } = 6;
+    public double FedProposalTimeout { get; set; } = 15;
+    public int FedMaxRemotePerHome { get; set; } = 400;
+
+    public int FedProposed, FedCommitted, FedAborted, FedHomeCommits, FedYields;
+
+    private readonly Dictionary<(string Home, string Ticket), Unit> _remote = new();
+    private readonly Dictionary<string, Unit> _exported = new();
+    private readonly Dictionary<string, CrossProposal> _proposals = new();
+    private readonly Queue<CrossProposal> _newProposals = new();
+    private readonly Queue<CrossProposal> _yieldAborts = new();
+    // keyed by (offer, ticket): one offer can hold several of our tickets (two solos from here in one room)
+    private readonly Dictionary<(string Offer, string Ticket), (uint RoomId, string Ticket, double At, Room Room)> _homeCommits = new();
+    private uint _fedRoomSeq;
+
+    public static string FedTagHash(string code) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("exvs2-tag-v1|" + code.Trim().ToUpperInvariant()))).ToLowerInvariant();
+
+    public static bool IsFedRoomId(uint roomId) => (roomId & 0x80000000u) != 0;
+
+    private static bool IsCrossPair(Unit a, Unit b) => a.Remote != null || b.Remote != null;
+
+    private static string HomeOf(Unit u, string self) => u.Remote?.Home ?? self;
+
+    private IReadOnlyList<double> CrossWidenSteps => ConnFilterWidenSteps is { Length: > 0 } s ? s : FedDefaultWidenSteps;
+
+    private double? HopBetween(Unit a, Unit b)
+    {
+        var ha = HomeOf(a, FedSelfId);
+        var hb = HomeOf(b, FedSelfId);
+        if (ha == hb) return 0;
+        double? Hop(string h) => h == FedSelfId ? 0 : FedHopRttMs?.Invoke(h);
+        var x = Hop(ha);
+        var y = Hop(hb);
+        return x is null || y is null ? null : x + y;
+    }
+
+    public int PairBars(double? pairRttMs)
+    {
+        if (pairRttMs is null) return 0;
+        var r = pairRttMs.Value;
+        var t = PairBarsRttMs;
+        return r <= t[0] ? 5 : r <= t[1] ? 4 : r <= t[2] ? 3 : r <= t[3] ? 2 : 1;
+    }
+
+    /// <summary>
+    /// Connection rules for a pair that involves another server's player. Always on (a peer's player keeps their filter
+    /// even if this host has no filter of its own), same rules as the local filter: link kind both ways, minimum bars both
+    /// ways, region, widening at the steps (60 s / 120 s by default) unless a player chose never to widen. Bars are also
+    /// checked against the PAIR estimate: A's RTT to its home + server-to-server hop + B's RTT to its home (an upper
+    /// bound of the direct path), converted with <see cref="PairBarsRttMs"/>. Unknown RTT fails any minimum.
+    /// </summary>
+    private bool CrossConnAllowed(Unit a, Unit b, double now)
+    {
+        if (a.Pair && b.Pair && a.World == OnlineTagWorld && b.World == OnlineTagWorld) return true;
+        var waited = now - Math.Min(a.Created, b.Created);
+        if (ConnFilterEnabled && ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return true;
+        var steps = CrossWidenSteps;
+        var ca = UnitConn(a, now, steps);
+        var cb = UnitConn(b, now, steps);
+        var nSteps = steps.Count(s => s > 0);
+        var level = ConnectionFilter.WidenLevel(waited, steps);
+        var hop = HopBetween(a, b);
+        double? pair = ca.RttMs is null || cb.RttMs is null || hop is null ? null : ca.RttMs + cb.RttMs + hop;
+        var need = Math.Max(ca.MinBars, cb.MinBars);
+        var pairBarsOk = need <= 0 || PairBars(pair) >= need;
+        var capOn = MaxCrossPairRttMs > 0 && (nSteps == 0 || level < nSteps);
+        var capOk = !capOn || pair is null || pair <= MaxCrossPairRttMs;
+        var localCapOn = ConnFilterMaxPairRttMs > 0 && (nSteps == 0 || level < nSteps);
+        var localCapOk = !localCapOn || pair is null || pair <= ConnFilterMaxPairRttMs;
+        var ok = ConnectionFilter.PairAllowed(ca, cb) && ConnectionFilter.BarsAllowed(ca, cb) && pairBarsOk &&
+                 ConnectionFilter.RegionAllowed(ca, cb) && capOk && localCapOk;
+        if (!ok)
+        {
+            ConnFilterBlocks++;
+            var key = (Math.Min(a.LeaderNode, b.LeaderNode) | 0x80000000u, Math.Max(a.LeaderNode, b.LeaderNode));
+            if (_connLogged.Count > 4096) _connLogged.Clear();
+            if (_connLogged.Add(key))
+                Log?.Invoke($"conn-filter (cross): node={a.LeaderNode}@{Short(HomeOf(a, FedSelfId))} ({ConnectionFilter.Name(ca.Kind)} {ca.Bars}b min{ca.MinBars}b) " +
+                            $"and node={b.LeaderNode}@{Short(HomeOf(b, FedSelfId))} ({ConnectionFilter.Name(cb.Kind)} {cb.Bars}b min{cb.MinBars}b) kept apart, " +
+                            $"pair~{(pair is null ? "?" : $"{pair:0}ms")} ({PairBars(pair)}b){(capOk && localCapOk ? "" : " cap")}");
+        }
+        return ok;
+    }
+
+    private static string Short(string id) => id.Length > 10 ? id[..10] : id;
+
+    private bool FedEligibleLocal(Unit u, double now) =>
+        u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
+        now - u.Created >= CrossAfterSeconds && !IsQuarantinedUnit(u, now) && u.Clients.All(Unit.IsHuman) &&
+        !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&
+        !(u.Pair && u.World == OnlineTagWorld && u.Attr2 == 0 && u.TagCodes.Length == 0) &&
+        !(u.Pair && u.Slots > 1) && !(u.OneOnOne && u.Slots > 1);
+
+    // ================= home side: export =================
+
+    /// <summary>Local searches that may go cross-server now (waited at least <see cref="CrossAfterSeconds"/>).</summary>
+    public List<FedTicketOut> ExportTickets(double now)
+    {
+        var list = new List<FedTicketOut>();
+        lock (_gate)
+        {
+            if (!FedEnabled) return list;
+            foreach (var u in _queue)
+            {
+                if (!FedEligibleLocal(u, now)) continue;
+                if (u.FedTicketId == null)
+                {
+                    u.FedTicketId = Guid.NewGuid().ToString("N");
+                    _exported[u.FedTicketId] = u;
+                }
+                var conns = u.Clients.Zip(u.Players).Select(x =>
+                {
+                    if (ConnectionOf is null || x.Second.BanapassportAmId == 0) return PlayerConn.Default;
+                    try { return ConnectionOf(x.Second.BanapassportAmId); } catch (Exception) { return PlayerConn.Default; }
+                }).ToArray();
+                using var ms = new MemoryStream();
+                ProtoBuf.Serializer.Serialize(ms, u.Entry!);
+                list.Add(new FedTicketOut(u.FedTicketId, ms.ToArray(), Math.Round(now - u.Created, 1), conns,
+                    u.TagCodes.Select(FedTagHash).ToArray(), UnitProfiles(u, now)));
+            }
+            foreach (var k in _exported.Where(kv => !_queue.Contains(kv.Value) && kv.Value.Room == null).Select(kv => kv.Key).ToList())
+                _exported.Remove(k);
+        }
+        return list;
+    }
+
+    // ================= host side: tickets =================
+
+    /// <summary>Replace the set of tickets from <paramref name="home"/> (tickets held by an offer stay until it ends).
+    /// <paramref name="wireBlock"/> &gt; 0: every am_id must be in that server's block (no impersonating another
+    /// server's players). Returns how many were accepted.</summary>
+    public int IngestTickets(string home, IReadOnlyList<FedTicketIn> tickets, double now, int wireBlock)
+    {
+        var accepted = 0;
+        lock (_gate)
+        {
+            if (!FedEnabled || home == FedSelfId) return 0;
+            var seen = new HashSet<string>();
+            foreach (var t in tickets.Take(FedMaxRemotePerHome))
+            {
+                if (string.IsNullOrEmpty(t.TicketId) || t.TicketId.Length > 64 || !seen.Add(t.TicketId)) continue;
+                if (_remote.TryGetValue((home, t.TicketId), out var have))
+                {
+                    have.Remote!.ExpiresAt = now + FedTicketTtl;
+                    have.Remote.Conns = t.Conns;
+                    if (t.Pubs is { } pubs) have.Remote.Pubs = pubs;
+                    have.LastSeen = now;
+                    accepted++;
+                    continue;
+                }
+                var e = t.Entry;
+                if (e?.Myclient == null || e.Myclient.NodeId == 0) continue;
+                Unit u;
+                try { u = Unit.From(e, now); } catch (Exception) { continue; }
+                u.OneOnOne = !u.Pair && OneOnOneWorlds.Contains(u.World);
+                if (u.Pair && u.Slots > 1 || u.OneOnOne && u.Slots > 1) continue;
+                if (IsCustomRoomWorld(u.World) || InStoreWorlds.Contains(u.World) || u.World == 17 || !u.Clients.All(Unit.IsHuman)) continue;
+                if (u.Clients.Count != u.Players.Count) continue;
+                // Who may a peer speak for? Its own cards, and cards from card servers that are nobody's peer (a public
+                // matchmaker serves cabs whose cards live on their own AIO server). Never our cards or another peer's:
+                // that would be impersonation (rematch cooldowns, blocklists, records under someone else's id).
+                if (u.Players.Any(p => p.BanapassportAmId == 0)) continue;
+                var others = FedPeerBlocks?.Invoke();
+                var bad = u.Players.Select(p => (int)(p.BanapassportAmId / (uint)PilotId.Block))
+                    .FirstOrDefault(b => b > 0 && b != wireBlock && (b == (int)FedRoomBlock || others?.Contains(b) == true), -1);
+                if (bad >= 0)
+                {
+                    Warn?.Invoke($"federation: ticket from {Short(home)} refused: am_id of block {bad} ({(bad == (int)FedRoomBlock ? "ours" : "another peer's")})");
+                    continue;
+                }
+                // the same card searching here too (two cabs, one card, or a stale search): keep it local only
+                if (_queue.Any(l => l.Remote == null && l.AmIds.Overlaps(u.AmIds))) continue;
+                u.Created = now - Math.Clamp(t.Waited, 0, 900);
+                u.Timeout = Math.Max(u.Timeout, now - u.Created + FedTicketTtl);
+                if (Realms != null)
+                    u.Realms = u.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
+                u.TagCodes = t.TagHashes.Where(h => h.Length == 64 && h.All(Uri.IsHexDigit)).Take(8).ToArray();
+                u.Remote = new RemoteTicket { Home = home, TicketId = t.TicketId, Conns = t.Conns, Pubs = t.Pubs ?? Array.Empty<SeatProfile?>(), ExpiresAt = now + FedTicketTtl };
+                _remote[(home, t.TicketId)] = u;
+                accepted++;
+            }
+            foreach (var k in _remote.Where(kv => kv.Key.Home == home && !seen.Contains(kv.Key.Ticket) && kv.Value.Reserved == null)
+                         .Select(kv => kv.Key).ToList())
+                _remote.Remove(k);
+            TryMatch(now);
+        }
+        return accepted;
+    }
+
+    /// <summary>A home said this ticket is gone or already matched: stop offering it (its next batch would drop it anyway).</summary>
+    public void ForgetRemote(string home, string ticketId, string? offerId = null)
+    {
+        lock (_gate)
+            if (_remote.TryGetValue((home, ticketId), out var u) && (u.Reserved == null || u.Reserved == offerId)) _remote.Remove((home, ticketId));
+    }
+
+    public int RemoteTicketCount(string? home = null)
+    {
+        lock (_gate) return home == null ? _remote.Count : _remote.Keys.Count(k => k.Home == home);
+    }
+
+    /// <summary>Cross pass (under _gate, after the local pass): rooms that need at least one ticket from a peer and at
+    /// least one of this server's own searches. Same rules as local rooms (Compatible: keys, versions, class bands, soft
+    /// flags, block lists, tag codes, connection filter); full rooms only (no CPU stand-ins on another server's ids).</summary>
+    private void TryCrossMatch(double now)
+    {
+        if (_remote.Count == 0) return;
+        var made = true;
+        var guard = 0;
+        while (made && guard++ < 64)
+        {
+            made = false;
+            var locals = _queue.Where(u => FedEligibleLocal(u, now)).ToList();
+            if (locals.Count == 0) return;
+            var remotes = _remote.Values.Where(u => u.Reserved == null && u.Remote!.ExpiresAt > now &&
+                                                    (FedMayHostWith?.Invoke(u.Remote.Home) ?? true)).ToList();
+            if (remotes.Count == 0) return;
+            foreach (var bucket in locals.Concat(remotes).GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key)
+                         .Select(g => g.OrderBy(u => u.Created).ThenBy(u => u.Remote == null ? 0 : 1).ToList()))
+            {
+                if (!bucket.Any(u => u.Remote == null) || !bucket.Any(u => u.Remote != null)) continue;
+                var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
+                if (bucket[0].OneOnOne || bucket[0].Pair)
+                {
+                    foreach (var a in bucket.Where(u => u.Remote == null))
+                    {
+                        var b = bucket.FirstOrDefault(u => u.Remote != null && Compatible(a, u, now));
+                        if (b == null) continue;
+                        if (a.OneOnOne)
+                        {
+                            var ordered = new[] { a, b }.OrderBy(u => u.Created).ThenBy(u => u.LeaderNode).ToList();
+                            Propose(ordered, new List<RoomClient> { new(0, ordered[0].Clients[0]), new(1, ordered[1].Clients[0]) }, now);
+                        }
+                        else
+                        {
+                            static long Am(Unit u) => u.Players.Count > 0 ? u.Players[0].BanapassportAmId : 0;
+                            var ordered = a.World == OnlineTagWorld
+                                ? new[] { a, b }.OrderBy(u => Am(u) == 0 ? long.MaxValue : Am(u)).ThenBy(u => u.LeaderNode).ToList()
+                                : new[] { a, b }.OrderBy(u => u.LeaderNode).ToList();
+                            Propose(ordered, ordered.Select(u => new RoomClient(0, u.Clients[0])).ToList(), now);
+                        }
+                        made = true;
+                        break;
+                    }
+                }
+                else
+                {
+                    foreach (var ignoreSoft in new[] { false, true })
+                    {
+                        foreach (var a in bucket.Where(u => u.Remote == null))
+                        {
+                            var pool = bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft)).Take(PoolMax).ToList();
+                            if (!pool.Any(u => u.Remote != null)) continue;
+                            var sides = BestRoom(a, pool, idx, now, false, ignoreSoft);
+                            if (sides == null) continue;
+                            var all = sides.Value.Item1.Concat(sides.Value.Item2).ToList();
+                            if (!all.Any(u => u.Remote != null)) continue;
+                            var clients = sides.Value.Item1.SelectMany(u => u.Clients.Select(c => new RoomClient(0, c)))
+                                .Concat(sides.Value.Item2.SelectMany(u => u.Clients.Select(c => new RoomClient(1, c)))).ToList();
+                            Propose(all, clients, now);
+                            made = true;
+                            break;
+                        }
+                        if (made) break;
+                    }
+                }
+                if (made) break;
+            }
+        }
+    }
+
+    private void Propose(List<Unit> units, List<RoomClient> clients, double now)
+    {
+        _fedRoomSeq = (_fedRoomSeq + 1) & 0x7FFFF;
+        if (_fedRoomSeq == 0) _fedRoomSeq = 1;
+        var p = new CrossProposal
+        {
+            OfferId = Guid.NewGuid().ToString("N"),
+            RoomId = 0x80000000u | ((FedRoomBlock & 0xFFFu) << 19) | _fedRoomSeq,
+            World = units[0].World, WorldName = units[0].WorldName, At = now, Clients = clients,
+        };
+        foreach (var u in units)
+        {
+            u.Reserved = p.OfferId;
+            u.ReservedHost = FedSelfId;
+            u.ReservedUntil = now + FedProposalTimeout;
+            if (u.Remote != null)
+            {
+                p.Remote.Add(u);
+                if (!p.Homes.TryGetValue(u.Remote.Home, out var l)) p.Homes[u.Remote.Home] = l = new List<string>();
+                l.Add(u.Remote.TicketId);
+            }
+            else p.Local.Add(u);
+        }
+        foreach (var rc in clients)
+        {
+            var owner = units.First(u => u.Clients.Contains(rc.Client));
+            var i = owner.Clients.IndexOf(rc.Client);
+            var am = i < owner.Players.Count ? owner.Players[i].BanapassportAmId : 0;
+            if (Unit.IsHuman(rc.Client)) p.Sides.Add((rc.GroupId, $"{HomeOf(owner, FedSelfId)}/{am}"));
+        }
+        _proposals[p.OfferId] = p;
+        _newProposals.Enqueue(p);
+        FedProposed++;
+        string D(Unit u) => $"{(u.IsTeam ? "T" : "S")}[{string.Join(",", u.NodeIds)}]@{Short(HomeOf(u, FedSelfId))}";
+        Log?.Invoke($"XMATCH-OFFER offer={p.OfferId[..8]} room={p.RoomId} {p.WorldName} {string.Join(" + ", units.Select(D))} " +
+                    $"homes={string.Join(",", p.Homes.Keys.Select(Short))}");
+    }
+
+    /// <summary>Proposals made since the last call (the federation node sends their offers) and own proposals that were
+    /// given up because a lower-id host took one of their units (the node sends their aborts).</summary>
+    public (List<CrossProposal> New, List<CrossProposal> Yielded) TakeProposals()
+    {
+        lock (_gate)
+        {
+            var n = _newProposals.ToList(); _newProposals.Clear();
+            var y = _yieldAborts.ToList(); _yieldAborts.Clear();
+            return (n, y);
+        }
+    }
+
+    /// <summary>All homes acked: still have every local unit? Then the proposal is "committing".</summary>
+    public bool HostPrepareCommit(string offerId, double now)
+    {
+        lock (_gate)
+        {
+            if (!_proposals.TryGetValue(offerId, out var p) || p.State != "offering") return false;
+            if (p.Local.Any(u => u.Reserved != offerId || u.Room != null || !_queue.Contains(u))) return false;
+            p.State = "committing";
+            foreach (var u in p.Local.Concat(p.Remote)) u.ReservedUntil = now + FedProposalTimeout;
+            return true;
+        }
+    }
+
+    /// <summary>Every home committed: hand the room to this server's own cabinets (next CheckMatching).</summary>
+    public Room? HostCommit(string offerId, double now)
+    {
+        lock (_gate)
+        {
+            if (!_proposals.TryGetValue(offerId, out var p) || p.State != "committing") return null;
+            var foreign = new HashSet<Client>(p.Remote.SelectMany(u => u.Clients), ReferenceEqualityComparer.Instance);
+            var room = new Room
+            {
+                RoomId = p.RoomId, Clients = p.Clients, At = now, World = p.World,
+                Humans = p.Clients.Count(rc => Unit.IsHuman(rc.Client)), Foreign = foreign, FedOffer = offerId,
+            };
+            foreach (var u in p.Local)
+            {
+                if (u.Reserved != offerId || !_queue.Contains(u))
+                {
+                    Log?.Invoke($"XMATCH room={p.RoomId}: local nodes=[{string.Join(",", u.NodeIds)}] left before the commit (its seat stays empty)");
+                    continue;
+                }
+                _queue.Remove(u);
+                u.Reserved = null;
+                u.Room = room;
+                RememberRoom(u, room);
+            }
+            foreach (var u in p.Remote) { CurNoteRemote(u, room, p.WorldName); _remote.Remove((u.Remote!.Home, u.Remote.TicketId)); }
+            p.State = "committed";
+            p.DecidedAt = now;
+            FedCommitted++;
+            Log?.Invoke($"XMATCH room={p.RoomId} {p.WorldName} committed (host) offer={offerId[..8]} humans={room.Humans} " +
+                        $"homes={string.Join(",", p.Homes.Keys.Select(Short))} +{now - p.At:0.###}s");
+            return room;
+        }
+    }
+
+    /// <summary>Give up a hosted proposal: local units search again, peers' tickets are free again.</summary>
+    public void HostAbort(string offerId, double now, string reason)
+    {
+        lock (_gate)
+        {
+            if (!HostAbortCore(offerId, now, reason)) return;
+            TryMatch(now);
+        }
+    }
+
+    private bool HostAbortCore(string offerId, double now, string reason)
+    {
+        if (!_proposals.TryGetValue(offerId, out var p) || p.State is "committed" or "aborted") return false;
+        p.State = "aborted";
+        p.DecidedAt = now;
+        p.Reason = reason;
+        foreach (var u in p.Local.Concat(p.Remote))
+            if (u.Reserved == offerId) { u.Reserved = null; u.ReservedHost = null; }
+        FedAborted++;
+        Log?.Invoke($"XMATCH-ABORT offer={offerId[..8]} room={p.RoomId}: {reason}");
+        return true;
+    }
+
+    /// <summary>Host's answer to a home that asks about an offer it holds a reservation for.</summary>
+    public (string State, CrossProposal? P) HostDecision(string offerId)
+    {
+        lock (_gate) return _proposals.TryGetValue(offerId, out var p) ? (p.State, p) : ("unknown", null);
+    }
+
+    // ================= home side: offers from a host =================
+
+    public ReserveAnswer ReserveTicket(string ticketId, string offerId, string hostId, double now)
+    {
+        lock (_gate)
+        {
+            if (!FedEnabled) return ReserveAnswer.Gone;
+            if (_homeCommits.ContainsKey((offerId, ticketId))) return ReserveAnswer.Ack;
+            if (!_exported.TryGetValue(ticketId, out var u) || !_queue.Contains(u)) return ReserveAnswer.Gone;
+            if (u.Room != null) return ReserveAnswer.Matched;
+            if (u.Reserved == offerId) return u.ReservedHost == hostId ? ReserveAnswer.Ack : ReserveAnswer.Reserved;
+            if (u.Reserved != null)
+            {
+                // duplicate-match race: two hosts want the same search. The lower server id wins, so two peers that
+                // each picked the other's ticket at the same moment never both give up (no livelock).
+                if (u.ReservedHost == FedSelfId && string.CompareOrdinal(hostId, FedSelfId) < 0 &&
+                    _proposals.TryGetValue(u.Reserved, out var mine) && mine.State == "offering")
+                {
+                    HostAbortCore(mine.OfferId, now, $"yielded to lower-id host {Short(hostId)}");
+                    _yieldAborts.Enqueue(mine);
+                    FedYields++;
+                }
+                else return ReserveAnswer.Reserved;
+            }
+            if (!FedEligibleLocal(u, now)) return ReserveAnswer.Gone;
+            u.Reserved = offerId;
+            u.ReservedHost = hostId;
+            u.ReservedUntil = now + FedReserveSeconds;
+            Log?.Invoke($"XMATCH-RESERVE offer={offerId[..8]} host={Short(hostId)} nodes=[{string.Join(",", u.NodeIds)}]");
+            return ReserveAnswer.Ack;
+        }
+    }
+
+    /// <summary>The host committed: give the room to this server's cabinet (same room id and client list as everyone).</summary>
+    public bool CommitTicket(string ticketId, string offerId, string hostId, uint roomId, IReadOnlyList<RoomClient> clients, double now)
+    {
+        lock (_gate)
+        {
+            if (_homeCommits.TryGetValue((offerId, ticketId), out var done)) return done.RoomId == roomId;
+            if (!IsFedRoomId(roomId)) return false;
+            if (!_exported.TryGetValue(ticketId, out var u) || !_queue.Contains(u)) return false;
+            if (u.Reserved != offerId || u.ReservedHost != hostId || u.Room != null) return false;
+            // the roster must hold exactly this unit's cabinets (by node id + serial), once each
+            foreach (var c in u.Clients)
+                if (clients.Count(rc => rc.Client.NodeId == c.NodeId && rc.Client.PcbSerial == c.PcbSerial) != 1) return false;
+            var mine = new HashSet<Client>(ReferenceEqualityComparer.Instance);
+            var list = new List<RoomClient>();
+            foreach (var rc in clients)
+            {
+                // use our own Client objects for our cabinets (so status / room tracking finds them)
+                var own = u.Clients.FirstOrDefault(c => c.NodeId == rc.Client.NodeId && c.PcbSerial == rc.Client.PcbSerial);
+                list.Add(own != null ? new RoomClient(rc.GroupId, own) : rc);
+                if (own == null) mine.Add(rc.Client);
+            }
+            var room = new Room
+            {
+                RoomId = roomId, Clients = list, At = now, World = u.World,
+                Humans = list.Count(rc => Unit.IsHuman(rc.Client)), Foreign = mine, FedOffer = offerId,
+            };
+            _queue.Remove(u);
+            u.Reserved = null;
+            u.Room = room;
+            RememberRoom(u, room);
+            _homeCommits[(offerId, ticketId)] = (roomId, ticketId, now, room);
+            FedHomeCommits++;
+            Log?.Invoke($"XMATCH room={roomId} {u.WorldName} committed (home) host={Short(hostId)} offer={offerId[..8]} nodes=[{string.Join(",", u.NodeIds)}]");
+            return true;
+        }
+    }
+
+    /// <summary>The host gave up: the search continues (also undoes a commit no cabinet has fetched yet).</summary>
+    public void AbortTicket(string ticketId, string offerId, string hostId, double now)
+    {
+        lock (_gate)
+        {
+            if (_homeCommits.TryGetValue((offerId, ticketId), out var c))
+            {
+                var u2 = _exported.TryGetValue(c.Ticket, out var x) ? x : null;
+                if (u2 != null && u2.Room == c.Room && !_fetchedRooms.Contains(c.RoomId))
+                {
+                    u2.Room = null;
+                    foreach (var n in u2.NodeIds) { _lastSideByNode.Remove(n); _lastRoomByNode.Remove(n); }
+                    foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == c.RoomId).Select(kv => kv.Key).ToList()) _statusInMatch.Remove(k);
+                    _pvpRoomIds.Remove(c.RoomId); _rooms.Remove(c.RoomId); _evRooms.Remove(c.RoomId); CurForget(c.RoomId);
+                    if (!_queue.Contains(u2)) _queue.Add(u2);
+                    Log?.Invoke($"XMATCH-ABORT room={c.RoomId} (home): host aborted after commit, not fetched yet: back to search");
+                }
+                else Log?.Invoke($"XMATCH-ABORT room={c.RoomId} (home): host aborted after commit but the room was already fetched");
+                _homeCommits.Remove((offerId, ticketId));
+                TryMatch(now);
+                return;
+            }
+            if (!_exported.TryGetValue(ticketId, out var u) || u.Reserved != offerId || u.ReservedHost != hostId) return;
+            u.Reserved = null;
+            u.ReservedHost = null;
+            Log?.Invoke($"XMATCH-RELEASE offer={offerId[..8]} nodes=[{string.Join(",", u.NodeIds)}] (host aborted)");
+            TryMatch(now);
+        }
+    }
+
+    /// <summary>Reservations held for another host past their time (the node asks that host what happened).</summary>
+    public List<(string Ticket, string Offer, string Host)> ExpiredReservations(double now)
+    {
+        lock (_gate)
+            return _queue.Where(u => u.Reserved != null && u.ReservedHost != FedSelfId && u.ReservedUntil < now && u.FedTicketId != null)
+                .Select(u => (u.FedTicketId!, u.Reserved!, u.ReservedHost!)).ToList();
+    }
+
+    public void ExtendReservation(string ticketId, string offerId, double until)
+    {
+        lock (_gate)
+            if (_exported.TryGetValue(ticketId, out var u) && u.Reserved == offerId) u.ReservedUntil = until;
+    }
+
+    private void FedSweep(double now)
+    {
+        foreach (var k in _remote.Where(kv => kv.Value.Reserved == null && kv.Value.Remote!.ExpiresAt < now).Select(kv => kv.Key).ToList())
+            _remote.Remove(k);
+        foreach (var p in _proposals.Values.Where(p => p.State is "offering" or "committing" && now - p.At > FedProposalTimeout).ToList())
+        {
+            HostAbortCore(p.OfferId, now, "timed out");
+            _yieldAborts.Enqueue(p);
+        }
+        foreach (var k in _proposals.Where(kv => kv.Value.State is "committed" or "aborted" && now - kv.Value.DecidedAt > 300).Select(kv => kv.Key).ToList())
+            _proposals.Remove(k);
+        foreach (var k in _homeCommits.Where(kv => now - kv.Value.At > 300).Select(kv => kv.Key).ToList())
+            _homeCommits.Remove(k);
+        foreach (var k in _exported.Where(kv => kv.Value.Room != null && now - kv.Value.Room!.At > MatchedKeep * 2).Select(kv => kv.Key).ToList())
+            _exported.Remove(k);
+    }
+
+    /// <summary>Counters for /status and the operator page.</summary>
+    public (int Remote, int Exported, int Pending, int Proposed, int Committed, int Aborted, int HomeCommits, int Yields) FedCounters()
+    {
+        lock (_gate)
+            return (_remote.Count, _exported.Count, _proposals.Values.Count(p => p.State is "offering" or "committing"),
+                FedProposed, FedCommitted, FedAborted, FedHomeCommits, FedYields);
+    }
+}

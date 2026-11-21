@@ -1,0 +1,62 @@
+@* exvs2-lobbies 2026-11-18: per-card "hide me from the player list" switch (View Card -> Stats). Separate from the leaderboard name switch. *@
+@using System.Net.Http.Json
+@using WebUIInfinite.Shared.Dto.PlayerList
+@inject HttpClient Http
+@inject ISnackbar Snackbar
+
+@if (_state is { Success: true })
+{
+    <MudPaper Elevation="1" Class="pa-2 mb-4">
+        <MudSwitch T="bool" Value="@(!_state.Hidden)" ValueChanged="OnChanged" Color="Color.Primary" Disabled="@_busy">
+            @localizer["playerlist_show_me"]
+        </MudSwitch>
+        <MudText Typo="Typo.caption">@localizer["playerlist_show_me_note"]</MudText>
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public string AccessCode { get; set; } = "";
+    [Parameter] public string ChipId { get; set; } = "";
+
+    private PlayerListVisibilityResponse? _state;
+    private bool _busy;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.IsNullOrEmpty(AccessCode) || string.IsNullOrEmpty(ChipId) || _state is not null) return;
+        try
+        {
+            var r = await Http.PostAsJsonAsync("/ui/playerlist/visibility", new PlayerListVisibilityRequest { AccessCode = AccessCode, ChipId = ChipId });
+            _state = r.IsSuccessStatusCode ? await r.Content.ReadFromJsonAsync<PlayerListVisibilityResponse>() : null;
+        }
+        catch (Exception)
+        {
+            _state = null;
+        }
+    }
+
+    private async Task OnChanged(bool show)
+    {
+        _busy = true;
+        try
+        {
+            var r = await Http.PostAsJsonAsync("/ui/playerlist/setVisibility",
+                new PlayerListVisibilityRequest { AccessCode = AccessCode, ChipId = ChipId, Hidden = !show });
+            var s = r.IsSuccessStatusCode ? await r.Content.ReadFromJsonAsync<PlayerListVisibilityResponse>() : null;
+            if (s is { Success: true })
+            {
+                _state = s;
+                Snackbar.Add(localizer[show ? "playerlist_shown" : "playerlist_hidden"], Severity.Success);
+            }
+            else
+            {
+                Snackbar.Add(s?.Message ?? "Could not save the setting.", Severity.Error);
+            }
+        }
+        catch (Exception)
+        {
+            Snackbar.Add("Could not save the setting.", Severity.Error);
+        }
+        _busy = false;
+    }
+}

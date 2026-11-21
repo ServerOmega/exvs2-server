@@ -1,0 +1,70 @@
+@* exvs2-lobbies 2026-11-18: shows the content only to the server operator (a browser on the server's PC, or signed in
+   with the operator password). Players see why they can't open it. *@
+@using WebUIInfinite.Client.Services
+@inject OperatorApi Api
+
+@if (_status is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_status.IsOperator)
+{
+    @ChildContent
+}
+else
+{
+    <MudPaper Outlined="true" Class="pa-4" Style="max-width:480px">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
+            <MudIcon Icon="@Icons.Material.Filled.AdminPanelSettings" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@localizer["op_gate_title"]</MudText>
+        </MudStack>
+        @if (_status.PasswordSet)
+        {
+            <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_gate_password_help"]</MudText>
+            <MudTextField T="string" @bind-Value="_password" Label="@localizer["op_password"]" InputType="InputType.Password" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Immediate="true" autocomplete="current-password" OnKeyUp="KeyUp" />
+            @if (_error is not null) { <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@_error</MudAlert> }
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-3" StartIcon="@Icons.Material.Filled.Login"
+                       Disabled="@(_busy || string.IsNullOrEmpty(_password))" OnClick="SignIn">@localizer["op_sign_in"]</MudButton>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">@localizer["op_gate_local_only"]</MudAlert>
+        }
+        <MudText Typo="Typo.caption" Class="d-block mt-3">@localizer["op_gate_players"]</MudText>
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnOperator { get; set; }
+    private OperatorStatusView? _status;
+    private string _password = "";
+    private string? _error;
+    private bool _busy;
+
+    private sealed record OperatorStatusView(bool IsOperator, bool PasswordSet);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var s = await Api.RefreshStatus();
+        _status = new OperatorStatusView(s?.IsOperator == true, s?.PasswordSet == true);
+        if (_status.IsOperator) await OnOperator.InvokeAsync();
+    }
+
+    private async Task KeyUp(KeyboardEventArgs e) { if (e.Key == "Enter" && !string.IsNullOrEmpty(_password)) await SignIn(); }
+
+    private async Task SignIn()
+    {
+        _busy = true; _error = null;
+        var r = await Api.Login(_password);
+        _password = "";
+        _busy = false;
+        if (r.Success)
+        {
+            _status = new OperatorStatusView(true, true);
+            await OnOperator.InvokeAsync();
+        }
+        else _error = r.Message ?? r.Status;
+    }
+}

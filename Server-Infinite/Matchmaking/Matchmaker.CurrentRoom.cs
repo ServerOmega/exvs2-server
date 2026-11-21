@@ -1,0 +1,273 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Serialization;
+using nue.protocol.mms;
+
+namespace ServerInfinite.Matchmaking;
+
+/// <summary>
+/// [2026-11-20 current room] A player's public profile for the room view (GET /tag/room/{pilotId}): name (null when the
+/// player hides from the player list), flair numbers and the relay quality word. Never ids, serials or addresses.
+/// </summary>
+public sealed record SeatProfile(string? Name, bool Hidden, uint FavMsId, uint ClassId, uint Grade, string Quality);
+
+/// <summary>[2026-11-20 current room] One seat as a host tells the other homes of a cross-server room (federation commit).</summary>
+public sealed record SeatExport(uint NodeId, string Home, string? PilotKey, SeatProfile? Pub, PlayerConn Conn);
+
+/// <summary>[2026-11-20 current room] One seat of <see cref="CurrentRoomView"/>. <c>PilotKey</c> / <c>SerialKey</c> are
+/// per-room hashes the asking Client uses to put the game's own post-match numbers (suits by pilot, network report by
+/// pcb serial) on the right seat; they are not shown to anyone.</summary>
+public sealed record CurrentSeatView(
+    [property: JsonPropertyName("side")] uint Side,
+    [property: JsonPropertyName("you")] bool You,
+    [property: JsonPropertyName("cpu")] bool Cpu,
+    [property: JsonPropertyName("home")] string Home,
+    [property: JsonPropertyName("server"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Server,
+    [property: JsonPropertyName("name"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name,
+    [property: JsonPropertyName("hidden")] bool Hidden,
+    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region,
+    [property: JsonPropertyName("bars")] int Bars,
+    [property: JsonPropertyName("connection")] string Connection,
+    [property: JsonPropertyName("quality")] string Quality,
+    [property: JsonPropertyName("favMsId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint FavMsId,
+    [property: JsonPropertyName("classId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint ClassId,
+    [property: JsonPropertyName("grade"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint Grade,
+    [property: JsonPropertyName("pk"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PilotKey,
+    [property: JsonPropertyName("sk"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SerialKey);
+
+/// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
+/// again, the room is cancelled before anyone fetched it, the card goes out, or <see cref="Matchmaker.CurrentRoomMaxAge"/>).</summary>
+public sealed record CurrentRoomView(
+    [property: JsonPropertyName("roomId")] uint RoomId,
+    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("world")] uint World,
+    [property: JsonPropertyName("ageSeconds")] double AgeSeconds,
+    [property: JsonPropertyName("crossServer")] bool CrossServer,
+    [property: JsonPropertyName("hostServer"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostServer,
+    [property: JsonPropertyName("seats")] IReadOnlyList<CurrentSeatView> Seats);
+
+public sealed partial class Matchmaker
+{
+    /// <summary>[current room] The public profile of a local pilot (presence), null = unknown. Set by Program.</summary>
+    public Func<uint, double, SeatProfile?>? ProfileOf { get; set; }
+    /// <summary>[current room] Display name of a server id (this one or a peer); null = unknown. Set by FederationNode.</summary>
+    public Func<string, string?>? ServerName { get; set; }
+    /// <summary>[current room] A room is forgotten this long after it formed even if nobody searched again (s).</summary>
+    public double CurrentRoomMaxAge { get; set; } = 1200;
+    public const int CurrentRoomMax = 2048;
+
+    private sealed class CurSeat
+    {
+        public uint NodeId, Group, AmId;
+        public string Serial = "";
+        public bool Human, Foreign;
+        /// <summary>Server id of the seat's home; null = unknown (an old host didn't say).</summary>
+        public string? Home;
+        public string? PilotKey;
+        /// <summary>Profile / connection as another server reported them (remote seats only; local seats are read live).</summary>
+        public SeatProfile? Pub;
+        public PlayerConn? Conn;
+    }
+
+    private sealed class CurRoom
+    {
+        public uint RoomId, World;
+        public string WorldName = "";
+        public double At;
+        public bool Cross;
+        public string? Host;
+        public List<CurSeat> Seats = new();
+    }
+
+    private readonly Dictionary<uint, CurRoom> _curRooms = new();
+    private readonly Dictionary<uint, uint> _curByAm = new();
+
+    /// <summary>Per-room key of a pilot: the asking Client matches the game's partner / foe pilot ids to seats with it.</summary>
+    public static string SeatPilotKey(uint roomId, uint amId) => Hash($"exvs2-seat-v1|p|{roomId}|{amId}");
+    /// <summary>Per-room key of a pcb serial: the asking Client matches the game's network report rows to seats with it.</summary>
+    public static string SeatSerialKey(uint roomId, string serial) => Hash($"exvs2-seat-v1|s|{roomId}|{serial}");
+    private static string Hash(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)))[..16].ToLowerInvariant();
+
+    private string SelfHome => string.IsNullOrEmpty(FedSelfId) ? "self" : FedSelfId;
+
+    /// <summary>Call under _gate. Creates the room's record (full roster) on first sight.</summary>
+    private CurRoom CurRoomFor(Room room, string worldName)
+    {
+        if (_curRooms.TryGetValue(room.RoomId, out var cr)) return cr;
+        cr = new CurRoom
+        {
+            RoomId = room.RoomId, World = room.World, WorldName = worldName, At = room.At, Cross = room.FedOffer != null,
+        };
+        foreach (var rc in room.Clients)
+            cr.Seats.Add(new CurSeat
+            {
+                NodeId = rc.Client.NodeId, Group = rc.GroupId, Serial = rc.Client.PcbSerial ?? "", Human = Unit.IsHuman(rc.Client),
+                Foreign = room.IsForeign(rc.Client), Home = room.IsForeign(rc.Client) ? null : SelfHome,
+            });
+        _curRooms[room.RoomId] = cr;
+        if (_curRooms.Count > CurrentRoomMax)
+            foreach (var k in _curRooms.OrderBy(kv => kv.Value.At).Take(_curRooms.Count - CurrentRoomMax).Select(kv => kv.Key).ToList())
+                CurForget(k);
+        return cr;
+    }
+
+    /// <summary>Call under _gate (from RememberRoom): this server's unit is in the room.</summary>
+    private void CurNoteLocal(Unit u, Room room)
+    {
+        var cr = CurRoomFor(room, u.WorldName);
+        for (var i = 0; i < u.Clients.Count && i < u.Players.Count; i++)
+        {
+            var c = u.Clients[i];
+            if (!Unit.IsHuman(c)) continue;
+            var seat = cr.Seats.FirstOrDefault(s => s.NodeId == c.NodeId && s.Serial == (c.PcbSerial ?? ""));
+            var am = u.Players[i].BanapassportAmId;
+            if (seat is null || am == 0) continue;
+            seat.AmId = am; seat.Home = SelfHome; seat.Foreign = false;
+            seat.PilotKey = SeatPilotKey(room.RoomId, am);
+            _curByAm[am] = room.RoomId;
+        }
+    }
+
+    /// <summary>Call under _gate (host side): a peer's unit is in the room we host.</summary>
+    private void CurNoteRemote(Unit u, Room room, string worldName)
+    {
+        if (u.Remote is null) return;
+        var cr = CurRoomFor(room, worldName);
+        cr.Host = SelfHome;
+        for (var i = 0; i < u.Clients.Count && i < u.Players.Count; i++)
+        {
+            var c = u.Clients[i];
+            var seat = cr.Seats.FirstOrDefault(s => s.NodeId == c.NodeId && s.Serial == (c.PcbSerial ?? ""));
+            if (seat is null) continue;
+            seat.Home = u.Remote.Home; seat.Foreign = true;
+            var am = u.Players[i].BanapassportAmId;
+            if (am != 0) seat.PilotKey = SeatPilotKey(room.RoomId, am);
+            seat.Pub = i < u.Remote.Pubs.Length ? u.Remote.Pubs[i] : null;
+            seat.Conn = i < u.Remote.Conns.Length ? u.Remote.Conns[i] : PlayerConn.Default;
+        }
+    }
+
+    /// <summary>Home side: what the host said about every seat of a cross-server room (old hosts send nothing).</summary>
+    public void CurSetSeats(uint roomId, string hostId, IReadOnlyList<SeatExport>? seats)
+    {
+        lock (_gate)
+        {
+            if (!_curRooms.TryGetValue(roomId, out var cr)) return;
+            cr.Host = hostId;
+            foreach (var s in cr.Seats.Where(s => s.Foreign)) s.Home ??= hostId;   // no seat list: at least the host is known
+            if (seats is null) return;
+            foreach (var x in seats)
+            {
+                var seat = cr.Seats.FirstOrDefault(s => s.NodeId == x.NodeId);
+                if (seat is null || !seat.Foreign) continue;   // our own seats are read live, never overwritten by a peer
+                seat.Home = string.IsNullOrEmpty(x.Home) ? hostId : x.Home;
+                seat.PilotKey = x.PilotKey is { Length: 16 } pk && pk.All(Uri.IsHexDigit) ? pk : null;
+                seat.Pub = x.Pub; seat.Conn = x.Conn;
+            }
+        }
+    }
+
+    /// <summary>Host side: every seat of a proposal, for the commit sent to the other homes (and the status answer).</summary>
+    public List<SeatExport> ProposalSeats(string offerId, double now)
+    {
+        lock (_gate)
+        {
+            var list = new List<SeatExport>();
+            if (!_proposals.TryGetValue(offerId, out var p)) return list;
+            foreach (var u in p.Local.Concat(p.Remote))
+                for (var i = 0; i < u.Clients.Count && i < u.Players.Count; i++)
+                {
+                    var c = u.Clients[i];
+                    if (!Unit.IsHuman(c)) continue;
+                    var am = u.Players[i].BanapassportAmId;
+                    var key = am == 0 ? null : SeatPilotKey(p.RoomId, am);
+                    if (u.Remote is { } r)
+                        list.Add(new SeatExport(c.NodeId, r.Home, key, i < r.Pubs.Length ? r.Pubs[i] : null, i < r.Conns.Length ? r.Conns[i] : PlayerConn.Default));
+                    else
+                        list.Add(new SeatExport(c.NodeId, SelfHome, key, LocalProfile(am, now), LocalConn(am)));
+                }
+            return list;
+        }
+    }
+
+    /// <summary>The public profile of each client of a local unit (ticket export), aligned with its clients.</summary>
+    private SeatProfile?[] UnitProfiles(Unit u, double now) =>
+        u.Clients.Zip(u.Players).Select(x => Unit.IsHuman(x.First) ? LocalProfile(x.Second.BanapassportAmId, now) : null).ToArray();
+
+    private SeatProfile? LocalProfile(uint am, double now)
+    {
+        if (am == 0 || ProfileOf is null) return null;
+        try { return ProfileOf(am, now); } catch (Exception) { return null; }
+    }
+
+    private PlayerConn LocalConn(uint am)
+    {
+        if (am == 0 || ConnectionOf is null) return PlayerConn.Default;
+        try { return ConnectionOf(am); } catch (Exception) { return PlayerConn.Default; }
+    }
+
+    /// <summary>Call under _gate: the pilots of this unit are searching again, so their last room is over.</summary>
+    private void CurEndForSearch(Unit t)
+    {
+        foreach (var am in t.AmIds)
+            if (_curByAm.Remove(am, out var room) && _curRooms.TryGetValue(room, out var cr) &&
+                !_curByAm.Values.Contains(room)) _curRooms.Remove(cr.RoomId);
+    }
+
+    /// <summary>Call under _gate.</summary>
+    private void CurForget(uint roomId)
+    {
+        _curRooms.Remove(roomId);
+        foreach (var k in _curByAm.Where(kv => kv.Value == roomId).Select(kv => kv.Key).ToList()) _curByAm.Remove(k);
+    }
+
+    /// <summary>Call under _gate (Sweep).</summary>
+    private void CurSweep(double now)
+    {
+        if (_curRooms.Count == 0) return;
+        foreach (var k in _curRooms.Where(kv => now - kv.Value.At > CurrentRoomMaxAge).Select(kv => kv.Key).ToList()) CurForget(k);
+    }
+
+    /// <summary>
+    /// [2026-11-20 current room] The room this pilot (one of this server's cards) is in right now, or null. Local seats
+    /// are read live (presence + probes), remote seats are what their home said when the room formed. Hidden players get
+    /// no name, region or flair. A card whose presence lapsed (card out) is not in a room any more.
+    /// </summary>
+    public CurrentRoomView? CurrentRoomOf(uint pilotId, double now)
+    {
+        if (pilotId == 0) return null;
+        lock (_gate)
+        {
+            CurSweep(now);
+            if (!_curByAm.TryGetValue(pilotId, out var roomId) || !_curRooms.TryGetValue(roomId, out var cr)) return null;
+            bool? cardIn = null;
+            try { cardIn = CardIn?.Invoke(pilotId, now); } catch (Exception) { }
+            if (cardIn == false) { _curByAm.Remove(pilotId); return null; }
+            var seats = new List<CurrentSeatView>();
+            foreach (var s in cr.Seats.OrderBy(s => s.Group).ThenBy(s => cr.Seats.IndexOf(s)))
+            {
+                if (!s.Human) { seats.Add(new CurrentSeatView(s.Group, false, true, "cpu", null, null, false, null, 0, "unknown", "unknown", 0, 0, 0, null, null)); continue; }
+                SeatProfile? pub; PlayerConn conn;
+                if (!s.Foreign && s.AmId != 0) { pub = LocalProfile(s.AmId, now); conn = LocalConn(s.AmId); }
+                else { pub = s.Pub; conn = s.Conn ?? PlayerConn.Default; }
+                var hidden = pub?.Hidden == true;
+                var home = s.Home == SelfHome ? "self" : s.Home is null ? "unknown" : "peer";
+                string? server = null;
+                if (s.Home is { } h) try { server = ServerName?.Invoke(h == "self" ? FedSelfId : h); } catch (Exception) { }
+                seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
+                    hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
+                    hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Kind),
+                    PlayerPresenceStore.NormBadge(pub?.Quality, "stable", "unstable", "unknown"),
+                    hidden ? 0 : PresenceFlair.MsId(pub?.FavMsId ?? 0), hidden ? 0 : PresenceFlair.ClassId(pub?.ClassId ?? 0),
+                    hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
+                    s.PilotKey, s.Serial.Length > 0 ? SeatSerialKey(cr.RoomId, s.Serial) : null));
+            }
+            string? hostName = null;
+            if (cr.Host is { } host) try { hostName = ServerName?.Invoke(host == "self" ? FedSelfId : host); } catch (Exception) { }
+            return new CurrentRoomView(cr.RoomId, cr.WorldName, cr.World, Math.Round(Math.Max(0, now - cr.At), 1), cr.Cross, hostName, seats);
+        }
+    }
+
+    /// <summary>Tests / diagnostics: rooms being tracked for the room view.</summary>
+    public int CurrentRoomCount { get { lock (_gate) return _curRooms.Count; } }
+}

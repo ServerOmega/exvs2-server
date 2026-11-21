@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- exvs2-lobbies 2026-11-20: local simulation of the connection filter against a running matchmaker (fake players only). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS8618;CS8632</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Server-Infinite\Proto\Match.cs" Link="Proto\Match.cs" />
+    <PackageReference Include="protobuf-net" Version="3.2.45" />
+  </ItemGroup>
+</Project>

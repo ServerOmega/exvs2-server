@@ -1,0 +1,62 @@
+@page "/Cards/Teams/{ChipId}"
+@* exvs2-lobbies 2026-11-15: Teams list (Friends-style table). Create/join sections sit above the list;
+   a row opens the dedicated Edit Team page. *@
+@using WebUIInfinite.Client.Pages.Components.Teams
+@using WebUIInfinite.Shared.Dto.Common
+@using WebUIInfinite.Shared.Models
+@inject IJSRuntime JS
+
+<PageTitle>@localizer["teams_title"]</PageTitle>
+<MudBreadcrumbs Items="_breadcrumbs" Class="px-0"></MudBreadcrumbs>
+
+@if (_errorMessage is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="my-4">@_errorMessage</MudAlert>
+    return;
+}
+
+<MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
+    <MudText Typo="Typo.h4" HtmlTag="h1">@localizer["teams_title"]</MudText>
+    <MudButtonGroup Variant="Variant.Outlined" Color="Color.Primary" aria-label="@localizer["teams_title"]">
+        <MudButton Href="@($"Cards/Friends/{Uri.EscapeDataString(ChipId)}")" StartIcon="@Icons.Material.Filled.People">@localizer["friends_tab_friends"]</MudButton>
+        <MudButton Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.Groups" aria-current="page">@localizer["friends_tab_teams"]</MudButton>
+    </MudButtonGroup>
+</MudStack>
+<MudText Typo="Typo.body2" Class="mb-2">@localizer["teams_help"]</MudText>
+
+@if (!string.IsNullOrEmpty(_accessCode))
+{
+    <TeamsManagePanel @ref="_manage" ChipId="@ChipId" AccessCode="@_accessCode" OnTeamsChanged="OnTeamsChanged" />
+    <MudPaper Outlined="true" Class="pa-4 mt-2">
+        <TeamsList @ref="_list" ChipId="@ChipId" AccessCode="@_accessCode" OnLoaded="OnTeamsLoaded" />
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public string ChipId { get; set; } = string.Empty;
+
+    private readonly List<BreadcrumbItem> _breadcrumbs = new();
+    private string _accessCode = "";
+    private string? _errorMessage;
+    private TeamsList? _list;
+    private TeamsManagePanel? _manage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _breadcrumbs.Add(new BreadcrumbItem("Menu", href: $"Cards/SingularCardMenu/{ChipId}"));
+        _breadcrumbs.Add(new BreadcrumbItem(localizer["teams_title"], href: null, disabled: true));
+        _accessCode = await JS.InvokeAsync<string>("accessCode.get", ChipId) ?? "";
+        if (string.IsNullOrEmpty(_accessCode)) _errorMessage = localizer["invalid_user_login"];
+    }
+
+    private void OnTeamsLoaded(List<Team> teams)
+    {
+        // count is shown by TeamsList; hook kept so a future header can use it
+    }
+
+    private async Task OnTeamsChanged()
+    {
+        if (_list is not null) await _list.Reload();
+        if (_manage is not null) await _manage.Reload();
+    }
+}

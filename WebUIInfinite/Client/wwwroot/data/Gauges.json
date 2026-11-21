@@ -1,0 +1,354 @@
+﻿[
+    {
+        "ID":  0,
+        "Value":  "デフォルト",
+        "Existence":  "IB",
+        "Clues":  "最初から所持"
+    },
+    {
+        "ID":  1,
+        "Value":  "レッド",
+        "Existence":  "IB",
+        "Clues":  "アイテムパックVol.2"
+    },
+    {
+        "ID":  2,
+        "Value":  "イエロー",
+        "Existence":  "IB",
+        "Clues":  "アイテムパックVol.2"
+    },
+    {
+        "ID":  3,
+        "Value":  "ブルー",
+        "Existence":  "IB",
+        "Clues":  "アイテムパックVol.2"
+    },
+    {
+        "ID":  4,
+        "Value":  "Gauge 4",
+        "Existence":  "IB"
+    },
+    {
+        "ID":  5,
+        "Value":  "Gauge 5",
+        "Existence":  "IB"
+    },
+    {
+        "ID":  6,
+        "Value":  "ゴールド",
+        "Existence":  "IB",
+        "Clues":  "オーバーブーストパス INFINITE BOOST 引継ぎスペシャルでstage:50"
+    },
+    {
+        "ID":  7,
+        "Value":  "プラチナ",
+        "Existence":  "IB",
+        "Clues":  "オーバーブーストパス INFINITE BOOST 引継ぎスペシャルでstage:50"
+    },
+    {
+        "ID":  8,
+        "Value":  "ホワイト×ブラック",
+        "Existence":  "IB",
+        "Clues":  "オーバーブーストパス INFINITE BOOST 引継ぎスペシャルでstage:50"
+    },
+    {
+        "ID":  9,
+        "Value":  "オレンジ×ブラック",
+        "Existence":  "IB",
+        "Clues":  "オーバーブーストパス INFINITE BOOST 引継ぎスペシャルでstage:50"
+    },
+    {
+        "ID":  10,
+        "Value":  "プラチナ×ブラック",
+        "Existence":  "IB",
+        "Clues":  "オーバーブーストパス INFINITE BOOST 引継ぎスペシャルでstage:50"
+    },
+    {
+        "ID":  11,
+        "Value":  "PDF2025優勝フリーダム",
+        "Existence":  "IB",
+        "Clues":  "PREMIUM DOGFIGHT 2025 優勝チーム（2名）"
+    },
+    {
+        "ID":  12,
+        "Value":  "PDF2025準優勝",
+        "Existence":  "IB",
+        "Clues":  "PREMIUM DOGFIGHT 2025 準優勝チーム（2名）"
+    },
+    {
+        "ID":  13,
+        "Value":  "PDF2025ベスト8",
+        "Existence":  "IB",
+        "Clues":  "PREMIUM DOGFIGHT 2025 ベスト8チーム（12名）"
+    },
+    {
+        "ID":  14,
+        "Value":  "PDF2025本戦出場",
+        "Existence":  "IB",
+        "Clues":  "PREMIUM DOGFIGHT 2025 本戦出場チーム（102名）"
+    },
+    {
+        "ID":  22,
+        "Value":  "ガンダム・エアリアル(改修型)",
+        "Existence":  "IB",
+        "Clues":  "ガンダム・エアリアル(改修型) 機体熟練度★6"
+    },
+    {
+        "ID":  23,
+        "Value":  "ガンダム・エアリアル(改修型) パーメットスコア・エイト",
+        "Existence":  "IB",
+        "Clues":  "ガンダム・エアリアル(改修型) パーメットスコア・エイト 機体熟練度★6"
+    },
+    {
+        "ID":  24,
+        "Value":  "マイティーストライクフリーダムガンダム",
+        "Existence":  "IB",
+        "Clues":  "マイティーストライクフリーダムガンダム 機体熟練度★6"
+    },
+    {
+        "ID":  25,
+        "Value":  "ウイングガンダム",
+        "Existence":  "IB",
+        "Clues":  "ウイングガンダム 機体熟練度★6"
+    },
+    {
+        "ID":  26,
+        "Value":  "赤いガンダム",
+        "Existence":  "IB",
+        "Clues":  "赤いガンダム 機体熟練度★6"
+    },
+    {
+        "ID":  27,
+        "Value":  "アムロ・レイ",
+        "Existence":  "IB",
+        "Clues":  "シーズンアイテムパックVol.6"
+    },
+    {
+        "ID":  28,
+        "Value":  "ユニコーン",
+        "Existence":  "IB",
+        "Clues":  "シーズンアイテムパックVol.12"
+    },
+    {
+        "ID":  29,
+        "Value":  "ウイングゼロ（EW版）",
+        "Existence":  "IB",
+        "Clues":  "シーズンアイテムパックVol.11"
+    },
+    {
+        "ID":  30,
+        "Value":  "ザフト軍",
+        "Existence":  "IB",
+        "Clues":  "シーズンアイテムパックVol.9"
+    },
+    {
+        "ID":  31,
+        "Value":  "ソレスタル・ビーイング",
+        "Existence":  "IB",
+        "Clues":  "シーズンアイテムパックVol.17"
+    },
+    {
+        "ID":  32,
+        "Value":  "アロウズ",
+        "Existence":  "IB",
+        "Clues":  "シーズンアイテムパックVol.17"
+    },
+    {
+        "ID":  33,
+        "Value":  "Gauge 33",
+        "Existence":  "IB",
+        "Clues":  ""
+    },
+    {
+        "ID":  34,
+        "Value":  "海賊部隊",
+        "Existence":  "IB",
+        "Clues":  "シーズンアイテムパックVol.25"
+    },
+    {
+        "ID":  35,
+        "Value":  "鉄華団",
+        "Existence":  "IB",
+        "Clues":  "「機動戦士ガンダム 鉄血のオルフェンズ」10周年記念！ カスタマイズアイテム獲得キャンペーン 1クレジットプレイ"
+    },              
+    {
+        "ID":  36,
+        "Value":  "ギャラルホルン",
+        "Existence":  "IB",
+        "Clues":  "「機動戦士ガンダム 鉄血のオルフェンズ」10周年記念！ カスタマイズアイテム獲得キャンペーン 20クレジットプレイ"
+    },
+    {
+        "ID":  37,
+        "Value":  "ガンプラバトル",
+        "Existence":  "IB",
+        "Clues":  "シーズンアイテムパックVol.19"
+    },
+    {
+        "ID":  38,
+        "Value":  "ギャラルホルン",
+        "Existence":  "IB",
+        "Clues":  ""
+    },
+    {
+        "Id": 39,
+        "Value": "HADES",
+        "Existence": "IB",
+        "Clues": "シーズンアイテムパックVol.22"
+    },
+    {
+        "Id": 40,
+        "Value": "宇宙海賊",
+        "Existence": "IB",
+        "Clues": "シーズンアイテムパックVol.31"
+    },
+    {
+        "Id": 41,
+        "Value": "GBN",
+        "Existence": "IB",
+        "Clues": "シーズンアイテムパックVol.20"
+    },
+    {
+        "Id": 42,
+        "Value": "Zガンダムバイオセンサー",
+        "Existence": "IB",
+        "Clues": "シーズンアイテムパックVol.5"
+    },
+    {
+        "Id": 43,
+        "Value": "ネオ・ジオン",
+        "Existence": "IB",
+        "Clues": "シーズンアイテムパックVol.28"
+    },
+    {
+        "Id": 44,
+        "Value": "IBパスVol.1",
+        "Existence": "IB",
+        "Clues": "インフィニットブーストパスvol.1でstage:50"
+    },
+    {
+        "Id": 45,
+        "Value": "IBパスVol.2",
+        "Existence": "IB",
+        "Clues": "インフィニットブーストパスvol.2でstage:50"
+    },
+    {
+        "Id": 46,
+        "Value": "IBパスVol.3",
+        "Existence": "IB",
+        "Clues": "インフィニットブーストパスvol.3でstage:50"
+    },
+    {
+        "Id": 47,
+        "Value": "IBパスVol.4",
+        "Existence": "IB",
+        "Clues": "インフィニットブーストパスvol.4でstage:50"
+    },
+    {
+        "Id": 48,
+        "Value": "IBパスVol.5",
+        "Existence": "IB",
+        "Clues": "インフィニットブーストパスvol.5でstage:50"
+    },
+    {
+        "Id": 54,
+        "Value": "ギャプラン",
+        "Existence": "IB",
+        "Clues": "ギャプラン 機体熟練度★6"
+    },
+    {
+        "Id": 55,
+        "Value": "キュベレイパピヨン",
+        "Existence": "IB",
+        "Clues": "ギャプラン 機体熟練度★6"
+    },
+    {
+        "Id": 56,
+        "Value": "セラヴィーガンダム",
+        "Existence": "IB",
+        "Clues": "セラヴィーガンダム 機体熟練度★6"
+    },
+    {
+        "Id": 57,
+        "Value": "GQuuuuuuX",
+        "Existence": "IB",
+        "Clues": "GQuuuuuuX 機体熟練度★6"
+    },
+    {
+        "Id": 60,
+        "Value": "TX-ff104 アリュゼウス",
+        "Existence": "IB",
+        "Clues": "TX-ff104 アリュゼウス 機体熟練度★6"
+    },
+    {
+        "Id": 61,
+        "Value": "レッドフレーム（全部載せ）",
+        "Existence": "IB",
+        "Clues": "シーズンアイテムパックVol.13"
+    },
+    {
+        "Id": 62,
+        "Value": "サザビー",
+        "Existence": "IB",
+        "Clues": "シーズンアイテムパックVol.16"
+    },
+    {
+        "Id": 63,
+        "Value": "ガンダム・バルバトスルプスレクス",
+        "Existence": "IB",
+        "Clues": "「機動戦士ガンダム 鉄血のオルフェンズ」10周年記念！ カスタマイズアイテム獲得キャンペーン 20クレジットプレイ"
+    },
+    {
+        "Id": 71,
+        "Value": "EXVS.プレイヤーズリンク報酬（2026冬）",
+        "Existence": "IB",
+        "Clues": "EXVS.プレイヤーズリンク シーズン1各大会の優勝チーム（2名）"
+    },
+    {
+        "Id": 72,
+        "Value": "メタリック",
+        "Existence": "IB",
+        "Clues": "お年玉キャンペーンおみくじを引く"
+    },
+    {
+        "Id": 73,
+        "Value": "クリアカラー",
+        "Existence": "IB",
+        "Clues": "お年玉キャンペーンおみくじを引く"
+    },
+    {
+        "Id": 74,
+        "Value": "正月（2026）",
+        "Existence": "IB",
+        "Clues": "お年玉キャンペーンおみくじを引く"
+    },
+    {
+        "Id": 75,
+        "Value": "TOKYOShowdown優勝",
+        "Existence": "IB",
+        "Clues": "TOKYO Showdown優勝チーム（2名）"
+    },
+    {
+        "Id": 76,
+        "Value": "TOKYOShowdown準優勝",
+        "Existence": "IB",
+        "Clues": "TOKYO Showdown準優勝チーム（2名）"
+    },
+    {
+        "Id": 77,
+        "Value": "EXVS.プレイヤーズリンク報酬（2026春）",
+        "Existence": "IB",
+        "Clues": "EXVS.プレイヤーズリンク シーズン2各大会の優勝チーム（2名）"
+    },
+    {
+        "Id": 78,
+        "Value": "TOKYOShowdown本戦出場",
+        "Existence": "IB",
+        "Clues": "TOKYO Showdown本戦出場チーム（28名）"
+    },
+    {
+        "Id": 79,
+        "Value": "ウォドムポッド+",
+        "Existence": "IB",
+        "Clues": "ウォドムポッド+ 機体熟練度★6"
+    }
+]

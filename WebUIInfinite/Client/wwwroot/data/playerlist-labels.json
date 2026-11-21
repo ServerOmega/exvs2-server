@@ -1,0 +1,5 @@
+{
+  "_about": "Operator-editable names for the server browser player list (favorite suit and badge ids). Text only, no pictures. Add entries like \"1234\": \"Your name for it\". Unknown ids show as MS #id / Badge #id. Kept empty on purpose: no Bandai names or art ship with this file.",
+  "suits": {},
+  "badges": {}
+}

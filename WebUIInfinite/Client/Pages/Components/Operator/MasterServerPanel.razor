@@ -1,0 +1,203 @@
+@* exvs2-lobbies 2026-11-19: opt-in master server publishing (docs/MASTER-SERVER.md). Operator only (ui/operator/master).
+   Used in Settings and as a setup step. The server key is write-only: this page only shows whether one is set. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+
+<MudAlert Severity="Severity.Info" Dense="true" Class="mb-3" Icon="@Icons.Material.Filled.Public">@localizer["ms_benefit"]</MudAlert>
+
+@if (_v is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
+        <MudSwitch T="bool" @bind-Value="_enabled" Color="Color.Primary" Label="@localizer["ms_enable"]" Disabled="_busy" />
+        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@PhaseColor">@PhaseText</MudChip>
+        @if (_v.Phase == "ok" && _v.LastOkUtc is { } ok)
+        {
+            <MudText Typo="Typo.caption">@string.Format(localizer["ms_last_ok"], ok.ToLocalTime().ToString("T"))</MudText>
+        }
+    </MudStack>
+    @if (_v.Enabled && !string.IsNullOrEmpty(_v.LastError))
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@_v.LastError</MudAlert>
+    }
+    else if (!_v.Enabled && _v.Problem is not null && _enabled)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@_v.Problem</MudAlert>
+    }
+    @foreach (var w in _v.Warnings)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-1">@w</MudAlert>
+    }
+    @if (!string.IsNullOrEmpty(_v.LatestServerVersion) && _v.LatestServerVersion != _v.ServerVersion)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@string.Format(localizer["ms_newer_version"], _v.LatestServerVersion, _v.ServerVersion)</MudAlert>
+    }
+    <MudText Typo="Typo.caption" Class="mb-1 d-block">@(string.IsNullOrEmpty(_v.RegionCode) ? localizer["ms_region_code_none"] : string.Format(localizer["ms_region_code"], _v.RegionCode))</MudText>
+    @if (_v.Masters.Count > 0)
+    {
+        @* [2026-11-20 F1] several masters (MasterServer.Urls in server.json) *@
+        <MudText Typo="Typo.body2" Class="mt-1">@string.Format(localizer["ms_masters_title"], _v.Masters.Count)</MudText>
+        <MudSimpleTable Dense="true" Class="mb-2">
+            <tbody>
+            @foreach (var row in _v.Masters)
+            {
+                <tr>
+                    <td>@(ShowAddresses ? row.Url : MaskUrl(row.Url))</td>
+                    <td><MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@RowColor(row.Phase)">@RowText(row)</MudChip></td>
+                    <td>@(row.LastOkUtc is { } rok ? string.Format(localizer["ms_last_ok"], rok.ToLocalTime().ToString("T")) : "")</td>
+                    <td>@(row.KeySet ? (row.LastError ?? "") : localizer["ms_master_nokey"])@(row.KeyFile is { } kf ? " (" + kf + ")" : "")</td>
+                </tr>
+            }
+            </tbody>
+        </MudSimpleTable>
+    }
+
+    <MudGrid Spacing="2" Class="mt-1">
+        <MudItem xs="12" sm="6">
+            <MudTextField T="string" @bind-Value="_url" Label="@localizer["ms_url"]" Placeholder="https://master.example.net" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Immediate="true" InputType="@(ShowAddresses ? InputType.Text : InputType.Password)" autocomplete="off" HelperText="@localizer["ms_url_help"]" />
+        </MudItem>
+        <MudItem xs="12" sm="6">
+            <MudTextField T="string" @bind-Value="_credential" Label="@localizer["ms_key"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Immediate="true" autocomplete="off" HelperText="@KeyHelp" />
+        </MudItem>
+        <MudItem xs="12" sm="6">
+            <MudTextField T="string" @bind-Value="_endpoint" Label="@localizer["ms_endpoint"]" Placeholder="http://your-host:28080" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Immediate="true" InputType="@(ShowAddresses ? InputType.Text : InputType.Password)" autocomplete="off" HelperText="@localizer["ms_endpoint_help"]" />
+        </MudItem>
+        <MudItem xs="12" sm="6">
+            <MudTextField T="string" @bind-Value="_name" Label="@localizer["ms_name"]" Placeholder="@_v.EffectiveName" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Immediate="true" MaxLength="40" HelperText="@localizer["ms_name_help"]" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudTextField T="string" @bind-Value="_region" Label="@localizer["ms_region"]" Placeholder="US-West" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" MaxLength="24" />
+        </MudItem>
+        <MudItem xs="12" sm="8">
+            <MudTextField T="string" @bind-Value="_description" Label="@localizer["ms_description"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" MaxLength="160" />
+        </MudItem>
+        <MudItem xs="12" sm="6"><MudSwitch T="bool" @bind-Value="_listed" Color="Color.Primary" Label="@localizer["ms_listed"]" /></MudItem>
+        <MudItem xs="12" sm="6"><MudSwitch T="bool" @bind-Value="_shareLms" Color="Color.Primary" Label="@string.Format(localizer["ms_share_lms"], _v.PublicLmCount)" /></MudItem>
+        <MudItem xs="12" sm="6">
+            <MudSwitch T="bool" @bind-Value="_sharedQueues" Color="Color.Primary" Label="@localizer["ms_shared_queues"]" />
+            <MudText Typo="Typo.caption" Class="d-block">@localizer["ms_shared_queues_help"]</MudText>
+        </MudItem>
+        @if (!Compact)
+        {
+            <MudItem xs="12" sm="6"><MudNumericField T="int" @bind-Value="_heartbeat" Label="@localizer["ms_heartbeat"]" Min="10" Max="300" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+        }
+    </MudGrid>
+    @if (!Compact)
+    {
+        @* [2026-11-20 F1] extra masters (MasterServer.Urls): paste each one's address and the key it issued (write-only) *@
+        <MudText Typo="Typo.body2" Class="mt-3">@localizer["ms_extra_title"]</MudText>
+        <MudText Typo="Typo.caption" Class="d-block mb-1">@localizer["ms_extra_help"]</MudText>
+        @for (var i = 0; i < _extra.Count; i++)
+        {
+            var row = _extra[i];
+            <MudGrid Spacing="2" Class="mb-1" id="@($"ms-extra-{i}")">
+                <MudItem xs="12" sm="5">
+                    <MudTextField T="string" @bind-Value="row.Url" Label="@localizer["ms_url"]" Placeholder="https://master2.example.net" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Immediate="true" InputType="@(ShowAddresses ? InputType.Text : InputType.Password)" autocomplete="off" />
+                </MudItem>
+                <MudItem xs="12" sm="5">
+                    <MudTextField T="string" @bind-Value="row.Credential" Label="@localizer["ms_key"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Immediate="true" autocomplete="off" HelperText="@(row.KeySet ? string.Format(localizer["ms_key_set"], row.KeyServerId) : localizer["ms_key_help"])" />
+                </MudItem>
+                <MudItem xs="12" sm="2" Class="d-flex align-center">
+                    <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="@(() => _extra.Remove(row))">@localizer["ms_extra_remove"]</MudButton>
+                </MudItem>
+            </MudGrid>
+        }
+        @if (_extra.Count < 4)
+        {
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="@(() => _extra.Add(new ExtraRow()))">@localizer["ms_extra_add"]</MudButton>
+        }
+    }
+    <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["ms_privacy"]</MudText>
+    <MudStack Row="true" Spacing="2" Class="mt-3">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="Save">@localizer["op_save"]</MudButton>
+        @if (_v.Enabled)
+        {
+            <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="PublishNow">@localizer["ms_publish_now"]</MudButton>
+        }
+        @if (_v.KeySet)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="ClearKey">@localizer["ms_clear_key"]</MudButton>
+        }
+    </MudStack>
+}
+
+@code {
+    [Parameter] public bool ShowAddresses { get; set; }
+    /// <summary>Setup wizard: fewer fields.</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    private MasterServerView? _v;
+    private bool _busy, _enabled, _listed = true, _shareLms = true, _sharedQueues;
+    private string _url = "", _credential = "", _endpoint = "", _name = "", _region = "", _description = "";
+    private int _heartbeat = 30;
+    private sealed class ExtraRow { public string Url { get; set; } = ""; public string Credential { get; set; } = ""; public bool KeySet; public string? KeyServerId; }
+    private List<ExtraRow> _extra = new();
+
+    protected override async Task OnInitializedAsync() => Fill(await Api.Send<MasterServerView>(HttpMethod.Get, "ui/operator/master", null));
+
+    private void Fill(MasterServerView? v)
+    {
+        if (v is null) return;
+        _v = v;
+        _enabled = v.Enabled; _url = v.Url; _endpoint = v.PublicEndpoint; _name = v.PublicName; _region = v.Region; _description = v.Description;
+        _listed = v.Listed; _shareLms = v.ShareLms; _sharedQueues = v.SharedQueues; _heartbeat = v.HeartbeatSeconds;
+        _extra = v.ExtraMasters.Select(x => new ExtraRow { Url = x.Url, KeySet = x.KeySet, KeyServerId = x.KeyServerId }).ToList();
+    }
+
+    private string KeyHelp => _v is { KeySet: true } ? string.Format(localizer["ms_key_set"], _v.KeyServerId) : localizer["ms_key_help"];
+
+    private static Color RowColor(string phase) => phase switch { "ok" => Color.Success, "error" => Color.Error, "incomplete" => Color.Warning, _ => Color.Default };
+    private string RowText(MasterServerView.MasterRow r) => r.Phase switch
+    {
+        "ok" => localizer[r.Listed ? "ms_phase_listed" : "ms_phase_unlisted"],
+        "error" => localizer["ms_phase_error"],
+        "incomplete" => localizer["ms_phase_incomplete"],
+        _ => localizer["ms_phase_off"],
+    };
+    private static string MaskUrl(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Scheme + "://" + new string('•', 6) + (u.IsDefaultPort ? "" : ":" + u.Port) : "••••••";
+
+    private Color PhaseColor => _v?.Phase switch { "ok" => Color.Success, "error" => Color.Error, "incomplete" => Color.Warning, _ => Color.Default };
+    private string PhaseText => _v?.Phase switch
+    {
+        "ok" => localizer[_v.ListedOnMaster ? "ms_phase_listed" : "ms_phase_unlisted"],
+        "error" => localizer["ms_phase_error"],
+        "incomplete" => localizer["ms_phase_incomplete"],
+        _ => localizer["ms_phase_off"],
+    };
+
+    private Task Save() => Post("ui/operator/master", new MasterServerSettingsRequest
+    {
+        Enabled = _enabled, Url = _url, PublicEndpoint = _endpoint, PublicName = _name, Region = _region, Description = _description,
+        Listed = _listed, ShareLms = _shareLms, SharedQueues = _sharedQueues, HeartbeatSeconds = Compact ? null : _heartbeat,
+        Credential = _credential.Trim().Length > 0 ? _credential.Trim() : null,
+        ExtraMasters = Compact ? null : _extra.Select(x => new ExtraMasterEdit { Url = x.Url.Trim(), Credential = x.Credential.Trim().Length > 0 ? x.Credential.Trim() : null }).ToList(),
+    });
+
+    private Task ClearKey() => Post("ui/operator/master", new MasterServerSettingsRequest { ClearCredential = true });
+    private Task PublishNow() => Post("ui/operator/master/publish", new { });
+
+    private async Task Post(string url, object body)
+    {
+        _busy = true;
+        var res = await Api.Send<MasterServerSaveResponse>(HttpMethod.Post, url, body);
+        _busy = false;
+        _credential = "";
+        if (res is null) { Snackbar.Add(localizer["op_error"], Severity.Error); return; }
+        Fill(res.View);
+        var text = string.Join(" ", res.Messages);
+        Snackbar.Add(text.Length > 0 ? text : res.Status, res.Success ? Severity.Success : Severity.Warning);
+        if (url.EndsWith("/publish")) { await Task.Delay(1500); Fill(await Api.Send<MasterServerView>(HttpMethod.Get, "ui/operator/master", null)); }
+    }
+}

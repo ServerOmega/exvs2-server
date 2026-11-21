@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- exvs2-lobbies: fast, platform-independent tests for the in-process matchmaker (no web host, no DB). -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Server-Infinite\Matchmaking\*.cs" Exclude="..\..\Server-Infinite\Matchmaking\BuiltinStunServer.cs" Link="Matchmaking\%(Filename)%(Extension)" />
+    <Compile Include="..\..\MasterServer\Protocol\RegionCodes.cs" Link="Matchmaking\RegionCodes.cs" />
+    <!-- exvs2-lobbies 2026-11-20 federation F2/F3: node logic, shared signing code, config (no ASP.NET hosting) -->
+    <Compile Include="..\..\MasterServer\Protocol\FedIdentity.cs" Link="Federation\FedIdentity.cs" />
+    <Compile Include="..\..\Server-Infinite\Federation\FederationNode.cs" Link="Federation\FederationNode.cs" />
+    <Compile Include="..\..\Server-Infinite\Models\Config\FederationConfigurations.cs" Link="Config\FederationConfigurations.cs" />
+    <Compile Include="..\..\Server-Infinite\Proto\Match.cs" Link="Proto\Match.cs" />
+    <Compile Include="..\..\Server-Infinite\Proto\Game.cs" Link="Proto\Game.cs" />
+    <Compile Include="..\..\Server-Infinite\Lobbies\*.cs" Link="Lobbies\%(Filename)%(Extension)" />
+    <Compile Include="..\..\Server-Infinite\Models\Config\OnlineTagConfigurations.cs" Link="Config\OnlineTagConfigurations.cs" />
+    <Compile Include="..\..\Server-Infinite\Models\Config\SecurityConfigurations.cs" Link="Config\SecurityConfigurations.cs" />
+    <Compile Include="..\..\Server-Infinite\Models\Config\OnlineMatchingConfigurations.cs" Link="Config\OnlineMatchingConfigurations.cs" />
+    <Compile Include="..\..\Server-Infinite\Models\Config\StatusConfigurations.cs" Link="Config\StatusConfigurations.cs" />
+    <Compile Include="..\..\Server-Infinite\Models\Config\ConnectionFilterConfigurations.cs" Link="Config\ConnectionFilterConfigurations.cs" />
+    <Compile Include="..\..\Server-Infinite\Lobbies\Serilog\*.cs" Link="Lobbies\Serilog\%(Filename)%(Extension)" />
+    <!-- exvs2-lobbies 2026-11-15: WebUI Teams tab helpers (pure, no Blazor) -->
+    <Compile Include="..\..\WebUIInfinite\Shared\Dto\Common\Team.cs" Link="WebUI\Team.cs" />
+    <Compile Include="..\..\WebUIInfinite\Shared\Dto\Common\TagTeamMastery.cs" Link="WebUI\TagTeamMastery.cs" />
+    <Compile Include="..\..\WebUIInfinite\Shared\Models\TagTeamLinks.cs" Link="WebUI\TagTeamLinks.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageReference Include="protobuf-net" Version="3.2.45" />
+    <PackageReference Include="Serilog" Version="3.1.1" />
+  </ItemGroup>
+</Project>

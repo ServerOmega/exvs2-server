@@ -1,0 +1,57 @@
+# Build
+[Bb]in/
+[Oo]bj/
+
+# Publish & Logs
+publish/
+[Ll]ogs/
+
+# Image Resources
+WebUIInfinite/Client/wwwroot/images/
+Server-Infinite/wwwroot/
+
+# User Data
+*.db
+*.db-shm
+*.db-wal
+
+# PowerShell Script
+publish.ps1
+
+# IDE / OS
+.vs/
+.idea/
+*.user
+*.suo
+Thumbs.db
+.DS_Store
+
+# [2026-11-20 card sign-in] pass signing key and card registry (never commit)
+**/Data/hub-pass/
+**/issuer.key
+
+# Secrets and keys (never commit)
+*.pfx
+*.p12
+*.pem
+!Server-Infinite/cacert-*.pem
+*.key
+*.token
+*.secret
+.env
+.env.*
+tag_server_id.txt
+tag_invites.json
+lm_pair_secret.txt
+master_server.key
+mms_nodeids.json
+friends*.json
+playerlist_hidden.json
+
+# Game files and patch data (users supply their own game)
+*.exe
+*.dll
+*.bin
+card.ini
+vsac29*
+patch-pack*/
