@@ -1,70 +1,128 @@
 # EXVS2 Server
 
-The matchmaker (online matching, federation between servers, custom rooms, tag teams, leaderboards, player list),
-the **master server** (`MasterServer/`), the relay hub's card sign-in and the card server parts (`Server-Infinite/`,
-`WebUIInfinite/`) used by the EXVS2 Client and the public matchmaking servers (Los Angeles, Paris, Taipei).
+The matchmaker, master server, card server and web UI used with the EXVS2 Client. It handles online matching, federation between servers, custom rooms, tag teams, friends, leaderboards and the public player list.
 
-- Not affiliated with or endorsed by Bandai Namco or Sunrise. No game files, executables, assets or patch data are in
-  this repository. **You supply your own legally obtained copy of the game.**
-- **Provenance:** this is a fork of [Chiang-17/EXVS2-IB-Server](https://github.com/Chiang-17/EXVS2-IB-Server)
-  (Server-Infinite 1.2.0; the upstream declared no license). The matchmaking, federation, master server, hub sign-in
-  and tooling were added on top. Unlike the EXVS2 Client's card server, this code is **not** clean room.
-- **Fresh history:** this repository starts from one squashed commit of `feature/current-room` at `a054a3e` (the build
-  deployed on all three VPSes). The earlier history carried TLS certificate files with private keys from upstream, so
-  it was not pushed.
-- **TLS certificates are not included.** `Server-Infinite/Configurations/kestrel.json` expects
-  `Server-Infinite/Certificates/cert.pfx` (and the build copies `root.pfx` when present). Supply your own, for example
-  from your upstream install. `*.pfx` is ignored by git.
-- `tools/federation-sim` is the three-server federation simulator; `tools/vps` has the VPS deploy script (pass
-  `--host`; no keys or secrets are stored here).
+You supply your own legally obtained copy of the game. This project is not affiliated with or endorsed by Bandai Namco or Sunrise. The repository does not contain game files, executables, assets or patch data.
 
----
+## Features
 
-## Upstream README
+### Online matchmaking
 
-# Server-Infinite 1.2.0 for IBv13 (芽衣版本)
+- Built-in matchmaker at `/match` (also `/mms`) and an optional built-in STUN server (UDP 3478). Matching is off until `OnlineMatching.Enabled` is set.
+- By default, 2v2 modes only form a room when four human players are searching (`NoCpuPartner`). Fes 1-on-1 (world 20) needs two players.
+- After a match, a continuing pair can wait briefly for a full room and then play against CPU stand-ins (`ContinuePairMode: VsCpu`) so the cabinets do not time out. `PairNeverCpu` keeps a duo in the queue until other humans arrive instead.
+- Optional, off-by-default CPU fill modes also exist (`CpuStandInSeats`, `HumansTeamVsCpu`, `LoneTeamVsCpu`, and `SoloPairVsCpuSeconds` for two solos versus CPU). Solo-pair-versus-CPU is off because it left cabinets stuck on the results screen in testing.
+- A rolling fill timer waits for a full room, with a cap (`FillAfterSeconds`, `MaxFillWaitSeconds`).
+- Public `GET /status` (totals only) and `GET /players`. The server reports its version as semver plus a short git commit (for example `0.7.0+abc1234`) on those endpoints.
 
-> **Disclaimer — 2v2 matchmaking:** Matches in 2v2 modes only form when at least 4 human players are searching. The matchmaker does not add CPU partners or fill empty seats with CPUs. With fewer than 4 players, each cabinet times out after about 150 seconds, returns to practice mode, and can search again. Fes 1on1 (world 20) needs only 2 players.
->
-> **声明（2v2 匹配）：** 2v2 模式仅在至少 4 名真人玩家同时搜索时才会组局，不会使用 CPU 搭档或补位。人数不足时，各机台约 150 秒后超时并回到练习模式，可再次搜索。Fes 1on1（world 20）只需 2 名玩家。
+### Custom rooms, teams and social
 
+- Custom rooms, created or joined from the LM or the web UI, with a class range and a daily reset.
+- Online tag teams and partner invite codes.
+- Friends, incoming and outgoing requests, and a block (NG) list.
 
-## 写在最前
-基于 POC 的遗产进行改进，完善了主要的功能，但毕竟是带逆向性质的工作，与原生 Server 必然有差距，望理解
+### Connection filter
 
-## 更新日志 (v1.2.0)
+Players can ask to match Anyone, Wired or unknown, or Wired only, and can set a minimum bar rating or "same region only". The matchmaker honours this both ways.
 
-### Bugfix
-1. 修复了玩家等级被限制在 200 的 bug
-2. 移除了一些过期的功能，如战斗领航员、刷卡时胜率展示等
-3. 统一了玩家名称与自定义 Title 的输入校验，现在不再禁止半角符号的输入，也不会再做长度校验
-4. 修复了 Windows 10 的一些早期版本的兼容性问题
-5. 修正了首页的一些过期信息
-6. 计量表 UI 现在会正确显示名称，而不是形如 Gauge 1 的样式
+The server measures UDP jitter, spike and loss itself on port 28091. It does not trust a cabinet that reports wired but behaves like Wi-Fi; that counts as unknown. The 5-bar rating is computed from those probes, and Wi-Fi is capped.
 
-### Feature
-1. 完善了 tracker（加载界面时展示在名片下方的 1~3 个方框）相关的功能，现在 tracker 背景会正确随着玩家等级与机体熟练度的提升而变化，并且支持了两个副称号的设置
-2. 新增了锁定图表样式的切换功能
-3. 补齐了新增的各类素材，包括机体、贴纸、特效、机体 pose、称号、计量表等
-4. 完善了默认贴纸设置，现在默认贴纸页面也可以设置展示觉醒立绘与副背景
-5. 完善了新增机体与调整机体的下发，现在会正确展示 NEW 与 UPDATE 标签（自 v4 以来到 v13 的变更）
-6. BGM Safe Mode 更名为 Game Commentary Mode（游戏实况模式），功能仍然不变
+The filter is off by default (`ConnectionFilter.Enabled`). The probe service can be enabled on its own; the port must be open for UDP.
 
-### Unhandled（目前明确未完善的）
-1. Online 对战模式和大会模式仍未支持，本地应该用不到
+### Federation
 
-### Tips（补充说明）
-1. Game Commentary Mode（原 BGM Safe Mode），这个设置是为了直播/录制准备的（某些 BGM 可能存在版权问题？），开启这个选项会无视自定义 BGM 设置
-2. 败方通讯固定发「ありがとうございます」，所以不要问结束时自定义通讯为什么不生效
-3. 自动发送通讯的功能会无视掉战斗中的四方向自定义通讯设置，但是开幕和结束时的还是会生效
-4. 训练场设置里关于耐久值有个“Revive”（战损）选项，不能在卡片设置里设置，只能在游戏内选取
-5. 现代模式（Lite Type）是改不了键位的
-6. 操作模式有“Normal Type (Default)”和“Normal Type (Custom)”之分，想使用自定义键位请选择后者
-7. 机体贴纸设置里多了个 Sub Background 的设置，这个对应的是在开幕贴纸中显示驾驶员立绘时的那部分背景，但是美术素材复用了贴纸背景，所以卡片设置预览也直接复用了，实际效果看了就会明白的
-8. 为了增加闲鱼骗子转卖的难度，现在启动时会有弹窗提示，五秒钟自动关闭，而且不会阻塞主程序启动，所以正常使用时可以直接无视，主要起提示之用（闲鱼骗子私募了）
-9. 卡片设置网页若异常（持续白屏、旧版网页），请“清除该站点数据”（Chrome 或 Edge 浏览器 F12 进入开发者模式，右键左上角“刷新键”，选择“清空缓存并硬性重新加载”，其他浏览器自行查找方法）
-10. Tracker 设置中的部分选项（如段位、OB 场数）缺乏数据，虽然可以显示，但是具体数值不准确，是正常现象
+Opt-in signed peering (`Federation.Enabled`). Each server has a public-key identity. Both operators must list each other under `Federation.Peers`, pinned by server id.
 
-## 特别鸣谢
-- 感谢 **build** 提供的列表与图包资源
-- 感谢 **白夜白** 为完善路线模式相关内容的工作
+`Federation.SharedQueues` shares long-waiting searches so players can be matched across servers. Local players are tried first (`CrossServerAfterSeconds`). The peer API is `/fed/v1`.
+
+### Card sign-in
+
+When `HubPass.Enabled` is on, the matchmaker signs a short-lived pass at `POST /hub/pass` and publishes its public key at `GET /hub/pass-key`. A relay hub that trusts this server can let a player in with their own card, without the shared relay token. The server never sees the card's access code. Off by default.
+
+### Master server
+
+`MasterServer/` is an optional separate program (`Exvs2MasterServer`, default HTTP port 28200). It keeps a public list of matchmaking servers that chose to publish. It does not run matches or store cards.
+
+A matchmaker publishes with signed heartbeats (`MasterServer` in `server.json`, off by default). Heartbeats carry totals, public LMs and region only. The master exposes `GET /api/v1/servers` and a simple list page.
+
+### Leaderboards
+
+Class and Mix boards, with a public `/leaderboard` page. Each row is keyed by a one-way HMAC of the local card id with a per-server salt. The access code never goes into the key, and renaming the server does not reset or duplicate entries. Players can hide their name.
+
+### Regions
+
+The operator sets a server region tag (`RegionCode`: NA, EU, TWN, JP, and others listed in `docs/REGIONS.md`). Players can set their own region; the server's tag is the fallback. The tag is shown on the player list, social lists, leaderboards and the master list.
+
+### Web UI
+
+`WebUIInfinite` is a Blazor WebAssembly UI served by Server-Infinite: card login and customization, teams, friends, rooms, leaderboards, a server browser and LM picker, a first-run setup wizard, and operator settings (matchmaking, connection filter, master server, LM hub, region and game folders).
+
+### Tools
+
+- `tools/federation-sim` — runs several masters and matchmakers on loopback, with fake cabinets, to test federation. It does not touch a live server.
+- `tools/vps` — Linux VPS deploy script (see below).
+- `tools/connfilter-sim` and `tools/connfilter-livesim` — connection-filter simulations.
+- `tools/match-timeline` — match event timeline helper.
+
+More detail is in `docs/` and `ONLINE_MATCHMAKING.md`.
+
+## Build
+
+This project targets .NET 9.
+
+```bash
+# Server-Infinite (Windows)
+dotnet publish Server-Infinite/Server-Infinite.csproj -c Release
+
+# Server-Infinite (Linux)
+dotnet publish Server-Infinite/Server-Infinite.csproj -c Release -r linux-x64 -p:LinuxHost=true -p:SelfContained=true
+
+# Master server (Windows or Linux)
+dotnet publish MasterServer -c Release -r linux-x64 --self-contained false
+# or: dotnet run --project MasterServer
+
+dotnet test Tests/Matchmaking.Tests
+dotnet test Tests/MasterServer.Tests
+# Server.Tests needs Windows, or -p:LinuxHost=true
+```
+
+The default Server-Infinite HTTP port is 28080 (`Configurations/kestrel.json`).
+
+## Configuration
+
+Settings live in `Server-Infinite/Configurations/server.json` under `CardServerConfig`. Secret fields in the repo are empty. Secret files are gitignored and are created on first run or supplied by the operator. Do not commit them.
+
+Main sections:
+
+- `OnlineMatching` — enable matching, match URL, STUN, fill timers, CPU and pair policy
+- `ConnectionFilter` — player filters, bar ratings, UDP probes on port 28091
+- `Federation` — peering and shared queues; `Peers` is the list of other servers (server id, optional URL)
+- `HubPass` — card sign-in passes for a relay hub
+- `MasterServer` — publish this server to a master list
+- `Leaderboard`, `Status`, `PlayerList` — public boards, status and presence
+- `CustomRooms`, `OnlineTag`, `Friends`
+- `LmBrowser`, `LmHub` — LM list, seat browser and optional hub catalog
+- `Security` — `AccessMode` (`LanOnly` by default, `PublicMatchmaker` for an internet matchmaker, or `Open`)
+- `ServerName`, `RegionCode`
+- `GameConfigurations` — training, Fes and other game rules
+- `WebSetup` — first-run setup
+
+The master server's own settings are in `MasterServer/appsettings.json` under `Master`.
+
+## Certificates
+
+`Certificates/cert.pfx` is not in the repository. Supply your own certificate at that path; `Configurations/kestrel.json` expects it. `*.pfx` files are gitignored.
+
+## Deploying on a VPS
+
+`tools/vps/deploy.sh` builds a committed git ref of Server-Infinite for linux-x64 and installs it as the `exvs2-mm` systemd service. Pass `--host` (the VPS address is not stored in this repo) and `--ref`. Use `--bootstrap` for first-time host setup.
+
+The script does not upload or delete card databases or secret files already on the host. Existing configuration is kept unless you pass `--force-config`.
+
+For a public matchmaker, use `Security.AccessMode: PublicMatchmaker`. The internet can then reach `/match`, `/mms`, `/tag`, and any of `/status`, `/players`, `/leaderboard`, `/hub/pass` and `/fed/v1` that you have turned on. The card web UI stays local. Open UDP 3478/3479 for STUN, and UDP 28091 if connection-filter probes are enabled.
+
+See `tools/vps/README.md` for the full steps.
+
+## Credits
+
+Started from [Chiang-17/EXVS2-IB-Server](https://github.com/Chiang-17/EXVS2-IB-Server).
