@@ -42,4 +42,11 @@ public class PlayerListConfigurations
 
     /// <summary>Card-server file of per-card "hide me from the player list" choices.</summary>
     public string HiddenFile { get; set; } = "playerlist_hidden.json";
+
+    /// <summary>
+    /// [2026-11-21] Optional CIDR-to-country/region file used to resolve Auto (one "cidr,CC" or "cidr,REGION" line).
+    /// Empty = Auto cannot be detected (no chip, not the server's region). The file is supplied by the operator; this
+    /// tree does not bundle a GeoIP database (see docs/REGIONS.md for license options). Addresses are never written out.
+    /// </summary>
+    public string GeoIpFile { get; set; } = "";
 }

@@ -42,22 +42,46 @@ public static class RegionCodes
         code is { Length: > 0 and <= 8 } c && ByCode.TryGetValue(c.Trim(), out var r) ? r.Code : "";
 
     /// <summary>[2026-11-20 player region] A player's explicit "None": show no region chip for them and never fall
-    /// back to the server's region. Not a region code (Clean("none") is ""), so a server can never be "NONE".</summary>
+    /// back to a detected or server region. Not a region code (Clean("none") is ""), so a server can never be "NONE".</summary>
     public const string None = "NONE";
 
-    /// <summary>[2026-11-20 player region] A player's own choice: a canonical code, <see cref="None"/>, or "" = not set
-    /// (use the home server's region). Unknown codes are "" (fall back), never guessed.</summary>
-    public static string CleanPlayer(string? code) =>
-        code?.Trim() is { } t && t.Equals(None, StringComparison.OrdinalIgnoreCase) ? None : Clean(code);
+    /// <summary>[2026-11-21 player region] Default: show the region detected from the Client's public IP (coarse
+    /// region only). Stored and sent as "auto". Existing "not set" (empty) values mean Auto. Not a region code.</summary>
+    public const string Auto = "AUTO";
 
-    /// <summary>[2026-11-20 player region] The region a player shows: their own pick, else the server's; null = no chip
-    /// (they picked None, or neither is set).</summary>
-    public static string? Resolve(string? playerChoice, string? serverRegion) => CleanPlayer(playerChoice) switch
+    /// <summary>[2026-11-21 player region] A player's own choice: a canonical code, <see cref="None"/>, <see cref="Auto"/>,
+    /// or "" (treated as Auto). Unknown codes are "" (Auto). A server can never be "AUTO" or "NONE".</summary>
+    public static string CleanPlayer(string? code)
     {
-        None => null,
+        var t = code?.Trim();
+        if (string.IsNullOrEmpty(t)) return "";
+        if (t.Equals(None, StringComparison.OrdinalIgnoreCase)) return None;
+        if (t.Equals(Auto, StringComparison.OrdinalIgnoreCase)) return Auto;
+        return Clean(t);
+    }
+
+    /// <summary>True when the choice is Auto or not set (empty / unknown).</summary>
+    public static bool IsAuto(string? playerChoice)
+    {
+        var p = CleanPlayer(playerChoice);
+        return p.Length == 0 || p == Auto;
+    }
+
+    /// <summary>[2026-11-21 player region] The badge a player shows: their manual pick; Auto / not set uses
+    /// <paramref name="detected"/> (from the matchmaker's GeoIP of the connection, never the server's region);
+    /// None or no detection is "" (no chip).</summary>
+    public static string Shown(string? playerChoice, string? detected = null) => CleanPlayer(playerChoice) switch
+    {
+        None => "",
+        Auto or "" => Clean(detected),
         { Length: > 0 } c => c,
-        _ => Clean(serverRegion) is { Length: > 0 } s ? s : null,
+        _ => "",
     };
+
+    /// <summary>Like <see cref="Shown"/>, but null when there is no chip. The second argument is a detected Auto
+    /// region, not the matchmaking server's region.</summary>
+    public static string? Resolve(string? playerChoice, string? detected = null) =>
+        Shown(playerChoice, detected) is { Length: > 0 } s ? s : null;
 
     public static Region? Find(string? code) => Clean(code) is { Length: > 0 } c ? ByCode[c] : null;
 

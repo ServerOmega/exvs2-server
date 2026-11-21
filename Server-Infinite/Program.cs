@@ -395,9 +395,18 @@ try
     });
     // exvs2-lobbies 2026-11-18: public GET /players + card-server presence
     // [2026-11-20 region] the live config object: a region saved in Settings shows on /players at once
+    builder.Services.AddSingleton<ServerInfinite.PlayerList.IGeoRegionLookup>(sp =>
+    {
+        var path = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.GeoIpFile;
+        ServerInfinite.PlayerList.IGeoRegionLookup inner = string.IsNullOrWhiteSpace(path)
+            ? ServerInfinite.PlayerList.NullGeoRegionLookup.Instance
+            : ServerInfinite.PlayerList.CidrFileGeoRegionLookup.Load(path);
+        return new ServerInfinite.PlayerList.CachedGeoRegionLookup(inner);
+    });
     builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.PlayerPresenceStore
     {
         RegionCode = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.RegionCode,
+        Geo = sp.GetRequiredService<ServerInfinite.PlayerList.IGeoRegionLookup>(),
     });
     builder.Services.AddSingleton(sp =>
     {

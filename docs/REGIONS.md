@@ -79,3 +79,19 @@ and never rename one.
 
 LA: `NA` (America/Los_Angeles). France: `EU` (Europe/Paris). Neither is set until the new build is deployed and the
 owner saves it (or it is written to server.json during the deploy, with the owner's OK).
+
+## Auto: region from the Client's public IP
+
+As of 2026-11-21, a player's default region is **Auto**: the matchmaker maps the TCP source address of their presence report to a coarse region (NA, EU, TWN, JP, …) using the country list above. The address itself is never logged, returned on `/players` or the presence reply, or written to disk (the cache key is a hash of the address bytes). All cabs on one PC share one public IP, so they get the same Auto region.
+
+**None** still hides the chip. A manual code still wins. Auto with no lookup result shows no chip — it does **not** fall back to the matchmaking server's region (that stays on the list's top-level `region`, shown in the Client as e.g. "via TWN").
+
+### GeoIP database (operator-supplied, not bundled)
+
+Set `CardServerConfig.PlayerList.GeoIpFile` to a text file of `cidr,CC` or `cidr,REGION` lines (`#` comments allowed), for example `203.0.113.0/24,US` or `2001:db8::/32,JP`. This repository does not ship a database because the common ones need a license or attribution:
+
+1. **MaxMind GeoLite2-Country** (`.mmdb`) — accurate and widely used, but you must create a free MaxMind account and accept their license; the database cannot be redistributed here, and downloads need a license key. Convert or adapt to the CIDR file (or later, an optional MMDB reader) on the operator's machine.
+2. **DB-IP IP to Country Lite** — CC-BY 4.0, monthly updates, can be redistributed with attribution. Convert their CSV to `cidr,CC` lines.
+3. **IP2Location LITE** — free with attribution and a download account; check their redistribution terms, then convert similarly.
+
+Until a file is configured, Auto cannot be resolved and those players show no region chip (not the server's EU/TWN/NA tag).
