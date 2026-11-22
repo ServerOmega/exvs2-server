@@ -1753,22 +1753,57 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>CrossWorldTeamRooms: a lone all-human duo in a team world + exactly two all-human solos (and nobody else)
-    /// in the linked solo world -> one 4-human room.</summary>
+    /// in the linked solo world -> one 4-human room. Units may be local or federated remote tickets; a mix is an XMATCH
+    /// offer (at least one local search and one peer ticket). Same-server rooms stay local (no offer).</summary>
     private bool TryCrossWorldRoom(double now)
     {
         static bool AllHuman(Unit u) => u.Clients.All(Unit.IsHuman) && !u.Pair && !u.OneOnOne;
         static string Game(Unit u) { var p = u.BaseKey.Split('|'); return p.Length >= 4 ? $"{p[0]}|{p[1]}|{p[3]}" : u.BaseKey; }
-        foreach (var d in _queue.Where(u => u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && u.IsTeam && u.Slots == TeamSlots && AllHuman(u)).ToList())
+        bool Open(Unit u) =>
+            u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) &&
+            (u.Remote == null || (u.Remote.ExpiresAt > now && (FedMayHostWith?.Invoke(u.Remote.Home) ?? true)));
+        var visible = _queue.AsEnumerable();
+        if (FedEnabled) visible = visible.Concat(_remote.Values);
+        var open = visible.Where(Open).ToList();
+        foreach (var d in open.Where(u => u.IsTeam && u.Slots == TeamSlots && AllHuman(u)).ToList())
         {
             if (!CrossWorldOk.Contains(d.World) || !LinkedWorlds.TryGetValue(d.World, out var soloWorld) || !CrossWorldOk.Contains(soloWorld))
                 continue;
             if (d.World < soloWorld) continue;                       // 14 -> 13, 19 -> 18: d must be the team world
-            if (_queue.Any(u => !ReferenceEquals(u, d) && u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && u.World == d.World && Game(u) == Game(d))) continue;
-            var solos = _queue.Where(u => u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && u.World == soloWorld && Game(u) == Game(d)).OrderBy(u => u.Created).ToList();
+            if (open.Any(u => !ReferenceEquals(u, d) && u.World == d.World && Game(u) == Game(d))) continue;
+            var solos = open.Where(u => u.World == soloWorld && Game(u) == Game(d)).OrderBy(u => u.Created).ToList();
             if (solos.Count != 2 || !solos.All(u => !u.IsTeam && AllHuman(u))) continue;
-            Log?.Invoke($"cross-world room: team nodes=[{string.Join(",", d.NodeIds)}] ({d.WorldName}) + solos " +
-                        $"[{solos[0].Clients[0].NodeId},{solos[1].Clients[0].NodeId}] ({solos[0].WorldName}), EXPERIMENTAL");
-            MakeRoom((new List<Unit> { d }, solos), now);
+            var all = new List<Unit> { d };
+            all.AddRange(solos);
+            var anyRemote = all.Any(u => u.Remote != null);
+            if (anyRemote && (!FedEnabled || all.All(u => u.Remote != null))) continue;
+            if (anyRemote)
+            {
+                var ok = true;
+                for (var i = 0; i < all.Count && ok; i++)
+                    for (var j = i + 1; j < all.Count && ok; j++)
+                    {
+                        var a = all[i]; var b = all[j];
+                        if (a.AmIds.Overlaps(b.AmIds) || a.NodeIds.Overlaps(b.NodeIds)) { ok = false; break; }
+                        if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) { ok = false; break; }
+                        if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) ok = false;
+                    }
+                if (!ok || CooldownBlocks(all, now, out _)) continue;
+            }
+            var who = $"team nodes=[{string.Join(",", d.NodeIds)}] ({d.WorldName}) + solos " +
+                      $"[{solos[0].Clients[0].NodeId},{solos[1].Clients[0].NodeId}] ({solos[0].WorldName})";
+            if (anyRemote)
+            {
+                Log?.Invoke($"XMATCH cross-world room: {who}");
+                var clients = d.Clients.Select(c => new RoomClient(0, c))
+                    .Concat(solos.SelectMany(u => u.Clients.Select(c => new RoomClient(1, c)))).ToList();
+                Propose(all, clients, now);
+            }
+            else
+            {
+                Log?.Invoke($"cross-world room: {who}, EXPERIMENTAL");
+                MakeRoom((new List<Unit> { d }, solos), now);
+            }
             return true;
         }
         return false;
