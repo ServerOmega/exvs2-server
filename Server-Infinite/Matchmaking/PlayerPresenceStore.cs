@@ -50,6 +50,9 @@ public sealed class PresenceReport
     /// <summary>[2026-11-20 status] Optional: online results the card server saved for this card since it started. When
     /// it goes up the card's match is over, so /status stops counting the cab as in a match (old Clients never send it).</summary>
     public int? MatchesDone { get; set; }
+    /// <summary>[2026-11-21 leave] True = this card is out (cab closed / crashed / card ended). The store drops it at
+    /// once so /players and /status stop counting it; no 90 s TTL wait.</summary>
+    public bool Leave { get; set; }
 }
 
 /// <summary>
@@ -204,6 +207,20 @@ public sealed class PlayerPresenceStore
             // [2026-11-20 status] the counter rising (or restarting lower after a Client restart, when >0) = a match ended now
             if (report.MatchesDone is int md && md > 0 && md != h.MatchesDone) { h.MatchesDone = md; h.MatchEndedAt = now; }
             h.At = now;
+        }
+    }
+
+    /// <summary>
+    /// [2026-11-21 leave] The card is out now: drop its presence and remember it as gone so CardIn is false
+    /// (and /status drops the cabinet from online / in-match at once).
+    /// </summary>
+    public void Leave(uint pilotId, double now)
+    {
+        if (pilotId == 0) return;
+        lock (_gate)
+        {
+            _byPilot.Remove(pilotId);
+            _gone[pilotId] = now;
         }
     }
 

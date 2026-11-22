@@ -294,3 +294,21 @@ public class PlayerListCardTests
         }
     }
 }
+
+public class PresenceLeaveTests
+{
+    [Fact]
+    public void Presence_leave_removes_the_row_immediately()
+    {
+        var store = new PlayerPresenceStore();
+        var c = new ServerInfinite.Controllers.PresenceController(store);
+        Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(c.Post(new PresenceReport { PilotId = 90001, Name = "SIM-A" }));
+        Assert.True(store.CardIn(90001, 0, 90));
+        var left = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(c.Post(new PresenceReport { PilotId = 90001, Leave = true }));
+        var json = JsonSerializer.Serialize(left.Value);
+        Assert.Contains("\"left\":true", json.Replace(" ", ""));
+        Assert.False(store.CardIn(90001, 0, 90));
+        var list = store.Build(new Matchmaker.StatusCounts(0, 0, 0, 0), Array.Empty<LiveCabinet>(), 0, 90, 200, "t", 5, DateTime.UtcNow);
+        Assert.Empty(list.Players);
+    }
+}

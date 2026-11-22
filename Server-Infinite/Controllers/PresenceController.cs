@@ -35,6 +35,11 @@ public class PresenceController : ControllerBase
     {
         if (report is null || report.PilotId == 0) return BadRequest();
         var now = Now();
+        if (report.Leave)
+        {
+            _store.Leave(report.PilotId, now);
+            return Ok(new { ok = true, left = true });
+        }
         _store.Upsert(report, now);
         // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
         if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, connFilter = new { enabled = false } });
