@@ -72,6 +72,8 @@ public sealed class PlayerProfileStore
     public const int MaxTitleChars = 40;
     public const long MaxCount = 10_000_000;
     public const double KeepAfterSeconds = 6 * 3600;
+    /// <summary>[2026-11-22 bug hunt] How long a profile key stays with its pilot after that pilot's last report.</summary>
+    public const double ClaimSeconds = 180;
     /// <summary>Modes a profile may show win rates for (anything else is dropped).</summary>
     public static readonly string[] ModeNames = { "class-solo", "class-team", "free", "fes", "shuffle", "private", "online", "tournament", "offline", "cpu" };
 
@@ -84,6 +86,9 @@ public sealed class PlayerProfileStore
     private sealed class Entry { public JsonObject Profile = new(); public double At; public uint Pilot; }
 
     public int Count { get { lock (_gate) return _byKey.Count; } }
+
+    /// <summary>Reports that tried to use a profile key another live pilot holds (ignored).</summary>
+    public long RefusedTakeovers { get; private set; }
 
     public static string? CleanKey(string? key)
     {
@@ -105,9 +110,16 @@ public sealed class PlayerProfileStore
         var clean = Clean(profile, key);
         lock (_gate)
         {
-            if (_keyOf.TryGetValue(pilotId, out var old) && old != key) _byKey.Remove(old);
-            // a key moving to another pilot (card used on another cab) leaves the old pilot's link behind
-            if (_byKey.TryGetValue(key, out var prev) && prev.Pilot != pilotId) _keyOf.Remove(prev.Pilot);
+            if (_keyOf.TryGetValue(pilotId, out var old) && old != key) { _byKey.Remove(old); _keyOf.Remove(pilotId); }
+            if (_byKey.TryGetValue(key, out var prev) && prev.Pilot != pilotId)
+            {
+                // [2026-11-22 bug hunt] profile keys are public (player rows, seats), so a key still in use by another
+                // pilot can't be taken over: that would let any card server overwrite someone else's shared profile.
+                // A card that really moved (another card server = another pilot id) gets it once the old pilot has
+                // been quiet for ClaimSeconds.
+                if (now - prev.At < ClaimSeconds) { RefusedTakeovers++; return; }
+                _keyOf.Remove(prev.Pilot);   // the old pilot went quiet: the key moves
+            }
             _byKey[key] = new Entry { Profile = clean, At = now, Pilot = pilotId };
             _keyOf[pilotId] = key;
             Trim(now);

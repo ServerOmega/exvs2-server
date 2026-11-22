@@ -45,6 +45,29 @@ public class ProfileShareTests
     }
 
     [Fact]
+    public void AnotherPilotCannotTakeOverALiveProfileKey()
+    {
+        // [2026-11-22 bug hunt] the key is public (player rows / seats): a different pilot posting it must not
+        // overwrite the owner's profile while the owner is still reporting
+        var s = new PlayerProfileStore();
+        s.Apply(7, false, true, Sample(), 10);
+        var evil = Sample(); evil.Title = "HIJACK"; evil.Level = 9999;
+        s.Apply(8, false, true, evil, 20);
+        Assert.Equal("Ace Pilot", (string?)s.Get(Key, 21)!["title"]);
+        Assert.Equal(Key, s.KeyOf(7, 21));
+        Assert.Null(s.KeyOf(8, 21));
+        Assert.Equal(1, s.RefusedTakeovers);
+        // the owner opting out does not hand it to the other pilot either; the other pilot can share it on its next report
+        s.Apply(7, false, null, null, 100);   // heartbeat keeps the claim
+        s.Apply(8, false, true, evil, 150);
+        Assert.Equal("Ace Pilot", (string?)s.Get(Key, 151)!["title"]);
+        // a card that really moved (old pilot quiet for ClaimSeconds) takes its key with it
+        s.Apply(9, false, true, Sample(), 100 + PlayerProfileStore.ClaimSeconds + 1);
+        Assert.Equal(Key, s.KeyOf(9, 100 + PlayerProfileStore.ClaimSeconds + 2));
+        Assert.Null(s.KeyOf(7, 100 + PlayerProfileStore.ClaimSeconds + 2));
+    }
+
+    [Fact]
     public void HiddenPlayersNeverShare()
     {
         var s = new PlayerProfileStore();
