@@ -59,6 +59,7 @@ public class PresenceController : ControllerBase
                 // [2026-11-20 quality]
                 widenSteps = Steps(),
                 allowNeverWiden = _conn.Options.AllowNeverWiden,
+                strictWired = _conn.Options.AllowNeverWiden,   // [2026-11-22] honors "Wired only, no Wi-Fi ever" (older servers: absent)
                 bars = _conn.Options.Bars.FilterEnabled,
                 regionFilter = _conn.Options.RegionFilter,   // [2026-11-20 player region]
             },

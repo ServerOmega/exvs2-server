@@ -56,6 +56,7 @@ public sealed class ConnectionFilterService
             RttMs = bars > 0 ? st.RttMs : null,
             MinBars = Options.Bars.FilterEnabled ? c.Value.MinBars : 0,
             NoWiden = Options.AllowNeverWiden && c.Value.NoWiden,
+            StrictWired = Options.AllowNeverWiden && c.Value.StrictWired,
             // [2026-11-20 player region]
             Region = _presence.RegionOf(pilotId, now, PresenceTtl)?.Region,
             SameRegion = Options.RegionFilter && _presence.RegionOf(pilotId, now, PresenceTtl)?.SameRegion == true,

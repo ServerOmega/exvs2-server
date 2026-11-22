@@ -22,6 +22,9 @@ public readonly record struct PlayerConn(LinkKind Kind, ConnPref Pref)
     public double? RttMs { get; init; }
     /// <summary>[2026-11-20 quality] The player keeps their filter however long they search.</summary>
     public bool NoWiden { get; init; }
+    /// <summary>[2026-11-22] "Wired only, no Wi-Fi ever": a Wired only filter that never widens (the bars and region
+    /// filters still widen as usual unless <see cref="NoWiden"/>).</summary>
+    public bool StrictWired { get; init; }
     /// <summary>[2026-11-20 player region] The region this side matches as (player's pick, else the server's); null =
     /// None / not set / a team of mixed regions, which counts as "any".</summary>
     public string? Region { get; init; }
@@ -129,6 +132,7 @@ public static class ConnectionFilter
             any = true;
             if (m.Kind < kind) kind = m.Kind;
             var (p, mb) = Widen(m.Pref, m.MinBars, m.NoWiden ? 0 : widenLevel, steps);
+            if (m.StrictWired && m.Pref == ConnPref.WiredOnly) p = ConnPref.WiredOnly;   // [2026-11-22] never widens
             if (p > pref) pref = p;
             if (mb > minBars) minBars = mb;
             if (m.Bars < bars) bars = m.Bars;

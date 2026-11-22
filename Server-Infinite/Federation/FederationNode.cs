@@ -431,7 +431,7 @@ public sealed class FederationNode
     internal static JsonObject ConnTo(PlayerConn c) => new()
     {
         ["k"] = ConnectionFilter.Name(c.Kind), ["p"] = ConnectionFilter.Name(c.Pref), ["b"] = c.Bars, ["mb"] = c.MinBars,
-        ["rtt"] = c.RttMs, ["nw"] = c.NoWiden, ["r"] = c.Region, ["sr"] = c.SameRegion,
+        ["rtt"] = c.RttMs, ["nw"] = c.NoWiden, ["sw"] = c.StrictWired, ["r"] = c.Region, ["sr"] = c.SameRegion,
         ["s"] = ConnectionFilter.Name(c.Shown),   // [2026-11-22] shown word (older peers ignore it)
     };
 
@@ -446,6 +446,7 @@ public sealed class FederationNode
             MinBars = ConnectionFilter.CleanMinBars((int?)n["mb"]),
             RttMs = rtt is > 0 and < 5000 ? rtt : null,
             NoWiden = (bool?)n["nw"] ?? false,
+            StrictWired = (bool?)n["sw"] ?? false,
             Region = Exvs2.Master.Protocol.RegionCodes.Clean(region) is { Length: > 0 } rc ? rc : null,
             SameRegion = (bool?)n["sr"] ?? false,
             ShownKind = n["s"] is null ? null : ConnectionFilter.ParseKind((string?)n["s"]),
