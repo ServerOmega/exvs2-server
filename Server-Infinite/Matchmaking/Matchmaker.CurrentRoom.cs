@@ -37,7 +37,9 @@ public sealed record CurrentSeatView(
     [property: JsonPropertyName("pingMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PingMs = null,
     [property: JsonPropertyName("pingMaxMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PingMaxMs = null,
     [property: JsonPropertyName("pingSource"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PingSource = null,
-    [property: JsonPropertyName("serverRttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ServerRttMs = null);
+    [property: JsonPropertyName("serverRttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ServerRttMs = null,
+    // [2026-11-22 batch] this seat dropped out of the match (left out when not; older Clients ignore it)
+    [property: JsonPropertyName("dropped"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Dropped = false);
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
 /// again, the room is cancelled before anyone fetched it, the card goes out, or <see cref="Matchmaker.CurrentRoomMaxAge"/>).</summary>
@@ -48,7 +50,10 @@ public sealed record CurrentRoomView(
     [property: JsonPropertyName("ageSeconds")] double AgeSeconds,
     [property: JsonPropertyName("crossServer")] bool CrossServer,
     [property: JsonPropertyName("hostServer"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostServer,
-    [property: JsonPropertyName("seats")] IReadOnlyList<CurrentSeatView> Seats);
+    [property: JsonPropertyName("seats")] IReadOnlyList<CurrentSeatView> Seats,
+    // [2026-11-22 batch] "drop" once someone dropped out (the match is over for everyone), and how long ago (s)
+    [property: JsonPropertyName("ended"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Ended = null,
+    [property: JsonPropertyName("endedAgoSeconds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? EndedAgoSeconds = null);
 
 public sealed partial class Matchmaker
 {
@@ -76,6 +81,8 @@ public sealed partial class Matchmaker
         /// <summary>[2026-11-21 live ping] P2P RTT a Client reported (by serial key), and when (Stopwatch seconds).</summary>
         public int? GamePingMs, GamePingMaxMs;
         public double GamePingAt;
+        /// <summary>[2026-11-22 batch] Dropped out of the match (cancel after the match, or a Client's failed-battle report).</summary>
+        public bool Dropped;
     }
 
     private sealed class CurRoom
@@ -86,6 +93,9 @@ public sealed partial class Matchmaker
         public bool Cross;
         public string? Host;
         public List<CurSeat> Seats = new();
+        /// <summary>[2026-11-22 batch] "drop" when someone dropped out; when (Stopwatch seconds).</summary>
+        public string? EndReason;
+        public double EndedAt;
     }
 
     private readonly Dictionary<uint, CurRoom> _curRooms = new();
@@ -193,7 +203,7 @@ public sealed partial class Matchmaker
                     if (u.Remote is { } r)
                         list.Add(new SeatExport(c.NodeId, r.Home, key, i < r.Pubs.Length ? r.Pubs[i] : null, i < r.Conns.Length ? r.Conns[i] : PlayerConn.Default));
                     else
-                        list.Add(new SeatExport(c.NodeId, SelfHome, key, LocalProfile(am, now), LocalConn(am)));
+                        list.Add(new SeatExport(c.NodeId, SelfHome, key, LocalProfile(am, now), LocalConn(am, now)));
                 }
             return list;
         }
@@ -205,13 +215,18 @@ public sealed partial class Matchmaker
 
     private SeatProfile? LocalProfile(uint am, double now)
     {
-        if (am == 0 || ProfileOf is null) return null;
-        try { return ProfileOf(am, now); } catch (Exception) { return null; }
+        if (am == 0) return null;
+        SeatProfile? pub = null;
+        if (ProfileOf is not null) try { pub = ProfileOf(am, now); } catch (Exception) { }
+        // [2026-11-22 batch] another server's card in a team here: what its own server said (display only)
+        return pub ?? PartnerProfile(am, now)?.Pub;
     }
 
-    private PlayerConn LocalConn(uint am)
+    private PlayerConn LocalConn(uint am, double now)
     {
-        if (am == 0 || ConnectionOf is null) return PlayerConn.Default;
+        if (am == 0) return PlayerConn.Default;
+        if (IsPeerCard(am) && !HasLocalProfile(am, now) && PartnerProfile(am, now) is { } pp) return pp.Conn;
+        if (ConnectionOf is null) return PlayerConn.Default;
         try { return ConnectionOf(am); } catch (Exception) { return PlayerConn.Default; }
     }
 
@@ -248,16 +263,20 @@ public sealed partial class Matchmaker
         lock (_gate)
         {
             CurSweep(now);
-            if (!_curByAm.TryGetValue(pilotId, out var roomId) || !_curRooms.TryGetValue(roomId, out var cr)) return null;
+            _curByAm.TryGetValue(pilotId, out var roomId);
+            _curRooms.TryGetValue(roomId, out var cr);
             bool? cardIn = null;
             try { cardIn = CardIn?.Invoke(pilotId, now); } catch (Exception) { }
-            if (cardIn == false) { _curByAm.Remove(pilotId); return null; }
+            if (cardIn == false) { _curByAm.Remove(pilotId); _partnerRooms.Remove(pilotId); return null; }
+            // [2026-11-22 batch] in a team another server holds: that server's view, if newer than ours
+            if (PartnerRoomView(pilotId, cr?.At, now) is { } pv) return pv;
+            if (cr is null) return null;
             var seats = new List<CurrentSeatView>();
             foreach (var s in cr.Seats.OrderBy(s => s.Group).ThenBy(s => cr.Seats.IndexOf(s)))
             {
                 if (!s.Human) { seats.Add(new CurrentSeatView(s.Group, false, true, "cpu", null, null, false, null, 0, "unknown", "unknown", 0, 0, 0, null, null)); continue; }
                 SeatProfile? pub; PlayerConn conn;
-                if (!s.Foreign && s.AmId != 0) { pub = LocalProfile(s.AmId, now); conn = LocalConn(s.AmId); }
+                if (!s.Foreign && s.AmId != 0) { pub = LocalProfile(s.AmId, now); conn = LocalConn(s.AmId, now); }
                 else { pub = s.Pub; conn = s.Conn ?? PlayerConn.Default; }
                 var hidden = pub?.Hidden == true;
                 var home = s.Home == SelfHome ? "self" : s.Home is null ? "unknown" : "peer";
@@ -273,11 +292,12 @@ public sealed partial class Matchmaker
                     PlayerPresenceStore.NormBadge(pub?.Quality, "stable", "unstable", "unknown"),
                     hidden ? 0 : PresenceFlair.MsId(pub?.FavMsId ?? 0), hidden ? 0 : PresenceFlair.ClassId(pub?.ClassId ?? 0),
                     hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
-                    s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt));
+                    s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt, s.Dropped));
             }
             string? hostName = null;
             if (cr.Host is { } host) try { hostName = ServerName?.Invoke(host == "self" ? FedSelfId : host); } catch (Exception) { }
-            return new CurrentRoomView(cr.RoomId, cr.WorldName, cr.World, Math.Round(Math.Max(0, now - cr.At), 1), cr.Cross, hostName, seats);
+            return new CurrentRoomView(cr.RoomId, cr.WorldName, cr.World, Math.Round(Math.Max(0, now - cr.At), 1), cr.Cross, hostName, seats,
+                cr.EndReason, cr.EndReason is null ? null : Math.Round(Math.Max(0, now - cr.EndedAt), 1));
         }
     }
 

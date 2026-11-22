@@ -1040,6 +1040,8 @@ public sealed partial class Matchmaker
                 }
                 // ROOM-END: a CancelMatching from a node that is (or just was) in a fetched room
                 if (t?.Room != null) RoomEnd(t.Room.RoomId, nodeId, now, $"cancel-after-match apply={applyId}");
+                // [2026-11-22 batch] the room view marks that seat as dropped (normal ends re-enter or card out, never cancel)
+                if (t?.Room != null) CurNoteNodeDrop(t.Room.RoomId, nodeId, now);
                 else if (_lastSideByNode.TryGetValue(nodeId, out var last)) RoomEnd(last.Room, nodeId, now, $"cancel apply={applyId}");
                 return;
             }

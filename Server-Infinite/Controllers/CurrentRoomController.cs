@@ -50,6 +50,28 @@ public class CurrentRoomController : ControllerBase
         Response.Headers.CacheControl = "no-store";
         return Ok(new { ok = true, n = seats.Count });
     }
+
+    /// <summary>
+    /// [2026-11-22 batch] POST /tag/room/drop: a Client's cab saved a failed battle for this room (the game's
+    /// SaveFailedBattleLogOn). <c>pk</c> = the reporting card's per-room pilot key (must be a seat of the room),
+    /// <c>dropped</c> = the per-room pilot keys the game marked at fault (may be empty: someone dropped, unknown who).
+    /// The room view then says ended "drop" and marks those seats; other servers of the room are told. No ids.
+    /// </summary>
+    [HttpPost("drop")]
+    public IActionResult Drop([FromBody] RoomDropBody? body)
+    {
+        if (body is null || body.RoomId == 0 || body.Pk is not { Length: 16 }) return BadRequest();
+        var ok = _mm.NoteRoomDrop(body.RoomId, (body.Dropped ?? new List<string>()).Take(8).Where(x => x is { Length: 16 }).ToList(), body.Pk, Now());
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new { ok });
+    }
+}
+
+public sealed class RoomDropBody
+{
+    public uint RoomId { get; set; }
+    public string? Pk { get; set; }
+    public List<string>? Dropped { get; set; }
 }
 
 public sealed class RoomPingBody

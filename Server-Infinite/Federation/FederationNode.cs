@@ -47,6 +47,8 @@ public sealed class FedPeer
     public int DescriptorFails;
     public double TokenBucket = 0, TokenAt;
     public int TicketsIn, TicketsOut, Offers, OffersAcked, Commits, Aborts, AuthFailures;
+    /// <summary>[2026-11-22 batch] An older peer without /partners and /drop: don't ask again until then.</summary>
+    public double PartnersOffUntil;
     public double? HopRttMs
     {
         get
@@ -330,6 +332,8 @@ public sealed class FederationNode
                 "/commit" => OnCommit(p, o),
                 "/abort" => OnAbort(p, o),
                 "/status" => OnStatus(p, o),
+                "/partners" => OnPartners(p, o),   // [2026-11-22 batch] older peers answer "not found"
+                "/drop" => OnDrop(p, o),
                 _ => new JsonObject { ["error"] = "not found" },
             };
         }
@@ -598,6 +602,116 @@ public sealed class FederationNode
         await Task.WhenAll(pushes);
         StartProposals(ct);
         await ResolveReservationsAsync(ct);
+        await PartnersAsync(ct);
+        await DropsAsync(ct);
+    }
+
+    // ===================== [2026-11-22 batch] team partners from another server, and drops =====================
+
+    /// <summary>Ask each card's home about peer cards in teams here (profile + connection) and tell it their room.</summary>
+    private async Task PartnersAsync(CancellationToken ct)
+    {
+        var now = _clock();
+        var byBlock = _mm.PartnerQueries(now).GroupBy(q => q.Block).ToList();
+        if (byBlock.Count == 0) return;
+        await Task.WhenAll(byBlock.Select(async g =>
+        {
+            var p = Peers.FirstOrDefault(x => x.Enabled && x.Compatible && x.Descriptor?.WireBlock == g.Key);
+            if (p is null || p.PartnersOffUntil > now) return;
+            var items = new JsonArray();
+            foreach (var q in g.Take(16))
+                items.Add(new JsonObject { ["pilot"] = q.Pilot, ["room"] = q.Room is null ? null : PartnerRoomTo(q.Room) });
+            var (ok, reply, _) = await CallAsync(p, "/partners", new JsonObject { ["items"] = items }, _cfg.RequestTimeoutMs, ct);
+            if (!ok) { if ((string?)reply?["error"] == "not found") p.PartnersOffUntil = _clock() + 600; return; }
+            foreach (var x in (reply?["cards"] as JsonArray ?? new JsonArray()).Take(16))
+            {
+                if (x is not JsonObject o) continue;
+                uint pilot; try { pilot = (uint?)o["pilot"] ?? 0; } catch (Exception) { continue; }
+                _mm.NotePartnerProfile(g.Key, pilot, PubFrom(o["pub"]), ConnFrom(o["c"]), _clock());
+            }
+        }));
+    }
+
+    /// <summary>Home side: a peer holds teams with our cards. Answer with their profile; remember the room they're in.</summary>
+    private JsonObject OnPartners(FedPeer p, JsonObject o)
+    {
+        var now = _clock();
+        var cards = new JsonArray();
+        foreach (var x in (o["items"] as JsonArray ?? new JsonArray()).Take(16))
+        {
+            if (x is not JsonObject it) continue;
+            uint pilot; try { pilot = (uint?)it["pilot"] ?? 0; } catch (Exception) { continue; }
+            if (!_mm.IsOwnCard(pilot)) continue;
+            _mm.NotePartnerRoom(p.ServerId, pilot, PartnerRoomFrom(it["room"]), now);
+            if (_mm.OwnCardForPeer(pilot, now) is { } c)
+                cards.Add(new JsonObject { ["pilot"] = pilot, ["pub"] = PubTo(c.Pub), ["c"] = ConnTo(c.Conn) });
+        }
+        return new JsonObject { ["cards"] = cards };
+    }
+
+    private async Task DropsAsync(CancellationToken ct)
+    {
+        var notes = _mm.TakeDropNotices();
+        if (notes.Count == 0) return;
+        await Task.WhenAll(notes.Select(async n =>
+        {
+            var p = Peer(n.To);
+            if (p is null || !p.Enabled || p.PartnersOffUntil > _clock()) return;
+            var body = new JsonObject { ["roomId"] = n.RoomId, ["pks"] = new JsonArray(n.PilotKeys.Select(k => (JsonNode)JsonValue.Create(k)!).ToArray()) };
+            for (var i = 0; i < 2; i++)
+            {
+                var (ok, reply, _) = await CallAsync(p, "/drop", body, _cfg.RequestTimeoutMs, ct);
+                if (ok) return;
+                if ((string?)reply?["error"] == "not found") return;   // an older peer: its room view just won't say
+                try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+            }
+        }));
+    }
+
+    private JsonObject OnDrop(FedPeer p, JsonObject o)
+    {
+        uint roomId; try { roomId = (uint?)o["roomId"] ?? 0; } catch (Exception) { roomId = 0; }
+        var pks = (o["pks"] as JsonArray ?? new JsonArray()).Take(8).Select(x => { try { return (string?)x ?? ""; } catch (Exception) { return ""; } }).ToList();
+        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerDrop(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, pks, _clock()) };
+    }
+
+    internal static JsonObject PartnerRoomTo(PartnerRoom r) => new()
+    {
+        ["roomId"] = r.RoomId, ["world"] = r.World, ["mode"] = r.Mode, ["age"] = r.AgeSeconds, ["cross"] = r.Cross, ["host"] = r.Host,
+        ["ended"] = r.Ended, ["endedAgo"] = r.EndedAgoSeconds,
+        ["seats"] = new JsonArray(r.Seats.Take(8).Select(s => (JsonNode)new JsonObject
+        {
+            ["g"] = s.Group, ["cpu"] = s.Cpu, ["h"] = s.Home, ["pk"] = s.PilotKey, ["sk"] = s.SerialKey, ["pub"] = PubTo(s.Pub),
+            ["c"] = ConnTo(s.Conn), ["dr"] = s.Dropped, ["gp"] = s.GamePingMs, ["gpx"] = s.GamePingMaxMs,
+        }).ToArray()),
+    };
+
+    internal static PartnerRoom? PartnerRoomFrom(JsonNode? n)
+    {
+        if (n is not JsonObject o) return null;
+        try
+        {
+            var roomId = (uint?)o["roomId"] ?? 0;
+            if (roomId == 0) return null;
+            static string? Key(JsonNode? x) => (string?)x is { Length: 16 } k && k.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ? k : null;
+            static string? Srv(JsonNode? x) => (string?)x is { Length: > 0 and <= 80 } h && h.StartsWith("srv1-", StringComparison.Ordinal) ? h : null;
+            static int? Ms(JsonNode? x) => (int?)x is int v && v is >= 0 and <= 5000 ? v : null;
+            var seats = new List<PartnerSeat>();
+            foreach (var x in (o["seats"] as JsonArray ?? new JsonArray()).Take(8))
+            {
+                if (x is not JsonObject s) continue;
+                var cpu = (bool?)s["cpu"] ?? false;
+                seats.Add(new PartnerSeat(Math.Min((uint?)s["g"] ?? 0, 7), cpu, cpu ? null : Srv(s["h"]), cpu ? null : Key(s["pk"]), cpu ? null : Key(s["sk"]),
+                    cpu ? null : PubFrom(s["pub"]), cpu ? PlayerConn.Default : ConnFrom(s["c"]), !cpu && ((bool?)s["dr"] ?? false), Ms(s["gp"]), Ms(s["gpx"])));
+            }
+            var mode = (string?)o["mode"] ?? "";
+            if (mode.Length > 40 || !mode.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) mode = "";
+            var ended = (string?)o["ended"] == "drop" ? "drop" : null;
+            double? endedAgo = (double?)o["endedAgo"] is double ea && ea is >= 0 and < 86400 ? ea : null;
+            return new PartnerRoom(roomId, Math.Min((uint?)o["world"] ?? 0, 1000), mode, Math.Clamp((double?)o["age"] ?? 0, 0, 86400),
+                (bool?)o["cross"] ?? true, Srv(o["host"]), seats, ended, ended is null ? null : endedAgo);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException) { return null; }
     }
 
     /// <summary>Start offers for new proposals and send aborts for yielded / timed-out ones (each runs on its own).</summary>

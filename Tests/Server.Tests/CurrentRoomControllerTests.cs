@@ -110,4 +110,24 @@ public class CurrentRoomControllerTests
         Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestResult>(c.Ping(new RoomPingBody { RoomId = 0, Seats = new() { new RoomPingSeat { Sk = skOther, RttMs = 1 } } }));
         Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestResult>(c.Ping(null));
     }
+
+    [Fact]
+    public void Drop_report_marks_the_room_ended_and_the_seat_dropped()
+    {
+        // [2026-11-22 batch] POST /tag/room/drop
+        var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1) { StaleAfter = 1e6 };
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(911, 71001), now));
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(912, 71002), now));
+        var c = new CurrentRoomController(mm) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        var roomId = Json(c.Get("71001")).GetProperty("room").GetProperty("roomId").GetUInt32();
+        Assert.IsType<BadRequestResult>(c.Drop(new RoomDropBody { RoomId = roomId, Pk = "short" }));
+        var ok = Json(c.Drop(new RoomDropBody { RoomId = roomId, Pk = Matchmaker.SeatPilotKey(roomId, 71001), Dropped = new() { Matchmaker.SeatPilotKey(roomId, 71002) } }));
+        Assert.True(ok.GetProperty("ok").GetBoolean());
+        var room = Json(c.Get("71001")).GetProperty("room");
+        Assert.Equal("drop", room.GetProperty("ended").GetString());
+        var other = room.GetProperty("seats").EnumerateArray().Single(s => !s.GetProperty("you").GetBoolean());
+        Assert.True(other.GetProperty("dropped").GetBoolean());
+        Assert.False(room.GetProperty("seats").EnumerateArray().Single(s => s.GetProperty("you").GetBoolean()).TryGetProperty("dropped", out _));
+    }
 }
