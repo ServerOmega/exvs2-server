@@ -8,6 +8,12 @@ using ServerInfinite.Middlewares;
 using ServerInfinite.Models.Config;
 using ServerInfinite.Persistence;
 
+// [2026-11-22 tag keys] `Server-Infinite tag-keys …` manages card server keys / invite codes and exits (docs/TAG-KEYS.md).
+if (args.Length > 0 && args[0] == "tag-keys")
+{
+    Environment.Exit(ServerInfinite.Operator.TagKeysCli.Run(args[1..]));
+}
+
 Log.Logger = new LoggerConfiguration()
     .WriteTo.Console()
     .CreateBootstrapLogger();
@@ -64,7 +70,12 @@ try
     builder.Services.AddMediatR(cfg => {
         cfg.RegisterServicesFromAssembly(typeof(Program).Assembly);
     });
-    builder.Services.AddControllers(o => o.Filters.Add<ServerInfinite.Middlewares.ProtobufExceptionFilter>())
+    builder.Services.AddControllers(o =>
+        {
+            o.Filters.Add<ServerInfinite.Middlewares.ProtobufExceptionFilter>();
+            // [2026-11-22 tag keys] per-card-server keys only act for their own players
+            o.Filters.Add<ServerInfinite.Middlewares.TagKeyScopeFilter>();
+        })
         .AddProtoBufNet();
 
     builder.Services.AddDbContext<ServerDbContext>(options => 
@@ -109,6 +120,16 @@ try
         {
             OpenCodeTtl = Days(cfg.OnlineTag.OpenCodeExpiryDays),
             JoinedCodeTtl = Days(cfg.OnlineTag.JoinedCodeExpiryDays),
+        };
+    });
+    // [2026-11-22 tag keys] per-card-server keys, invite codes and pilot claims (docs/TAG-KEYS.md)
+    builder.Services.AddSingleton(sp =>
+    {
+        var t = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineTag;
+        return new ServerInfinite.Matchmaking.TagKeyStore(string.IsNullOrWhiteSpace(t.TagKeyStateFile) ? "tag_keys.json" : t.TagKeyStateFile)
+        {
+            MaxKeys = t.MaxKeys,
+            PilotClaimIdle = t.PilotClaimIdleDays > 0 ? TimeSpan.FromDays(t.PilotClaimIdleDays) : null,
         };
     });
     builder.Services.AddHttpClient("tag-invites");
@@ -572,6 +593,14 @@ try
         ServerInfinite.Matchmaking.PilotId.ServerId,
         string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http",
         string.IsNullOrEmpty(config.OnlineTag.TagSecret) ? "not set (/tag answers LAN only)" : "set");
+    {
+        var tagKeys = app.Services.GetRequiredService<ServerInfinite.Matchmaking.TagKeyStore>();
+        var access = ServerInfinite.Matchmaking.TagAccess.Parse(config.OnlineTag.TagAccess);
+        Log.Information("OnlineTag TagAccess={Access} card server keys={Keys} registration {Rate}/h per IP (burst {Burst}) state file {File}",
+            ServerInfinite.Matchmaking.TagAccess.Name(access), tagKeys.KeyCount, config.OnlineTag.RegisterPerHour,
+            config.OnlineTag.RegisterBurst, config.OnlineTag.TagKeyStateFile);
+        app.Lifetime.ApplicationStopping.Register(tagKeys.Flush);
+    }
     Log.Information("Friends: Enabled={Enabled} Mode={Mode} AutoCreateTagTeam={Auto} SendNgList={Ng} (max {NgMax})",
         config.Friends.Enabled, string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http /tag/friends",
         config.Friends.AutoCreateTagTeam, config.Friends.SendNgList, config.Friends.MaxNgListEntries);

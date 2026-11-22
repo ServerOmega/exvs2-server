@@ -314,6 +314,12 @@ Config: `CardServerConfig.Security` and `CardServerConfig.OnlineTag` in `Configu
   `/tag` answers LAN sources only. Keep the secret out of git: put it in the local `server.json` (restrict the file's
   permissions) or the environment variable `CardServerConfig__OnlineTag__TagSecret`. The startup config dump leaves
   it out. `/tag/register` keeps only codes that the given pilot created or joined.
+- **Per-card-server keys** (2026-11-22, `OnlineTag.TagAccess`, [docs/TAG-KEYS.md](docs/TAG-KEYS.md)). Instead of
+  pasting the shared secret, a card server can get its own key from `POST /tag/keys/register` and send it in the same
+  `X-Tag-Secret` header. `TagAccess` is `legacy-only` (default when missing: no keys, exactly as before), `open` (any
+  card server registers itself) or `invite` (registration needs an operator-made invite code). The shared secret keeps
+  working in every mode. Only key hashes are stored; the operator lists, revokes and resets keys and makes invite codes
+  with `Server-Infinite tag-keys …` or `/ui/operator/tag-keys`.
 - **`/match` hardening.** Cabinets call `/match` directly and send no secret, so `/match` stays public but is
   hardened. With `Security.BindMatchNodesToSourceIp` (default on), CheckMatching and CancelMatching for a node are
   honoured only from the source IP that sent that node's EntryMatching. A stranger who guesses node ids gets

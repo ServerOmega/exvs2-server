@@ -74,6 +74,10 @@ public static class NetworkAccess
 
     public static bool IsTagPath(string? path) => Under(path, "/tag");
 
+    /// <summary>[2026-11-22 tag keys] Key registration (GET /tag/keys/info, POST /tag/keys/register): needs no secret,
+    /// has its own per-IP limit.</summary>
+    public static bool IsTagKeysPath(string? path) => Under(path, "/tag/keys");
+
     /// <summary>[exvs2-lobbies 2026-11-16] The read-only global leaderboard page and its JSON (Leaderboard.PublicPage).</summary>
     public static bool IsLeaderboardPath(string? path) => Under(path, "/leaderboard");
 

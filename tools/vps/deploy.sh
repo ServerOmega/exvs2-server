@@ -55,7 +55,7 @@ if [ -z "$PUBDIR" ]; then
   echo "$SHA" > "$PUBDIR/BUILD_COMMIT"
 fi
 if [ -n "$SECRET_FILE" ] && [ ! -s "$SECRET_FILE" ]; then echo "error: --tag-secret-file $SECRET_FILE is missing or empty" >&2; exit 2; fi
-rm -f "$PUBDIR"/ServerInfinite.db* "$PUBDIR"/mms_nodeids.json "$PUBDIR"/tag_invites.json* "$PUBDIR"/tag_server_id.txt \
+rm -f "$PUBDIR"/ServerInfinite.db* "$PUBDIR"/mms_nodeids.json "$PUBDIR"/tag_invites.json* "$PUBDIR"/tag_keys.json* "$PUBDIR"/tag_server_id.txt \
   "$PUBDIR"/friends.json* "$PUBDIR"/friends_outbox.json* "$PUBDIR"/leaderboard*.json* "$PUBDIR"/leaderboard_salt.txt
 
 if [ "$BOOTSTRAP" = 1 ]; then
@@ -86,13 +86,14 @@ echo "== upload to $HOST:/opt/exvs2-mm"
 "${SSH[@]}" 'systemctl stop exvs2-mm 2>/dev/null || true
   cd /opt/exvs2-mm && ts=$(date -u +%Y%m%d-%H%M%S)
   [ -f tag_invites.json ] && cp -p tag_invites.json "tag_invites.json.bak-$ts" && echo "   backed up tag_invites.json -> tag_invites.json.bak-$ts"
+  [ -f tag_keys.json ] && cp -p tag_keys.json "tag_keys.json.bak-$ts" && chmod 600 "tag_keys.json.bak-$ts" && echo "   backed up tag_keys.json -> tag_keys.json.bak-$ts"
   [ -f friends.json ] && cp -p friends.json "friends.json.bak-$ts" && echo "   backed up friends.json -> friends.json.bak-$ts"
   [ -f leaderboard.json ] && cp -p leaderboard.json "leaderboard.json.bak-$ts" && echo "   backed up leaderboard.json -> leaderboard.json.bak-$ts"
-  find . -mindepth 1 -maxdepth 1 ! -name "ServerInfinite.db*" ! -name mms_nodeids.json ! -name "tag_invites.json*" \
+  find . -mindepth 1 -maxdepth 1 ! -name "ServerInfinite.db*" ! -name mms_nodeids.json ! -name "tag_invites.json*" ! -name "tag_keys.json*" \
     ! -name "friends.json*" ! -name "friends_outbox.json*" ! -name "leaderboard*.json*" ! -name leaderboard_salt.txt \
     ! -name tag_server_id.txt ! -name "master_server*.key" ! -name Data ! -name Logs ! -name Configurations -exec rm -rf {} +'
 tar -C "$PUBDIR" --exclude=./Configurations --exclude='./ServerInfinite.db*' --exclude=./mms_nodeids.json --exclude=./Logs \
-  --exclude='./tag_invites.json*' --exclude='./friends.json*' --exclude='./friends_outbox.json*' --exclude=./tag_server_id.txt \
+  --exclude='./tag_invites.json*' --exclude='./tag_keys.json*' --exclude='./friends.json*' --exclude='./friends_outbox.json*' --exclude=./tag_server_id.txt \
   --exclude='./leaderboard*.json*' --exclude=./leaderboard_salt.txt --exclude='./master_server*.key' --exclude=./Data \
   -czf - . | "${SSH[@]}" 'tar -C /opt/exvs2-mm --no-same-owner -xzf -'
 "${SSH[@]}" "install -d -o root -g root -m 0755 /opt/exvs2-mm/Configurations"

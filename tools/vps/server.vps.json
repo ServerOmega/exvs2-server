@@ -71,7 +71,9 @@
         },
         "OnlineTag":  {
             "OpenCodeExpiryDays":  7,
-            "JoinedCodeExpiryDays":  90
+            "JoinedCodeExpiryDays":  90,
+            "TagAccess":  "legacy-only",
+            "TagKeyStateFile":  "tag_keys.json"
         },
         "Security":  {
             "AccessMode":  "PublicMatchmaker",

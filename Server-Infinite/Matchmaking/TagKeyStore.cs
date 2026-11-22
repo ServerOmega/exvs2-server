@@ -1,0 +1,699 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ServerInfinite.Matchmaking;
+
+/// <summary>
+/// [2026-11-22 tag keys] Who may get a per-card-server key for /tag (docs/TAG-KEYS.md).
+/// <list type="bullet">
+/// <item><c>LegacyOnly</c>: no registration; only the shared OnlineTag.TagSecret (or LAN without one) works. The
+/// default when OnlineTag.TagAccess is missing, so an existing server.json behaves exactly as before.</item>
+/// <item><c>Open</c>: any card server may register and gets its own key.</item>
+/// <item><c>Invite</c>: registration needs an invite code the operator made.</item>
+/// </list>
+/// </summary>
+public enum TagAccessMode
+{
+    LegacyOnly,
+    Open,
+    Invite,
+}
+
+public static class TagAccess
+{
+    public static TagAccessMode Parse(string? s)
+    {
+        var v = (s ?? "").Trim().ToLowerInvariant().Replace("_", "-");
+        return v switch
+        {
+            "open" => TagAccessMode.Open,
+            "invite" or "invite-only" or "inviteonly" => TagAccessMode.Invite,
+            _ => TagAccessMode.LegacyOnly,   // empty / unknown = keep the old behaviour
+        };
+    }
+
+    public static string Name(TagAccessMode m) => m switch
+    {
+        TagAccessMode.Open => "open",
+        TagAccessMode.Invite => "invite",
+        _ => "legacy-only",
+    };
+}
+
+/// <summary>One per-card-server key. Only the SHA-256 of the key is kept.</summary>
+public sealed class TagKeyRecord
+{
+    public string Id { get; set; } = "";
+    public string Hash { get; set; } = "";
+    /// <summary>The card server's OnlineTag.ServerId (wire pilot prefix), 0 = the card server has none (exvs2-client).</summary>
+    public int ServerId { get; set; }
+    public string Label { get; set; } = "";
+    public DateTime CreatedUtc { get; set; }
+    public DateTime? LastSeenUtc { get; set; }
+    public bool Revoked { get; set; }
+    public DateTime? RevokedUtc { get; set; }
+    /// <summary>Id of the invite code used (invite mode), never the code itself.</summary>
+    public string? InviteId { get; set; }
+    /// <summary>Registered while presenting the shared secret: acts like the shared secret (no pilot claims).</summary>
+    public bool Trusted { get; set; }
+    /// <summary>Masked source address at registration (a.b.x.x).</summary>
+    public string? RegisteredFrom { get; set; }
+}
+
+/// <summary>One operator-made invite code. Only the SHA-256 of the code is kept; the code is shown once.</summary>
+public sealed class TagInviteCodeRecord
+{
+    public string Id { get; set; } = "";
+    public string Hash { get; set; } = "";
+    public string Note { get; set; } = "";
+    /// <summary>0 = unlimited.</summary>
+    public int MaxUses { get; set; } = 1;
+    public int Uses { get; set; }
+    public DateTime CreatedUtc { get; set; }
+    public DateTime? ExpiresUtc { get; set; }
+    public bool Revoked { get; set; }
+}
+
+/// <summary>Which key first acted for a pilot id (so an open-mode key can't act for another card server's players).</summary>
+public sealed class TagPilotClaim
+{
+    public string KeyId { get; set; } = "";
+    public DateTime LastUsedUtc { get; set; }
+}
+
+public enum TagRegisterStatus
+{
+    Ok,
+    BadRequest,
+    Closed,          // legacy-only: no registration here
+    InviteRequired,
+    InviteInvalid,
+    ServerIdTaken,
+    Revoked,
+    Full,
+}
+
+public sealed record TagRegisterResult(TagRegisterStatus Status, string? Key = null, TagKeyRecord? Record = null, bool Rotated = false)
+{
+    /// <summary>Stable machine-readable error word for the JSON reply.</summary>
+    public string? Error => Status switch
+    {
+        TagRegisterStatus.Ok => null,
+        TagRegisterStatus.BadRequest => "bad-request",
+        TagRegisterStatus.Closed => "registration-closed",
+        TagRegisterStatus.InviteRequired => "invite-required",
+        TagRegisterStatus.InviteInvalid => "invite-invalid",
+        TagRegisterStatus.ServerIdTaken => "server-id-taken",
+        TagRegisterStatus.Revoked => "revoked",
+        TagRegisterStatus.Full => "full",
+        _ => "error",
+    };
+
+    public int HttpStatus => Status switch
+    {
+        TagRegisterStatus.Ok => 200,
+        TagRegisterStatus.BadRequest => 400,
+        TagRegisterStatus.ServerIdTaken => 409,
+        TagRegisterStatus.Full => 507,
+        _ => 403,
+    };
+
+    public string Message => Status switch
+    {
+        TagRegisterStatus.Ok => "Registered.",
+        TagRegisterStatus.BadRequest => "The registration request is not valid.",
+        TagRegisterStatus.Closed => "This matchmaker does not hand out keys. Ask its operator for the shared secret.",
+        TagRegisterStatus.InviteRequired => "This matchmaker is invite-only. Enter the invite code its operator gave you.",
+        TagRegisterStatus.InviteInvalid => "That invite code is not valid, used up or expired.",
+        TagRegisterStatus.ServerIdTaken => "Another card server already registered this server id here. Ask the operator to reset it.",
+        TagRegisterStatus.Revoked => "The operator blocked this card server's key.",
+        TagRegisterStatus.Full => "This matchmaker has no room for more keys.",
+        _ => "Registration failed.",
+    };
+}
+
+/// <summary>Who made a /tag call (set by SecurityGuardMiddleware in HttpContext.Items[<see cref="ItemKey"/>]).</summary>
+public sealed record TagCaller(TagKeyRecord? Key)
+{
+    public const string ItemKey = "exvs2.tagCaller";
+    /// <summary>A per-card-server key that was not registered with the shared secret: its pilot ids are checked.</summary>
+    public bool Restricted => Key is { Trusted: false };
+}
+
+public enum TagKeyState
+{
+    Unknown,
+    Valid,
+    Revoked,
+}
+
+public enum TagPilotCheck
+{
+    Allowed,
+    ClaimedByOther,
+}
+
+/// <summary>
+/// [2026-11-22 tag keys] Per-card-server keys for the matchmaker's /tag API, invite codes and pilot claims
+/// (docs/TAG-KEYS.md). JSON-backed (atomic writes); a file changed by the <c>tag-keys</c> CLI is picked up within
+/// a couple of seconds. Thread-safe. Keys and invite codes are never stored, returned (after creation) or logged:
+/// only their SHA-256.
+/// </summary>
+public sealed class TagKeyStore
+{
+    public const string KeyPrefix = "tk1.";
+    public const string InvitePrefix = "INV-";
+    private const string InviteAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    public const int MaxLabelLength = 48;
+    public const int MaxNoteLength = 80;
+
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private sealed class State
+    {
+        public int Version { get; set; } = 1;
+        public List<TagKeyRecord> Keys { get; set; } = new();
+        public List<TagInviteCodeRecord> Invites { get; set; } = new();
+        public Dictionary<string, TagPilotClaim> PilotClaims { get; set; } = new();
+        /// <summary>Wire server ids seen on shared-secret calls (open registration can't take them).</summary>
+        public List<int> LegacyServerIds { get; set; } = new();
+    }
+
+    private readonly object _gate = new();
+    private readonly string? _path;
+    private State _s = new();
+    private DateTime _fileStamp;
+    private double _lastFileCheck = double.NegativeInfinity;
+    private bool _dirty;
+    private DateTime _lastSave = DateTime.MinValue;
+
+    public Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
+    /// <summary>Monotonic seconds, for the file-change poll. Tests replace it.</summary>
+    public Func<double> Seconds { get; set; } = () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    /// <summary>Most keys this store hands out (revoked ones count until reset). 0 = no limit.</summary>
+    public int MaxKeys { get; set; } = 2000;
+    /// <summary>A pilot claimed by a key that has not acted for it in this long may be taken by another key. Null = never.</summary>
+    public TimeSpan? PilotClaimIdle { get; set; } = TimeSpan.FromDays(30);
+    /// <summary>Last-seen / claim timestamps are written to disk at most this often (they are not worth an fsync per call).</summary>
+    public TimeSpan TouchSaveInterval { get; set; } = TimeSpan.FromMinutes(5);
+
+    public TagKeyStore(string? statePath = null)
+    {
+        _path = string.IsNullOrWhiteSpace(statePath) ? null : statePath;
+        LoadFromDisk();
+    }
+
+    public string? Path => _path;
+
+    // ------------------------------------------------------------------ keys
+
+    public static bool LooksLikeKey(string? presented) =>
+        !string.IsNullOrEmpty(presented) && presented.StartsWith(KeyPrefix, StringComparison.Ordinal);
+
+    public static string Sha256Hex(string s) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
+
+    private static bool HashEquals(string expectedHex, string presented)
+    {
+        var a = Encoding.ASCII.GetBytes(expectedHex);
+        var b = Encoding.ASCII.GetBytes(Sha256Hex(presented));
+        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
+    }
+
+    private static string? KeyIdOf(string presented)
+    {
+        if (!LooksLikeKey(presented)) return null;
+        var rest = presented.AsSpan(KeyPrefix.Length);
+        var dot = rest.IndexOf('.');
+        if (dot <= 0 || dot > 32) return null;
+        return rest[..dot].ToString();
+    }
+
+    private static string NewKey(out string id)
+    {
+        id = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
+        var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return KeyPrefix + id + "." + secret;
+    }
+
+    public static string CleanLabel(string? s, int max = MaxLabelLength)
+    {
+        var sb = new StringBuilder();
+        foreach (var ch in (s ?? "").Trim())
+        {
+            if (char.IsControl(ch)) continue;
+            sb.Append(ch);
+            if (sb.Length >= max) break;
+        }
+        return sb.ToString().Trim();
+    }
+
+    /// <summary>Valid / revoked / unknown, without touching last-seen (for the 401 reason header).</summary>
+    public TagKeyState StateOf(string? presented)
+    {
+        if (presented is null || KeyIdOf(presented) is not { } id) return TagKeyState.Unknown;
+        lock (_gate)
+        {
+            MaybeReload();
+            var rec = _s.Keys.FirstOrDefault(k => string.Equals(k.Id, id, StringComparison.Ordinal));
+            if (rec is null || !HashEquals(rec.Hash, presented)) return TagKeyState.Unknown;
+            return rec.Revoked ? TagKeyState.Revoked : TagKeyState.Valid;
+        }
+    }
+
+    /// <summary>Let a key act like the shared secret (no pilot claims), e.g. the operator's own card server.</summary>
+    public bool SetTrusted(string id, bool trusted)
+    {
+        lock (_gate)
+        {
+            MaybeReload();
+            var rec = _s.Keys.FirstOrDefault(k => k.Id == id);
+            if (rec is null) return false;
+            rec.Trusted = trusted;
+            SaveNow();
+            return true;
+        }
+    }
+
+    /// <summary>The key's record when <paramref name="presented"/> is a valid, unrevoked key; touches last-seen.</summary>
+    public TagKeyRecord? Validate(string? presented)
+    {
+        if (presented is null) return null;
+        var id = KeyIdOf(presented);
+        if (id is null) return null;
+        lock (_gate)
+        {
+            MaybeReload();
+            var rec = _s.Keys.FirstOrDefault(k => string.Equals(k.Id, id, StringComparison.Ordinal));
+            if (rec is null || rec.Revoked || !HashEquals(rec.Hash, presented)) return null;
+            var now = UtcNow();
+            if (rec.LastSeenUtc is null || now - rec.LastSeenUtc.Value > TimeSpan.FromMinutes(1))
+            {
+                rec.LastSeenUtc = now;
+                Touch();
+            }
+            return Clone(rec);
+        }
+    }
+
+    /// <summary>
+    /// Register a card server. <paramref name="presentedKey"/>: the caller's current key (same server id = rotate it).
+    /// <paramref name="presentedLegacy"/>: true when the caller showed the shared secret (the key is Trusted and may take
+    /// a server id seen on shared-secret calls).
+    /// </summary>
+    public TagRegisterResult Register(TagAccessMode mode, int serverId, string? label, string? inviteCode,
+        string? presentedKey = null, bool presentedLegacy = false, string? source = null)
+    {
+        if (serverId < 0 || serverId > PilotId.MaxServerId) return new(TagRegisterStatus.BadRequest);
+        var cleanLabel = CleanLabel(label);
+        if (cleanLabel.Length == 0) return new(TagRegisterStatus.BadRequest);
+        if (mode == TagAccessMode.LegacyOnly) return new(TagRegisterStatus.Closed);
+
+        lock (_gate)
+        {
+            MaybeReload();
+            var now = UtcNow();
+
+            // the caller's current key: rotating it never needs an invite
+            TagKeyRecord? current = null;
+            if (presentedKey is not null && KeyIdOf(presentedKey) is { } curId)
+            {
+                var r = _s.Keys.FirstOrDefault(k => k.Id == curId);
+                if (r is not null && !r.Revoked && HashEquals(r.Hash, presentedKey)) current = r;
+            }
+
+            if (serverId > 0)
+            {
+                var holder = _s.Keys.FirstOrDefault(k => k.ServerId == serverId && k != current);
+                if (holder is not null)
+                    return new(holder.Revoked ? TagRegisterStatus.Revoked : TagRegisterStatus.ServerIdTaken);
+                if (!presentedLegacy && current is null && _s.LegacyServerIds.Contains(serverId))
+                    return new(TagRegisterStatus.ServerIdTaken);
+            }
+
+            TagInviteCodeRecord? invite = null;
+            if (current is null && mode == TagAccessMode.Invite && !presentedLegacy)
+            {
+                if (string.IsNullOrWhiteSpace(inviteCode)) return new(TagRegisterStatus.InviteRequired);
+                invite = FindInvite(inviteCode, now);
+                if (invite is null) return new(TagRegisterStatus.InviteInvalid);
+            }
+
+            if (current is null && MaxKeys > 0 && _s.Keys.Count >= MaxKeys) return new(TagRegisterStatus.Full);
+
+            var key = NewKey(out var id);
+            if (current is not null)
+            {
+                // rotate: same record (claims follow the new id)
+                var oldId = current.Id;
+                current.Id = id;
+                current.Hash = Sha256Hex(key);
+                current.Label = cleanLabel;
+                current.ServerId = serverId;
+                current.LastSeenUtc = now;
+                current.Trusted |= presentedLegacy;
+                foreach (var c in _s.PilotClaims.Values)
+                    if (c.KeyId == oldId) c.KeyId = id;
+                SaveNow();
+                return new(TagRegisterStatus.Ok, key, Clone(current), Rotated: true);
+            }
+
+            var rec = new TagKeyRecord
+            {
+                Id = id, Hash = Sha256Hex(key), ServerId = serverId, Label = cleanLabel, CreatedUtc = now, LastSeenUtc = now,
+                InviteId = invite?.Id, Trusted = presentedLegacy, RegisteredFrom = source,
+            };
+            if (invite is not null) invite.Uses++;
+            _s.Keys.Add(rec);
+            SaveNow();
+            return new(TagRegisterStatus.Ok, key, Clone(rec));
+        }
+    }
+
+    public IReadOnlyList<TagKeyRecord> Keys()
+    {
+        lock (_gate)
+        {
+            MaybeReload();
+            return _s.Keys.Select(Clone).OrderBy(k => k.CreatedUtc).ToList();
+        }
+    }
+
+    public int KeyCount { get { lock (_gate) { MaybeReload(); return _s.Keys.Count(k => !k.Revoked); } } }
+
+    /// <summary>Block a key. Its server id stays taken (it can't just register again) until the operator resets it.</summary>
+    public bool Revoke(string id)
+    {
+        lock (_gate)
+        {
+            MaybeReload();
+            var rec = _s.Keys.FirstOrDefault(k => k.Id == id);
+            if (rec is null) return false;
+            if (!rec.Revoked) { rec.Revoked = true; rec.RevokedUtc = UtcNow(); }
+            DropClaims(id);
+            SaveNow();
+            return true;
+        }
+    }
+
+    /// <summary>Forget a key completely: that card server (or another one) can register its server id again.</summary>
+    public bool Reset(string id)
+    {
+        lock (_gate)
+        {
+            MaybeReload();
+            var n = _s.Keys.RemoveAll(k => k.Id == id);
+            if (n == 0) return false;
+            DropClaims(id);
+            SaveNow();
+            return true;
+        }
+    }
+
+    private void DropClaims(string keyId)
+    {
+        foreach (var p in _s.PilotClaims.Where(kv => kv.Value.KeyId == keyId).Select(kv => kv.Key).ToList())
+            _s.PilotClaims.Remove(p);
+    }
+
+    // ------------------------------------------------------------------ pilot claims
+
+    /// <summary>
+    /// A keyed (untrusted) caller acts for <paramref name="pilotId"/>. First key to do so claims it; another key is refused
+    /// while that claim is fresh (<see cref="PilotClaimIdle"/>). Pilot 0 is always allowed (it names nobody).
+    /// </summary>
+    public TagPilotCheck CheckPilot(string keyId, uint pilotId)
+    {
+        if (pilotId == 0) return TagPilotCheck.Allowed;
+        var k = pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        lock (_gate)
+        {
+            MaybeReload();
+            var now = UtcNow();
+            if (_s.PilotClaims.TryGetValue(k, out var c) && c.KeyId != keyId)
+            {
+                var holderAlive = c.KeyId == LegacyHolder || _s.Keys.Any(x => x.Id == c.KeyId && !x.Revoked);
+                var fresh = PilotClaimIdle is not { } idle || now - c.LastUsedUtc <= idle;
+                if (holderAlive && fresh) return TagPilotCheck.ClaimedByOther;
+            }
+            if (c is null || c.KeyId != keyId)
+            {
+                _s.PilotClaims[k] = new TagPilotClaim { KeyId = keyId, LastUsedUtc = now };
+                Touch();
+            }
+            else if (now - c.LastUsedUtc > TimeSpan.FromHours(1))
+            {
+                c.LastUsedUtc = now;
+                Touch();
+            }
+            return TagPilotCheck.Allowed;
+        }
+    }
+
+    /// <summary>A shared-secret caller acted for this pilot: it now belongs to "legacy" (keys can't take it while fresh).</summary>
+    public void NoteLegacyPilot(uint pilotId)
+    {
+        if (pilotId == 0) return;
+        var k = pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        lock (_gate)
+        {
+            var now = UtcNow();
+            if (_s.PilotClaims.TryGetValue(k, out var c) && c.KeyId == LegacyHolder && now - c.LastUsedUtc < TimeSpan.FromHours(1)) return;
+            _s.PilotClaims[k] = new TagPilotClaim { KeyId = LegacyHolder, LastUsedUtc = now };
+            Touch();
+        }
+    }
+
+    /// <summary>A shared-secret call carried this wire server id (e.g. a leaderboard snapshot).</summary>
+    public void NoteLegacyServerId(int serverId)
+    {
+        if (serverId <= 0) return;
+        lock (_gate)
+        {
+            if (_s.LegacyServerIds.Contains(serverId)) return;
+            _s.LegacyServerIds.Add(serverId);
+            Touch();
+        }
+    }
+
+    public const string LegacyHolder = "legacy";
+
+    /// <summary>Claims by "legacy" count as alive (the shared secret can't be revoked here).</summary>
+    public bool ReleasePilot(uint pilotId)
+    {
+        lock (_gate)
+        {
+            MaybeReload();
+            var ok = _s.PilotClaims.Remove(pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (ok) SaveNow();
+            return ok;
+        }
+    }
+
+    public int PilotClaimCount(string keyId) { lock (_gate) return _s.PilotClaims.Values.Count(c => c.KeyId == keyId); }
+
+    // ------------------------------------------------------------------ invites
+
+    public static string NormalizeInvite(string? code)
+    {
+        var letters = new string((code ?? "").ToUpperInvariant().Where(char.IsAsciiLetterOrDigit).ToArray());
+        if (letters.StartsWith("INV", StringComparison.Ordinal)) letters = letters[3..];
+        return new string(letters.Where(ch => InviteAlphabet.IndexOf(ch) >= 0).ToArray());
+    }
+
+    private TagInviteCodeRecord? FindInvite(string code, DateTime now)
+    {
+        var norm = NormalizeInvite(code);
+        if (norm.Length < 8) return null;
+        var hash = Sha256Hex(norm);
+        foreach (var inv in _s.Invites)
+        {
+            var a = Encoding.ASCII.GetBytes(inv.Hash);
+            var b = Encoding.ASCII.GetBytes(hash);
+            if (a.Length != b.Length || !CryptographicOperations.FixedTimeEquals(a, b)) continue;
+            if (inv.Revoked) return null;
+            if (inv.ExpiresUtc is { } exp && now > exp) return null;
+            if (inv.MaxUses > 0 && inv.Uses >= inv.MaxUses) return null;
+            return inv;
+        }
+        return null;
+    }
+
+    /// <summary>Make an invite code. The plain code is returned only here.</summary>
+    public (TagInviteCodeRecord Record, string Code) CreateInvite(int maxUses = 1, double days = 7, string? note = null)
+    {
+        var chars = new char[12];
+        for (int i = 0; i < chars.Length; i++) chars[i] = InviteAlphabet[RandomNumberGenerator.GetInt32(InviteAlphabet.Length)];
+        var raw = new string(chars);
+        var code = InvitePrefix + raw[..4] + "-" + raw[4..8] + "-" + raw[8..];
+        lock (_gate)
+        {
+            MaybeReload();
+            var now = UtcNow();
+            var rec = new TagInviteCodeRecord
+            {
+                Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant(),
+                Hash = Sha256Hex(raw), Note = CleanLabel(note, MaxNoteLength), MaxUses = Math.Max(0, maxUses),
+                CreatedUtc = now, ExpiresUtc = days > 0 ? now.AddDays(days) : null,
+            };
+            _s.Invites.Add(rec);
+            SaveNow();
+            return (Clone(rec), code);
+        }
+    }
+
+    public IReadOnlyList<TagInviteCodeRecord> Invites()
+    {
+        lock (_gate)
+        {
+            MaybeReload();
+            return _s.Invites.Select(Clone).OrderBy(i => i.CreatedUtc).ToList();
+        }
+    }
+
+    public bool RevokeInvite(string id)
+    {
+        lock (_gate)
+        {
+            MaybeReload();
+            var inv = _s.Invites.FirstOrDefault(i => i.Id == id);
+            if (inv is null) return false;
+            inv.Revoked = true;
+            SaveNow();
+            return true;
+        }
+    }
+
+    // ------------------------------------------------------------------ persistence
+
+    private static TagKeyRecord Clone(TagKeyRecord r) => new()
+    {
+        Id = r.Id, Hash = "", ServerId = r.ServerId, Label = r.Label, CreatedUtc = r.CreatedUtc, LastSeenUtc = r.LastSeenUtc,
+        Revoked = r.Revoked, RevokedUtc = r.RevokedUtc, InviteId = r.InviteId, Trusted = r.Trusted, RegisteredFrom = r.RegisteredFrom,
+    };
+
+    private static TagInviteCodeRecord Clone(TagInviteCodeRecord r) => new()
+    {
+        Id = r.Id, Hash = "", Note = r.Note, MaxUses = r.MaxUses, Uses = r.Uses, CreatedUtc = r.CreatedUtc, ExpiresUtc = r.ExpiresUtc,
+        Revoked = r.Revoked,
+    };
+
+    private void Touch()
+    {
+        _dirty = true;
+        if (UtcNow() - _lastSave >= TouchSaveInterval) SaveNow();
+    }
+
+    /// <summary>Write pending last-seen / claim updates (called on shutdown and by tests).</summary>
+    public void Flush()
+    {
+        lock (_gate) { if (_dirty) SaveNow(); }
+    }
+
+    private void MaybeReload()
+    {
+        if (_path is null) return;
+        var now = Seconds();
+        if (now - _lastFileCheck < 2) return;
+        _lastFileCheck = now;
+        try
+        {
+            if (!File.Exists(_path)) return;
+            var stamp = File.GetLastWriteTimeUtc(_path);
+            if (stamp != _fileStamp) LoadFromDisk();
+        }
+        catch (IOException) { }
+    }
+
+    private void LoadFromDisk()
+    {
+        if (_path is null || !File.Exists(_path)) return;
+        try
+        {
+            var json = File.ReadAllText(_path);
+            var s = JsonSerializer.Deserialize<State>(json, JsonOpts);
+            if (s is not null)
+            {
+                s.Keys ??= new();
+                s.Invites ??= new();
+                s.PilotClaims ??= new();
+                s.LegacyServerIds ??= new();
+                _s = s;
+            }
+            _fileStamp = File.GetLastWriteTimeUtc(_path);
+            _dirty = false;
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            // keep what we have; a broken file is reported by the CLI
+        }
+    }
+
+    private void SaveNow()
+    {
+        _dirty = false;
+        _lastSave = UtcNow();
+        if (_path is null) return;
+        var dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(_path));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var tmp = _path + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(_s, JsonOpts));
+        TryRestrict(tmp);
+        File.Move(tmp, _path, overwrite: true);
+        _fileStamp = File.GetLastWriteTimeUtc(_path);
+    }
+
+    private static void TryRestrict(string path)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+    }
+}
+
+/// <summary>[2026-11-22 tag keys] Which pilot ids a /tag call acts for (its own player, not the other side).</summary>
+public static class TagKeyScope
+{
+    /// <summary>Body properties naming the acting player. Targets (ToPilotId, Others …) are not listed on purpose.</summary>
+    public static readonly string[] ActingProperties = { "PilotId", "FromPilotId", "OwnerPilotId", "AmId" };
+
+    public static List<uint> ActingPilots(IEnumerable<KeyValuePair<string, object?>> args)
+    {
+        var list = new List<uint>();
+        foreach (var (name, value) in args)
+        {
+            if (value is null) continue;
+            if (string.Equals(name, "pilotId", StringComparison.OrdinalIgnoreCase))
+            {
+                if (ToPilot(value) is { } p) list.Add(p);
+                continue;
+            }
+            var t = value.GetType();
+            if (t.IsPrimitive || value is string || t.IsEnum || value is CancellationToken) continue;
+            foreach (var prop in ActingProperties)
+            {
+                var pi = t.GetProperty(prop, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                if (pi is null || !pi.CanRead) continue;
+                if (ToPilot(pi.GetValue(value)) is { } p) list.Add(p);
+            }
+        }
+        return list.Where(p => p != 0).Distinct().ToList();
+    }
+
+    private static uint? ToPilot(object? v) => v switch
+    {
+        uint u => u,
+        int i when i > 0 => (uint)i,
+        long l when l > 0 && l <= uint.MaxValue => (uint)l,
+        ulong ul when ul <= uint.MaxValue => (uint)ul,
+        string s when uint.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var u2) => u2,
+        _ => null,
+    };
+}
