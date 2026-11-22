@@ -419,8 +419,10 @@ try
         }
         return new ServerInfinite.PlayerList.CachedGeoRegionLookup(inner);
     });
+    builder.Services.AddSingleton<ServerInfinite.Matchmaking.PlayerProfileStore>();   // [2026-11-22 profiles]
     builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.PlayerPresenceStore
     {
+        ProfileKeyOf = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>().KeyOf,
         RegionCode = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.RegionCode,
         Geo = sp.GetRequiredService<ServerInfinite.PlayerList.IGeoRegionLookup>(),
     });
@@ -508,6 +510,8 @@ try
             ServerInfinite.Matchmaking.PilotId.ServerId, ServerInfinite.Matchmaking.BuildInfo.Version,
             ServerInfinite.Matchmaking.BuildInfo.CleanVersion(c.PlayerList.GameVersion) ?? ServerInfinite.Matchmaking.BuildInfo.DefaultGameVersion,
             log: m => flog.LogInformation("{Message}", m));
+        var profiles = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>();   // [2026-11-22 profiles]
+        node.LocalProfile = k => profiles.Get(k, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
         var masters = ServerInfinite.MasterList.MasterPublisher.Targets(c.MasterServer).Select(t => t.Url).ToList();
         if (f.DiscoverViaMasters && masters.Count > 0)
             node.MasterDescriptors = ServerInfinite.Federation.MasterDescriptorFetcher.For(http, masters);

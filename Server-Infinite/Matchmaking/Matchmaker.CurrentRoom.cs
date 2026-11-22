@@ -9,7 +9,11 @@ namespace ServerInfinite.Matchmaking;
 /// [2026-11-20 current room] A player's public profile for the room view (GET /tag/room/{pilotId}): name (null when the
 /// player hides from the player list), flair numbers and the relay quality word. Never ids, serials or addresses.
 /// </summary>
-public sealed record SeatProfile(string? Name, bool Hidden, uint FavMsId, uint ClassId, uint Grade, string Quality);
+public sealed record SeatProfile(string? Name, bool Hidden, uint FavMsId, uint ClassId, uint Grade, string Quality)
+{
+    /// <summary>[2026-11-22 profiles] Opaque profile key when the player shares a profile (null = not sharing / hidden).</summary>
+    public string? ProfileKey { get; init; }
+}
 
 /// <summary>[2026-11-20 current room] One seat as a host tells the other homes of a cross-server room (federation commit).</summary>
 public sealed record SeatExport(uint NodeId, string Home, string? PilotKey, SeatProfile? Pub, PlayerConn Conn);
@@ -39,7 +43,12 @@ public sealed record CurrentSeatView(
     [property: JsonPropertyName("pingSource"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PingSource = null,
     [property: JsonPropertyName("serverRttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ServerRttMs = null,
     // [2026-11-22 batch] this seat dropped out of the match (left out when not; older Clients ignore it)
-    [property: JsonPropertyName("dropped"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Dropped = false);
+    [property: JsonPropertyName("dropped"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Dropped = false)
+{
+    /// <summary>[2026-11-22 profiles] Opaque profile key when this player shares a profile (GET /tag/profile/{key}).</summary>
+    [JsonPropertyName("profileKey"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileKey { get; init; }
+}
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
 /// again, the room is cancelled before anyone fetched it, the card goes out, or <see cref="Matchmaker.CurrentRoomMaxAge"/>).</summary>
@@ -292,7 +301,8 @@ public sealed partial class Matchmaker
                     PlayerPresenceStore.NormBadge(pub?.Quality, "stable", "unstable", "unknown"),
                     hidden ? 0 : PresenceFlair.MsId(pub?.FavMsId ?? 0), hidden ? 0 : PresenceFlair.ClassId(pub?.ClassId ?? 0),
                     hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
-                    s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt, s.Dropped));
+                    s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt, s.Dropped)
+                { ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey) });
             }
             string? hostName = null;
             if (cr.Host is { } host) try { hostName = ServerName?.Invoke(host == "self" ? FedSelfId : host); } catch (Exception) { }

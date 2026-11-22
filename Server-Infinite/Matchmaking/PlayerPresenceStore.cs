@@ -57,6 +57,11 @@ public sealed class PresenceReport
     /// <summary>[2026-11-21 leave] True = this card is out (cab closed / crashed / card ended). The store drops it at
     /// once so /players and /status stop counting it; no 90 s TTL wait.</summary>
     public bool Leave { get; set; }
+    /// <summary>[2026-11-22 profiles] Optional: "Share my profile with other players". false = drop any shared profile
+    /// now; true = <see cref="Profile"/> is shared; omitted (older card servers) = no change.</summary>
+    public bool? ShareProfile { get; set; }
+    /// <summary>[2026-11-22 profiles] Optional profile summary (see <see cref="ProfileSummaryIn"/>), only with ShareProfile.</summary>
+    public ProfileSummaryIn? Profile { get; set; }
 }
 
 /// <summary>
@@ -97,7 +102,12 @@ public sealed record PlayerListRow(
     [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null,
     // [2026-11-22 batch] the last measured ping (median probe RTT, whole ms) to this server, the number the bars come
     // from; left out when not measured / bars off. Older Clients ignore it.
-    [property: JsonPropertyName("rttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RttMs = null);
+    [property: JsonPropertyName("rttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RttMs = null)
+{
+    /// <summary>[2026-11-22 profiles] Opaque profile key, only for players who share their profile (GET /tag/profile/{key}).</summary>
+    [JsonPropertyName("profileKey"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileKey { get; init; }
+}
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
 public sealed record PlayerListReply(
@@ -278,7 +288,7 @@ public sealed class PlayerPresenceStore
         {
             if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return null;
             return h.Hidden ? new SeatProfile(null, true, 0, 0, 0, h.Quality)
-                : new SeatProfile(string.IsNullOrEmpty(h.Name) ? null : h.Name, false, h.FavMsId, h.ClassId, h.ClassId > 0 ? h.Grade : 0, h.Quality);
+                : new SeatProfile(string.IsNullOrEmpty(h.Name) ? null : h.Name, false, h.FavMsId, h.ClassId, h.ClassId > 0 ? h.Grade : 0, h.Quality) { ProfileKey = PKey(pilotId, now) };
         }
     }
 
@@ -332,6 +342,15 @@ public sealed class PlayerPresenceStore
     /// shows at once). It is the reply's top-level "region" (the "via" label). It is not stamped onto player rows.</summary>
     public Func<string?>? RegionCode { get; set; }
 
+    /// <summary>[2026-11-22 profiles] Profile key of a pilot who shares a profile (null = not sharing). Set by Program.</summary>
+    public Func<uint, double, string?>? ProfileKeyOf { get; set; }
+
+    private string? PKey(uint pilot, double now)
+    {
+        if (ProfileKeyOf is null || pilot == 0) return null;
+        try { return ProfileKeyOf(pilot, now); } catch (Exception) { return null; }
+    }
+
     /// <summary>[2026-11-21] Coarse GeoIP used for Auto. Null = no detection (Auto shows no chip, not the server's region).</summary>
     public ServerInfinite.PlayerList.IGeoRegionLookup? Geo { get; set; }
 
@@ -372,7 +391,7 @@ public sealed class PlayerPresenceStore
                 }
                 if (cab.AmId != 0) used.Add(cab.AmId);
                 var row = ToRow(h, cab.State, string.IsNullOrEmpty(cab.WorldName) ? null : cab.WorldName,
-                    cab.ClassId, Measured(cab.AmId, h, now), RowRegion(h, region));
+                    cab.ClassId, Measured(cab.AmId, h, now), RowRegion(h, region)) with { ProfileKey = h is null ? null : PKey(cab.AmId, now) };
                 if (cab.State == "searching") searching.Add(row);
                 else inMatch.Add(row);
             }
@@ -380,7 +399,7 @@ public sealed class PlayerPresenceStore
             foreach (var kv in _byPilot)
             {
                 if (used.Contains(kv.Key) || kv.Value.Hidden) continue;
-                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), RowRegion(kv.Value, region)));
+                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), RowRegion(kv.Value, region)) with { ProfileKey = PKey(kv.Key, now) });
             }
 
             var all = new List<PlayerListRow>(searching.Count + inMatch.Count + idle.Count);

@@ -876,6 +876,38 @@ the server could honestly filter on; not invented.
 Operator UI: Settings → Connection filter and setup step "Connection filter" (restart needed).
 
 
+## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
+
+Clients may add an optional profile summary to `POST /tag/presence` when the player turned **Share my profile with other
+players** on (Player settings on the Client). Older Clients send neither field; older matchmakers ignore both.
+
+```json
+{ "pilotId": 1, "name": "…", "shareProfile": true,
+  "profile": { "key": "<32 hex>", "level": 120, "prestige": 2,
+    "classSolo": { "classId": 3, "grade": 4, "rate": 1234.5 }, "classTeam": { "classId": 2, "grade": 9, "rate": 800 },
+    "favorites": [1001, 1002], "topSuits": [{ "id": 1001, "uses": 40 }],
+    "modes": [{ "mode": "class-solo", "wins": 30, "losses": 20 }],
+    "title": "…", "titleId": 77, "gaugeId": 5,
+    "recent": [{ "mode": "class-solo", "win": true, "suitId": 1001 }] } }
+```
+
+- **Key**: an opaque per-card hash the Client derives just for profiles (`HMAC(card key, "exvs2-profile-v1")`, 16 bytes
+  hex). It is not the leaderboard key and not a card / pilot id, so a profile can't be joined to anything else.
+- **Validation** (`PlayerProfileStore`): bodies over 32 KiB are refused (413); level 1–9999, prestige 1–99, class 1–4,
+  grade 1–10, rate 0–100000, counts 0–10 000 000; at most 5 favorites, 5 top suits, 10 modes
+  (class-solo / class-team / free / fes / shuffle / private / online / tournament / offline / cpu), 10 recent results; title ≤ 40 printable characters (control and
+  bidi-format characters removed). Anything out of range is dropped (never clamped into a wrong id).
+- **Stored with presence**, in memory only (nothing on disk). A heartbeat without the fields keeps it; it lasts
+  6 hours after the last report so a name in a just-finished match can still be opened; at most 4096 profiles.
+- **Opt-out**: `"shareProfile": false` (or a hidden player) drops it at once.
+- **Served**: `GET /tag/profile/{key}` (card servers only: /tag secret + rate limit) → `{ ok, home: "self"|"peer", profile }`,
+  404 when not shared. `GET /players` rows and `GET /tag/room` seats carry `profileKey` only for players who share.
+- **Federation**: the key rides on the seat profile in tickets (`pub.pk`), and a server that doesn't hold a profile asks
+  its peers with the signed `/profile` call (first hit wins, re-validated, cached 60 s, misses 20 s). Older peers answer
+  "not found".
+- No stats or leaderboard changes.
+- Tests: `Tests/Matchmaking.Tests/ProfileShareTests.cs`, `Tests/Server.Tests/ProfileControllerTests.cs`.
+
 ## Public player list (2026-11-18, branch `feature/player-list`) — unit tests; not deployed
 
 `GET /players` on the matchmaker returns the same totals as `/status`, plus a privacy-safe list of players

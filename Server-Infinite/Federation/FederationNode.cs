@@ -334,6 +334,7 @@ public sealed class FederationNode
                 "/status" => OnStatus(p, o),
                 "/partners" => OnPartners(p, o),   // [2026-11-22 batch] older peers answer "not found"
                 "/drop" => OnDrop(p, o),
+                "/profile" => OnProfile(o),   // [2026-11-22 profiles]
                 _ => new JsonObject { ["error"] = "not found" },
             };
         }
@@ -461,6 +462,7 @@ public sealed class FederationNode
     internal static JsonObject? PubTo(SeatProfile? s) => s is null ? null : new JsonObject
     {
         ["nm"] = s.Hidden ? null : s.Name, ["hd"] = s.Hidden, ["ms"] = s.FavMsId, ["cl"] = s.ClassId, ["gr"] = s.Grade, ["q"] = s.Quality,
+        ["pk"] = s.Hidden ? null : s.ProfileKey,   // [2026-11-22 profiles] older peers ignore it
     };
 
     internal static SeatProfile? PubFrom(JsonNode? n)
@@ -471,7 +473,8 @@ public sealed class FederationNode
         var name = hidden ? null : TagInviteStore.CleanName((string?)o["nm"]) is { Length: > 0 } nm ? nm : null;
         var cls = PresenceFlair.ClassId(U(o["cl"]));
         return new SeatProfile(name, hidden, hidden ? 0 : PresenceFlair.MsId(U(o["ms"])), hidden ? 0 : cls, hidden || cls == 0 ? 0 : PresenceFlair.Grade(U(o["gr"])),
-            PlayerPresenceStore.NormBadge((string?)o["q"], "stable", "unstable", "unknown"));
+            PlayerPresenceStore.NormBadge((string?)o["q"], "stable", "unstable", "unknown"))
+        { ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(o["pk"] is JsonValue pk && pk.TryGetValue<string>(out var pks) ? pks : null) };
     }
 
     public static JsonArray SeatsTo(IEnumerable<SeatExport> seats)
@@ -534,6 +537,47 @@ public sealed class FederationNode
         _resolveTries.TryRemove(offer, out _);
         p.Aborts++;
         return new JsonObject { ["ok"] = true };
+    }
+
+    // ---- [2026-11-22 profiles] shared player profiles, fetched on demand by opaque profile key ----
+
+    /// <summary>This server's stored profile for a key (null = none / not sharing). Set by Program.</summary>
+    public Func<string, JsonObject?>? LocalProfile { get; set; }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (double Until, JsonObject? Profile)> _profileCache = new(StringComparer.Ordinal);
+    public const double ProfileCacheSeconds = 60, ProfileMissSeconds = 20;
+
+    private JsonObject OnProfile(JsonObject o)
+    {
+        var key = PlayerProfileStore.CleanKey((string?)o["key"]);
+        if (key is null) return new JsonObject { ["error"] = "bad key" };
+        JsonObject? prof = null;
+        try { prof = LocalProfile?.Invoke(key); } catch (Exception) { }
+        return prof is null ? new JsonObject { ["found"] = false } : new JsonObject { ["found"] = true, ["profile"] = prof };
+    }
+
+    /// <summary>
+    /// A profile shared on a peer (asked one peer at a time; first hit wins). Results are cached briefly (misses too)
+    /// so a busy profile page can't flood peers. Re-validated with the same rules as a card server's report.
+    /// </summary>
+    public async Task<JsonObject?> FetchProfileAsync(string? key, CancellationToken ct)
+    {
+        var k = PlayerProfileStore.CleanKey(key);
+        if (!_cfg.Enabled || k is null) return null;
+        var now = _clock();
+        if (_profileCache.TryGetValue(k, out var c) && c.Until > now) return (JsonObject?)c.Profile?.DeepClone();
+        if (_profileCache.Count > 2048)
+            foreach (var kv in _profileCache.Where(kv => kv.Value.Until <= now).ToList()) _profileCache.TryRemove(kv.Key, out _);
+        JsonObject? found = null;
+        foreach (var p in Peers.Where(p => p.Enabled && p.Compatible && p.Descriptor is not null))
+        {
+            var (ok, body, _) = await CallAsync(p, "/profile", new JsonObject { ["key"] = k }, Math.Min(_cfg.RequestTimeoutMs, 3000), ct);
+            if (!ok || (bool?)body?["found"] != true) continue;
+            found = PlayerProfileStore.FromPeer(body?["profile"], k);
+            if (found is not null) break;
+        }
+        _profileCache[k] = (now + (found is null ? ProfileMissSeconds : ProfileCacheSeconds), found);
+        return (JsonObject?)found?.DeepClone();
     }
 
     private JsonObject OnStatus(FedPeer p, JsonObject o)

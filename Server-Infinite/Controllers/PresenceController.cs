@@ -16,10 +16,15 @@ public class PresenceController : ControllerBase
     private readonly PlayerPresenceStore _store;
     private readonly ConnectionFilterService? _conn;
     private readonly Matchmaker? _mm;
+    private readonly PlayerProfileStore? _profiles;
 
-    public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null, Matchmaker? mm = null)
+    /// <summary>[2026-11-22 profiles] Presence bodies are small; the optional profile summary keeps them well under this.</summary>
+    public const int MaxBodyBytes = 32 * 1024;
+
+    public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null, Matchmaker? mm = null, PlayerProfileStore? profiles = null)
     {
         _store = store;
+        _profiles = profiles;
         _conn = conn;
         _mm = mm;
     }
@@ -31,8 +36,10 @@ public class PresenceController : ControllerBase
     private double? Next(double waited) => Steps().Where(x => x > waited).Select(x => (double?)x).FirstOrDefault();
 
     [HttpPost("presence")]
+    [RequestSizeLimit(MaxBodyBytes)]
     public IActionResult Post([FromBody] PresenceReport? report)
     {
+        if (HttpContext?.Request.ContentLength is > MaxBodyBytes) return StatusCode(StatusCodes.Status413PayloadTooLarge);
         if (report is null || report.PilotId == 0) return BadRequest();
         var now = Now();
         if (report.Leave)
@@ -42,6 +49,8 @@ public class PresenceController : ControllerBase
         }
         // Use the TCP peer only (never X-Forwarded-For): a spoofed header must not change Auto region.
         _store.Upsert(report, now, HttpContext?.Connection?.RemoteIpAddress);
+        // [2026-11-22 profiles] share on = store the (validated) summary; off or hidden = drop it now
+        _profiles?.Apply(report.PilotId, report.Hidden, report.ShareProfile, report.Profile, now);
         var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);
         // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
         if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, playerRegion, connFilter = new { enabled = false } });

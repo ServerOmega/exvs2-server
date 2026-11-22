@@ -1,0 +1,231 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace ServerInfinite.Matchmaking;
+
+/// <summary>
+/// [2026-11-22 profiles] Optional profile summary a card server sends on presence (POST /tag/presence "profile") when the
+/// player turned "Share my profile with other players" on. Numbers, master ids and one short title text only: never a
+/// card id, pilot id, access code, serial or address. <see cref="Key"/> is an opaque per-card hash made by the card
+/// server just for profiles (not the leaderboard key), so it can't be joined to anything else.
+/// Older card servers never send it; unknown fields are ignored.
+/// </summary>
+public sealed class ProfileSummaryIn
+{
+    public string? Key { get; set; }
+    public int? Level { get; set; }
+    public int? Prestige { get; set; }
+    public ProfileClassIn? ClassSolo { get; set; }
+    public ProfileClassIn? ClassTeam { get; set; }
+    /// <summary>The card's favorite suits (master ids, in slot order).</summary>
+    public List<long>? Favorites { get; set; }
+    /// <summary>Most used suits with how many battles each.</summary>
+    public List<ProfileSuitIn>? TopSuits { get; set; }
+    public List<ProfileModeIn>? Modes { get; set; }
+    public string? Title { get; set; }
+    public long? TitleId { get; set; }
+    public long? GaugeId { get; set; }
+    public List<ProfileResultIn>? Recent { get; set; }
+}
+
+public sealed class ProfileClassIn
+{
+    public long ClassId { get; set; }
+    public long Grade { get; set; }
+    public double Rate { get; set; }
+}
+
+public sealed class ProfileSuitIn
+{
+    public long Id { get; set; }
+    public long Uses { get; set; }
+}
+
+public sealed class ProfileModeIn
+{
+    public string? Mode { get; set; }
+    public long Wins { get; set; }
+    public long Losses { get; set; }
+}
+
+public sealed class ProfileResultIn
+{
+    public string? Mode { get; set; }
+    public bool Win { get; set; }
+    public long SuitId { get; set; }
+}
+
+/// <summary>
+/// [2026-11-22 profiles] Shared player profiles, keyed by the opaque profile key. A profile lives while its card's
+/// presence is fresh and for <see cref="KeepAfterSeconds"/> after (so a name in a just-finished match can still be
+/// opened); it is dropped at once when the player turns sharing off. Inputs are validated and size-bounded; anything
+/// out of range is dropped, never clamped into a wrong id. Thread-safe, memory only (nothing is written to disk).
+/// </summary>
+public sealed class PlayerProfileStore
+{
+    public const int MaxProfiles = 4096;
+    public const int MaxFavorites = 5;
+    public const int MaxTopSuits = 5;
+    public const int MaxModes = 10;
+    public const int MaxRecent = 10;
+    public const int MaxTitleChars = 40;
+    public const long MaxCount = 10_000_000;
+    public const double KeepAfterSeconds = 6 * 3600;
+    /// <summary>Modes a profile may show win rates for (anything else is dropped).</summary>
+    public static readonly string[] ModeNames = { "class-solo", "class-team", "free", "fes", "shuffle", "private", "online", "tournament", "offline", "cpu" };
+
+    private static readonly Regex KeyFormat = new("^[0-9a-f]{32}$", RegexOptions.CultureInvariant);
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Entry> _byKey = new(StringComparer.Ordinal);
+    private readonly Dictionary<uint, string> _keyOf = new();
+
+    private sealed class Entry { public JsonObject Profile = new(); public double At; public uint Pilot; }
+
+    public int Count { get { lock (_gate) return _byKey.Count; } }
+
+    public static string? CleanKey(string? key)
+    {
+        var k = (key ?? "").Trim().ToLowerInvariant();
+        return KeyFormat.IsMatch(k) ? k : null;
+    }
+
+    /// <summary>
+    /// Apply a presence report: share == false drops this pilot's profile; share == true with a valid profile stores it;
+    /// share null (older card servers) leaves things as they are. A hidden player never shares.
+    /// </summary>
+    public void Apply(uint pilotId, bool hidden, bool? share, ProfileSummaryIn? profile, double now)
+    {
+        if (pilotId == 0) return;
+        if (share is null && profile is null) { Touch(pilotId, now); return; }
+        if (hidden || share == false || profile is null) { Drop(pilotId); return; }
+        var key = CleanKey(profile.Key);
+        if (key is null) { Drop(pilotId); return; }
+        var clean = Clean(profile, key);
+        lock (_gate)
+        {
+            if (_keyOf.TryGetValue(pilotId, out var old) && old != key) _byKey.Remove(old);
+            // a key moving to another pilot (card used on another cab) leaves the old pilot's link behind
+            if (_byKey.TryGetValue(key, out var prev) && prev.Pilot != pilotId) _keyOf.Remove(prev.Pilot);
+            _byKey[key] = new Entry { Profile = clean, At = now, Pilot = pilotId };
+            _keyOf[pilotId] = key;
+            Trim(now);
+        }
+    }
+
+    /// <summary>Keep a sharing pilot's profile alive on a heartbeat that didn't resend it.</summary>
+    public void Touch(uint pilotId, double now)
+    {
+        lock (_gate)
+            if (_keyOf.TryGetValue(pilotId, out var k) && _byKey.TryGetValue(k, out var e)) e.At = now;
+    }
+
+    /// <summary>The player opted out (or hid): forget the profile now.</summary>
+    public void Drop(uint pilotId)
+    {
+        lock (_gate)
+        {
+            if (!_keyOf.Remove(pilotId, out var k)) return;
+            if (_byKey.TryGetValue(k, out var e) && e.Pilot == pilotId) _byKey.Remove(k);
+        }
+    }
+
+    /// <summary>Profile key a sharing pilot publishes on player rows / seats (null = not sharing).</summary>
+    public string? KeyOf(uint pilotId, double now)
+    {
+        lock (_gate)
+            return _keyOf.TryGetValue(pilotId, out var k) && _byKey.TryGetValue(k, out var e) && now - e.At <= KeepAfterSeconds ? k : null;
+    }
+
+    /// <summary>A copy of the stored profile (null = unknown, opted out or expired).</summary>
+    public JsonObject? Get(string? key, double now)
+    {
+        var k = CleanKey(key);
+        if (k is null) return null;
+        lock (_gate)
+        {
+            if (!_byKey.TryGetValue(k, out var e)) return null;
+            if (now - e.At > KeepAfterSeconds) { _byKey.Remove(k); _keyOf.Remove(e.Pilot); return null; }
+            return (JsonObject)e.Profile.DeepClone();
+        }
+    }
+
+    private void Trim(double now)
+    {
+        if (_byKey.Count <= MaxProfiles) return;
+        foreach (var kv in _byKey.Where(kv => now - kv.Value.At > KeepAfterSeconds).ToList()) { _byKey.Remove(kv.Key); _keyOf.Remove(kv.Value.Pilot); }
+        foreach (var kv in _byKey.OrderBy(kv => kv.Value.At).Take(Math.Max(0, _byKey.Count - MaxProfiles)).ToList()) { _byKey.Remove(kv.Key); _keyOf.Remove(kv.Value.Pilot); }
+    }
+
+    private static long Count0(long v) => v is >= 0 and <= MaxCount ? v : 0;
+
+    public static string? CleanMode(string? m)
+    {
+        var v = (m ?? "").Trim().ToLowerInvariant();
+        return ModeNames.Contains(v) ? v : null;
+    }
+
+    /// <summary>Printable text only, no control / format characters, at most <see cref="MaxTitleChars"/> characters.</summary>
+    public static string CleanText(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return "";
+        var sb = new System.Text.StringBuilder();
+        var n = 0;
+        var e = StringInfo.GetTextElementEnumerator(s.Trim());
+        while (e.MoveNext() && n < MaxTitleChars)
+        {
+            var t = e.GetTextElement();
+            if (t.Any(c => char.IsControl(c) || CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)) continue;
+            sb.Append(t);
+            n++;
+        }
+        return sb.ToString().Trim();
+    }
+
+    private static JsonObject? Class(ProfileClassIn? c)
+    {
+        if (c is null) return null;
+        var id = PresenceFlair.ClassId(c.ClassId);
+        if (id == 0) return null;
+        var rate = double.IsFinite(c.Rate) && c.Rate is >= 0 and <= 100_000 ? Math.Round(c.Rate, 2) : 0;
+        return new JsonObject { ["classId"] = id, ["grade"] = PresenceFlair.Grade(c.Grade), ["rate"] = rate };
+    }
+
+    /// <summary>The stored (and served) form. Only fields that passed validation; all others are left out.</summary>
+    public static JsonObject Clean(ProfileSummaryIn p, string key)
+    {
+        var o = new JsonObject { ["key"] = key };
+        if (p.Level is int lv && lv is > 0 and <= 9999) o["level"] = lv;
+        if (p.Prestige is int pr && pr is > 0 and <= 99) o["prestige"] = pr;
+        if (Class(p.ClassSolo) is { } cs) o["classSolo"] = cs;
+        if (Class(p.ClassTeam) is { } ct) o["classTeam"] = ct;
+        var fav = (p.Favorites ?? new()).Select(PresenceFlair.MsId).Where(x => x > 0).Distinct().Take(MaxFavorites).ToList();
+        if (fav.Count > 0) o["favorites"] = new JsonArray(fav.Select(x => (JsonNode)x).ToArray());
+        var top = (p.TopSuits ?? new()).Where(s => s is not null).Select(s => (Id: PresenceFlair.MsId(s.Id), Uses: Count0(s.Uses)))
+            .Where(s => s.Id > 0 && s.Uses > 0).GroupBy(s => s.Id).Select(g => g.First()).Take(MaxTopSuits).ToList();
+        if (top.Count > 0) o["topSuits"] = new JsonArray(top.Select(s => (JsonNode)new JsonObject { ["id"] = s.Id, ["uses"] = s.Uses }).ToArray());
+        var modes = (p.Modes ?? new()).Where(m => m is not null).Select(m => (Mode: CleanMode(m.Mode), W: Count0(m.Wins), L: Count0(m.Losses)))
+            .Where(m => m.Mode is not null && m.W + m.L > 0).GroupBy(m => m.Mode).Select(g => g.First()).Take(MaxModes).ToList();
+        if (modes.Count > 0) o["modes"] = new JsonArray(modes.Select(m => (JsonNode)new JsonObject { ["mode"] = m.Mode, ["wins"] = m.W, ["losses"] = m.L }).ToArray());
+        if (CleanText(p.Title) is { Length: > 0 } title) o["title"] = title;
+        if (p.TitleId is long ti && ti is > 0 and <= PresenceFlair.MaxMsId) o["titleId"] = ti;
+        if (p.GaugeId is long gi && gi is > 0 and <= PresenceFlair.MaxMsId) o["gaugeId"] = gi;
+        var recent = (p.Recent ?? new()).Where(r => r is not null && CleanMode(r.Mode) is not null).Take(MaxRecent)
+            .Select(r => (JsonNode)new JsonObject { ["mode"] = CleanMode(r.Mode), ["win"] = r.Win, ["suitId"] = PresenceFlair.MsId(r.SuitId) }).ToArray();
+        if (recent.Length > 0) o["recent"] = new JsonArray(recent);
+        return o;
+    }
+
+    /// <summary>Re-validate a profile that came from a federation peer (same rules as a card server's).</summary>
+    public static JsonObject? FromPeer(JsonNode? n, string key)
+    {
+        if (n is not JsonObject o || CleanKey((string?)o["key"]) != key) return null;
+        try
+        {
+            var p = System.Text.Json.JsonSerializer.Deserialize<ProfileSummaryIn>(o.ToJsonString(), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { MaxDepth = 8 });
+            return p is null ? null : Clean(p, key);
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+}
