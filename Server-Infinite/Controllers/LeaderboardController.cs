@@ -64,6 +64,15 @@ public class LeaderboardTagController : ControllerBase
         {
             return BadRequest(new { ok = false, error = "snapshot is not valid JSON." });
         }
+        // [2026-11-22 tag keys] a card server key submits only its own server id's snapshot (Full = true would
+        // otherwise wipe another server's rows); shared-secret submitters mark their id as taken
+        if (submission is not null && HttpContext.Items[TagCaller.ItemKey] is TagCaller caller)
+        {
+            if (caller.Key is { } key && (key.ServerId <= 0 || submission.ServerId != (uint)key.ServerId))
+                return StatusCode(403, new { ok = false, error = "server-id-mismatch",
+                    message = "This card server's key was registered for another server id." });
+            if (caller.Key is null) HttpContext.RequestServices.GetService<TagKeyStore>()?.NoteLegacyServerId((int)Math.Min(submission.ServerId, int.MaxValue));
+        }
         var r = _store.Submit(submission);
         return StatusCode(r.Status, r);
     }

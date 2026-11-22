@@ -1,0 +1,112 @@
+# Per-card-server keys for `/tag` (2026-11-22)
+
+Friends, custom rooms, partner codes, leaderboards, profiles, presence and the current-room view all live on the
+matchmaker's `/tag` API. Until now every card server had to paste the matchmaker's one shared secret
+(`OnlineTag.TagSecret`). Per-card-server keys make that optional: a card server asks the matchmaker for **its own key**,
+saves it out of sight, and sends it in the same `X-Tag-Secret` header. Plain matching (`/match`, `/mms`) never needed
+either and is unchanged.
+
+## Choosing who may get a key: `OnlineTag.TagAccess`
+
+| Value | Who gets a key | Use it for |
+|---|---|---|
+| `legacy-only` | Nobody. Only the shared secret works (or LAN without one). | The default when the setting is missing, so an existing `server.json` behaves exactly as before. |
+| `open` | Any card server that asks. | A public matchmaker. Recommended for a new install (the shipped `Configurations/server.json` sets it). |
+| `invite` | A card server with an invite code the operator made. | A private / invite-only matchmaker. |
+
+The shared secret keeps working in **every** mode, so existing card servers don't break. In `open` and `invite` modes
+`/tag` accepts either the shared secret or a valid, unrevoked key. In `legacy-only` keys are refused (401).
+
+Related settings (all under `CardServerConfig.OnlineTag`):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `TagKeyStateFile` | `tag_keys.json` | Key hashes, invite-code hashes and pilot claims. Never plain keys or codes. Written 0600 on Linux. |
+| `RegisterPerHour` / `RegisterBurst` | 10 / 3 | Registrations per source IP (POST `/tag/keys/register`). Over it: 429, `Retry-After: 600`. |
+| `MaxKeys` | 2000 | Most keys handed out (revoked ones count until reset). Over it: 507 `full`. |
+| `PilotClaimIdleDays` | 30 | See "A key only acts for its own players" (0 = a claim never expires). |
+| `InviteDefaultUses` / `InviteDefaultDays` | 1 / 7 | Defaults for a new invite code (0 uses = unlimited, 0 days = never expires). |
+
+## The API (no secret needed for these)
+
+- `GET /tag/keys/info` → `{ "mode": "open" | "invite" | "legacy-only", "version": 1 }`
+- `POST /tag/keys/register` with `{ "serverId": 0, "label": "My shop", "invite": "INV-…" (invite mode) }`
+  → `200 { "ok": true, "key": "tk1.<id>.<secret>", "keyId": "<id>", "serverId": 0 }`. The key appears in this
+  reply only. Errors are `{ "ok": false, "error": …, "message": … }`:
+  `invite-required` / `invite-invalid` / `registration-closed` / `revoked` (403), `server-id-taken` (409),
+  `bad-request` (400), `full` (507), and 429 from the rate limit.
+  - `serverId` is the card server's `OnlineTag.ServerId` (Server-Infinite card servers, 1..4000) or 0 (exvs2-client,
+    which has none). A non-zero id is first come, first served; an id already seen on shared-secret calls (from a
+    leaderboard snapshot) can only be registered by a caller that also sends the shared secret.
+  - Sending your **current key** in `X-Tag-Secret` rotates it (new key, old one stops; no invite needed).
+  - Sending the **shared secret** in `X-Tag-Secret` gives a *trusted* key (no invite needed, no pilot checks): the way
+    an operator's own card servers move from the shared secret to keys.
+- `GET /tag/keys/check` with the key in `X-Tag-Secret` → `{ "state": "valid" | "revoked" | "unknown" | "shared" }`.
+  A card server whose `/tag` calls get 401 uses it to decide whether to register again (`unknown`, e.g. after a reset)
+  or stop (`revoked`).
+
+Every 401 from `/tag` in `open` / `invite` mode carries `X-Tag-Key: missing | unknown | revoked`.
+
+## A key only acts for its own players
+
+With the shared secret, only people the operator trusted could call `/tag`. In `open` mode anyone can get a key, so a
+key (unless trusted) may only act for pilots no other card server is using:
+
+- The first key to act for a pilot id (the *acting* player of a call: `pilotId` in the path, or `PilotId`,
+  `FromPilotId`, `OwnerPilotId`, `AmId` in the body) claims it. Another key acting for that pilot gets
+  `403 { "error": "pilot-claimed" }` with `X-Tag-Key: pilot-claimed` (card servers don't read that as "secret rejected").
+  Targets of a call (who you send a friend request **to**, room members, …) are not checked.
+- Pilots used through the shared secret are claimed for "legacy" the same way.
+- A claim lapses after `PilotClaimIdleDays` without use, when its key is revoked or reset, or when the operator
+  releases it (`tag-keys release-pilot <pilotId>`), e.g. after a player moved their card to another card server.
+- A keyed leaderboard snapshot must carry the key's own non-zero `serverId` (403 `server-id-mismatch` otherwise), so a
+  key can never replace another server's rows.
+
+Card edits are not part of `/tag` at all: they stay on the card's own card server with its existing ownership rules,
+and a key never lets anyone edit another player's card. Stats are untouched by keys; switching servers doesn't change
+any pilot id.
+
+## Operator tools
+
+Command line (run in the matchmaker's folder; edits `tag_keys.json`, a running server picks it up within ~2 s):
+
+```
+Server-Infinite tag-keys mode
+Server-Infinite tag-keys list
+Server-Infinite tag-keys revoke <keyId>        # blocks it; its server id stays taken until reset
+Server-Infinite tag-keys reset <keyId>         # forgets it; that card server can register again
+Server-Infinite tag-keys trust <keyId>         # acts like the shared secret (no pilot checks); untrust to undo
+Server-Infinite tag-keys release-pilot <pilotId>
+Server-Infinite tag-keys invite create [--uses N] [--days D] [--note text]   # prints the code once
+Server-Infinite tag-keys invite list
+Server-Infinite tag-keys invite revoke <inviteId>
+```
+
+On Linux: `dotnet Server-Infinite.dll tag-keys …` or `./Server-Infinite tag-keys …` (add `--file path` for another
+state file).
+
+HTTP (operator only, same rule as the other operator pages; LAN-only under `PublicMatchmaker`):
+`GET /ui/operator/tag-keys`, `POST /ui/operator/tag-keys/{id}/revoke|reset|trust[?on=false]`,
+`POST /ui/operator/tag-keys/pilots/{pilot}/release`, `POST /ui/operator/tag-keys/invites { uses, days, note }`,
+`POST /ui/operator/tag-keys/invites/{id}/revoke`. Lists never include keys, codes or hashes.
+
+Open mode can't stop someone from simply registering again after a revoke (they get a new key); the per-IP limit slows
+that down. If it becomes a problem, switch to `invite`.
+
+## Logging
+
+Keys and invite codes are never logged. Log lines (`TAG-KEY …`) carry the key id, server id, label and the masked
+source address only. The startup line says `OnlineTag TagAccess=… card server keys=N`.
+
+## Federation
+
+Each matchmaker validates only its own keys; keys are not shared between servers. Federation between matchmakers keeps
+its own signed peer trust (docs/FEDERATION.md) and is unchanged. A card server that switches to another matchmaker
+gets a separate key from it.
+
+## Moving an existing matchmaker to keys
+
+1. Deploy this build with the existing `server.json`: nothing changes (`legacy-only`).
+2. Set `"TagAccess": "open"` (or `"invite"`) under `OnlineTag` and restart. Keep `TagSecret` as it is so card servers
+   with the pasted secret keep working.
+3. Optional, later: once every card server has its own key, remove the shared secret.

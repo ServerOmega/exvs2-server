@@ -11,6 +11,8 @@ namespace ServerInfinite.Middlewares;
 /// <list type="number">
 /// <item>Source filter (Security.AccessMode): LanOnly / PublicMatchmaker / Open. Refused requests get 403 with no body.</item>
 /// <item>/tag shared secret (OnlineTag.TagSecret, header X-Tag-Secret): 401 without it. No secret configured = LAN-only /tag.</item>
+/// <item>[2026-11-22 tag keys] Or a per-card-server key (OnlineTag.TagAccess open / invite, docs/TAG-KEYS.md) in the
+/// same header. /tag/keys (registration) needs neither and has its own per-IP bucket.</item>
 /// <item>Per source IP token buckets for /match + /mms and for /tag: 429 when exceeded.</item>
 /// </list>
 /// The connection's remote address is used as is; X-Forwarded-For is never trusted.
@@ -36,10 +38,17 @@ public sealed class SecurityGuardMiddleware
     private readonly IpRateLimiter _fedLimiter;
     private readonly bool _publicHubPass;
     private readonly IpRateLimiter _hubPassLimiter;
+    private readonly ServerInfinite.Matchmaking.TagKeyStore? _keys;
+    private readonly ServerInfinite.Matchmaking.TagAccessMode _tagAccess;
+    private readonly IpRateLimiter _registerLimiter;
     private readonly IpRateLimiter _warnLimiter = new(6, 3);   // at most a few "refused" lines per source per minute
 
-    public SecurityGuardMiddleware(RequestDelegate next, IOptions<CardServerConfig> options, ILogger<SecurityGuardMiddleware> log)
+    public SecurityGuardMiddleware(RequestDelegate next, IOptions<CardServerConfig> options, ILogger<SecurityGuardMiddleware> log,
+        ServerInfinite.Matchmaking.TagKeyStore? keys = null)
     {
+        _keys = keys;
+        _tagAccess = ServerInfinite.Matchmaking.TagAccess.Parse(options.Value.OnlineTag.TagAccess);
+        _registerLimiter = IpRateLimiter.PerHour(options.Value.OnlineTag.RegisterPerHour, Math.Max(1, options.Value.OnlineTag.RegisterBurst));
         _next = next;
         _log = log;
         var cfg = options.Value;
@@ -80,13 +89,50 @@ public sealed class SecurityGuardMiddleware
         }
 
         var isTag = NetworkAccess.IsTagPath(path);
+        if (isTag && NetworkAccess.IsTagKeysPath(path))
+        {
+            // [2026-11-22 tag keys] registration: no secret needed; registrations (POST) have their own hourly bucket
+            if (HttpMethods.IsPost(context.Request.Method) && !(_exemptLoopback && NetworkAccess.IsLoopback(ip)) &&
+                !_registerLimiter.TryAcquire(ip?.ToString() ?? "?", now))
+            {
+                context.Response.Headers["Retry-After"] = "600";
+                Refuse(context, StatusCodes.Status429TooManyRequests, ip, "/tag/keys registration rate limit", now);
+                return;
+            }
+            if (!_tagLimiter.TryAcquire(ip?.ToString() ?? "?", now) && !(_exemptLoopback && NetworkAccess.IsLoopback(ip)))
+            {
+                context.Response.Headers["Retry-After"] = "5";
+                Refuse(context, StatusCodes.Status429TooManyRequests, ip, "/tag rate limit", now);
+                return;
+            }
+            await _next(context);
+            return;
+        }
         if (isTag)
         {
             var presented = context.Request.Headers[NetworkAccess.TagSecretHeader].ToString();
-            if (!NetworkAccess.TagAuthorized(_secret, presented, ip, _extra))
+            if (_keys is not null && _tagAccess != ServerInfinite.Matchmaking.TagAccessMode.LegacyOnly &&
+                ServerInfinite.Matchmaking.TagKeyStore.LooksLikeKey(presented))
             {
+                var rec = _keys.Validate(presented);
+                if (rec is null)
+                {
+                    // tells the card server whether to register again (unknown) or that it is blocked (revoked); never echoes the key
+                    context.Response.Headers["X-Tag-Key"] = _keys.StateOf(presented) == ServerInfinite.Matchmaking.TagKeyState.Revoked ? "revoked" : "unknown";
+                    Refuse(context, StatusCodes.Status401Unauthorized, ip, "/tag with an unknown or revoked card server key", now);
+                    return;
+                }
+                context.Items[ServerInfinite.Matchmaking.TagCaller.ItemKey] = new ServerInfinite.Matchmaking.TagCaller(rec);
+            }
+            else if (!NetworkAccess.TagAuthorized(_secret, presented, ip, _extra))
+            {
+                if (_tagAccess != ServerInfinite.Matchmaking.TagAccessMode.LegacyOnly) context.Response.Headers["X-Tag-Key"] = "missing";
                 Refuse(context, StatusCodes.Status401Unauthorized, ip, "/tag without a valid shared secret", now);
                 return;
+            }
+            else
+            {
+                context.Items[ServerInfinite.Matchmaking.TagCaller.ItemKey] = new ServerInfinite.Matchmaking.TagCaller(null);
             }
         }
 

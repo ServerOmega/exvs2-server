@@ -1,0 +1,407 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using ServerInfinite.Controllers;
+using ServerInfinite.Controllers.UI;
+using ServerInfinite.Matchmaking;
+using ServerInfinite.Middlewares;
+using ServerInfinite.Models.Config;
+using ServerInfinite.Operator;
+using Xunit;
+
+namespace Server.Tests;
+
+// [2026-11-22 tag keys] SecurityGuardMiddleware + /tag/keys + TagKeyScopeFilter + operator API + CLI (docs/TAG-KEYS.md)
+public class TagKeysTests : IDisposable
+{
+    private const string Shared = "unit-test-shared-secret-not-real-123";
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "tagkeys-srv-" + Guid.NewGuid().ToString("N"));
+    private readonly TagKeyStore _store;
+
+    public TagKeysTests()
+    {
+        Directory.CreateDirectory(_dir);
+        _store = new TagKeyStore(Path.Combine(_dir, "tag_keys.json"));
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, true); } catch { }
+    }
+
+    private static CardServerConfig Cfg(string access, string secret = Shared, int perHour = 10, int burst = 3)
+    {
+        var c = new CardServerConfig();
+        c.Security.AccessMode = "PublicMatchmaker";
+        c.OnlineTag.TagAccess = access;
+        c.OnlineTag.TagSecret = secret;
+        c.OnlineTag.RegisterPerHour = perHour;
+        c.OnlineTag.RegisterBurst = burst;
+        return c;
+    }
+
+    private sealed record Hit(int Status, bool Reached, TagCaller? Caller, string? KeyHeader);
+
+    private async Task<Hit> Send(CardServerConfig cfg, string path, string? header = null, string method = "GET", string ip = "198.51.100.20")
+    {
+        var reached = false;
+        TagCaller? caller = null;
+        var mw = new SecurityGuardMiddleware(ctx =>
+        {
+            reached = true;
+            caller = ctx.Items[TagCaller.ItemKey] as TagCaller;
+            return Task.CompletedTask;
+        }, Options.Create(cfg), NullLogger<SecurityGuardMiddleware>.Instance, _store);
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Path = path;
+        ctx.Request.Method = method;
+        ctx.Connection.RemoteIpAddress = IPAddress.Parse(ip);
+        if (header is not null) ctx.Request.Headers["X-Tag-Secret"] = header;
+        await mw.InvokeAsync(ctx);
+        return new Hit(ctx.Response.StatusCode, reached, caller, ctx.Response.Headers["X-Tag-Key"].FirstOrDefault());
+    }
+
+    // ---- middleware ----
+
+    [Fact]
+    public async Task SharedSecretKeepsWorkingInEveryMode()
+    {
+        foreach (var mode in new[] { "legacy-only", "open", "invite" })
+        {
+            var h = await Send(Cfg(mode), "/tag/friends/1", Shared);
+            Assert.True(h.Reached, mode);
+            Assert.NotNull(h.Caller);
+            Assert.Null(h.Caller!.Key);
+            Assert.False((await Send(Cfg(mode), "/tag/friends/1", "wrong")).Reached);
+        }
+    }
+
+    [Fact]
+    public async Task OwnKeyIsAcceptedOnTag_UnknownAndRevokedAreRefusedWithAReason()
+    {
+        var r = _store.Register(TagAccessMode.Open, 0, "Shop", null);
+        var ok = await Send(Cfg("open"), "/tag/presence", r.Key, "POST");
+        Assert.True(ok.Reached);
+        Assert.Equal(r.Record!.Id, ok.Caller!.Key!.Id);
+        Assert.True(ok.Caller.Restricted);
+
+        var bogus = await Send(Cfg("open"), "/tag/presence", "tk1.abcdef012345.nope", "POST");
+        Assert.Equal(401, bogus.Status);
+        Assert.Equal("unknown", bogus.KeyHeader);
+
+        _store.Revoke(r.Record.Id);
+        var rev = await Send(Cfg("open"), "/tag/presence", r.Key, "POST");
+        Assert.Equal(401, rev.Status);
+        Assert.Equal("revoked", rev.KeyHeader);
+
+        var none = await Send(Cfg("open"), "/tag/presence", null, "POST");
+        Assert.Equal(401, none.Status);
+        Assert.Equal("missing", none.KeyHeader);
+    }
+
+    [Fact]
+    public async Task KeysDoNotWorkInLegacyOnlyMode()
+    {
+        var r = _store.Register(TagAccessMode.Open, 0, "Shop", null);
+        var h = await Send(Cfg("legacy-only"), "/tag/presence", r.Key, "POST");
+        Assert.Equal(401, h.Status);
+        Assert.Null(h.KeyHeader);   // legacy-only says nothing about keys
+    }
+
+    [Fact]
+    public async Task KeysWorkWithoutASharedSecretConfigured_AndLanWithoutSecretStillWorks()
+    {
+        var r = _store.Register(TagAccessMode.Open, 0, "Shop", null);
+        Assert.True((await Send(Cfg("open", secret: ""), "/tag/presence", r.Key, "POST")).Reached);
+        Assert.True((await Send(Cfg("open", secret: ""), "/tag/presence", null, "POST", ip: "192.168.1.5")).Reached);
+        Assert.False((await Send(Cfg("open", secret: ""), "/tag/presence", null, "POST")).Reached);
+    }
+
+    [Fact]
+    public async Task RegistrationNeedsNoSecretAndIsRateLimitedPerIp()
+    {
+        var cfg = Cfg("open", perHour: 1, burst: 2);
+        var mwHits = new List<int>();
+        for (int i = 0; i < 3; i++)
+            mwHits.Add((await Send(cfg, "/tag/keys/register", null, "POST")).Status);
+        // middleware instances are per Send here, so a fresh limiter each time: check one shared instance instead
+        var reached = 0;
+        var mw = new SecurityGuardMiddleware(_ => { reached++; return Task.CompletedTask; }, Options.Create(cfg),
+            NullLogger<SecurityGuardMiddleware>.Instance, _store);
+        int last = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            var ctx = new DefaultHttpContext();
+            ctx.Request.Path = "/tag/keys/register";
+            ctx.Request.Method = "POST";
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.20");
+            await mw.InvokeAsync(ctx);
+            last = ctx.Response.StatusCode;
+        }
+        Assert.Equal(2, reached);
+        Assert.Equal(429, last);
+        // another IP is not affected; GET info isn't counted as a registration
+        var other = new DefaultHttpContext();
+        other.Request.Path = "/tag/keys/register"; other.Request.Method = "POST";
+        other.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.9");
+        await mw.InvokeAsync(other);
+        Assert.Equal(3, reached);
+        for (int i = 0; i < 5; i++)
+        {
+            var g = new DefaultHttpContext();
+            g.Request.Path = "/tag/keys/info"; g.Request.Method = "GET";
+            g.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.20");
+            await mw.InvokeAsync(g);
+        }
+        Assert.Equal(8, reached);
+        Assert.All(mwHits, s => Assert.Equal(200, s));
+    }
+
+    // ---- registration endpoint ----
+
+    private TagKeysController Ctl(CardServerConfig cfg, string? header = null, string ip = "198.51.100.20")
+    {
+        var c = new TagKeysController(_store, Options.Create(cfg), NullLogger<TagKeysController>.Instance);
+        var ctx = new DefaultHttpContext();
+        ctx.Connection.RemoteIpAddress = IPAddress.Parse(ip);
+        if (header is not null) ctx.Request.Headers["X-Tag-Secret"] = header;
+        c.ControllerContext = new ControllerContext { HttpContext = ctx };
+        return c;
+    }
+
+    private static (int Status, JsonElement Body) Res(IActionResult r)
+    {
+        var o = Assert.IsAssignableFrom<ObjectResult>(r);
+        return (o.StatusCode ?? 200, JsonSerializer.SerializeToElement(o.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
+    [Fact]
+    public void InfoTellsTheMode()
+    {
+        Assert.Equal("open", Res(Ctl(Cfg("open")).Info()).Body.GetProperty("mode").GetString());
+        Assert.Equal("invite", Res(Ctl(Cfg("invite")).Info()).Body.GetProperty("mode").GetString());
+        Assert.Equal("legacy-only", Res(Ctl(Cfg("")).Info()).Body.GetProperty("mode").GetString());
+    }
+
+    [Fact]
+    public void RegisterOpen_InviteRequired_InviteOk_Closed()
+    {
+        var (s, b) = Res(Ctl(Cfg("open")).Register(new TagKeysController.RegisterBody { Label = "Shop" }));
+        Assert.Equal(200, s);
+        Assert.StartsWith("tk1.", b.GetProperty("key").GetString());
+
+        (s, b) = Res(Ctl(Cfg("invite")).Register(new TagKeysController.RegisterBody { Label = "Shop" }));
+        Assert.Equal(403, s);
+        Assert.Equal("invite-required", b.GetProperty("error").GetString());
+
+        var (_, code) = _store.CreateInvite();
+        (s, b) = Res(Ctl(Cfg("invite")).Register(new TagKeysController.RegisterBody { Label = "Shop", Invite = code }));
+        Assert.Equal(200, s);
+
+        (s, b) = Res(Ctl(Cfg("legacy-only")).Register(new TagKeysController.RegisterBody { Label = "Shop" }));
+        Assert.Equal(403, s);
+        Assert.Equal("registration-closed", b.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public void RegisterWithTheSharedSecretGivesATrustedKeyWithoutInvite()
+    {
+        var (s, b) = Res(Ctl(Cfg("invite"), Shared).Register(new TagKeysController.RegisterBody { Label = "Own shop", ServerId = 12 }));
+        Assert.Equal(200, s);
+        Assert.True(_store.Keys().Single().Trusted);
+        Assert.Equal(12, b.GetProperty("serverId").GetInt32());
+    }
+
+    [Fact]
+    public void CheckSaysValidRevokedUnknownOrShared_WithoutEchoingTheKey()
+    {
+        var r = _store.Register(TagAccessMode.Open, 0, "Shop", null);
+        string State(string? h, string mode = "open")
+        {
+            var (_, b) = Res(Ctl(Cfg(mode), h).Check());
+            Assert.DoesNotContain(r.Key!, b.GetRawText());
+            return b.GetProperty("state").GetString()!;
+        }
+        Assert.Equal("valid", State(r.Key));
+        Assert.Equal("shared", State(Shared));
+        Assert.Equal("unknown", State("tk1.000000000000.nope"));
+        Assert.Equal("unknown", State(null));
+        Assert.Equal("unknown", State(r.Key, "legacy-only"));
+        _store.Revoke(r.Record!.Id);
+        Assert.Equal("revoked", State(r.Key));
+    }
+
+    // ---- pilot scope filter ----
+
+    private static ActionExecutingContext Exec(TagCaller? caller, Dictionary<string, object?> args)
+    {
+        var http = new DefaultHttpContext();
+        if (caller is not null) http.Items[TagCaller.ItemKey] = caller;
+        var ac = new ActionContext(http, new RouteData(), new ActionDescriptor());
+        return new ActionExecutingContext(ac, new List<IFilterMetadata>(), args!, controller: new object());
+    }
+
+    private sealed class FriendBody { public uint FromPilotId { get; set; } public uint ToPilotId { get; set; } }
+
+    [Fact]
+    public void FilterStopsAKeyActingForAnotherCardServersPlayer()
+    {
+        var filter = new TagKeyScopeFilter(_store);
+        var a = _store.Register(TagAccessMode.Open, 0, "A", null).Record!;
+        var b = _store.Register(TagAccessMode.Open, 0, "B", null).Record!;
+        var e1 = Exec(new TagCaller(a), new() { ["body"] = new FriendBody { FromPilotId = 500, ToPilotId = 600 } });
+        filter.OnActionExecuting(e1);
+        Assert.Null(e1.Result);
+        // B may send a request TO 500 (a target), but not act AS 500
+        var e2 = Exec(new TagCaller(b), new() { ["body"] = new FriendBody { FromPilotId = 600, ToPilotId = 500 } });
+        filter.OnActionExecuting(e2);
+        Assert.Null(e2.Result);
+        var e3 = Exec(new TagCaller(b), new() { ["pilotId"] = 500u });
+        filter.OnActionExecuting(e3);
+        var refused = Assert.IsType<ObjectResult>(e3.Result);
+        Assert.Equal(403, refused.StatusCode);
+        Assert.Equal("pilot-claimed", e3.HttpContext.Response.Headers["X-Tag-Key"].ToString());   // not "secret rejected"
+    }
+
+    [Fact]
+    public void FilterLetsSharedSecretAndTrustedKeysThrough_AndSharedSecretPilotsAreProtected()
+    {
+        var filter = new TagKeyScopeFilter(_store);
+        var legacy = Exec(new TagCaller(null), new() { ["pilotId"] = 777u });
+        filter.OnActionExecuting(legacy);
+        Assert.Null(legacy.Result);
+
+        var trusted = _store.Register(TagAccessMode.Open, 0, "T", null, presentedLegacy: true).Record!;
+        var t = Exec(new TagCaller(trusted), new() { ["pilotId"] = 777u });
+        filter.OnActionExecuting(t);
+        Assert.Null(t.Result);
+
+        var stranger = _store.Register(TagAccessMode.Open, 0, "S", null).Record!;
+        var s = Exec(new TagCaller(stranger), new() { ["pilotId"] = 777u });
+        filter.OnActionExecuting(s);
+        Assert.NotNull(s.Result);
+
+        // not a /tag call: untouched
+        var plain = Exec(null, new() { ["pilotId"] = 777u });
+        filter.OnActionExecuting(plain);
+        Assert.Null(plain.Result);
+    }
+
+    // ---- leaderboard snapshot server id ----
+
+    private async Task<int> Submit(TagCaller caller, uint serverId)
+    {
+        var cfg = new CardServerConfig();
+        cfg.Leaderboard.Enabled = true;
+        cfg.Leaderboard.AcceptSubmissions = true;
+        var store = new LeaderboardStore();
+        var c = new LeaderboardTagController(store, Options.Create(cfg));
+        var http = new DefaultHttpContext();
+        http.Items[TagCaller.ItemKey] = caller;
+        http.RequestServices = new ServiceCollection().AddSingleton(_store).BuildServiceProvider();
+        var json = JsonSerializer.Serialize(new { version = 1, serverId, generatedUnixMs = 1, full = true, entries = Array.Empty<object>() });
+        http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        http.Request.ContentLength = json.Length;
+        c.ControllerContext = new ControllerContext { HttpContext = http };
+        var r = await c.Submit(CancellationToken.None);
+        return (r as ObjectResult)?.StatusCode ?? (r as StatusCodeResult)?.StatusCode ?? 200;
+    }
+
+    [Fact]
+    public async Task LeaderboardSnapshotMustBeForTheKeysOwnServerId()
+    {
+        var k = _store.Register(TagAccessMode.Open, 21, "A", null).Record!;
+        Assert.Equal(403, await Submit(new TagCaller(k), 22));
+        Assert.NotEqual(403, await Submit(new TagCaller(k), 21));
+        var noId = _store.Register(TagAccessMode.Open, 0, "B", null).Record!;
+        Assert.Equal(403, await Submit(new TagCaller(noId), 0));
+        Assert.NotEqual(403, await Submit(new TagCaller(null), 30));
+        // a shared-secret server id can't be taken by open registration afterwards
+        Assert.Equal(TagRegisterStatus.ServerIdTaken, _store.Register(TagAccessMode.Open, 30, "squat", null).Status);
+    }
+
+    // ---- operator API ----
+
+    private TagKeysOperatorController Op(bool loopback)
+    {
+        var cfg = Cfg("invite");
+        cfg.WebSetup.LoopbackIsOperator = true;
+        var c = new TagKeysOperatorController(new OperatorAccess(Options.Create(cfg)), _store, Options.Create(cfg),
+            NullLogger<TagKeysOperatorController>.Instance);
+        var http = new DefaultHttpContext();
+        http.Connection.RemoteIpAddress = loopback ? IPAddress.Loopback : IPAddress.Parse("192.168.1.50");
+        c.ControllerContext = new ControllerContext { HttpContext = http };
+        return c;
+    }
+
+    [Fact]
+    public void OperatorApiIsOperatorOnlyAndNeverReturnsKeysOrHashes()
+    {
+        Assert.Equal(403, Res(Op(false).Get()).Status);
+        Assert.Equal(403, Res(Op(false).CreateInvite(null)).Status);
+        var r = _store.Register(TagAccessMode.Open, 0, "Shop", null);
+        var (s, inv) = Res(Op(true).CreateInvite(new TagKeysOperatorController.InviteBody { Uses = 3, Days = 2, Note = "n" }));
+        Assert.Equal(200, s);
+        var code = inv.GetProperty("code").GetString()!;
+        var (_, view) = Res(Op(true).Get());
+        var text = view.GetRawText();
+        Assert.DoesNotContain(r.Key!, text);
+        Assert.DoesNotContain(code, text);
+        Assert.DoesNotContain(TagKeyStore.Sha256Hex(r.Key!), text);
+        Assert.DoesNotContain("hash", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("invite", view.GetProperty("mode").GetString());
+        Assert.Equal(1, view.GetProperty("keys").GetArrayLength());
+        Assert.Equal(3, view.GetProperty("invites")[0].GetProperty("maxUses").GetInt32());
+
+        Assert.IsType<OkObjectResult>(Op(true).Revoke(r.Record!.Id));
+        Assert.Null(_store.Validate(r.Key));
+        Assert.IsType<OkObjectResult>(Op(true).Reset(r.Record.Id));
+        Assert.IsType<NotFoundObjectResult>(Op(true).Reset(r.Record.Id));
+        Assert.IsType<OkObjectResult>(Op(true).RevokeInvite(inv.GetProperty("id").GetString()!));
+    }
+
+    // ---- CLI ----
+
+    private (int Code, string Out) Cli(params string[] args)
+    {
+        var w = new StringWriter();
+        var cfg = Cfg("invite");
+        cfg.OnlineTag.TagKeyStateFile = _store.Path!;
+        var code = TagKeysCli.Run(args, w, () => cfg);
+        return (code, w.ToString());
+    }
+
+    [Fact]
+    public void CliListsRevokesAndMakesInvites_TheRunningStoreSeesIt()
+    {
+        var r = _store.Register(TagAccessMode.Open, 9, "Shop CLI", null);
+        var (c, o) = Cli("list");
+        Assert.Equal(0, c);
+        Assert.Contains("Shop CLI", o);
+        Assert.Contains(r.Record!.Id, o);
+        Assert.DoesNotContain(r.Key!, o);
+
+        (c, o) = Cli("invite", "create", "--uses", "2", "--days", "3", "--note", "Paris shop");
+        Assert.Equal(0, c);
+        Assert.Contains("INV-", o);
+        (c, o) = Cli("invite", "list");
+        Assert.Contains("Paris shop", o);
+        Assert.DoesNotContain("INV-", o);   // the code is shown once only
+
+        Assert.Equal(0, Cli("revoke", r.Record.Id).Code);
+        Assert.Equal(1, Cli("revoke", "nope").Code);
+        var fresh = new TagKeyStore(_store.Path);
+        Assert.Null(fresh.Validate(r.Key));
+        Assert.Equal(2, Cli("bogus").Code);
+        Assert.Contains("TagAccess = invite", Cli("mode").Out);
+        Assert.DoesNotContain(Shared, Cli("mode").Out);
+    }
+}

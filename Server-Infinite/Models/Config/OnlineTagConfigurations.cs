@@ -71,6 +71,34 @@ public class OnlineTagConfigurations
     [JsonIgnore]
     public List<OnlineTagSecretEntry> TagSecrets { get; set; } = new();
 
+    /// <summary>
+    /// [2026-11-22 tag keys] Who may get a per-card-server key for /tag (docs/TAG-KEYS.md):
+    /// <c>legacy-only</c> (default when missing: only <see cref="TagSecret"/>, exactly as before), <c>open</c> (any card
+    /// server registers itself and gets its own key; recommended for a new matchmaker) or <c>invite</c> (registration
+    /// needs an invite code the operator made). The shared <see cref="TagSecret"/> keeps working in every mode.
+    /// </summary>
+    public string TagAccess { get; set; } = "legacy-only";
+
+    /// <summary>[2026-11-22 tag keys] JSON file with key hashes, invite-code hashes and pilot claims (never plain keys).</summary>
+    public string TagKeyStateFile { get; set; } = "tag_keys.json";
+
+    /// <summary>[2026-11-22 tag keys] Registrations per source IP per hour (0 = no limit).</summary>
+    public int RegisterPerHour { get; set; } = 10;
+
+    /// <summary>[2026-11-22 tag keys] Registrations a source IP may make at once before the hourly rate applies.</summary>
+    public int RegisterBurst { get; set; } = 3;
+
+    /// <summary>[2026-11-22 tag keys] Most keys this matchmaker hands out (revoked ones count until reset). 0 = no limit.</summary>
+    public int MaxKeys { get; set; } = 2000;
+
+    /// <summary>[2026-11-22 tag keys] A pilot another card server's key (or the shared secret) acted for is off limits to
+    /// a different key until it has been idle this many days (0 = forever, until the operator releases it).</summary>
+    public double PilotClaimIdleDays { get; set; } = 30;
+
+    /// <summary>[2026-11-22 tag keys] Defaults for a new invite code: uses (0 = unlimited) and days valid (0 = never expires).</summary>
+    public int InviteDefaultUses { get; set; } = 1;
+    public double InviteDefaultDays { get; set; } = 7;
+
     /// <summary>An unjoined partner code expires this many days after it was created or last shown (0 = never).</summary>
     public double OpenCodeExpiryDays { get; set; } = 7;
 
