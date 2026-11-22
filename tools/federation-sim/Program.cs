@@ -36,7 +36,7 @@ var m2 = new Mst { Name = "m2", Kind = "new", Port = 28502, Bin = Path.Combine(b
 var masters = new[] { m1, m0, m2 };
 var la = new Srv { Name = "LA", Kind = "new", Region = "NA", Port = 28510, Probe = 28511, Block = 101, Bin = Path.Combine(bin, "server-new") };
 var fr = new Srv { Name = "FR", Kind = "new", Region = "EU", Port = 28520, Probe = 28521, Block = 202, Bin = Path.Combine(bin, "server-new") };
-var sg = new Srv { Name = "SG", Kind = "new", Region = "AS", Port = 28530, Probe = 28531, Block = 303, Bin = Path.Combine(bin, "server-new") };
+var sg = new Srv { Name = "SG", Kind = "new", Region = "SEA", Port = 28530, Probe = 28531, Block = 303, Bin = Path.Combine(bin, "server-new") };
 var old = new Srv { Name = "OLD", Kind = "old", Region = "NA", Port = 28540, Probe = 28541, Block = 404, Bin = Path.Combine(bin, "server-old") };
 var servers = new[] { la, fr, sg, old };
 var news = new[] { la, fr, sg };
@@ -645,7 +645,7 @@ async Task Load()
             var f = rnd.NextDouble();
             var filter = f < 0.6 ? "anyone" : f < 0.85 ? "wired-or-unknown" : "wired-only";
             var world = rnd.NextDouble() < 0.7 ? 20u : 23u;
-            var region = s == fr ? "EU" : s == sg ? "AS" : "NA";
+            var region = s == fr ? "EU" : s == sg ? "SEA" : "NA";
             cabs.Add(NewCab(s, "ld", conn: conn, filter: filter, link: conn == "wifi" ? Link.Wifi : Link.Stable,
                 region: rnd.NextDouble() < 0.9 ? region : null, same: rnd.NextDouble() < 0.1, noWiden: rnd.NextDouble() < 0.05,
                 minBars: rnd.NextDouble() < 0.15 ? 3 : 0, world: world, delay: 10 + rnd.Next(0, 30)));

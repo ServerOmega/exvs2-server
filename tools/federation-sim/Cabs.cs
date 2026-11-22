@@ -212,6 +212,9 @@ static class Mms
             c.RoomNodes = r.check_matching.Clients.Select(x => x.Client.NodeId).ToList();
             c.RoomGroups = r.check_matching.Clients.Select(x => x.GroupId).ToList();
             c.Done = true;
+            // [2026-11-22 bug hunt] the server matched on its CURRENT verdict (a probe can verify "wired" after the last
+            // 20 s presence refresh): refresh the server's view now so the rule check doesn't use a stale "unknown"
+            await Presence(c);
             return true;
         }
         if (r.Code != ErrorCode.Success) { c.Done = true; return true; }
