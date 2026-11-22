@@ -17,9 +17,10 @@ public class CheckPlayerExistenceResultCommandHandler : IRequestHandler<CheckPla
 
     public Task<PlayerExistenceResult> Handle(CheckPlayerExistenceResultCommand request, CancellationToken cancellationToken)
     {
-        var cardProfile = _context.CardProfiles
+        var partnerId = ServerInfinite.Matchmaking.PilotId.LocalCardIdFromInput(request.PartnerId);   // user id or pilot id
+        var cardProfile = partnerId == 0 ? null : _context.CardProfiles
             .Where(x => x.DistinctTeamFormationToken != "" && x.IsNewCard == false)
-            .FirstOrDefault(x => x.Id == request.PartnerId && x.DistinctTeamFormationToken == request.PartnerToken);
+            .FirstOrDefault(x => x.Id == partnerId && x.DistinctTeamFormationToken == request.PartnerToken);
         
         if (cardProfile == null)
         {

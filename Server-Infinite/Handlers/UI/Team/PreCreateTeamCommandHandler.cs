@@ -52,7 +52,7 @@ public class PreCreateTeamCommandHandler : IRequestHandler<PreCreateTeamCommand,
         }
 
         var cardId = cardProfile.Id;
-        var partnerId = (int)req.PartnerCardId;
+        var partnerId = ServerInfinite.Matchmaking.PilotId.LocalCardIdFromInput(req.PartnerCardId);   // user id or pilot id
         if (partnerId == 0 || partnerId == cardId || string.IsNullOrEmpty(req.PartnerToken))
         {
             return Fail();

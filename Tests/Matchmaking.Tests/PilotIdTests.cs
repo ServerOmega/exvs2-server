@@ -83,4 +83,16 @@ public class PilotIdTests : IDisposable
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => PilotId.SetServerId(PilotId.MaxServerId + 1));
     }
+
+    [Fact]
+    public void WebUiPartnerIdAcceptsTheUserIdOrThisServersPilotId()
+    {
+        // [2026-11-22 bug hunt] the Teams panel shows both "user id" and "pilot id"; typing the pilot id refused the invite
+        Assert.Equal(42, PilotId.LocalCardIdFromInput(42, 178));
+        Assert.Equal(42, PilotId.LocalCardIdFromInput(178_000_042, 178));
+        Assert.Equal(0, PilotId.LocalCardIdFromInput(179_000_042, 178));   // another server's player
+        Assert.Equal(42, PilotId.LocalCardIdFromInput(42, 0));
+        Assert.Equal(178_000_042, PilotId.LocalCardIdFromInput(178_000_042, 0));
+        Assert.Equal(0, PilotId.LocalCardIdFromInput(uint.MaxValue, 0));
+    }
 }
