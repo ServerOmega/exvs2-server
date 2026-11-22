@@ -401,16 +401,30 @@ async Task Filters()
     Check("room invariants (filter rules incl. widening)", RoomInvariants(c2) == 0);
     await Finish(c2);
 
-    // 3) never-widen wired-only never meets Wi-Fi, however long it waits
+    // 3) "no Wi-Fi ever" (strict wired) never meets Wi-Fi, however long it waits
     var nw = NewCab(fr, "f3nw", filter: "wired-only", noWiden: true);
+    nw.StrictWired = true;
     var wf2 = NewCab(la, "f3wf", conn: "wifi", link: Link.Wifi);
     var c3 = new List<Cab> { nw, wf2 };
     await Prepare(c3);
     await Enter(c3);
     await Poll(c3, steps[^1] + 8);
     Describe(c3);
-    Check("never-widen wired-only x Wi-Fi: still apart after the last step", nw.Room == 0 && wf2.Room == 0);
+    Check("strict wired x Wi-Fi: still apart after the last step", nw.Room == 0 && wf2.Room == 0);
     await Finish(c3);
+
+    // 4) [2026-11-22] Wired first + never widen: never widen freezes only bars and region, so it still opens to Wi-Fi
+    var wn = NewCab(la, "f4wn", filter: "wired-only", noWiden: true);
+    var wf3 = NewCab(fr, "f4wf", conn: "wifi", link: Link.Wifi);
+    var c4 = new List<Cab> { wn, wf3 };
+    await Prepare(c4);
+    await Enter(c4);
+    await Poll(c4, steps[^1] + 12);
+    Describe(c4);
+    Check("wired first + never widen x Wi-Fi: meets once the search widens", wn.Room != 0 && wn.Room == wf3.Room, $"{wn.Waited:0.0}s");
+    Check("... not before the first widening step", wn.Waited >= steps[0] - 1, $"{wn.Waited:0.0}s");
+    Check("room invariants (filter rules incl. widening)", RoomInvariants(c4) == 0);
+    await Finish(c4);
 }
 
 async Task Bars()
