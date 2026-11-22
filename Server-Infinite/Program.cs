@@ -371,6 +371,9 @@ try
             OneOnOneWorlds = ServerInfinite.Matchmaking.Matchmaker.ParseWorlds(mm.OneOnOneWorlds),
             CustomRoomFesRule = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.GetById(id)?.FesRuleType,
             StaleAfter = Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
+            // [2026-11-22 bug hunt] hold back (not drop) a unit with a cabinet silent for 2 polls + 2 s, at least half of StaleAfter
+            MatchFresh = Math.Min(Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
+                Math.Max(2.0 * Math.Max(1u, mm.PollingIntervalSeconds) + 2, mm.StaleAfterSeconds / 2)),
             PostMatchWindow = mm.LogPostMatchTraffic ? 1800 : 0,
             FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0,
             BindNodesToSource = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Security.BindMatchNodesToSourceIp,

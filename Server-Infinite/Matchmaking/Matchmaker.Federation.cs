@@ -160,7 +160,7 @@ public sealed partial class Matchmaker
 
     private bool FedEligibleLocal(Unit u, double now) =>
         u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
-        now - u.Created >= CrossAfterSeconds && !IsQuarantinedUnit(u, now) && u.Clients.All(Unit.IsHuman) &&
+        now - u.Created >= CrossAfterSeconds && !IsQuarantinedUnit(u, now) && !Lagging(u, now) && u.Clients.All(Unit.IsHuman) &&
         !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&
         !(u.Pair && u.World == OnlineTagWorld && u.Attr2 == 0 && u.TagCodes.Length == 0) &&
         !(u.Pair && u.Slots > 1) && !(u.OneOnOne && u.Slots > 1);

@@ -267,6 +267,16 @@ public sealed partial class Matchmaker
     /// <summary>s without CheckMatching (from any of the unit's cabinets) before a waiting unit is dropped.</summary>
     public double StaleAfter { get; set; } = 20;
     /// <summary>
+    /// [2026-11-22 bug hunt] A waiting unit is only matched while every cabinet of it that polls has polled within this
+    /// many seconds (0 = off). The disconnect probe found a pair whose partner had stopped polling 15 s earlier matched
+    /// against CPUs at 18 s, just before StaleAfter (20 s) would have dropped it: a room with a ghost partner. A lagging
+    /// unit is only held back, not dropped; it matches again on its next poll.
+    /// </summary>
+    public double MatchFresh { get; set; }
+
+    private bool Lagging(Unit u, double now) =>
+        MatchFresh > 0 && u.Room == null && u.Remote == null && u.SeenByNode.Values.Any(s => now - s > MatchFresh);
+    /// <summary>
     /// Online tag diagnostics (2026-11-15): after this many seconds without a partner, a world-5 search logs once
     /// "TAG-WAIT … waiting for partner &lt;wire id&gt;: partner not searching" (or why a searching partner does not fit).
     /// 0 = off. Logging only; matching is unchanged.
@@ -1332,7 +1342,7 @@ public sealed partial class Matchmaker
                 made = true;
                 continue;
             }
-            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null)
+            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now))
                          .GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
@@ -1762,7 +1772,7 @@ public sealed partial class Matchmaker
         static bool AllHuman(Unit u) => u.Clients.All(Unit.IsHuman) && !u.Pair && !u.OneOnOne;
         static string Game(Unit u) { var p = u.BaseKey.Split('|'); return p.Length >= 4 ? $"{p[0]}|{p[1]}|{p[3]}" : u.BaseKey; }
         bool Open(Unit u) =>
-            u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) &&
+            u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && !Lagging(u, now) &&
             (u.Remote == null || (u.Remote.ExpiresAt > now && (FedMayHostWith?.Invoke(u.Remote.Home) ?? true)));
         var visible = _queue.AsEnumerable();
         if (FedEnabled) visible = visible.Concat(_remote.Values);
