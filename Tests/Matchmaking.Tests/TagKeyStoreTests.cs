@@ -266,4 +266,83 @@ public class TagKeyStoreTests : IDisposable
         Assert.Empty(TagKeyScope.ActingPilots(new Dictionary<string, object?> { ["pilotId"] = "abc", ["code"] = "X", ["ct"] = CancellationToken.None }));
         Assert.Empty(TagKeyScope.ActingPilots(new Dictionary<string, object?> { ["b"] = new Bulk { PilotId = 0 } }));
     }
+
+    [Fact]
+    public void CliRevokeIsNotWrittenOverByTheServerWithinTheReloadWindow()
+    {
+        // [2026-11-22 bug hunt] the running server re-reads the file at most every 2 s; a change it saves at once (or a
+        // timestamp save) must not write its older copy over a revoke the operator CLI made in that window
+        var server = New();
+        var a = server.Register(TagAccessMode.Open, 0, "Shop A", null);
+        Assert.NotNull(server.Validate(a.Key));   // server has looked at the file just now
+        var cli = New();
+        Assert.True(cli.Revoke(a.Record!.Id));
+        // same monotonic second: the server's throttled reload would skip the file
+        var b = server.Register(TagAccessMode.Open, 0, "Shop B", null);
+        Assert.Equal(TagRegisterStatus.Ok, b.Status);
+        var fresh = New();
+        Assert.Null(fresh.Validate(a.Key));
+        Assert.NotNull(fresh.Validate(b.Key));
+
+        // timestamp-only save (pilot claim) after another CLI revoke
+        server.TouchSaveInterval = TimeSpan.Zero;
+        Thread.Sleep(30);
+        Assert.True(New().Revoke(b.Record!.Id));
+        var c = server.Register(TagAccessMode.Open, 0, "Shop C", null);
+        Thread.Sleep(30);   // file times tick every few ms on Linux; real CLI edits are seconds apart
+        Assert.True(New().Reset(c.Record!.Id));
+        _now += TimeSpan.FromSeconds(1);
+        server.CheckPilot(c.Record!.Id, 4242);
+        var after = New();
+        Assert.Null(after.Validate(b.Key));
+        Assert.Null(after.Validate(c.Key));
+    }
+
+    [Fact]
+    public void ACliChangeDoesNotDropUnsavedPilotClaims()
+    {
+        // [2026-11-22 bug hunt] found by a restart probe: a claim kept only in memory (saved every 5 min) was lost when
+        // the server re-read the file after any CLI command, so after a restart another key could take that pilot
+        var server = New();
+        var a = server.Register(TagAccessMode.Open, 0, "Shop A", null);
+        var b = server.Register(TagAccessMode.Open, 0, "Shop B", null);
+        var x = server.Register(TagAccessMode.Open, 0, "Shop X", null);
+        Assert.Equal(TagPilotCheck.Allowed, server.CheckPilot(a.Record!.Id, 5001));   // unsaved claim
+        server.NoteLegacyPilot(5002);
+        Thread.Sleep(30);
+        Assert.True(New().Revoke(x.Record!.Id));   // operator CLI, unrelated key
+        _sec += 5;
+        Assert.Equal(TagPilotCheck.ClaimedByOther, server.CheckPilot(b.Record!.Id, 5001));   // reload kept A's claim
+        server.Flush();   // shutdown
+        var after = New();
+        Assert.Equal(TagPilotCheck.ClaimedByOther, after.CheckPilot(b.Record!.Id, 5001));
+        Assert.Equal(TagPilotCheck.ClaimedByOther, after.CheckPilot(b.Record!.Id, 5002));
+        Assert.Null(after.Validate(x.Key));
+    }
+
+    [Fact]
+    public void ACliReleaseOrRevokeStillWinsOverTheServersMemory()
+    {
+        var server = New();
+        var a = server.Register(TagAccessMode.Open, 0, "Shop A", null);
+        var b = server.Register(TagAccessMode.Open, 0, "Shop B", null);
+        var c = server.Register(TagAccessMode.Open, 0, "Shop C", null);
+        server.CheckPilot(a.Record!.Id, 6001);
+        server.CheckPilot(c.Record!.Id, 6002);
+        server.Flush();
+        _now += TimeSpan.FromHours(2);
+        server.CheckPilot(a.Record!.Id, 6001);   // renewed in memory only
+        server.CheckPilot(c.Record!.Id, 6002);
+        Thread.Sleep(30);
+        var cli = New();
+        Assert.True(cli.ReleasePilot(6001));
+        Assert.True(cli.Revoke(c.Record!.Id));
+        _sec += 5;
+        Assert.Equal(TagPilotCheck.Allowed, server.CheckPilot(b.Record!.Id, 6001));   // released: B may take it
+        server.Flush();
+        var after = New();
+        Assert.Equal(TagPilotCheck.ClaimedByOther, after.CheckPilot(a.Record!.Id, 6001));   // now B's
+        Assert.Equal(TagPilotCheck.Allowed, after.CheckPilot(b.Record!.Id, 6002));   // C revoked: claim gone
+    }
 }
+

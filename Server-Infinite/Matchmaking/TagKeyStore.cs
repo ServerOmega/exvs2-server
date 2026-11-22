@@ -190,8 +190,15 @@ public sealed class TagKeyStore
     private readonly string? _path;
     private State _s = new();
     private DateTime _fileStamp;
+    private long _fileLen = -1;   // with the time: file times tick only every few ms
     private double _lastFileCheck = double.NegativeInfinity;
     private bool _dirty;
+    // [2026-11-22 bug hunt] changes only kept in memory until the next save (claims, last-seen, legacy ids), and the
+    // claims the file had at the last load/save: a reload after a CLI change merges these back instead of dropping them
+    private readonly HashSet<string> _pendingClaims = new();
+    private readonly HashSet<string> _pendingSeen = new();
+    private readonly HashSet<int> _pendingLegacyIds = new();
+    private HashSet<string> _syncedClaims = new();
     private DateTime _lastSave = DateTime.MinValue;
 
     public Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
@@ -274,7 +281,7 @@ public sealed class TagKeyStore
     {
         lock (_gate)
         {
-            MaybeReload();
+            MaybeReload(force: true);
             var rec = _s.Keys.FirstOrDefault(k => k.Id == id);
             if (rec is null) return false;
             rec.Trusted = trusted;
@@ -298,6 +305,7 @@ public sealed class TagKeyStore
             if (rec.LastSeenUtc is null || now - rec.LastSeenUtc.Value > TimeSpan.FromMinutes(1))
             {
                 rec.LastSeenUtc = now;
+                _pendingSeen.Add(rec.Id);
                 Touch();
             }
             return Clone(rec);
@@ -319,7 +327,7 @@ public sealed class TagKeyStore
 
         lock (_gate)
         {
-            MaybeReload();
+            MaybeReload(force: true);
             var now = UtcNow();
 
             // the caller's current key: rotating it never needs an invite
@@ -394,7 +402,7 @@ public sealed class TagKeyStore
     {
         lock (_gate)
         {
-            MaybeReload();
+            MaybeReload(force: true);
             var rec = _s.Keys.FirstOrDefault(k => k.Id == id);
             if (rec is null) return false;
             if (!rec.Revoked) { rec.Revoked = true; rec.RevokedUtc = UtcNow(); }
@@ -409,7 +417,7 @@ public sealed class TagKeyStore
     {
         lock (_gate)
         {
-            MaybeReload();
+            MaybeReload(force: true);
             var n = _s.Keys.RemoveAll(k => k.Id == id);
             if (n == 0) return false;
             DropClaims(id);
@@ -447,11 +455,13 @@ public sealed class TagKeyStore
             if (c is null || c.KeyId != keyId)
             {
                 _s.PilotClaims[k] = new TagPilotClaim { KeyId = keyId, LastUsedUtc = now };
+                _pendingClaims.Add(k);
                 Touch();
             }
             else if (now - c.LastUsedUtc > TimeSpan.FromHours(1))
             {
                 c.LastUsedUtc = now;
+                _pendingClaims.Add(k);
                 Touch();
             }
             return TagPilotCheck.Allowed;
@@ -468,6 +478,7 @@ public sealed class TagKeyStore
             var now = UtcNow();
             if (_s.PilotClaims.TryGetValue(k, out var c) && c.KeyId == LegacyHolder && now - c.LastUsedUtc < TimeSpan.FromHours(1)) return;
             _s.PilotClaims[k] = new TagPilotClaim { KeyId = LegacyHolder, LastUsedUtc = now };
+            _pendingClaims.Add(k);
             Touch();
         }
     }
@@ -480,6 +491,7 @@ public sealed class TagKeyStore
         {
             if (_s.LegacyServerIds.Contains(serverId)) return;
             _s.LegacyServerIds.Add(serverId);
+            _pendingLegacyIds.Add(serverId);
             Touch();
         }
     }
@@ -491,7 +503,7 @@ public sealed class TagKeyStore
     {
         lock (_gate)
         {
-            MaybeReload();
+            MaybeReload(force: true);
             var ok = _s.PilotClaims.Remove(pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture));
             if (ok) SaveNow();
             return ok;
@@ -536,7 +548,7 @@ public sealed class TagKeyStore
         var code = InvitePrefix + raw[..4] + "-" + raw[4..8] + "-" + raw[8..];
         lock (_gate)
         {
-            MaybeReload();
+            MaybeReload(force: true);
             var now = UtcNow();
             var rec = new TagInviteCodeRecord
             {
@@ -563,7 +575,7 @@ public sealed class TagKeyStore
     {
         lock (_gate)
         {
-            MaybeReload();
+            MaybeReload(force: true);
             var inv = _s.Invites.FirstOrDefault(i => i.Id == id);
             if (inv is null) return false;
             inv.Revoked = true;
@@ -589,26 +601,45 @@ public sealed class TagKeyStore
     private void Touch()
     {
         _dirty = true;
-        if (UtcNow() - _lastSave >= TouchSaveInterval) SaveNow();
+        if (UtcNow() - _lastSave < TouchSaveInterval) return;
+        // [2026-11-22 bug hunt] the operator CLI may have changed the file since our last look (revoke, reset, invite):
+        // a save must never write our older copy over it. Re-read the file and merge our pending claims / stamps into it.
+        if (FileChangedSinceLoad()) { LoadFromDisk(); if (!_dirty) return; }
+        SaveNow();
+    }
+
+    private bool FileChangedSinceLoad()
+    {
+        if (_path is null) return false;
+        try { var fi = new FileInfo(_path); return fi.Exists && (fi.LastWriteTimeUtc != _fileStamp || fi.Length != _fileLen); }
+        catch (IOException) { return false; }
     }
 
     /// <summary>Write pending last-seen / claim updates (called on shutdown and by tests).</summary>
     public void Flush()
     {
-        lock (_gate) { if (_dirty) SaveNow(); }
+        lock (_gate)
+        {
+            if (!_dirty) return;
+            if (FileChangedSinceLoad()) { LoadFromDisk(); if (!_dirty) return; }
+            SaveNow();
+        }
     }
 
-    private void MaybeReload()
+    /// <summary>Re-read the file when another process changed it. Checked at most every 2 s, except before a change
+    /// that is saved at once (<paramref name="force"/>): that must start from the file's latest version, or a CLI revoke
+    /// made in the last 2 s would be written over. [2026-11-22 bug hunt]</summary>
+    private void MaybeReload(bool force = false)
     {
         if (_path is null) return;
         var now = Seconds();
-        if (now - _lastFileCheck < 2) return;
+        if (!force && now - _lastFileCheck < 2) return;
         _lastFileCheck = now;
         try
         {
             if (!File.Exists(_path)) return;
-            var stamp = File.GetLastWriteTimeUtc(_path);
-            if (stamp != _fileStamp) LoadFromDisk();
+            var fi = new FileInfo(_path);
+            if (fi.LastWriteTimeUtc != _fileStamp || fi.Length != _fileLen) LoadFromDisk();
         }
         catch (IOException) { }
     }
@@ -626,10 +657,13 @@ public sealed class TagKeyStore
                 s.Invites ??= new();
                 s.PilotClaims ??= new();
                 s.LegacyServerIds ??= new();
+                var merged = MergePending(s);
                 _s = s;
+                _syncedClaims = SyncedClaims(s);
+                _dirty = merged;
+                if (!merged) ClearPending();
             }
-            _fileStamp = File.GetLastWriteTimeUtc(_path);
-            _dirty = false;
+            { var fi2 = new FileInfo(_path); _fileStamp = fi2.LastWriteTimeUtc; _fileLen = fi2.Length; }
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -637,9 +671,53 @@ public sealed class TagKeyStore
         }
     }
 
+    /// <summary>
+    /// [2026-11-22 bug hunt] The file changed under us (operator CLI) while we held unsaved claims / last-seen stamps.
+    /// Taking the file as is lost them, so a pilot just claimed by one key could be taken by another after any CLI
+    /// command. Keep a pending claim unless its key is now revoked or gone, or the CLI released it (it was in the file
+    /// at our last sync and is not now). Returns true when something was merged (still to be saved).
+    /// </summary>
+    private bool MergePending(State disk)
+    {
+        var any = false;
+        foreach (var pk in _pendingClaims)
+        {
+            if (!_s.PilotClaims.TryGetValue(pk, out var mine)) continue;
+            var alive = mine.KeyId == LegacyHolder || disk.Keys.Any(x => x.Id == mine.KeyId && !x.Revoked);
+            if (!alive) continue;
+            if (disk.PilotClaims.TryGetValue(pk, out var d))
+            {
+                if (d.KeyId == mine.KeyId && d.LastUsedUtc < mine.LastUsedUtc) { d.LastUsedUtc = mine.LastUsedUtc; any = true; }
+                continue;   // the file names another holder: the file wins
+            }
+            if (_syncedClaims.Contains(pk + "|" + mine.KeyId)) continue;   // released by the CLI
+            disk.PilotClaims[pk] = new TagPilotClaim { KeyId = mine.KeyId, LastUsedUtc = mine.LastUsedUtc };
+            any = true;
+        }
+        foreach (var id in _pendingSeen)
+        {
+            var mine = _s.Keys.FirstOrDefault(x => x.Id == id)?.LastSeenUtc;
+            var d = disk.Keys.FirstOrDefault(x => x.Id == id);
+            if (mine is { } t && d is not null && (d.LastSeenUtc is null || d.LastSeenUtc < t)) { d.LastSeenUtc = t; any = true; }
+        }
+        foreach (var sid in _pendingLegacyIds)
+            if (!disk.LegacyServerIds.Contains(sid)) { disk.LegacyServerIds.Add(sid); any = true; }
+        return any;
+    }
+
+    private static HashSet<string> SyncedClaims(State s) => s.PilotClaims.Select(kv => kv.Key + "|" + kv.Value.KeyId).ToHashSet();
+
+    private void ClearPending()
+    {
+        _pendingClaims.Clear();
+        _pendingSeen.Clear();
+        _pendingLegacyIds.Clear();
+    }
+
     private void SaveNow()
     {
         _dirty = false;
+        ClearPending();
         _lastSave = UtcNow();
         if (_path is null) return;
         var dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(_path));
@@ -648,7 +726,8 @@ public sealed class TagKeyStore
         File.WriteAllText(tmp, JsonSerializer.Serialize(_s, JsonOpts));
         TryRestrict(tmp);
         File.Move(tmp, _path, overwrite: true);
-        _fileStamp = File.GetLastWriteTimeUtc(_path);
+        _syncedClaims = SyncedClaims(_s);
+        { var fi2 = new FileInfo(_path); _fileStamp = fi2.LastWriteTimeUtc; _fileLen = fi2.Length; }
     }
 
     private static void TryRestrict(string path)
