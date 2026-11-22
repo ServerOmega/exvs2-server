@@ -71,6 +71,36 @@ public sealed class MatchProtobufErrorTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
     }
 
+    [Theory]
+    [InlineData("/match")]
+    [InlineData("/mms")]
+    public async Task TruncatedProtobufNever500(string path)
+    {
+        // [2026-11-22 bug hunt] a request cut off mid-message makes protobuf-net throw EndOfStreamException (not a
+        // ProtoException): that must be a 400 too, at every cut point
+        var req = new Request
+        {
+            Type = MethodType.CheckMatching, RequestId = "truncated-request-id",
+            check_matching = new Request.CheckMatching { NodeId = 123456789, CheckAt = 1763850000 },
+        };
+        using var ms = new MemoryStream();
+        Serializer.Serialize(ms, req);
+        var full = ms.ToArray();
+        var rnd = new Random(7);
+        for (var cut = 1; cut < full.Length; cut++)
+        {
+            var res = await _http.PostAsync(path, Body(full[..cut]));
+            Assert.True(res.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.OK, $"cut {cut}/{full.Length}: {(int)res.StatusCode}");
+        }
+        for (var i = 0; i < 200; i++)
+        {
+            var junk = new byte[rnd.Next(1, 64)];
+            rnd.NextBytes(junk);
+            var res = await _http.PostAsync(path, Body(junk));
+            Assert.True(res.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.OK, $"random {Convert.ToHexString(junk)}: {(int)res.StatusCode}");
+        }
+    }
+
     [Fact]
     public async Task ValidPingStillSucceeds()
     {

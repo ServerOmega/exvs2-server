@@ -41,6 +41,10 @@ public static class ProtobufExceptionGuard
         for (var e = ex; e != null; e = e.InnerException)
         {
             if (e is ProtoException) return true;
+            // [2026-11-22 bug hunt] a body cut off mid-message or random bytes: protobuf-net's reader throws plain
+            // EndOfStreamException / OverflowException / … (not ProtoException), which used to become a 500.
+            // Only failures while READING the request count (a response-writing failure stays a 500).
+            if (e.StackTrace?.Contains("ProtoBuf.ProtoReader", StringComparison.Ordinal) == true) return true;
             if (e is FormatException && e.Message.Contains("protobuf", StringComparison.OrdinalIgnoreCase))
                 return true;
         }
