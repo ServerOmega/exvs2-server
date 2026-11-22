@@ -491,9 +491,12 @@ async Task OldClient()
     var cabs = new List<Cab> { a, b, picky };
     await Prepare(cabs);
     await Enter(new[] { a, picky });
-    await Task.Delay(TimeSpan.FromSeconds(crossAfter + 4));
-    await Poll(cabs, 1);
+    // keep polling like a real cabinet (every ~3 s): a cab silent for 10+ s is held back from matching (MatchFresh)
+    await Poll(new List<Cab> { a, picky }, crossAfter + 4);
     Check("unknown-RTT cab is refused by a 3-bar minimum on another server", a.Room == 0 && picky.Room == 0);
+    // the picky cab has done its part: leave, so the 'anyone' FR cab can only meet the old-Client cab
+    await Finish(new List<Cab> { picky });
+    cabs.Remove(picky);
     await Enter(new[] { b });
     await Poll(cabs, crossAfter + 10, () => a.Done && b.Done);
     Describe(cabs);
