@@ -29,6 +29,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Server.Tests" />
+    <InternalsVisibleTo Include="Matchmaking.Tests" />
   </ItemGroup>
 
   <ItemGroup>

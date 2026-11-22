@@ -27,6 +27,11 @@ public readonly record struct PlayerConn(LinkKind Kind, ConnPref Pref)
     public string? Region { get; init; }
     /// <summary>[2026-11-20 player region] "Same region only" (after widening).</summary>
     public bool SameRegion { get; init; }
+    /// <summary>[2026-11-22] The word players see when it differs from <see cref="Kind"/> (null = same as Kind). See
+    /// <see cref="ConnectionFilter.Shown"/>.</summary>
+    public LinkKind? ShownKind { get; init; }
+    /// <summary>[2026-11-22] The word shown on the player list / room view (not what the filter matches on).</summary>
+    public LinkKind Shown => ShownKind ?? Kind;
 }
 
 /// <summary>
@@ -90,6 +95,16 @@ public static class ConnectionFilter
             _ => requireVerified ? LinkKind.Unknown : LinkKind.Wired,
         };
     }
+
+    /// <summary>
+    /// [2026-11-22] The word shown to players. The badge says what the player's Client detected from the adapter its
+    /// game traffic goes out of; this server's probes can only take "wired" down to unknown when they measure a
+    /// wireless-like link. While the probes have no verdict yet (none / still checking) a reported "wired" is shown
+    /// as wired: the filter still waits for the verdict when RequireVerifiedWired is on (see <see cref="Effective"/>),
+    /// but the list no longer shows a real wired player as Unknown for the first 10+ s or while probes can't run.
+    /// </summary>
+    public static LinkKind Shown(LinkKind reported, ProbeVerdict verdict) =>
+        reported == LinkKind.Wired && verdict == ProbeVerdict.WirelessLike ? LinkKind.Unknown : reported;
 
     /// <summary>
     /// A unit (team) as one side: its worst human's kind, bars and RTT and its strictest human's filters. Each member's

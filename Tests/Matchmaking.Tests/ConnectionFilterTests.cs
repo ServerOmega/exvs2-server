@@ -485,4 +485,57 @@ public class ConnectionFilterTests
         Assert.Null(p.ConnOf(9, 200, 90));
         Assert.Null(p.ConnOf(10, 0, 90));
     }
+
+    // ---------------- [2026-11-22] the shown word (player list / room view) ----------------
+
+    [Theory]
+    [InlineData(LinkKind.Wired, ProbeVerdict.None, LinkKind.Wired)]
+    [InlineData(LinkKind.Wired, ProbeVerdict.Pending, LinkKind.Wired)]
+    [InlineData(LinkKind.Wired, ProbeVerdict.WiredLike, LinkKind.Wired)]
+    [InlineData(LinkKind.Wired, ProbeVerdict.WirelessLike, LinkKind.Unknown)]
+    [InlineData(LinkKind.Wifi, ProbeVerdict.WiredLike, LinkKind.Wifi)]
+    [InlineData(LinkKind.Unknown, ProbeVerdict.WiredLike, LinkKind.Unknown)]
+    public void ShownWord(LinkKind reported, ProbeVerdict verdict, LinkKind want) =>
+        Assert.Equal(want, ConnectionFilter.Shown(reported, verdict));
+
+    [Fact]
+    public void PlayerListShowsReportedWiredWhileProbesAreStillChecking()
+    {
+        var presence = new PlayerPresenceStore();
+        var svc = new ConnectionFilterService(presence, new ConnectionFilterConfigurations { Enabled = true, RequireVerifiedWired = true, Probe = new LinkProbeConfigurations { MinSamples = 50 } }, clock: () => 0);
+        presence.Upsert(new PresenceReport { PilotId = 51, Name = "A", Connection = "wired" }, 0);
+        presence.Upsert(new PresenceReport { PilotId = 52, Name = "B", Connection = "wired" }, 0);
+        var s51 = svc.BindSession(51, null, 0)!;
+        var s52 = svc.BindSession(52, null, 0)!;
+        // no verdict yet: the filter still treats them as unverified, the list shows what the Client detected
+        Assert.Equal(LinkKind.Unknown, svc.Lookup(51, 1).Kind);
+        Assert.Equal(LinkKind.Wired, svc.Lookup(51, 1).Shown);
+        var live = new[] { new LiveCabinet(51, "searching", "mix-match", 0) };
+        var list = presence.Build(new Matchmaker.StatusCounts(2, 1, 0, 0), live, 1, 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.All(list.Players, p => Assert.Equal("wired", p.Connection));
+        Assert.Equal("wired", svc.Status(51, 1).Shown);
+        Assert.Equal("unknown", svc.Status(51, 1).Effective);
+        // a steady link verifies; a jittery one is shown as Unknown
+        var rnd = new Random(5);
+        Drive(svc.Probes, s51, PeerA, 0, 20, _ => 20 + rnd.NextDouble());
+        Drive(svc.Probes, s52, PeerB, 0, 20, _ => 20 + rnd.NextDouble() * 50);
+        presence.Upsert(new PresenceReport { PilotId = 51, Name = "A", Connection = "wired" }, 20);
+        presence.Upsert(new PresenceReport { PilotId = 52, Name = "B", Connection = "wired" }, 20);
+        list = presence.Build(new Matchmaker.StatusCounts(2, 0, 0, 0), Array.Empty<LiveCabinet>(), 21, 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.Equal("wired", list.Players.Single(p => p.Name == "A").Connection);
+        Assert.Equal("unknown", list.Players.Single(p => p.Name == "B").Connection);
+        Assert.Equal(LinkKind.Wired, svc.Lookup(51, 21).Kind);
+    }
+
+    [Fact]
+    public void FederationCarriesTheShownWord()
+    {
+        var c = new PlayerConn(LinkKind.Unknown, ConnPref.Anyone) { ShownKind = LinkKind.Wired, Bars = 0 };
+        var back = ServerInfinite.Federation.FederationNode.ConnFrom(ServerInfinite.Federation.FederationNode.ConnTo(c));
+        Assert.Equal(LinkKind.Unknown, back.Kind);
+        Assert.Equal(LinkKind.Wired, back.Shown);
+        // an older peer without "s": shown = kind
+        var old = new System.Text.Json.Nodes.JsonObject { ["k"] = "wired", ["p"] = "anyone" };
+        Assert.Equal(LinkKind.Wired, ServerInfinite.Federation.FederationNode.ConnFrom(old).Shown);
+    }
 }

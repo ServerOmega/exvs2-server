@@ -432,6 +432,7 @@ public sealed class FederationNode
     {
         ["k"] = ConnectionFilter.Name(c.Kind), ["p"] = ConnectionFilter.Name(c.Pref), ["b"] = c.Bars, ["mb"] = c.MinBars,
         ["rtt"] = c.RttMs, ["nw"] = c.NoWiden, ["r"] = c.Region, ["sr"] = c.SameRegion,
+        ["s"] = ConnectionFilter.Name(c.Shown),   // [2026-11-22] shown word (older peers ignore it)
     };
 
     internal static PlayerConn ConnFrom(JsonNode? n)
@@ -447,6 +448,7 @@ public sealed class FederationNode
             NoWiden = (bool?)n["nw"] ?? false,
             Region = Exvs2.Master.Protocol.RegionCodes.Clean(region) is { Length: > 0 } rc ? rc : null,
             SameRegion = (bool?)n["sr"] ?? false,
+            ShownKind = n["s"] is null ? null : ConnectionFilter.ParseKind((string?)n["s"]),
         };
     }
 

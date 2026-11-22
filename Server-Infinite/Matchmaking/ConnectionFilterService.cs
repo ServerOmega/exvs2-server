@@ -6,7 +6,8 @@ namespace ServerInfinite.Matchmaking;
 /// <param name="RttMs">[2026-11-20 quality] median RTT to this matchmaker (0 = not measured).</param>
 /// <param name="Bars">[2026-11-20 quality] 1–5 connection bars from the probes, 0 = not measured.</param>
 public sealed record ConnStatus(string Reported, string Effective, string Pref, string Probe, double JitterMs, double SpikeMs, double LossPercent, int Samples,
-    double RttMs = 0, int Bars = 0, int MinBars = 0, bool NoWiden = false, string? Region = null, bool SameRegion = false);
+    double RttMs = 0, int Bars = 0, int MinBars = 0, bool NoWiden = false, string? Region = null, bool SameRegion = false,
+    string? Shown = null);
 
 /// <summary>
 /// [exvs2-lobbies 2026-11-20] Joins presence (what the Client reports + the player's filter) with this server's own
@@ -32,7 +33,7 @@ public sealed class ConnectionFilterService
             {
                 if (_presence.PrefsOf(pilot, now, PresenceTtl) is null) return null;
                 var c = Lookup(pilot, now);
-                return (ConnectionFilter.Name(c.Kind), c.Bars);
+                return (ConnectionFilter.Name(c.Shown), c.Bars);   // [2026-11-22] shown word, not the filter's
             };
     }
 
@@ -50,6 +51,7 @@ public sealed class ConnectionFilterService
         var bars = ConnectionFilter.Bars(st, c.Value.Reported, Options.Bars);
         return new PlayerConn(ConnectionFilter.Effective(c.Value.Reported, st.Verdict, require), c.Value.Pref)
         {
+            ShownKind = ConnectionFilter.Shown(c.Value.Reported, st.Verdict),
             Bars = bars,
             RttMs = bars > 0 ? st.RttMs : null,
             MinBars = Options.Bars.FilterEnabled ? c.Value.MinBars : 0,
@@ -79,6 +81,6 @@ public sealed class ConnectionFilterService
         var eff = Lookup(pilotId, now);
         return new ConnStatus(ConnectionFilter.Name(c?.Reported ?? LinkKind.Unknown), ConnectionFilter.Name(eff.Kind), ConnectionFilter.Name(eff.Pref),
             ConnectionFilter.Name(st.Verdict), st.JitterMs, st.SpikeMs, st.LossPercent, st.Answered + st.Lost,
-            st.RttMs, eff.Bars, eff.MinBars, eff.NoWiden, eff.Region, eff.SameRegion);
+            st.RttMs, eff.Bars, eff.MinBars, eff.NoWiden, eff.Region, eff.SameRegion, ConnectionFilter.Name(eff.Shown));
     }
 }
