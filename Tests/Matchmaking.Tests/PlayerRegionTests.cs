@@ -7,8 +7,8 @@ using Xunit;
 
 namespace Matchmaking.Tests;
 
-// [exvs2-lobbies 2026-11-20 player region] Players choose their own region (or None); the server's region is only the
-// fallback for players who haven't picked (and old Clients). "Same region only" is an optional filter that widens.
+// [exvs2-lobbies 2026-11-21 player region] Players choose Auto (default, from public IP), None, or a manual region.
+// The server's region is the reply's top-level tag ("via"), not a fallback on the player's badge.
 public class PlayerRegionTests
 {
     private uint _node = 5000;
@@ -51,6 +51,8 @@ public class PlayerRegionTests
     [InlineData(" TWN ", "TWN")]
     [InlineData("none", RegionCodes.None)]
     [InlineData("None", RegionCodes.None)]
+    [InlineData("auto", RegionCodes.Auto)]
+    [InlineData("AUTO", RegionCodes.Auto)]
     [InlineData("", "")]
     [InlineData(null, "")]
     [InlineData("Mars", "")]
@@ -59,43 +61,50 @@ public class PlayerRegionTests
         Assert.Equal(expected, RegionCodes.CleanPlayer(input));
 
     [Fact]
-    public void Resolve_own_pick_wins_none_hides_unset_falls_back()
+    public void Shown_uses_detected_for_auto_and_does_not_use_the_server()
     {
-        Assert.Equal("JP", RegionCodes.Resolve("JP", "NA"));
-        Assert.Null(RegionCodes.Resolve("none", "NA"));          // None never falls back
-        Assert.Equal("NA", RegionCodes.Resolve("", "NA"));
-        Assert.Equal("NA", RegionCodes.Resolve("Mars", "NA"));   // invalid = not set
+        Assert.Equal("JP", RegionCodes.Shown("JP", "NA"));
+        Assert.Equal("", RegionCodes.Shown("none", "NA"));
+        Assert.Equal("NA", RegionCodes.Shown("", "NA"));          // Auto + detected
+        Assert.Equal("NA", RegionCodes.Shown("auto", "NA"));
+        Assert.Equal("NA", RegionCodes.Shown("Mars", "NA"));      // invalid = Auto
+        Assert.Equal("", RegionCodes.Shown("", ""));
         Assert.Null(RegionCodes.Resolve(null, null));
-        Assert.Equal("", RegionCodes.Clean(RegionCodes.None));   // a server can't be "NONE"
+        Assert.Equal("", RegionCodes.Clean(RegionCodes.None));
+        Assert.Equal("", RegionCodes.Clean(RegionCodes.Auto));
+        Assert.True(RegionCodes.IsAuto("") && RegionCodes.IsAuto("auto"));
     }
 
     private static PlayerListReply Build(PlayerPresenceStore s, IReadOnlyList<LiveCabinet>? live = null) =>
         s.Build(new Matchmaker.StatusCounts(1, 0, 0, 0), live ?? Array.Empty<LiveCabinet>(), 5, 90, 200, "t", 5, DateTime.UtcNow);
 
     [Fact]
-    public void Players_rows_carry_the_players_own_region_none_or_the_server_fallback()
+    public void Players_rows_carry_the_players_own_or_detected_region_never_the_server()
     {
-        var s = new PlayerPresenceStore { RegionCode = () => "NA" };
-        s.Upsert(new PresenceReport { PilotId = 1, Name = "Own", Region = "jp" }, 1);
-        s.Upsert(new PresenceReport { PilotId = 2, Name = "Hid", Region = "none" }, 1);
-        s.Upsert(new PresenceReport { PilotId = 3, Name = "Old" }, 1);                    // old Client: no field
-        s.Upsert(new PresenceReport { PilotId = 4, Name = "Bad", Region = "Atlantis" }, 1);
+        var geo = new ServerInfinite.PlayerList.MapGeoRegionLookup(new Dictionary<string, string> { ["203.0.113.10"] = "NA" });
+        var s = new PlayerPresenceStore { RegionCode = () => "TWN", Geo = geo };
+        var ip = System.Net.IPAddress.Parse("203.0.113.10");
+        s.Upsert(new PresenceReport { PilotId = 1, Name = "Own", Region = "jp" }, 1, ip);
+        s.Upsert(new PresenceReport { PilotId = 2, Name = "Hid", Region = "none" }, 1, ip);
+        s.Upsert(new PresenceReport { PilotId = 3, Name = "Auto" }, 1, ip);                    // old Client / Auto
+        s.Upsert(new PresenceReport { PilotId = 4, Name = "Bad", Region = "Atlantis" }, 1, ip);
+        s.Upsert(new PresenceReport { PilotId = 5, Name = "NoGeo", Region = "auto" }, 1);     // no IP / no detection
         var r = Build(s);
-        Assert.Equal("NA", r.Region);                                                      // reply = the server's own tag
+        Assert.Equal("TWN", r.Region);                                                      // reply = the server's own tag
         var by = r.Players.ToDictionary(p => p.Name!, p => p.Region);
         Assert.Equal("JP", by["Own"]);
         Assert.Equal("none", by["Hid"]);
-        Assert.Equal("NA", by["Old"]);
+        Assert.Equal("NA", by["Auto"]);
         Assert.Equal("NA", by["Bad"]);
+        Assert.Null(by["NoGeo"]);
         Assert.Contains("\"region\":\"none\"", JsonSerializer.Serialize(r));
+        Assert.DoesNotContain("203.0.113", JsonSerializer.Serialize(r));
 
-        // a cab searching without presence still gets the server's region; with presence, the player's pick
         var live = Build(s, new[] { new LiveCabinet(1, "searching", "w", 0), new LiveCabinet(99, "searching", "w", 0) });
         Assert.Equal("JP", live.Players[0].Region);
-        Assert.Equal("NA", live.Players[1].Region);
+        Assert.Null(live.Players[1].Region);   // no presence: no chip, not TWN
 
-        // changing the pick back to "not set" falls back again (the field is sent on every presence)
-        s.Upsert(new PresenceReport { PilotId = 1, Name = "Own", Region = "" }, 2);
+        s.Upsert(new PresenceReport { PilotId = 1, Name = "Own", Region = "auto" }, 2, ip);
         Assert.Equal("NA", Build(s).Players.Single(p => p.Name == "Own").Region);
     }
 
@@ -120,7 +129,7 @@ public class PlayerRegionTests
         s.Upsert(new PresenceReport { PilotId = 3 }, 0);
         Assert.Equal(("KR", true), s.RegionOf(1, 1, 90));
         Assert.Equal(((string?)null, true), s.RegionOf(2, 1, 90));
-        Assert.Equal(("EU", false), s.RegionOf(3, 1, 90));
+        Assert.Equal(((string?)null, false), s.RegionOf(3, 1, 90));  // Auto, no detection: counts as any, not EU
         Assert.Null(s.RegionOf(3, 500, 90));
     }
 
@@ -186,5 +195,133 @@ public class PlayerRegionTests
         opts.RegionFilter = false;
         Assert.False(svc.Lookup(7, 1).SameRegion);
         Assert.Equal("EU", svc.Lookup(7, 1).Region);
+    }
+
+    [Fact]
+    public void Leave_drops_a_pilot_immediately_and_four_cabs_on_one_ip_share_auto()
+    {
+        var geo = new ServerInfinite.PlayerList.MapGeoRegionLookup(new Dictionary<string, string> { ["198.51.100.9"] = "NA" });
+        var s = new PlayerPresenceStore { RegionCode = () => "EU", Geo = geo };
+        var ip = System.Net.IPAddress.Parse("198.51.100.9");
+        for (uint i = 1; i <= 4; i++)
+            s.Upsert(new PresenceReport { PilotId = i, Name = "C" + i, Region = "auto" }, 1, ip);
+        var r = Build(s);
+        Assert.Equal(4, r.Players.Count);
+        Assert.All(r.Players, p => Assert.Equal("NA", p.Region));
+        Assert.Equal("EU", r.Region);
+        // with the cache wrapper, four lookups of the same IP hit the inner map once
+        var cached = new ServerInfinite.PlayerList.CachedGeoRegionLookup(geo, () => DateTimeOffset.UnixEpoch);
+        var s2 = new PlayerPresenceStore { RegionCode = () => "EU", Geo = cached };
+        var before = geo.Calls;
+        for (uint i = 1; i <= 4; i++)
+            s2.Upsert(new PresenceReport { PilotId = 10 + i, Name = "D" + i, Region = "" }, 1, ip);
+        Assert.Equal(before + 1, geo.Calls);
+        Assert.All(Build(s2).Players, p => Assert.Equal("NA", p.Region));
+        Assert.DoesNotContain(ServerInfinite.PlayerList.GeoRegion.Hash(ip), JsonSerializer.Serialize(Build(s2)));
+        Assert.DoesNotContain("198.51.100", JsonSerializer.Serialize(Build(s2)));
+
+        s.Leave(1, 2);
+        Assert.DoesNotContain(Build(s).Players, p => p.Name == "C1");
+        s.Upsert(new PresenceReport { PilotId = 2, Leave = true }, 3);
+        Assert.DoesNotContain(Build(s).Players, p => p.Name == "C2");
+    }
+
+    [Fact]
+    public void Cidr_file_maps_country_and_skips_private_and_loopback()
+    {
+        var dir = Directory.CreateTempSubdirectory("geo-");
+        try
+        {
+            var file = Path.Combine(dir.FullName, "geo.txt");
+            File.WriteAllText(file, "# comment\n203.0.113.0/24,US\n2001:db8::/32,JP\n198.51.100.0/24,TWN\n");
+            var look = ServerInfinite.PlayerList.CidrFileGeoRegionLookup.Load(file);
+            Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("203.0.113.50")));
+            Assert.Equal("JP", look.RegionOf(System.Net.IPAddress.Parse("2001:db8::1")));
+            Assert.Equal("TWN", look.RegionOf(System.Net.IPAddress.Parse("198.51.100.2")));
+            Assert.Equal("", look.RegionOf(System.Net.IPAddress.Loopback));
+            Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("192.168.1.10")));
+            Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("8.8.8.8")));
+            Assert.True(ServerInfinite.PlayerList.GeoRegion.Unusable(System.Net.IPAddress.Parse("10.0.0.1")));
+            Assert.False(ServerInfinite.PlayerList.GeoRegion.Unusable(System.Net.IPAddress.Parse("203.0.113.1")));
+            var hash = ServerInfinite.PlayerList.GeoRegion.Hash(System.Net.IPAddress.Parse("203.0.113.1"));
+            Assert.Equal(64, hash.Length);
+            Assert.DoesNotContain("203", hash, StringComparison.OrdinalIgnoreCase);
+        }
+        finally { try { Directory.Delete(dir.FullName, true); } catch (IOException) { } }
+    }
+
+    [Fact]
+    public void Range_file_maps_start_end_and_binary_searches()
+    {
+        var dir = Directory.CreateTempSubdirectory("geo-");
+        try
+        {
+            var file = Path.Combine(dir.FullName, "geo.txt");
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("# start-end,CC");
+            sb.AppendLine("0.0.0.0-0.255.255.255,ZZ"); // skipped: no badge
+            sb.AppendLine("8.8.8.0-8.8.8.255,US");
+            sb.AppendLine("51.15.0.0-51.15.127.255,NL");
+            sb.AppendLine("168.95.0.0-168.95.255.255,TW");
+            sb.AppendLine("2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff,CA");
+            sb.AppendLine("2606:4700:4700::-2606:4700:4700:ffff:ffff:ffff:ffff:ffff,US");
+            // many adjacent /24s so a linear scan would still work, but this hits the mid/gap/end cases
+            for (var i = 0; i < 256; i++)
+                sb.AppendLine($"203.0.{i}.0-203.0.{i}.255,JP");
+            sb.AppendLine("198.51.100.0/24,EU"); // CIDR still accepted in the same file
+            File.WriteAllText(file, sb.ToString());
+            var look = ServerInfinite.PlayerList.CidrFileGeoRegionLookup.Load(file);
+            Assert.True(look.Count >= 256 + 5);
+            Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("8.8.8.8")));
+            Assert.Equal("EU", look.RegionOf(System.Net.IPAddress.Parse("51.15.1.1")));
+            Assert.Equal("TWN", look.RegionOf(System.Net.IPAddress.Parse("168.95.1.1")));
+            Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2001:4860:4860::8888")));
+            Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2606:4700:4700::1111")));
+            Assert.Equal("JP", look.RegionOf(System.Net.IPAddress.Parse("203.0.0.1")));
+            Assert.Equal("JP", look.RegionOf(System.Net.IPAddress.Parse("203.0.127.0")));
+            Assert.Equal("JP", look.RegionOf(System.Net.IPAddress.Parse("203.0.255.255")));
+            Assert.Equal("EU", look.RegionOf(System.Net.IPAddress.Parse("198.51.100.2")));
+            Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("9.9.9.9")));
+            Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("0.1.2.3"))); // ZZ
+            Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("::ffff:8.8.8.8")));
+            Assert.Equal("", look.RegionOf(System.Net.IPAddress.Loopback));
+            var path = ServerInfinite.PlayerList.CidrFileGeoRegionLookup.ResolvePath("", "/opt/exvs2-mm");
+            Assert.Equal(Path.GetFullPath("/opt/exvs2-mm/Data/geoip-regions.txt"), path);
+            Assert.Equal("/abs/geo.txt", ServerInfinite.PlayerList.CidrFileGeoRegionLookup.ResolvePath("/abs/geo.txt", "/opt"));
+        }
+        finally { try { Directory.Delete(dir.FullName, true); } catch (IOException) { } }
+    }
+
+    [Fact]
+    public void Dbip_converted_file_if_present_maps_known_public_ips()
+    {
+        var path = FindGeoIpFile();
+        if (path is null)
+            return; // optional: only when tools/update-dbip-geoip.py has been run
+        var look = ServerInfinite.PlayerList.CidrFileGeoRegionLookup.Load(path);
+        Assert.True(look.Count > 100_000, "expected a full-world converted file, got " + look.Count);
+        Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("8.8.8.8")));
+        Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("9.9.9.9")));
+        Assert.Equal("AUS", look.RegionOf(System.Net.IPAddress.Parse("1.1.1.1"))); // Cloudflare anycast, AU in Lite
+        Assert.Equal("AUS", look.RegionOf(System.Net.IPAddress.Parse("1.0.0.1")));
+        Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2001:4860:4860::8888"))); // Lite: CA, still NA
+        Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2606:4700:4700::1111")));
+        Assert.Equal("TWN", look.RegionOf(System.Net.IPAddress.Parse("168.95.1.1")));
+        Assert.Equal("EU", look.RegionOf(System.Net.IPAddress.Parse("51.15.1.1")));
+        Assert.Equal("", look.RegionOf(System.Net.IPAddress.Loopback));
+        Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("10.0.0.1")));
+        Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("192.168.1.10")));
+    }
+
+    private static string? FindGeoIpFile()
+    {
+        var env = Environment.GetEnvironmentVariable("EXVS2_GEOIP_FILE");
+        if (!string.IsNullOrWhiteSpace(env) && File.Exists(env)) return env;
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent)
+        {
+            var p = Path.Combine(d.FullName, "Data", "geoip-regions.txt");
+            if (File.Exists(p)) return p;
+        }
+        return null;
     }
 }

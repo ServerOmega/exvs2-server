@@ -41,8 +41,9 @@ public sealed class PresenceReport
     public int? MinBars { get; set; }
     /// <summary>[2026-11-20 quality] Optional: keep the filters however long the search takes (omitted = widen).</summary>
     public bool? NoWiden { get; set; }
-    /// <summary>[2026-11-20 player region] Optional: the player's own region tag (docs/REGIONS.md list), "none" = show no
-    /// region for them, omitted / "" / unknown code = this server's region (old Clients never send it).</summary>
+    /// <summary>[2026-11-21 player region] Optional: the player's own region tag (docs/REGIONS.md list), "none" = hide,
+    /// "auto" / omitted / "" / unknown = detect from the connection's source IP (never the server's region). The IP
+    /// is never stored or served.</summary>
     public string? Region { get; set; }
     /// <summary>[2026-11-20 player region] Optional region-matching preference: "same" = only players of my region
     /// (a player without a region counts as any), omitted / "any" = anyone. Widens at the first step like the others.</summary>
@@ -162,8 +163,10 @@ public sealed class PlayerPresenceStore
         public string? ProbeSession;
         public int MinBars;
         public bool NoWiden;
-        /// <summary>[2026-11-20 player region] "" = not set (server region), <see cref="Exvs2.Master.Protocol.RegionCodes.None"/>, or a code.</summary>
+        /// <summary>[2026-11-21 player region] "" / Auto = detect, <see cref="Exvs2.Master.Protocol.RegionCodes.None"/>, or a code.</summary>
         public string PlayerRegion = "";
+        /// <summary>Last Auto-detected region (never an IP). Empty when unknown or the player picked a code / None.</summary>
+        public string DetectedRegion = "";
         public bool SameRegion;
         public int MatchesDone;
         public double MatchEndedAt = double.NegativeInfinity;
@@ -175,9 +178,9 @@ public sealed class PlayerPresenceStore
         get { lock (_gate) return _byPilot.Count; }
     }
 
-    public void Upsert(PresenceReport report, double now)
+    public void Upsert(PresenceReport report, double now, System.Net.IPAddress? from = null)
     {
-        if (report.PilotId == 0) return;
+        if (report.PilotId == 0 || report.Leave) { if (report.Leave) Leave(report.PilotId, now); return; }
         lock (_gate)
         {
             if (!_byPilot.TryGetValue(report.PilotId, out var h))
@@ -203,6 +206,16 @@ public sealed class PlayerPresenceStore
             h.MinBars = ConnectionFilter.CleanMinBars(report.MinBars);
             h.NoWiden = report.NoWiden == true;
             h.PlayerRegion = Exvs2.Master.Protocol.RegionCodes.CleanPlayer(report.Region);
+            if (Exvs2.Master.Protocol.RegionCodes.IsAuto(h.PlayerRegion))
+            {
+                try
+                {
+                    var detected = Geo?.RegionOf(from);
+                    if (!string.IsNullOrEmpty(detected)) h.DetectedRegion = detected;
+                }
+                catch (Exception) { /* a GeoIP failure must not drop presence; leave the last detection if any */ }
+            }
+            else h.DetectedRegion = "";
             h.SameRegion = ParseRegionFilter(report.RegionFilter);
             // [2026-11-20 status] the counter rising (or restarting lower after a Client restart, when >0) = a match ended now
             if (report.MatchesDone is int md && md > 0 && md != h.MatchesDone) { h.MatchesDone = md; h.MatchEndedAt = now; }
@@ -271,11 +284,10 @@ public sealed class PlayerPresenceStore
     {
         if (pilotId == 0) return null;
         if (ttl <= 0) ttl = DefaultTtl;
-        string? server = ServerRegion();
         lock (_gate)
         {
             if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return null;
-            return (Exvs2.Master.Protocol.RegionCodes.Resolve(h.PlayerRegion, server), h.SameRegion);
+            return (Exvs2.Master.Protocol.RegionCodes.Resolve(h.PlayerRegion, h.DetectedRegion), h.SameRegion);
         }
     }
 
@@ -285,20 +297,35 @@ public sealed class PlayerPresenceStore
         catch (Exception) { return null; }
     }
 
-    /// <summary>[2026-11-20 player region] The row's "region": the player's own pick, "none" when they chose None, else
-    /// the server's region (also for cabs without presence).</summary>
+    /// <summary>[2026-11-21 player region] The row's "region": the player's own pick, "none" when they chose None,
+    /// Auto-detected region, or null (no chip). Never the server's region — that stays on the reply's top-level region.</summary>
     private static string? RowRegion(Held? h, string? server) =>
         h?.PlayerRegion == Exvs2.Master.Protocol.RegionCodes.None ? "none"
-            : Exvs2.Master.Protocol.RegionCodes.Resolve(h?.PlayerRegion, server);
+            : Exvs2.Master.Protocol.RegionCodes.Resolve(h?.PlayerRegion, h?.DetectedRegion);
+
+    /// <summary>The region this pilot should show (pick or Auto-detected), or "" when none / unknown. Never an IP,
+    /// never the server's region.</summary>
+    public string ShownOf(uint pilotId, double now, double ttl)
+    {
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+        {
+            if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return "";
+            if (h.PlayerRegion == Exvs2.Master.Protocol.RegionCodes.None) return "";
+            return Exvs2.Master.Protocol.RegionCodes.Shown(h.PlayerRegion, h.DetectedRegion);
+        }
+    }
 
     /// <summary>[2026-11-20 quality] Measured link per pilot for GET /players: the word (wired / wifi / unknown) the
     /// matchmaker filters on and the bars (0 = not measured). Null = show what the card server reported (probes off).</summary>
     public Func<uint, double, (string Link, int Bars)?>? MeasuredLink { get; set; }
 
     /// <summary>[2026-11-20 region] This server's region code (operator setting, read per build so a change in Settings
-    /// shows at once). [player region] It is the fallback for players who haven't picked their own (and for old Clients);
-    /// a player's own pick or "None" wins on their row.</summary>
+    /// shows at once). It is the reply's top-level "region" (the "via" label). It is not stamped onto player rows.</summary>
     public Func<string?>? RegionCode { get; set; }
+
+    /// <summary>[2026-11-21] Coarse GeoIP used for Auto. Null = no detection (Auto shows no chip, not the server's region).</summary>
+    public ServerInfinite.PlayerList.IGeoRegionLookup? Geo { get; set; }
 
     public static string NormBadge(string? value, string a, string b, string fallback)
     {

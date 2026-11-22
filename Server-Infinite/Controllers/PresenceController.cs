@@ -40,14 +40,17 @@ public class PresenceController : ControllerBase
             _store.Leave(report.PilotId, now);
             return Ok(new { ok = true, left = true });
         }
-        _store.Upsert(report, now);
+        // Use the TCP peer only (never X-Forwarded-For): a spoofed header must not change Auto region.
+        _store.Upsert(report, now, HttpContext?.Connection?.RemoteIpAddress);
+        var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);
         // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
-        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, connFilter = new { enabled = false } });
+        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, playerRegion, connFilter = new { enabled = false } });
         var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
         var o = _conn.Options.Probe;
         return Ok(new
         {
             ok = true,
+            playerRegion,
             connFilter = new
             {
                 enabled = true,
