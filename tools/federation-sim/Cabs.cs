@@ -17,7 +17,7 @@ sealed class Cab
     public string Name;
     public string Conn = "wired", Filter = "anyone";
     public int MinBars, DelayMs = 20;
-    public bool NoWiden, SameRegion;
+    public bool NoWiden, SameRegion, StrictWired;
     public string Region;
     public Link Link = Link.Stable;
     public bool NoPresence;          // an old Client: no presence, no probe
@@ -124,7 +124,7 @@ static class Mms
         var body = new
         {
             pilotId = c.Pilot, name = c.Name, hidden = true, connection = c.Conn, quality = "unknown", connFilter = c.Filter,
-            probeSession = c.Session, minBars = c.MinBars, noWiden = c.NoWiden, region = c.Region, regionFilter = c.SameRegion ? "same" : "any",
+            probeSession = c.Session, minBars = c.MinBars, noWiden = c.NoWiden, strictWired = c.StrictWired, region = c.Region, regionFilter = c.SameRegion ? "same" : "any",
         };
         try
         {
@@ -237,13 +237,14 @@ static class Rules
     static bool Allows(int pref, int kind) => pref switch { 1 => kind != 0, 2 => kind == 2, _ => true };
     public static int Level(double waited, double[] steps) => steps.Count(s => waited >= s - 0.5);
 
-    /// <summary>Connection filter with widening: each step loosens a preference one notch, the last step drops it; never-widen keeps it.</summary>
+    /// <summary>Connection filter with widening: each step loosens a preference one notch, the last step drops it.
+    /// [2026-11-22 batch] never-widen no longer keeps the type; only strictWired (with wired-only) does.</summary>
     public static bool PairOk(Cab a, Cab b, double[] steps, double slack = 1.5)
     {
         int WPref(Cab c)
         {
             var p = Pref(c.Pref);
-            if (c.NoWiden) return p;
+            if (c.StrictWired && p == 2) return p;
             var l = Level(c.Waited + slack, steps);
             return l >= steps.Length ? 0 : Math.Max(0, p - l);
         }

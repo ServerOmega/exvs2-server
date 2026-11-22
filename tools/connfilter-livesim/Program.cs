@@ -678,8 +678,9 @@ static class Rules
     public static bool Widened(U a, U b, double[] steps)
     {
         if (steps.Length == 0) return false;
-        bool Dropped(U u) => u.Members.All(m => m.NoWiden ? Pref(m.Pref) == 0 : true) && Level(u, steps) >= steps.Length;
-        int WPref(U u) => u.Members.Max(m => m.NoWiden ? Pref(m.Pref) : Math.Max(0, Pref(m.Pref) - Level(u, steps)));
+        // [2026-11-22 batch] never widen keeps bars / region only; the type widens for everyone (no strictWired here)
+        bool Dropped(U u) => Level(u, steps) >= steps.Length;
+        int WPref(U u) => u.Members.Max(m => Math.Max(0, Pref(m.Pref) - Level(u, steps)));
         static bool Allows(int pref, int kind) => pref switch { 1 => kind != 0, 2 => kind == 2, _ => true };
         return Dropped(a) && Dropped(b) || Allows(WPref(a), b.Conn().Kind) && Allows(WPref(b), a.Conn().Kind);
     }

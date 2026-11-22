@@ -33,7 +33,7 @@ public sealed class ConnectionFilterService
             {
                 if (_presence.PrefsOf(pilot, now, PresenceTtl) is null) return null;
                 var c = Lookup(pilot, now);
-                return (ConnectionFilter.Name(c.Shown), c.Bars);   // [2026-11-22] shown word, not the filter's
+                return (ConnectionFilter.Name(c.Shown), c.Bars, c.RttMs);   // [2026-11-22] shown word, not the filter's; + ping (batch)
             };
     }
 

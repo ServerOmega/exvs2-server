@@ -94,7 +94,10 @@ public sealed record PlayerListRow(
     [property: JsonPropertyName("bars"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Bars = null,
     // [2026-11-20 region] the player's region tag (docs/REGIONS.md): [player region] their own pick, else this server's
     // RegionCode; "none" = they chose no region (show no chip, don't fall back); left out when neither is set
-    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null);
+    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null,
+    // [2026-11-22 batch] the last measured ping (median probe RTT, whole ms) to this server, the number the bars come
+    // from; left out when not measured / bars off. Older Clients ignore it.
+    [property: JsonPropertyName("rttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RttMs = null);
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
 public sealed record PlayerListReply(
@@ -323,7 +326,7 @@ public sealed class PlayerPresenceStore
 
     /// <summary>[2026-11-20 quality] Measured link per pilot for GET /players: the word (wired / wifi / unknown) the
     /// matchmaker filters on and the bars (0 = not measured). Null = show what the card server reported (probes off).</summary>
-    public Func<uint, double, (string Link, int Bars)?>? MeasuredLink { get; set; }
+    public Func<uint, double, (string Link, int Bars, double? RttMs)?>? MeasuredLink { get; set; }
 
     /// <summary>[2026-11-20 region] This server's region code (operator setting, read per build so a change in Settings
     /// shows at once). It is the reply's top-level "region" (the "via" label). It is not stamped onto player rows.</summary>
@@ -392,13 +395,13 @@ public sealed class PlayerPresenceStore
             counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated, region);
     }
 
-    private (string Link, int Bars)? Measured(uint pilot, Held? h, double now)
+    private (string Link, int Bars, double? RttMs)? Measured(uint pilot, Held? h, double now)
     {
         if (MeasuredLink is null || pilot == 0 || h is null) return null;
         try { return MeasuredLink(pilot, now); } catch (Exception) { return null; }
     }
 
-    private static PlayerListRow ToRow(Held? h, string state, string? mode, uint liveClass, (string Link, int Bars)? measured = null, string? region = null)
+    private static PlayerListRow ToRow(Held? h, string state, string? mode, uint liveClass, (string Link, int Bars, double? RttMs)? measured = null, string? region = null)
     {
         var name = h is null || string.IsNullOrEmpty(h.Name) ? null : h.Name;
         // [2026-11-20 quality] with probes on, the list shows the server's own word, not the card server's badge
@@ -411,6 +414,7 @@ public sealed class PlayerPresenceStore
         var classId = liveClass > 0 ? liveClass : cardClass;
         var grade = h is not null && classId > 0 && classId == cardClass ? h.Grade : 0;
         return new PlayerListRow(name, state, mode, connection, quality, classId,
-            h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0, measured?.Bars, region);
+            h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0, measured?.Bars, region,
+            measured?.RttMs is double r && r is >= 0 and <= 5000 && measured?.Bars > 0 ? (int)Math.Round(r) : null);
     }
 }

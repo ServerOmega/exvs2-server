@@ -483,12 +483,27 @@ public class FederationTests
     [Fact]
     public async Task NeverWidenStaysApart()
     {
+        // [2026-11-22 batch] only "Wired only, no Wi-Fi ever" (strictWired) keeps the type; never widen alone does not
         var (w, la, fr) = Two();
-        var a = w.Enter(la, OneOnOne, Wired(pref: ConnPref.WiredOnly, noWiden: true));
+        var a = w.Enter(la, OneOnOne, Wired(pref: ConnPref.WiredOnly, noWiden: true) with { StrictWired = true });
         var b = w.Enter(fr, OneOnOne, Wifi());
         w.Offset += 300;
         await w.Pump(3);
         Assert.Null(w.Room(la, a.Node));
+    }
+
+    [Fact]
+    public async Task WiredFirst_WithNeverWiden_StillOpensUpToWifi_AcrossServers()
+    {
+        // [2026-11-22 batch] "Wired first" + never widen: the type widens on schedule, bars / region stay
+        var (w, la, fr) = Two();
+        var a = w.Enter(la, OneOnOne, Wired(pref: ConnPref.WiredOnly, noWiden: true));
+        var b = w.Enter(fr, OneOnOne, Wifi());
+        await w.Pump(2);
+        Assert.Null(w.Room(la, a.Node));            // not before the widening time
+        w.Offset += 300;
+        await w.Pump(3);
+        Assert.NotNull(w.Room(la, a.Node));
     }
 
     [Fact]

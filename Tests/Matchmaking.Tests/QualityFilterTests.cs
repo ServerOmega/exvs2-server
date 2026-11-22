@@ -275,6 +275,20 @@ public class QualityFilterTests
     }
 
     [Fact]
+    public void PlayerRowsLeaveOutThePingWhenNotMeasured()
+    {
+        // [2026-11-22 batch] no probes yet: no bars, no rttMs key (older Clients never see it either way)
+        var presence = new PlayerPresenceStore();
+        var opts = new ConnectionFilterConfigurations { Enabled = true };
+        _ = new ConnectionFilterService(presence, opts, clock: () => 0);
+        presence.Upsert(new PresenceReport { PilotId = 8, Name = "B", Connection = "wired" }, 0);
+        var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1);
+        var rows = presence.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.Null(rows.Players.Single().RttMs);
+        Assert.DoesNotContain("rttMs", System.Text.Json.JsonSerializer.Serialize(rows));
+    }
+
+    [Fact]
     public void ServiceTurnsProbesIntoBarsAndHonorsServerSwitches()
     {
         var presence = new PlayerPresenceStore();
@@ -295,6 +309,8 @@ public class QualityFilterTests
         var rows = presence.Build(mm.GetStatusCounts(20), mm.GetLiveCabinets(20), 20, 90, 200, "test", 5, DateTime.UtcNow);
         Assert.Equal(4, rows.Players.Single().Bars);
         Assert.Equal("wired", rows.Players.Single().Connection);
+        Assert.Equal(60, rows.Players.Single().RttMs);             // [2026-11-22 batch] the ping the bars come from
+        Assert.Contains("\"rttMs\":60", System.Text.Json.JsonSerializer.Serialize(rows));
 
         opts.Bars.FilterEnabled = false;
         Assert.Equal(0, svc.Lookup(7, 20).MinBars);               // bars still shown, filter ignored
