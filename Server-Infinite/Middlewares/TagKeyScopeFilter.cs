@@ -12,8 +12,13 @@ namespace ServerInfinite.Middlewares;
 public sealed class TagKeyScopeFilter : IActionFilter
 {
     private readonly TagKeyStore? _keys;
+    private readonly bool _sharedActsForKeyed;
 
-    public TagKeyScopeFilter(TagKeyStore? keys = null) => _keys = keys;
+    public TagKeyScopeFilter(TagKeyStore? keys = null, Microsoft.Extensions.Options.IOptions<ServerInfinite.Models.Config.CardServerConfig>? options = null)
+    {
+        _keys = keys;
+        _sharedActsForKeyed = options?.Value.OnlineTag.SharedSecretActsForKeyedCardServers ?? false;
+    }
 
     public void OnActionExecuting(ActionExecutingContext context)
     {
@@ -22,6 +27,21 @@ public sealed class TagKeyScopeFilter : IActionFilter
         var pilots = TagKeyScope.ActingPilots(context.ActionArguments);
         if (caller.Key is null)
         {
+            // [2026-11-23 fed-release] the shared secret no longer acts for a card server that has its own key (its
+            // prefixed pilots): before, anyone with the shared secret could claim results, invites or presence for them
+            // (OnlineTag.SharedSecretActsForKeyedCardServers = true restores that)
+            if (!_sharedActsForKeyed)
+                foreach (var p in pilots)
+                    if (!_keys.SharedSecretMayActFor(p))
+                    {
+                        context.HttpContext.Response.Headers["X-Tag-Key"] = "pilot-claimed";
+                        context.Result = new ObjectResult(new
+                        {
+                            ok = false, error = "pilot-not-yours",
+                            message = "This player's card server uses its own key on this matchmaker; the shared secret can't act for it.",
+                        }) { StatusCode = StatusCodes.Status403Forbidden };
+                        return;
+                    }
             foreach (var p in pilots) _keys.NoteLegacyPilot(p);
             return;
         }

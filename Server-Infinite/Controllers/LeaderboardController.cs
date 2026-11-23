@@ -25,11 +25,13 @@ public class LeaderboardTagController : ControllerBase
 
     private readonly LeaderboardStore _store;
     private readonly LeaderboardConfigurations _cfg;
+    private readonly bool _sharedActsForKeyed;
 
     public LeaderboardTagController(LeaderboardStore store, IOptions<CardServerConfig> options)
     {
         _store = store;
         _cfg = options.Value.Leaderboard;
+        _sharedActsForKeyed = options.Value.OnlineTag.SharedSecretActsForKeyedCardServers;
     }
 
     [HttpPost("submit")]
@@ -71,7 +73,14 @@ public class LeaderboardTagController : ControllerBase
             if (caller.Key is { } key && (key.ServerId <= 0 || submission.ServerId != (uint)key.ServerId))
                 return StatusCode(403, new { ok = false, error = "server-id-mismatch",
                     message = "This card server's key was registered for another server id." });
-            if (caller.Key is null) HttpContext.RequestServices.GetService<TagKeyStore>()?.NoteLegacyServerId((int)Math.Min(submission.ServerId, int.MaxValue));
+            if (caller.Key is null && HttpContext.RequestServices.GetService<TagKeyStore>() is { } keys)
+            {
+                // [2026-11-23 fed-release] the shared secret can't replace (Full = true wipes) a keyed card server's rows
+                if (!_sharedActsForKeyed && keys.ServerIdHasKey((int)Math.Min(submission.ServerId, int.MaxValue)))
+                    return StatusCode(403, new { ok = false, error = "server-id-has-key",
+                        message = "This server id has its own key on this matchmaker; submit with that key." });
+                keys.NoteLegacyServerId((int)Math.Min(submission.ServerId, int.MaxValue));
+            }
         }
         var r = _store.Submit(submission);
         return StatusCode(r.Status, r);

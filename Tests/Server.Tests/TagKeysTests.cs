@@ -352,6 +352,83 @@ public class TagKeysTests : IDisposable
         Assert.Null(plain.Result);
     }
 
+    // ---- [2026-11-23 fed-release] the shared secret vs card servers with their own key ----
+
+    private TagKeyScopeFilter SharedFilter(bool oldRule = false)
+    {
+        var cfg = new CardServerConfig();
+        cfg.OnlineTag.SharedSecretActsForKeyedCardServers = oldRule;
+        return new TagKeyScopeFilter(_store, Options.Create(cfg));
+    }
+
+    private static int? Status(ActionExecutingContext e) => (e.Result as ObjectResult)?.StatusCode;
+
+    [Fact]
+    public void SharedSecret_CannotActForAKeyedCardServersPilots_ButKeepsWorkingForEveryoneElse()
+    {
+        var filter = SharedFilter();
+        _store.Register(TagAccessMode.Open, 7, "seven", null);
+        var keyed = Exec(new TagCaller(null), new() { ["pilotId"] = 7_000_001u });
+        filter.OnActionExecuting(keyed);
+        Assert.Equal(403, Status(keyed));
+        Assert.Equal("pilot-claimed", keyed.HttpContext.Response.Headers["X-Tag-Key"].ToString());   // card servers drop it, no retry storm
+        // a shared-secret card server's own (unkeyed) server id and unprefixed pilots: exactly as before
+        foreach (var p in new[] { 8_000_001u, 4_242u })
+        {
+            var e = Exec(new TagCaller(null), new() { ["pilotId"] = p });
+            filter.OnActionExecuting(e);
+            Assert.Null(e.Result);
+        }
+        // the old rule, for an operator who needs it
+        var old = Exec(new TagCaller(null), new() { ["pilotId"] = 7_000_001u });
+        SharedFilter(oldRule: true).OnActionExecuting(old);
+        Assert.Null(old.Result);
+    }
+
+    [Fact]
+    public void SharedSecret_CannotActForAPrefixedPilotALiveKeyIsUsing()
+    {
+        var filter = SharedFilter();
+        var zero = _store.Register(TagAccessMode.Open, 0, "server-0 key", null).Record!;
+        var k = Exec(new TagCaller(zero), new() { ["pilotId"] = 5_000_009u });   // server 5 has no key: first use
+        filter.OnActionExecuting(k);
+        Assert.Null(k.Result);
+        var shared = Exec(new TagCaller(null), new() { ["pilotId"] = 5_000_009u });
+        filter.OnActionExecuting(shared);
+        Assert.Equal(403, Status(shared));
+        _store.Revoke(zero.Id);
+        var after = Exec(new TagCaller(null), new() { ["pilotId"] = 5_000_009u });
+        filter.OnActionExecuting(after);
+        Assert.Null(after.Result);   // a revoked key holds nothing
+    }
+
+    [Fact]
+    public void ACardServerThatMovesFromTheSharedSecretToItsOwnKey_KeepsItsPlayers()
+    {
+        // lab PF: the shared secret marked server 7's pilot "legacy"; when server 7 then registered its own key it was
+        // locked out of its own player for 30 days
+        var filter = SharedFilter();
+        var before = Exec(new TagCaller(null), new() { ["pilotId"] = 7_000_005u });
+        filter.OnActionExecuting(before);
+        Assert.Null(before.Result);
+        var seven = _store.Register(TagAccessMode.Open, 7, "seven", null, presentedLegacy: false).Record;
+        Assert.NotNull(seven);   // (server id 7 was only seen on pilot calls, not as a snapshot server id)
+        var own = Exec(new TagCaller(seven), new() { ["pilotId"] = 7_000_005u });
+        filter.OnActionExecuting(own);
+        Assert.Null(own.Result);
+        // a different (server 0) key still can't take a legacy pilot, and an unprefixed legacy pilot stays legacy
+        var other = _store.Register(TagAccessMode.Open, 0, "other", null).Record!;
+        var legacy0 = Exec(new TagCaller(null), new() { ["pilotId"] = 4_243u });
+        filter.OnActionExecuting(legacy0);
+        var steal = Exec(new TagCaller(other), new() { ["pilotId"] = 4_243u });
+        filter.OnActionExecuting(steal);
+        Assert.Equal(403, Status(steal));
+        // and the shared secret can no longer take the keyed server's pilot back
+        var back = Exec(new TagCaller(null), new() { ["pilotId"] = 7_000_005u });
+        filter.OnActionExecuting(back);
+        Assert.Equal(403, Status(back));
+    }
+
     // ---- leaderboard snapshot server id ----
 
     private async Task<int> Submit(TagCaller caller, uint serverId)
@@ -370,6 +447,15 @@ public class TagKeysTests : IDisposable
         c.ControllerContext = new ControllerContext { HttpContext = http };
         var r = await c.Submit(CancellationToken.None);
         return (r as ObjectResult)?.StatusCode ?? (r as StatusCodeResult)?.StatusCode ?? 200;
+    }
+
+    [Fact]
+    public async Task SharedSecretSnapshot_ForAServerIdWithItsOwnKey_IsRefused()
+    {
+        // [2026-11-23 fed-release] a full snapshot replaces that server's rows: the shared secret can't do it for a keyed id
+        _store.Register(TagAccessMode.Open, 31, "A", null);
+        Assert.Equal(403, await Submit(new TagCaller(null), 31));
+        Assert.NotEqual(403, await Submit(new TagCaller(null), 32));
     }
 
     [Fact]

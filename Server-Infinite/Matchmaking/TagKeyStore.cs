@@ -448,7 +448,11 @@ public sealed class TagKeyStore
             var now = UtcNow();
             if (_s.PilotClaims.TryGetValue(k, out var c) && c.KeyId != keyId)
             {
-                var holderAlive = c.KeyId == LegacyHolder || _s.Keys.Any(x => x.Id == c.KeyId && !x.Revoked);
+                // [2026-11-23 fed-release] a pilot the shared secret marked "legacy" goes to the key registered for its own
+                // server id (prefix): a card server that moved from the shared secret to its own key keeps its players
+                var ownBlock = c.KeyId == LegacyHolder && pilotId >= PilotId.Block
+                    && _s.Keys.Any(x => x.Id == keyId && !x.Revoked && x.ServerId > 0 && (uint)x.ServerId == pilotId / (uint)PilotId.Block);
+                var holderAlive = !ownBlock && (c.KeyId == LegacyHolder || _s.Keys.Any(x => x.Id == c.KeyId && !x.Revoked));
                 var fresh = PilotClaimIdle is not { } idle || now - c.LastUsedUtc <= idle;
                 if (holderAlive && fresh) return TagPilotCheck.ClaimedByOther;
             }
@@ -468,10 +472,43 @@ public sealed class TagKeyStore
         }
     }
 
+    /// <summary>[2026-11-23 fed-release] A card server id that has its own live (not revoked) key here.</summary>
+    public bool ServerIdHasKey(int serverId)
+    {
+        if (serverId <= 0) return false;
+        lock (_gate)
+        {
+            MaybeReload();
+            return _s.Keys.Any(k => k.ServerId == serverId && !k.Revoked);
+        }
+    }
+
+    /// <summary>[2026-11-23 fed-release] Whether the shared secret may act for this pilot: not for a prefixed pilot whose
+    /// server id has its own key, nor one a live key is using. Unprefixed pilots (server id 0 card servers) can't be told
+    /// apart across card servers, so they keep the old first-use rule.</summary>
+    public bool SharedSecretMayActFor(uint pilotId)
+    {
+        if (pilotId < PilotId.Block) return true;
+        var k = pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        lock (_gate)
+        {
+            MaybeReload();
+            var sid = (int)(pilotId / (uint)PilotId.Block);
+            if (_s.Keys.Any(x => x.ServerId == sid && !x.Revoked)) return false;
+            if (_s.PilotClaims.TryGetValue(k, out var c) && c.KeyId != LegacyHolder && _s.Keys.Any(x => x.Id == c.KeyId && !x.Revoked)
+                && (PilotClaimIdle is not { } idle || UtcNow() - c.LastUsedUtc <= idle))
+                return false;
+            return true;
+        }
+    }
+
     /// <summary>A shared-secret caller acted for this pilot: it now belongs to "legacy" (keys can't take it while fresh).</summary>
     public void NoteLegacyPilot(uint pilotId)
     {
         if (pilotId == 0) return;
+        // [fed-release] a prefixed pilot of a server id with its own key stays with that key (the shared secret can't
+        // lock a card server out of its own players)
+        if (pilotId >= PilotId.Block && ServerIdHasKey((int)(pilotId / (uint)PilotId.Block))) return;
         var k = pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         lock (_gate)
         {

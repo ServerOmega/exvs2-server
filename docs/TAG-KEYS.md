@@ -66,6 +66,26 @@ Card edits are not part of `/tag` at all: they stay on the card's own card serve
 and a key never lets anyone edit another player's card. Stats are untouched by keys; switching servers doesn't change
 any pilot id.
 
+## The shared secret and card servers with their own key (2026-11-23 fed-release)
+
+Before this, anyone holding the shared `TagSecret` could act for any pilot: claim match results, send invites,
+replace a keyed card server's leaderboard rows, and (by marking a pilot "legacy") lock a card server out of its own
+players for `PilotClaimIdleDays`. Now, with `OnlineTag.SharedSecretActsForKeyedCardServers = false` (default):
+
+- The shared secret may not act for a **prefixed** pilot (`id >= 1,000,000`) whose server id has its own live key on
+  this matchmaker, or that a live key is using. Answer: `403`, `X-Tag-Key: pilot-claimed`, `error: pilot-not-yours`
+  (card servers drop it instead of treating it as a bad secret).
+- A shared-secret leaderboard snapshot for a server id that has its own key: `403 server-id-has-key`.
+- A pilot the shared secret marked "legacy" goes to the key registered for **its own server id** (a card server that
+  moves from the shared secret to its own key keeps its players). Other keys still can't take it.
+- Everything else is unchanged: a shared-secret card server keeps working for its own (unkeyed) server id and for
+  unprefixed pilots.
+
+The compromise: **unprefixed pilots** (`id < 1,000,000`, server id 0 card servers such as the Client) can't be told
+apart across card servers, so for them the shared secret still acts for anyone and the old first-use rule stays
+(release a stuck one with the operator tools). Full protection needs every card server on its own key and the shared
+secret rotated/retired; `true` restores the old rule if a deployed card server needs it during the move.
+
 ## Operator tools
 
 Command line (run in the matchmaker's folder; edits `tag_keys.json`, a running server picks it up within ~2 s):

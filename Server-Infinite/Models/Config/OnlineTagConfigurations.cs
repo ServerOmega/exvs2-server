@@ -95,6 +95,15 @@ public class OnlineTagConfigurations
     /// a different key until it has been idle this many days (0 = forever, until the operator releases it).</summary>
     public double PilotClaimIdleDays { get; set; } = 30;
 
+    /// <summary>
+    /// [2026-11-23 fed-release] false (default): the shared <see cref="TagSecret"/> may no longer act for a pilot whose
+    /// card server id has its own key on this matchmaker (or a prefixed pilot a key is using), nor submit a leaderboard
+    /// snapshot for such a server id: 403 (X-Tag-Key: pilot-claimed). Shared-secret card servers keep working for
+    /// their own pilots and for unprefixed (server id 0) pilots exactly as before. true = the old rule (the shared
+    /// secret may act for anyone).
+    /// </summary>
+    public bool SharedSecretActsForKeyedCardServers { get; set; }
+
     /// <summary>[2026-11-22 tag keys] Defaults for a new invite code: uses (0 = unlimited) and days valid (0 = never expires).</summary>
     public int InviteDefaultUses { get; set; } = 1;
     public double InviteDefaultDays { get; set; } = 7;
