@@ -275,21 +275,53 @@ public sealed class FedMatchLogTests : IDisposable
     }
 
     [Fact]
-    public void ClaimForAPlayerNotInTheRecord_OrWithNoRecord_IsDisputed()
+    public void ClaimForAPlayerNotInTheRecord_IsRefused_AndDoesNotDecideTheMatch_NoRecordIsDisputed()
     {
+        // [fed-release] a stray claim (a gid that didn't play) is refused at claim time and never part of the verdict
         var w = Watch(Cfg(windowHours: 1));
         var room = Room(4);
         w.OnRecord(Record(room, Peer, 7_000_001, 9_000_001));
+        w.Pump();
+        Assert.Equal(FedResultWatch.NotInMatch, w.CheckClaim(room, $"{Peer}/9_000_777".Replace("_", ""), asHost: true));
+        Assert.Null(w.CheckClaim(room, $"{Peer}/9000001", asHost: true));
+        Assert.Null(w.CheckClaim(Room(99), $"{Peer}/9000001", asHost: true));   // no record known: can't tell, accepted
         w.OnLocalResult(7_000_001, room, FedOutcome.Win, "", "local");
-        w.OnPeerClaim(PeerClaim(room, Peer, 9_000_777, FedOutcome.Loss));   // a gid that didn't play
+        w.OnPeerClaim(PeerClaim(room, Peer, 9_000_777, FedOutcome.Win));     // got in anyway (sent before the record): ignored
+        w.OnLocalResult(7_000_777, room, FedOutcome.Loss, "", "local");     // our own card server, a pilot not in the room
+        w.OnPeerClaim(PeerClaim(room, Peer, 9_000_001, FedOutcome.Loss));
         w.OnLocalResult(7_000_002, Room(5), FedOutcome.Win, "", "local");   // a room with no record at all
         w.Pump();
+        Assert.Equal(1, w.VerifiedCount);   // the two who played agree: the stray claims don't poison it
         _offset += 3601;
         w.Pump();
         var reasons = w.StatusJson()["reasons"]!.AsObject().Select(kv => kv.Key).ToList();
-        Assert.Contains("player-not-in-record", reasons);
+        Assert.DoesNotContain("player-not-in-record", reasons);
         Assert.Contains("no-record", reasons);
-        Assert.Equal(2, w.DisputedCount);
+        Assert.Equal(1, w.DisputedCount);
+        Assert.Equal(3, w.ClaimsNotInRecord);
+    }
+
+    [Fact]
+    public void WatchOnly_ThreeOfFourMatchingClaims_IsNotVerified()
+    {
+        // [fed-release / lab R8] T0 without the leaderboard gate: every human seat must claim; 3 consistent claims of 4 stay
+        // waiting and end incomplete (missing-cab) when the window passes
+        var w = Watch(Cfg(windowHours: 1));
+        var room = Room(7);
+        var rec = Record(room, Peer, 7_000_001, 9_000_001);
+        ((JsonArray)rec["sides"]![0]!["gids"]!).Add($"{_key.ServerId}/7000002");
+        ((JsonArray)rec["sides"]![1]!["gids"]!).Add($"{Peer}/9000002");
+        w.OnRecord(rec);
+        w.OnLocalResult(7_000_001, room, FedOutcome.Win, "", "local");
+        w.OnLocalResult(7_000_002, room, FedOutcome.Win, "", "local");
+        w.OnPeerClaim(PeerClaim(room, Peer, 9_000_001, FedOutcome.Loss));
+        w.Pump();
+        Assert.Equal(0, w.VerifiedCount + w.IncompleteCount);
+        _offset += 3601;
+        w.Pump();
+        Assert.Equal(0, w.VerifiedCount);
+        Assert.Equal(1, w.IncompleteCount);
+        Assert.Contains("missing-cab", w.StatusJson()["reasons"]!.AsObject().Select(kv => kv.Key));
     }
 
     [Fact]

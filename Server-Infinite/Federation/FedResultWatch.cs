@@ -107,6 +107,8 @@ public sealed class FedResultWatch
     public long ClaimsLocal, ClaimsFromPeers, ClaimsDuplicate, ClaimsConflicting, ClaimsUnknownHost, ClaimsRejected, ClaimsNotFed;
     public long ForwardAcked, ForwardUnsupported, ForwardFailed, QueueDropped, AppendErrors;
     public long RecordsLogged;
+    /// <summary>[fed-release] Claims refused because the match record has no such player (never part of a verdict).</summary>
+    public long ClaimsNotInRecord;
     private readonly Dictionary<string, long> _reasons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (long V, long D, long I)> _perPeer = new(StringComparer.Ordinal);
     private readonly List<(long At, string Verdict)> _recent = new();
@@ -155,6 +157,24 @@ public sealed class FedResultWatch
 
     /// <summary>[confirmed leaderboard] Whether claims for this room are watched (cross-server, or local with the local gate).</summary>
     public bool Watches(uint roomId) => roomId != 0 && (ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(roomId) || WatchLocalRooms);
+
+    public const string NotInMatch = "not-in-match";
+
+    /// <summary>[2026-11-23 fed-release] Claim-time check: null = fine (or no record known yet), <see cref="NotInMatch"/> =
+    /// the newest record of this room (any host for a home's own card servers; only ours for a peer's claim) doesn't have
+    /// this player, so the claim is refused instead of turning the whole match into a mismatch.</summary>
+    public string? CheckClaim(uint roomId, string gid, bool asHost = false)
+    {
+        if (roomId == 0 || gid.Length == 0) return null;
+        lock (_gate)
+        {
+            var now = Now();
+            var rec = FindRecord(SelfId, roomId, gid, now, anyHost: !asHost);
+            if (rec is null || rec.Gids.ContainsKey(gid)) return null;
+            ClaimsNotInRecord++;
+            return NotInMatch;
+        }
+    }
 
     /// <summary>A claim a peer home sent us as the host (already checked by the node: signed by that peer, for its own
     /// players, addressed to us).</summary>
@@ -230,6 +250,8 @@ public sealed class FedResultWatch
             ClaimsConflicting++;                                    // a different outcome for the same seat: keep the evidence
         }
         var rec = FindRecord(SelfId, c.RoomId, gid, now, anyHost: true);
+        // [fed-release] a claim for a player who isn't in this room's record is refused (counted, not logged, not pending)
+        if (rec != null && !rec.Gids.ContainsKey(gid)) { ClaimsNotInRecord++; ClaimsRejected++; return; }
         var local = !ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(c.RoomId);
         var host = rec?.Host ?? (local ? SelfId : HostOfRoom?.Invoke(c.RoomId));
         var claim = new JsonObject
@@ -315,7 +337,10 @@ public sealed class FedResultWatch
         if (rec.Final) return;
         rec.ClaimHashes.Add(entryHash);
         var outcome = (string?)claim["outcome"] ?? "";
-        if (!rec.Gids.ContainsKey(gid)) { rec.Unknown.Add(gid); return; }
+        // [fed-release] a player who isn't in the record: refused at claim time when we can tell (CheckClaim); one that still
+        // gets here (sent before the record arrived) is counted but never decides the match, so a stray or griefing claim
+        // can't hold back the four cabs who really played
+        if (!rec.Gids.ContainsKey(gid)) { rec.ClaimHashes.Remove(entryHash); ClaimsNotInRecord++; return; }
         if (rec.Claims.TryGetValue(gid, out var had))
         {
             if (had.Outcome != outcome) rec.Conflicts.Add(gid);
@@ -679,7 +704,7 @@ public sealed class FedResultWatch
                 },
                 ["reasons"] = reasons, ["peers"] = peers,
                 ["records"] = RecordsLogged, ["claimsLocal"] = ClaimsLocal, ["claimsFromPeers"] = ClaimsFromPeers, ["claimsDuplicate"] = ClaimsDuplicate,
-                ["claimsConflicting"] = ClaimsConflicting, ["claimsUnknownHost"] = ClaimsUnknownHost, ["claimsRejected"] = ClaimsRejected,
+                ["claimsConflicting"] = ClaimsConflicting, ["claimsUnknownHost"] = ClaimsUnknownHost, ["claimsRejected"] = ClaimsRejected, ["claimsNotInRecord"] = ClaimsNotInRecord,
                 ["noRecordWaiting"] = _orphans.Count,
                 ["watchLocalRooms"] = WatchLocalRooms, ["localUnplayed"] = LocalUnplayed,
                 ["verdictsSent"] = VerdictsSent, ["verdictsFromPeers"] = VerdictsFromPeers, ["verdictsRefused"] = VerdictsRefused,

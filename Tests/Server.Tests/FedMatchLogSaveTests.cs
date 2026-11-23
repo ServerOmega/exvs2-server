@@ -274,6 +274,34 @@ public sealed class FedMatchLogSaveTests : IDisposable
         Assert.Equal(2, ledger.PendingCount);   // both players wait for the rest of the room (the abandon moves no row)
     }
 
+    [Fact]
+    public void ResultClaimEndpoint_RefusesAPilotWhoIsNotInTheMatchRecord()
+    {
+        // [2026-11-23 fed-release] a stray claim is refused at claim time (400 not-in-match) instead of disputing the match
+        var node = Node();
+        var on = new CardServerConfig();
+        on.Federation.MatchLog.Enabled = true;
+        var c = new ServerInfinite.Controllers.ResultClaimController(Options.Create(on), node);
+        var room = FedRoom(30);
+        var self = node.Watch!.SelfId;
+        node.Watch.OnRecord(new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "exvs2.match-record", ["v"] = 1, ["matchId"] = $"{self}/{room}/o1", ["host"] = self, ["roomId"] = room, ["world"] = 23,
+            ["committedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            ["sides"] = new System.Text.Json.Nodes.JsonArray(
+                new System.Text.Json.Nodes.JsonObject { ["team"] = 0, ["gids"] = new System.Text.Json.Nodes.JsonArray($"{self}/7000001") },
+                new System.Text.Json.Nodes.JsonObject { ["team"] = 1, ["gids"] = new System.Text.Json.Nodes.JsonArray("srv1-peerpeerpeerpeerpe/9000001") }),
+        });
+        node.Watch.Pump();
+        var refused = c.Post(new() { PilotId = 7_000_009, RoomId = room, Outcome = "win" });
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>(refused);
+        Assert.Contains("not-in-match", Body(refused));
+        Assert.Contains("watched = True", Body(c.Post(new() { PilotId = 7_000_001, RoomId = room, Outcome = "win" })));
+        node.Watch.Pump();
+        Assert.Equal(1, node.Watch.ClaimsLocal);
+        Assert.Equal(1, node.Watch.ClaimsNotInRecord);
+    }
+
     private static string Body(Microsoft.AspNetCore.Mvc.IActionResult r) =>
         ((Microsoft.AspNetCore.Mvc.ObjectResult)r).Value?.ToString() ?? "";
 }

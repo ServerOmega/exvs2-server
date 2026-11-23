@@ -729,6 +729,8 @@ public sealed class FederationNode
             : at > now + _cfg.MaxClockSkewSeconds || now - at > _watch.WindowSeconds + 3600 ? "too old / future"
             : FedCanonical.Bytes(c, null).Length > 2048 ? "too large"
             : p.Descriptor is null || !FedKey.Verify(p.Descriptor.PublicSpki, FedCanonical.Bytes(c), (string?)c["sig"]) ? "signature"
+            // [fed-release] a player who isn't in our record of the room: refused here, never part of the verdict
+            : _watch.CheckClaim(roomId, gid, asHost: true) is not null ? "player not in the match"
             : null;
         if (why != null)
         {

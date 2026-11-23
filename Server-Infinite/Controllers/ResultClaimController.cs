@@ -61,6 +61,13 @@ public class ResultClaimController : ControllerBase
         var watch = _node?.Watch;
         if (watch is null || !_cfg.AcceptCardServerClaims) return Ok(new { ok = true, watched = false });
         if (!watch.Watches(r.RoomId)) return Ok(new { ok = true, watched = false, reason = "not a cross-server room" });
+        // [2026-11-23 fed-release] a pilot who isn't in this room's match record: refused now (400, so a card server drops
+        // it), instead of being accepted and turning a good match into a mismatch at the verdict
+        if (watch.CheckClaim(r.RoomId, $"{watch.SelfId}/{r.PilotId}") is { } refused)
+        {
+            System.Threading.Interlocked.Increment(ref watch.ClaimsRejected);
+            return BadRequest(new { ok = false, error = refused, message = "This player is not in that match." });
+        }
         // the row's card server: the caller's registered server id, else the wire prefix of the pilot id
         var key = (HttpContext?.Items[ServerInfinite.Matchmaking.TagCaller.ItemKey] as ServerInfinite.Matchmaking.TagCaller)?.Key;
         var server = key is { ServerId: > 0 } ? (uint)key.ServerId : r.PilotId / ServerInfinite.Matchmaking.PilotId.Block;
