@@ -1465,7 +1465,10 @@ public sealed partial class Matchmaker
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     var fullPool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
-                    if (HoldPairsWithoutCpu && IsLoneDuo(a) && PairHoldMaxSeconds > 0 && now - a.Created >= PairHoldMaxSeconds)
+                    // [2026-11-23 release] never consume a custom-room member, and prefer a cross-server human
+                    // team (TryCrossMatch runs at the end of this pass) over CPU if one is already available.
+                    if (HoldPairsWithoutCpu && IsLoneDuo(a) && PairHoldMaxSeconds > 0 && now - a.Created >= PairHoldMaxSeconds
+                        && a.CustomRoomId <= 0 && !CrossHumanTeamAvailable(a, now))
                     {
                         Log?.Invoke(PairSearchLine("vs-cpu", a, now, "ROOM",
                             extra: $"no 4-human room within {PairHoldMaxSeconds:0.#}s; team vs 2 CPU stand-ins before the " +
@@ -2083,6 +2086,20 @@ public sealed partial class Matchmaker
         };
         c.Properties.Add(new Client.Property { PropertyId = 0, PropertyValue = "N" });
         return c;
+    }
+
+    /// <summary>
+    /// True when the cross pass at the end of this local TryMatch can still give this duo a 4-human room with a
+    /// peer's team (eligible, not reserved, same bucket, compatible). In that case the 20s CPU fallback must wait.
+    /// </summary>
+    private bool CrossHumanTeamAvailable(Unit a, double now)
+    {
+        if (!FedEnabled || a.Reserved != null || a.CustomRoomId > 0) return false;
+        if (!FedEligibleLocal(a, now)) return false;
+        return _remote.Values.Any(u =>
+            u.Reserved == null && u.Remote is { } r && r.ExpiresAt > now &&
+            (FedMayHostWith?.Invoke(r.Home) ?? true) &&
+            u.Key == a.Key && IsLoneDuo(u) && Compatible(a, u, now, ignoreSoft: true));
     }
 
     /// <summary>duo fix: a 2-slot team entry of two humans (not a pair-world entry, not 1on1).</summary>
