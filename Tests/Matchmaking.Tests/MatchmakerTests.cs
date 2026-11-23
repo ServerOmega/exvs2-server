@@ -269,6 +269,27 @@ public class MatchmakerTests
         Assert.Null(mm.Check(a.Myclient.NodeId, 100).Room);
     }
 
+    [Fact]
+    public void LocalRoomIds_StartFromTheClockSeed_SoARestartDoesNotReuseThem()
+    {
+        // [2026-11-23 fed-release] lab CONF C11: after a restart local rooms were 1, 2, 3 again (claims keyed by room)
+        uint First(uint seed)
+        {
+            var mm = new Matchmaker(fillAfter: 1000, allowPartial: false, seed: 1) { StaleAfter = 1e6, FirstRoomId = seed };
+            var es = new[] { Entry(23), Entry(23), Entry(23), Entry(23) };
+            foreach (var e in es) mm.Entry(e, 0);
+            return mm.Check(es[0].Myclient.NodeId, 1).Room!.RoomId;
+        }
+        var boot1 = Matchmaker.LocalRoomSeed(1_795_000_000);
+        var boot2 = Matchmaker.LocalRoomSeed(1_795_000_060);   // a minute later
+        Assert.Equal(boot1, First(boot1));
+        Assert.Equal(boot2, First(boot2));
+        Assert.NotEqual(boot1, boot2);
+        Assert.False(Matchmaker.IsFedRoomId(boot1));
+        Assert.All(new long[] { 0, 1, 0x7E000000L - 1, long.MaxValue / 2 }, t => Assert.False(Matchmaker.IsFedRoomId(Matchmaker.LocalRoomSeed(t) + 100_000)));
+        Assert.Equal(1u, First(0));   // unset/invalid: as before
+    }
+
     // ---- regressions found by server-sketch/loadtest (2026-11-13) ----
 
     [Fact]

@@ -596,7 +596,7 @@ public sealed class FederationNode
         // [T0] kept on disk (signed by the host, checked above) when this home took the room; a retried commit is deduped.
         // [2026-11-23 fed-lab] a commit with no tickets took no seat here: a peer could otherwise write any record it
         // signs (a match that never happened) into this home's log.
-        if (verified != null && took && seats > 0) _watch?.OnRecord(verified);
+        if (verified != null && took && seats > 0) _watch?.RecordNow(verified);   // [fed-release] on disk before the host hears "taken"
         _mm.CurSetSeats(roomId, p.ServerId, SeatsFrom(o["seats"] as JsonArray));   // [2026-11-20 current room]
         _resolveTries.TryRemove(offer, out _);
         p.Commits++;
@@ -1045,8 +1045,10 @@ public sealed class FederationNode
             await AbortAsync(pr, failed.Count > 0 ? string.Join("; ", failed) : $"no commit answer from {string.Join(",", pending.Select(h => Short(h!.ServerId)))}", ct);
             return;
         }
+        // [T0] only rooms every home took (an aborted offer is not a match). [2026-11-23 fed-release] on disk before the
+        // room starts here (crash safety), not on the next tick.
+        _watch?.RecordNow(record);
         _mm.HostCommit(pr.OfferId, _clock());
-        _watch?.OnRecord(record);   // [T0] only rooms every home took (an aborted offer is not a match)
     }
 
     private async Task AbortAsync(CrossProposal pr, string reason, CancellationToken ct)

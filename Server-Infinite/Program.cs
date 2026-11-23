@@ -345,6 +345,7 @@ try
             mm.SoftAttributeWaitSeconds, mm.ShuffleSeed)
         {
             Invites = invites,
+            FirstRoomId = ServerInfinite.Matchmaking.Matchmaker.LocalRoomSeed(DateTimeOffset.UtcNow.ToUnixTimeSeconds()),   // [fed-release]
             Log = message => logger.LogInformation("{Message}", message),
             Warn = message => logger.LogWarning("{Message}", message),
             Verbose = mm.VerboseLog,

@@ -63,6 +63,8 @@ public sealed class FedMatchLogFederationTests : IDisposable
         await w.Pump(1);   // write the queued records
         Assert.Equal(1, hw.RecordsLogged);   // built at commit
         Assert.Equal(1, mw.RecordsLogged);   // verified at commit
+        Assert.Equal(1, hw.RecordsWrittenAtCommit);   // [fed-release] on disk at the commit itself, not on a later tick
+        Assert.Equal(1, mw.RecordsWrittenAtCommit);
 
         host.Node.ResultSaved(hostAm, room, win: true, "h-host");
         home.Node.ResultSaved(homeAm, room, win: false, "h-home");

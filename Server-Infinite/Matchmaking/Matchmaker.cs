@@ -216,6 +216,14 @@ public sealed partial class Matchmaker
     private readonly Dictionary<uint, double> _ended = new();   // node -> when its unit was dropped by the server
     private readonly Random _rng;
     private uint _nextRoom = 1;
+
+    /// <summary>[2026-11-23 fed-release] First local room id of this process. Production seeds it from the clock
+    /// (<see cref="LocalRoomSeed"/>) so a restart doesn't hand out room 1, 2, 3 again: the match log and the confirmed
+    /// leaderboard key claims by room, and a reused id within the claim window could be mistaken for an older match.
+    /// Local ids stay below 0x80000000 (the cross-server range).</summary>
+    public uint FirstRoomId { set => _nextRoom = value is 0 or >= 0x7F000000 ? 1 : value; }
+
+    public static uint LocalRoomSeed(long unixSeconds) => (uint)(unixSeconds % 0x7E000000L) + 1;
     // first node id of an IssueNodeId batch -> the other ids of that batch (the game uses ids[1] for its CPU)
     private readonly Dictionary<uint, uint[]> _siblings = new();
     private readonly Queue<uint> _siblingOrder = new();

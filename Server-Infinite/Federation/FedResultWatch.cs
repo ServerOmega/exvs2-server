@@ -144,6 +144,30 @@ public sealed class FedResultWatch
     /// <summary>A match record this server built (host, at commit) or verified (home, at commit).</summary>
     public void OnRecord(JsonObject record) => Enqueue(new RecordWork(Normalize(record)));
 
+    /// <summary>[2026-11-23 fed-release] Crash safety: the cross-room record is written (and fsynced) now, before the room
+    /// starts, instead of on the next federation tick. A crash right after the commit no longer loses the record (claims
+    /// would otherwise find no record and the match could never be confirmed). On a disk error it falls back to the queue.
+    /// Local rooms still use <see cref="OnRecord"/>: they are created under the matchmaker lock, where no disk write belongs.</summary>
+    public bool RecordNow(JsonObject record)
+    {
+        var rec = Normalize(record);
+        try
+        {
+            lock (_gate) AppendRecord(rec);
+            Interlocked.Increment(ref RecordsWrittenAtCommit);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            lock (_gate) AppendErrors++;
+            _say?.Invoke($"matchlog: record not written at commit ({ex.GetType().Name}); queued");
+            Enqueue(new RecordWork(rec));
+            return false;
+        }
+    }
+
+    public long RecordsWrittenAtCommit;
+
     /// <summary>A result this server's card server (or a card server on this matchmaker) saved for one of its pilots.
     /// Only cross-server rooms are watched; anything else is ignored (same-server matches stay exactly as today).</summary>
     public bool OnLocalResult(uint pilotWire, uint roomId, string outcome, string? resultHash, string source,
@@ -704,7 +728,7 @@ public sealed class FedResultWatch
                 },
                 ["reasons"] = reasons, ["peers"] = peers,
                 ["records"] = RecordsLogged, ["claimsLocal"] = ClaimsLocal, ["claimsFromPeers"] = ClaimsFromPeers, ["claimsDuplicate"] = ClaimsDuplicate,
-                ["claimsConflicting"] = ClaimsConflicting, ["claimsUnknownHost"] = ClaimsUnknownHost, ["claimsRejected"] = ClaimsRejected, ["claimsNotInRecord"] = ClaimsNotInRecord,
+                ["claimsConflicting"] = ClaimsConflicting, ["claimsUnknownHost"] = ClaimsUnknownHost, ["claimsRejected"] = ClaimsRejected, ["claimsNotInRecord"] = ClaimsNotInRecord, ["recordsAtCommit"] = Interlocked.Read(ref RecordsWrittenAtCommit),
                 ["noRecordWaiting"] = _orphans.Count,
                 ["watchLocalRooms"] = WatchLocalRooms, ["localUnplayed"] = LocalUnplayed,
                 ["verdictsSent"] = VerdictsSent, ["verdictsFromPeers"] = VerdictsFromPeers, ["verdictsRefused"] = VerdictsRefused,

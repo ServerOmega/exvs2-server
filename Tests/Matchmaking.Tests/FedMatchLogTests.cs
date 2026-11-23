@@ -202,6 +202,26 @@ public sealed class FedMatchLogTests : IDisposable
     private const string Peer = "srv1-peerpeerpeerpeerpe";
 
     [Fact]
+    public void RecordNow_IsOnDiskBeforeAnyPump_SoACrashAfterTheCommitKeepsIt()
+    {
+        // [2026-11-23 fed-release] lab S6-2: the host queued its record until the next tick; a crash in between lost it
+        var w = Watch();
+        var room = Room(40);
+        Assert.True(w.RecordNow(Record(room, Peer, 7_000_001, 9_000_001)));
+        Assert.Equal(1, w.Log.HeadN);   // written and fsynced, no Pump
+        Assert.Equal(1, w.RecordsWrittenAtCommit);
+        Assert.True(w.RecordNow(Record(room, Peer, 7_000_001, 9_000_001)));   // a retried commit: still one record
+        Assert.Equal(1, w.Log.HeadN);
+        // "crash": a new process opens the same log and still has the record, so the claims find it
+        var after = Watch();
+        Assert.Equal(1, after.RecordsLogged);
+        after.OnLocalResult(7_000_001, room, FedOutcome.Win, "h1", "local");
+        after.OnPeerClaim(PeerClaim(room, Peer, 9_000_001, FedOutcome.Loss));
+        after.Pump();
+        Assert.Equal(1, after.VerifiedCount);
+    }
+
+    [Fact]
     public void BothSidesAgree_IsVerified_Once()
     {
         var w = Watch();
