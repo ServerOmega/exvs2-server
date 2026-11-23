@@ -61,6 +61,8 @@ public static class LeaderboardSnapshotBuilder
             var e = new LeaderboardEntryIn
             {
                 Key = identity.KeyFor(r.CardId),
+                // [2026-11-23 fed-release] lets the matchmaker find this row from a result claim that names only the pilot
+                PilotId = PilotId.Wire(r.CardId) is var wire && wire >= (uint)PilotId.Block ? wire : null,
                 Name = hidden ? "" : TagInviteStore.CleanName(names.GetValueOrDefault(r.CardId)),
                 Hidden = hidden,
             };

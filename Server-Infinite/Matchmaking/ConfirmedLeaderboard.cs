@@ -85,6 +85,10 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
         public uint S { get; set; }
         public string? K { get; set; }
         public string? B { get; set; }
+        /// <summary>[fed-release] wire pilot id and matchmaking world (0 = unknown): the row is found from these when the
+        /// claim named no row (older card servers) and the board from the world when it named no board.</summary>
+        public uint P { get; set; }
+        public int W { get; set; }
         /// <summary>Decided already (kept until the window passes so a retried claim stays a duplicate).</summary>
         public bool Done { get; set; }
     }
@@ -122,6 +126,27 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
     }
 
     public Options Settings => _opt;
+
+    /// <summary>[2026-11-23 fed-release] The card's leaderboard row by wire pilot id, from the card servers' own snapshots
+    /// (<see cref="LeaderboardStore.RowOfPilot"/>). It wins over a row the claim named (a claim can't move another card's
+    /// row), and fills one in when the claim named none. Must not call back into this ledger.</summary>
+    public Func<uint, (uint ServerId, string Key)?>? RowOfPilot { get; set; }
+    public long RowsFromPilot, RowsOverridden;
+
+    /// <summary>Resolve (server, key, board) for a pending claim; leaves it unresolved when nothing is known yet.</summary>
+    private void Resolve(Pend p)
+    {
+        if (p.P != 0 && RowOfPilot?.Invoke(p.P) is { } r)
+        {
+            if (p.K is null) RowsFromPilot++;
+            else if (p.S != r.ServerId || p.K != r.Key) RowsOverridden++;
+            p.S = r.ServerId; p.K = r.Key;
+        }
+        if (p.B is null && p.W != 0) p.B = LeaderboardBoards.OfWorld(p.W);
+    }
+
+    private static uint PilotOfGid(string gid) =>
+        gid.LastIndexOf('/') is var i and >= 0 && uint.TryParse(gid.AsSpan(i + 1), out var v) ? v : 0;
     public bool Active { get { lock (_gate) return _st.ActivatedAt > 0 && (_opt.RequireCross || _opt.RequireLocal); } }
     public bool Required(string scope) => scope == LeaderboardScope.Cross ? _opt.RequireCross : _opt.RequireLocal;
     public long ActivatedAt { get { lock (_gate) return _st.ActivatedAt; } }
@@ -156,7 +181,7 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
     }
 
     /// <summary>A card server on this matchmaker (or this server's own) saved a result for one of its pilots.</summary>
-    public void NoteClaim(uint roomId, string gid, string outcome, LeaderboardRowRef? row, long? at = null)
+    public void NoteClaim(uint roomId, string gid, string outcome, LeaderboardRowRef? row, long? at = null, int world = 0)
     {
         var now = at ?? Now();
         var scope = LeaderboardScope.Of(roomId);
@@ -167,11 +192,13 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
             if (dup != null)
             {
                 _st.DuplicateCount++;
-                if (!dup.Done && dup.K is null && row != null) { dup.S = row.ServerId; dup.K = row.Key; dup.B = row.Board; Recount(); Save(); }
+                if (!dup.Done && dup.K is null && row != null) { dup.S = row.ServerId; dup.K = row.Key; dup.B ??= row.Board; Resolve(dup); Recount(); Save(); }
                 return;
             }
             if (_st.Pending.Count >= MaxPending) Prune(now, force: true);
-            var p = new Pend { Room = roomId, Gid = gid, At = now, Out = outcome, Scope = scope, S = row?.ServerId ?? 0, K = row?.Key, B = row?.Board };
+            var p = new Pend { Room = roomId, Gid = gid, At = now, Out = outcome, Scope = scope, S = row?.ServerId ?? 0, K = row?.Key, B = row?.Board,
+                P = PilotOfGid(gid), W = world };
+            Resolve(p);
             _st.Pending.Add(p);
             if (!Required(scope))
                 Apply(p, $"{scope}:{roomId}:{gid}:{now}", publish: true, reason: "");   // that scope isn't gated: own claim counts
@@ -185,7 +212,8 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
     /// <paramref name="ourGids"/>: published once when the match was confirmed and the outcome matches what our own card
     /// server claimed; otherwise withheld. Idempotent by (match id, gid).
     /// </summary>
-    public int Decide(string matchId, uint roomId, long committedAt, IEnumerable<string> ourGids, IReadOnlyDictionary<string, string>? confirmed, string reason)
+    public int Decide(string matchId, uint roomId, long committedAt, IEnumerable<string> ourGids, IReadOnlyDictionary<string, string>? confirmed, string reason,
+        int world = 0)
     {
         var applied = 0;
         lock (_gate)
@@ -203,6 +231,7 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
                     _st.Decided[id] = Now();
                     continue;
                 }
+                if (p.W == 0) p.W = world;
                 var ok = confirmed != null && confirmed.TryGetValue(gid, out var o) && o == p.Out;
                 Apply(p, id, ok, ok ? "" : confirmed != null ? "home-disagrees" : reason);
                 applied++;
@@ -233,6 +262,7 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
 
     private void Apply(Pend p, string id, bool publish, string reason)
     {
+        Resolve(p);   // [fed-release] the card's snapshot may have arrived after its claim
         p.Done = true;
         _st.Decided[id] = Now();
         var a = p.K is null || p.B is null ? null : Get(p.S, p.K, p.B, create: true);
@@ -337,6 +367,7 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
                 ["pending"] = pend.Count, ["pendingCross"] = pend.Count(p => p.Scope == LeaderboardScope.Cross),
                 ["published"] = _st.PublishedCount, ["withheld"] = _st.WithheldCount, ["duplicates"] = _st.DuplicateCount,
                 ["withheldReasons"] = reasons, ["cards"] = _st.Accounts.Count,
+                ["rowsFromPilot"] = RowsFromPilot, ["rowsOverridden"] = RowsOverridden,
             };
         }
     }

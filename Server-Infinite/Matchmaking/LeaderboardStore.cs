@@ -25,6 +25,16 @@ public static class LeaderboardBoards
     }
 
     public static bool IsClass(string board) => board is ClassSolo or ClassTeam;
+
+    /// <summary>[2026-11-23 fed-release] The board a matchmaking world's results count on (as the card server's own
+    /// counters: Class solo / Class team / Free = mix), null = a world no board counts.</summary>
+    public static string? OfWorld(int world) => world switch
+    {
+        13 => ClassSolo,
+        14 or 22 => ClassTeam,
+        18 or 19 or 20 or 21 or 23 or 25 => Mix,
+        _ => null,
+    };
 }
 
 /// <summary>One card's record on one board, as a card server reports it.</summary>
@@ -48,6 +58,12 @@ public sealed class LeaderboardStats
 public sealed class LeaderboardEntryIn
 {
     public string Key { get; set; } = "";
+    /// <summary>[2026-11-23 fed-release] Optional: the card's wire pilot id. Kept on this matchmaker only (never shown),
+    /// so a result claim that names only the pilot (older card servers) still moves the right row under the confirm
+    /// gate. Taken only when the id carries the submitting card server's own prefix.</summary>
+    /// It is the id the matchmaker already sees in every match and claim; only the link to the opaque key is new.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? PilotId { get; set; }
     public string Name { get; set; } = "";
     public bool Hidden { get; set; }
     public LeaderboardStats? ClassSolo { get; set; }
@@ -214,6 +230,7 @@ public sealed class LeaderboardStore
                 {
                     ServerId = s.ServerId,
                     Key = key,
+                    PilotId = e.PilotId is uint pid && pid / (uint)ServerInfinite.Matchmaking.PilotId.Block == s.ServerId && pid % (uint)ServerInfinite.Matchmaking.PilotId.Block != 0 ? pid : 0,
                     Name = e.Hidden ? "" : TagInviteStore.CleanName(e.Name),
                     Hidden = e.Hidden,
                     ClassSolo = Clean(e.ClassSolo, true),
@@ -239,6 +256,7 @@ public sealed class LeaderboardStore
             st.LastAcceptedUtc = now;
             _servers[s.ServerId] = st;
             PruneExpired(now);
+            ReindexPilots();
             Persist();
             Log?.Invoke($"LEADERBOARD submit server={s.ServerId} cards={entries.Count} accepted={result.Accepted} " +
                         $"rejected={result.Rejected} removed={result.Removed} total={_rows.Count}");
@@ -339,6 +357,26 @@ public sealed class LeaderboardStore
         };
     }
 
+    // [2026-11-23 fed-release] pilot id -> (card server, key); its own lock, never taken while holding the ledger's
+    // (the ledger asks this while it holds its own; the store holds its _gate while it asks the ledger)
+    private readonly object _pilotGate = new();
+    private Dictionary<uint, (uint ServerId, string Key)> _byPilot = new();
+
+    /// <summary>[2026-11-23 fed-release] The row of a card by its wire pilot id (from the snapshots that sent it), else null.</summary>
+    public (uint ServerId, string Key)? RowOfPilot(uint pilot)
+    {
+        if (pilot == 0) return null;
+        lock (_pilotGate) return _byPilot.TryGetValue(pilot, out var r) ? r : null;
+    }
+
+    private void ReindexPilots()
+    {
+        var d = new Dictionary<uint, (uint, string)>();
+        foreach (var r in _rows.Values)
+            if (r.PilotId != 0 && r.PilotId / (uint)ServerInfinite.Matchmaking.PilotId.Block == r.ServerId) d[r.PilotId] = (r.ServerId, r.Key);
+        lock (_pilotGate) _byPilot = d;
+    }
+
     private void PruneExpired(DateTime now)
     {
         if (EntryTtl is not { } ttl || ttl <= TimeSpan.Zero) return;
@@ -355,6 +393,8 @@ public sealed class LeaderboardStore
     {
         public uint ServerId { get; set; }
         public string Key { get; set; } = "";
+        /// <summary>[fed-release] wire pilot id (0 = not sent); only for <see cref="RowOfPilot"/>, never on a public row.</summary>
+        public uint PilotId { get; set; }
         public string Name { get; set; } = "";
         public bool Hidden { get; set; }
         public LeaderboardStats? ClassSolo { get; set; }
@@ -388,6 +428,7 @@ public sealed class LeaderboardStore
                 _rows[(r.ServerId, r.Key)] = r;
             foreach (var s in snap.Servers.Where(s => s.ServerId != 0))
                 _servers[s.ServerId] = s;
+            ReindexPilots();
         }
         catch (Exception ex)
         {

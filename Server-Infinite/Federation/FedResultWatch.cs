@@ -36,6 +36,8 @@ public sealed class FedResultWatch
         public string MatchId = "", Host = "";
         public uint RoomId;
         public long CommittedAt;
+        /// <summary>[fed-release] matchmaking world (picks the leaderboard when a claim names no board).</summary>
+        public int World;
         public readonly Dictionary<string, uint> Gids = new(StringComparer.Ordinal);
         public readonly Dictionary<string, Claim> Claims = new(StringComparer.Ordinal);
         public readonly HashSet<string> Conflicts = new(StringComparer.Ordinal);
@@ -293,7 +295,7 @@ public sealed class FedResultWatch
         _localClaims[(c.RoomId, gid)] = c.Outcome;
         _localClaimAt[(c.RoomId, gid)] = now;
         // the leaderboard row stays on this server (never in the log, never sent): pending until the match is decided
-        Ledger?.NoteClaim(c.RoomId, gid, c.Outcome, c.Row, now);
+        Ledger?.NoteClaim(c.RoomId, gid, c.Outcome, c.Row, now, rec?.World ?? 0);
         if (host is null) { ClaimsUnknownHost++; return; }
         Attach(claim, h, now);
         if (host != SelfId && _cfg.ForwardClaims)
@@ -320,6 +322,7 @@ public sealed class FedResultWatch
         var r = new Rec
         {
             MatchId = id, Host = (string?)rec["host"] ?? "", RoomId = (uint?)rec["roomId"] ?? 0, CommittedAt = (long?)rec["committedAt"] ?? Now(),
+            World = int.TryParse(rec["world"]?.ToJsonString(), out var wi) ? wi : 0,
             Final = _finalIds.Contains(id), Local = (string?)rec["scope"] == ServerInfinite.Matchmaking.LeaderboardScope.Local,
         };
         foreach (var side in rec["sides"] as JsonArray ?? new JsonArray())
@@ -512,8 +515,9 @@ public sealed class FedResultWatch
             Incomplete => "missing",
             _ => reasons.Count > 0 ? "mismatch:" + reasons[0] : "mismatch",
         };
-        Ledger.Decide((string?)verdict["matchId"] ?? "", (uint?)verdict["roomId"] ?? 0, (long?)verdict["committedAt"] ?? Now(),
-            gids.Where(g => HomeOfGid(g) == SelfId), outcomes, why);
+        var matchId = (string?)verdict["matchId"] ?? "";
+        Ledger.Decide(matchId, (uint?)verdict["roomId"] ?? 0, (long?)verdict["committedAt"] ?? Now(),
+            gids.Where(g => HomeOfGid(g) == SelfId), outcomes, why, _records.TryGetValue(matchId, out var rec) ? rec.World : 0);
     }
 
     private readonly HashSet<string> _peerVerdicts = new(StringComparer.Ordinal);

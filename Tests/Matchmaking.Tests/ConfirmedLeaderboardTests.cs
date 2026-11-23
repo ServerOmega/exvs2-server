@@ -94,6 +94,106 @@ public sealed class ConfirmedLeaderboardTests : IDisposable
         return (l, raw, Watch(l));
     }
 
+    // ---------------- [2026-11-23 fed-release] the row from the pilot id (older card servers send no lbKey) ----------------
+
+    /// <summary>A full snapshot from card server 7 that also names each card's pilot id (as LeaderboardSnapshotBuilder now does).</summary>
+    private LeaderboardSubmitResult SnapP(LeaderboardStore s, params (uint Pilot, uint W, uint L)[] cards) => s.Submit(new LeaderboardSubmission
+    {
+        ServerId = Srv, GeneratedUnixMs = Utc().ToUnixTimeMilliseconds() + _gen++, Full = true,
+        Entries = cards.Select(c => new LeaderboardEntryIn { Key = Key(c.Pilot), PilotId = c.Pilot, Name = "P" + c.Pilot, Mix = new LeaderboardStats { Wins = c.W, Losses = c.L } }).ToList(),
+    });
+
+    private (ConfirmedLeaderboard L, LeaderboardStore S, FedResultWatch W) SetupP()
+    {
+        var raw = Store();
+        SnapP(raw, (7_000_001, 10, 10), (7_000_002, 10, 10), (7_000_003, 10, 10), (7_000_004, 10, 10));
+        var l = Ledger();
+        Assert.True(l.Activate(raw.RawRows()));
+        raw.Gate = l;
+        l.RowOfPilot = raw.RowOfPilot;
+        return (l, raw, Watch(l));
+    }
+
+    [Fact]
+    public void OlderCardServer_ClaimWithNoLbKey_StillMovesTheRightRow_FromThePilotId_BoardFromTheWorld()
+    {
+        var (l, s, w) = SetupP();
+        var room = LocalRoom(61);
+        w.OnRecord(Record(room, "local", Four()));   // world 23 = mix
+        foreach (var (p, o) in new[] { (7_000_001u, FedOutcome.Win), (7_000_002u, FedOutcome.Win), (7_000_003u, FedOutcome.Loss), (7_000_004u, FedOutcome.Loss) })
+            w.OnLocalResult(p, room, o, "", "card-server", row: null);   // what a card server without lbKey sends
+        w.Pump();
+        SnapP(s, (7_000_001, 11, 10), (7_000_002, 11, 10), (7_000_003, 10, 11), (7_000_004, 10, 11));
+        Assert.Equal(1, w.VerifiedCount);
+        Assert.Equal((11u, 10u), Shown(s, 7_000_001));
+        Assert.Equal((10u, 11u), Shown(s, 7_000_004));
+        Assert.Equal(4, l.RowsFromPilot);
+    }
+
+    [Fact]
+    public void NewerCardServer_ClaimWithLbKey_MovesTheRow_AndALbKeyForAnotherCardIsOverriddenByThePilotIndex()
+    {
+        var (l, s, w) = SetupP();
+        var room = LocalRoom(62);
+        w.OnRecord(Record(room, "local", Four()));
+        w.OnLocalResult(7_000_001, room, FedOutcome.Win, "", "card-server", Row(7_000_001));   // its own key: kept
+        w.OnLocalResult(7_000_002, room, FedOutcome.Win, "", "card-server", Row(7_000_004));   // someone else's key: ignored
+        w.OnLocalResult(7_000_003, room, FedOutcome.Loss, "", "card-server", Row(7_000_003));
+        w.OnLocalResult(7_000_004, room, FedOutcome.Loss, "", "card-server", Row(7_000_004));
+        w.Pump();
+        SnapP(s, (7_000_001, 11, 10), (7_000_002, 11, 10), (7_000_003, 10, 11), (7_000_004, 10, 11));
+        Assert.Equal((11u, 10u), Shown(s, 7_000_001));
+        Assert.Equal((11u, 10u), Shown(s, 7_000_002));   // its own row moved, not pilot 4's
+        Assert.Equal((10u, 11u), Shown(s, 7_000_004));   // pilot 4: one loss, not a stolen win
+        Assert.Equal(1, l.RowsOverridden);
+        Assert.Equal(0, l.RowsFromPilot);
+    }
+
+    [Fact]
+    public void PilotIdInASnapshot_IsOnlyTakenWithTheSubmittersOwnPrefix_AndNeverShown()
+    {
+        var s = Store();
+        s.Submit(new LeaderboardSubmission
+        {
+            ServerId = Srv, GeneratedUnixMs = Utc().ToUnixTimeMilliseconds() + _gen++, Full = true,
+            Entries = new()
+            {
+                new LeaderboardEntryIn { Key = Key(7_000_001), PilotId = 7_000_001, Name = "mine", Mix = new LeaderboardStats { Wins = 1 } },
+                new LeaderboardEntryIn { Key = Key(9_000_001), PilotId = 9_000_001, Name = "claims a server-9 pilot", Mix = new LeaderboardStats { Wins = 1 } },
+                new LeaderboardEntryIn { Key = Key(5), PilotId = 5, Name = "unprefixed", Mix = new LeaderboardStats { Wins = 1 } },
+            },
+        });
+        Assert.Equal((Srv, Key(7_000_001)), s.RowOfPilot(7_000_001));
+        Assert.Null(s.RowOfPilot(9_000_001));
+        Assert.Null(s.RowOfPilot(5));
+        Assert.DoesNotContain("7000001", System.Text.Json.JsonSerializer.Serialize(s.Board(LeaderboardBoards.Mix, 100, 1)));
+        // survives a restart (kept in the state file)
+        Assert.Equal((Srv, Key(7_000_001)), Store().RowOfPilot(7_000_001));
+    }
+
+    [Fact]
+    public void SnapshotThatArrivesAfterTheClaim_StillFindsTheRowAtTheDecision()
+    {
+        var raw = Store();
+        Snap(raw, (7_000_001, 10, 10), (7_000_002, 10, 10), (7_000_003, 10, 10), (7_000_004, 10, 10));   // no pilot ids yet
+        var l = Ledger();
+        Assert.True(l.Activate(raw.RawRows()));
+        raw.Gate = l;
+        l.RowOfPilot = raw.RowOfPilot;
+        var w = Watch(l);
+        var room = LocalRoom(63);
+        w.OnRecord(Record(room, "local", Four()));
+        w.OnLocalResult(7_000_001, room, FedOutcome.Win, "", "card-server");
+        w.OnLocalResult(7_000_002, room, FedOutcome.Win, "", "card-server");
+        w.OnLocalResult(7_000_003, room, FedOutcome.Loss, "", "card-server");
+        w.Pump();
+        SnapP(raw, (7_000_001, 11, 10), (7_000_002, 11, 10), (7_000_003, 10, 11), (7_000_004, 10, 11));   // the updated card server
+        w.OnLocalResult(7_000_004, room, FedOutcome.Loss, "", "card-server");
+        w.Pump();
+        Assert.Equal((11u, 10u), Shown(raw, 7_000_001));
+        Assert.Equal((10u, 11u), Shown(raw, 7_000_004));
+    }
+
     // ---------------- all four cabs ----------------
 
     [Fact]

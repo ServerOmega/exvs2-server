@@ -576,6 +576,7 @@ try
                     var store = sp.GetRequiredService<ServerInfinite.Matchmaking.LeaderboardStore>();
                     ledger.Activate(store.RawRows());   // first switch-on only: today's numbers become the baseline (nothing moves)
                     store.Gate = ledger;
+                    ledger.RowOfPilot = store.RowOfPilot;   // [fed-release] older card servers' claims name only the pilot
                     watch.Ledger = ledger;
                     watch.WatchLocalRooms = lbc.RequireAllCabsConfirmLocal;
                     lblog.LogInformation("LEADERBOARD confirm gate: cross={Cross} local={Local} pending {Hours} h, since {Since}",
