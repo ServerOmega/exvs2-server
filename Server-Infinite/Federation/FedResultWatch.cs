@@ -300,7 +300,9 @@ public sealed class FedResultWatch
         var gid = (string?)claim["gid"] ?? "";
         var at = (long?)claim["at"] ?? now;
         var matchId = (string?)claim["matchId"] ?? "";
-        var rec = matchId.Length > 0 && _records.TryGetValue(matchId, out var m) && m.Host == SelfId ? m : FindRecord(SelfId, roomId, gid, at);
+        // [2026-11-23 fed-lab] the match id must name a record of the claim's own room: a signed claim for room X that
+        // carries room Y's match id must not count toward Y (the signature only proves who sent it, not the pairing)
+        var rec = matchId.Length > 0 && _records.TryGetValue(matchId, out var m) && m.Host == SelfId && m.RoomId == roomId ? m : FindRecord(SelfId, roomId, gid, at);
         if (rec is null)
         {
             if (_finalIds.Contains(matchId)) return;   // a late claim for a match already decided

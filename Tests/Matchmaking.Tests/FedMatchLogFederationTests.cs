@@ -212,4 +212,80 @@ public sealed class FedMatchLogFederationTests : IDisposable
         var rec = entries[0]["body"]!.AsObject();
         Assert.True(FedKey.Verify(host.Key.PublicSpki, FedCanonical.Bytes(rec), (string?)rec["sig"]));
     }
+
+    // ---- [2026-11-23 fed-lab] adversarial cases found by the box federation lab (fed-lab/RESULTS-2026-11-23.md) ----
+
+    private static string Roster()
+    {
+        using var ms = new MemoryStream();
+        ProtoBuf.Serializer.Serialize(ms, new nue.protocol.mms.Client { NodeId = 4_242_001, PcbSerial = "FORGE", LocId = "FORGE" });
+        return FedB64.Url(ms.ToArray());
+    }
+
+    private static JsonObject RecordOf(FedResultWatch w) =>
+        w.Log.ReadAll().First(e => (string?)e["kind"] == "match-record")["body"]!.AsObject();
+
+    /// <summary>A peer signs a record for a room that never happened and sends it in a commit with no tickets:
+    /// the home took no seat, so nothing may be logged.</summary>
+    [Fact]
+    public async Task CommitWithNoTickets_DoesNotLogTheHostsRecord()
+    {
+        var (w, la, fr) = Two();
+        var wl = Attach(la);
+        var wf = Attach(fr);
+        var (host, home, room, _, _) = await Match(w, la, fr);
+        var hw = host == la ? wl : wf;
+        var mw = host == la ? wf : wl;
+        await w.Pump(1);
+        Assert.Equal(1, mw.RecordsLogged);
+        var fake = (uint)(room ^ 0x40);
+        var rec = RecordOf(hw).DeepClone().AsObject();
+        rec.Remove("sig");
+        rec["roomId"] = fake;
+        rec["matchId"] = "fabricated-" + fake.ToString("x8");
+        rec["sig"] = host.Key.Sign(FedCanonical.Bytes(rec));
+        foreach (var tickets in new[] { new JsonArray(), new JsonArray("no-such-ticket") })
+        {
+            var (ok, _, err) = await host.Node.CallPeerAsync(home.Key.ServerId, "/commit", new JsonObject
+            {
+                ["offerId"] = Guid.NewGuid().ToString("n"), ["host"] = host.Key.ServerId, ["roomId"] = fake,
+                ["clients"] = new JsonArray(new JsonObject { ["c"] = Roster(), ["g"] = 0 }), ["tickets"] = tickets, ["record"] = rec.DeepClone(),
+            });
+            Assert.True(ok, err);
+        }
+        await w.Pump(2);
+        Assert.Equal(1, mw.RecordsLogged);   // still only the real match
+        Assert.DoesNotContain(mw.Log.ReadAll(), e => (string?)e["body"]?["matchId"] == (string?)rec["matchId"]);
+    }
+
+    /// <summary>A validly signed claim whose roomId names another room of this host but whose matchId names a real
+    /// match must not count toward that match.</summary>
+    [Fact]
+    public async Task ClaimWithAnotherRoomsMatchId_DoesNotCountForThatMatch()
+    {
+        var (w, la, fr) = Two();
+        var wl = Attach(la);
+        var wf = Attach(fr);
+        var (host, home, room, hostAm, homeAm) = await Match(w, la, fr);
+        var hw = host == la ? wl : wf;
+        await w.Pump(1);
+        var matchId = (string?)RecordOf(hw)["matchId"];
+        var c = new JsonObject
+        {
+            ["type"] = "exvs2.result-claim", ["v"] = 1, ["by"] = home.Key.ServerId, ["host"] = host.Key.ServerId, ["roomId"] = room ^ 0x40u,
+            ["matchId"] = matchId, ["gid"] = $"{home.Key.ServerId}/{homeAm}", ["outcome"] = "loss", ["resultHash"] = "",
+            ["at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["src"] = "local",
+        };
+        c["sig"] = home.Key.Sign(FedCanonical.Bytes(c));
+        var (ok, _, err) = await home.Node.CallPeerAsync(host.Key.ServerId, "/claim", new JsonObject { ["claim"] = c });
+        Assert.True(ok, err);   // accepted at intake (signed by the sender, its own player, a room id of this host)...
+        host.Node.ResultSaved(hostAm, room, win: true, "");
+        await w.Pump(3);
+        Assert.Equal(0, hw.VerifiedCount);   // ...but the real match still waits for a claim from the home's side
+        Assert.Equal(1, (int)hw.StatusJson()["pending"]!);
+        Assert.Equal(1, (int)hw.StatusJson()["noRecordWaiting"]!);   // parked under the room it names
+        home.Node.ResultSaved(homeAm, room, win: false, "");
+        await w.Pump(3);
+        Assert.Equal(1, hw.VerifiedCount);
+    }
 }

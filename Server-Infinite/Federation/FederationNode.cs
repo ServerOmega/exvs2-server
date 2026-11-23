@@ -585,14 +585,18 @@ public sealed class FederationNode
         if (verified != null) lock (_records) { _records.Add((JsonObject)verified.DeepClone()); if (_records.Count > 500) _records.RemoveAt(0); }
         var answers = new JsonObject();
         var took = true;
+        var seats = 0;
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
         {
             var ok = _mm.CommitTicket(t, offer, p.ServerId, roomId, clients, _clock());
             answers[t] = ok;
             took &= ok;
+            seats++;
         }
-        // [T0] kept on disk (signed by the host, checked above) when this home took the room; a retried commit is deduped
-        if (verified != null && took) _watch?.OnRecord(verified);
+        // [T0] kept on disk (signed by the host, checked above) when this home took the room; a retried commit is deduped.
+        // [2026-11-23 fed-lab] a commit with no tickets took no seat here: a peer could otherwise write any record it
+        // signs (a match that never happened) into this home's log.
+        if (verified != null && took && seats > 0) _watch?.OnRecord(verified);
         _mm.CurSetSeats(roomId, p.ServerId, SeatsFrom(o["seats"] as JsonArray));   // [2026-11-20 current room]
         _resolveTries.TryRemove(offer, out _);
         p.Commits++;
