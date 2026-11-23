@@ -475,6 +475,19 @@ public sealed partial class Matchmaker
     public bool HoldPairsWithoutCpu => PairNeverCpu || PairCpuFallbackSeconds == 0;
 
     /// <summary>
+    /// Black-screen fix (4-cab test 2026-11-23 12:10 PT): with <see cref="HoldPairsWithoutCpu"/> a lone all-human duo
+    /// (pair [1146,2872], entry 12:10:02 PT) was held with no room; at about 28 s both cabs' waiting party practice
+    /// stalled (12:10:30), the game showed ONLINE_BATTLE_ERROR_MESSAGE_PARTNER (12:10:40), disbanded the pair
+    /// (CAcSeqPracticePostCheck 12:10:51) and both cabs sat on a black screen until the player backed out (12:12:58).
+    /// The hold answers the 2026-11-15 question (does the cab practise while it polls?): it does not survive past the
+    /// in-game pair timer. So a held duo now gets the team vs 2 CPU stand-ins room (the shape the game plays, 01:23 PT
+    /// 2026-11-15; no human gets a CPU partner, and no solo is ever put with the pair) once it has waited this many
+    /// seconds without a 4-human room. Must stay well under the ~28 s stall. 0 = hold until the cabinet's own timeout
+    /// (the old experiment).
+    /// </summary>
+    public double PairHoldMaxSeconds { get; set; } = 0;
+
+    /// <summary>
     /// Log every pair Entry / Check / Cancel / drop with timestamps, the answer, and poll gaps (PAIR-SEARCH
     /// lines). Auto-enabled in Program.cs when <see cref="HoldPairsWithoutCpu"/> is on.
     /// </summary>
@@ -1415,6 +1428,17 @@ public sealed partial class Matchmaker
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     var fullPool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
+                    if (HoldPairsWithoutCpu && IsLoneDuo(a) && PairHoldMaxSeconds > 0 && now - a.Created >= PairHoldMaxSeconds)
+                    {
+                        Log?.Invoke(PairSearchLine("vs-cpu", a, now, "ROOM",
+                            extra: $"no 4-human room within {PairHoldMaxSeconds:0.#}s; team vs 2 CPU stand-ins before the " +
+                                   "in-game pair timer (a longer hold ends in partner-lost and a black screen)"));
+                        if (!MakeHumansVsCpuRoom(new List<Unit> { a }, now))
+                            Drop(a, now, reason: "held pair: no free 2nd node id for a CPU stand-in, MATCH_CANCELED " +
+                                                 "instead of letting the pair time out into a black screen");
+                        made = true;
+                        continue;
+                    }
                     if (HoldPairsWithoutCpu && IsLoneDuo(a))
                     {
                         if (!a.PairHoldLogged && now - a.Created >= Math.Min(Math.Max(1, ContinuePairSeconds), PairTimerHintSeconds))

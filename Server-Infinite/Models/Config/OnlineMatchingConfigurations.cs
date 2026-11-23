@@ -142,6 +142,13 @@ public class OnlineMatchingConfigurations
     public bool PairNeverCpu { get; set; } = false;
     /// <summary>0 = same as PairNeverCpu (no CPU fallback for a searching duo). Negative (default -1) = unchanged.</summary>
     public double PairCpuFallbackSeconds { get; set; } = -1;
+    /// <summary>
+    /// With PairNeverCpu (or PairCpuFallbackSeconds 0): a lone all-human duo that has no 4-human room after this many
+    /// seconds gets the team vs 2 CPU stand-ins room instead of being held. Holding longer ends in the game's
+    /// partner-lost popup and a black screen (~28 s, 4-cab test 2026-11-23 12:10 PT). Default 20. 0 = hold until
+    /// the cabinet's own timeout (old experiment). Never puts a solo with the pair.
+    /// </summary>
+    public double PairHoldMaxSeconds { get; set; } = 20;
     /// <summary>Log every pair Entry / Check / Cancel / drop (PAIR-SEARCH). Auto-on when PairNeverCpu is true or
     /// PairCpuFallbackSeconds is 0.</summary>
     public bool PairSearchLog { get; set; } = false;
