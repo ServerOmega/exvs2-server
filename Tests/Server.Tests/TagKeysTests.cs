@@ -305,6 +305,29 @@ public class TagKeysTests : IDisposable
         Assert.Equal("pilot-claimed", e3.HttpContext.Response.Headers["X-Tag-Key"].ToString());   // not "secret rejected"
     }
 
+    /// <summary>[2026-11-23 fed-lab ADV-P (e)] A key for server id 9 must not squat server 7's pilots (never used yet) and
+    /// so lock card server 7 out of its own player; its own block and unprefixed ids still work.</summary>
+    [Fact]
+    public void FilterStopsAKeySquattingAnotherServerIdsPilotBlock()
+    {
+        var filter = new TagKeyScopeFilter(_store);
+        var nine = _store.Register(TagAccessMode.Open, 9, "nine", null).Record!;
+        var seven = _store.Register(TagAccessMode.Open, 7, "seven", null).Record!;
+        var squat = Exec(new TagCaller(nine), new() { ["pilotId"] = 7_000_033u });
+        filter.OnActionExecuting(squat);
+        var refused = Assert.IsType<ObjectResult>(squat.Result);
+        Assert.Equal(403, refused.StatusCode);
+        var own = Exec(new TagCaller(seven), new() { ["pilotId"] = 7_000_033u });
+        filter.OnActionExecuting(own);
+        Assert.Null(own.Result);   // still free for its real card server
+        var nineOwn = Exec(new TagCaller(nine), new() { ["pilotId"] = 9_000_001u });
+        filter.OnActionExecuting(nineOwn);
+        Assert.Null(nineOwn.Result);
+        var unprefixed = Exec(new TagCaller(nine), new() { ["pilotId"] = 4_242u });
+        filter.OnActionExecuting(unprefixed);
+        Assert.Null(unprefixed.Result);
+    }
+
     [Fact]
     public void FilterLetsSharedSecretAndTrustedKeysThrough_AndSharedSecretPilotsAreProtected()
     {

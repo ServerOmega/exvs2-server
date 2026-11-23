@@ -28,6 +28,20 @@ public sealed class TagKeyScopeFilter : IActionFilter
         if (!caller.Restricted) return;
         foreach (var p in pilots)
         {
+            // [2026-11-23 fed-lab] a wire pilot id carries its card server's id (ServerId * PilotId.Block + card): a key
+            // registered for server id S never acts for another server id's pilots, even ones nobody used yet (else it
+            // could squat a pilot first and lock its real card server out). Ids below one block are unprefixed (server id 0
+            // card servers) and keep the first-use rule.
+            if (caller.Key.ServerId > 0 && p >= PilotId.Block && p / (uint)PilotId.Block != (uint)caller.Key.ServerId)
+            {
+                context.HttpContext.Response.Headers["X-Tag-Key"] = "pilot-claimed";
+                context.Result = new ObjectResult(new
+                {
+                    ok = false, error = "pilot-not-yours",
+                    message = "This player id belongs to another card server id, not the one this key was registered for.",
+                }) { StatusCode = StatusCodes.Status403Forbidden };
+                return;
+            }
             if (_keys.CheckPilot(caller.Key.Id, p) == TagPilotCheck.ClaimedByOther)
             {
                 // card servers treat 401/403 as "secret rejected": this header says it is only this player
