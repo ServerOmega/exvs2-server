@@ -9,6 +9,7 @@
 @inject OperatorApi Api
 @inject ISnackbar Snackbar
 @inject IDialogService DialogService
+@inject IJSRuntime JS
 
 <PageTitle>@localizer["op_settings_title"]</PageTitle>
 <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
@@ -154,10 +155,31 @@
                     }
                     <MudTextField T="string" @bind-Value="_tagSecret" Label="@localizer[_view.TagSecretSet ? "op_tag_replace" : "op_tag_secret"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="off" />
                     <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_tag_writeonly"]</MudText>
-                    <MudStack Row="true" Spacing="2" Class="mt-3">
+                    @if (!_view.MatchIsBuiltin && !_view.TagSecretFromEnvironment)
+                    {
+                        <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["op_tag_generate_remote"]</MudText>
+                    }
+                    <MudStack Row="true" Spacing="2" Class="mt-3" Wrap="Wrap.Wrap">
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _tagSecret.Trim().Length == 0)" OnClick="SaveTag">@localizer["op_save"]</MudButton>
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(_busy || !_view.CanGenerateTagSecret)" OnClick="GenerateTag">@localizer["op_tag_generate"]</MudButton>
                         <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="@(_busy || !_view.TagSecretSet)" OnClick="ClearTag">@localizer["op_tag_clear"]</MudButton>
                     </MudStack>
+                    @if (!string.IsNullOrEmpty(_generatedSecret))
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3" ShowCloseIcon="true" CloseIconClicked="DismissGenerated">
+                            <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_tag_generated"]</MudText>
+                            @if (_showGenerated)
+                            {
+                                <MudText Typo="Typo.caption" Class="d-block mb-2" Style="font-family: monospace; word-break: break-all">@_generatedSecret</MudText>
+                            }
+                            <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="CopyGenerated">@localizer["op_tag_copy"]</MudButton>
+                                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Download" OnClick="DownloadGenerated">@localizer["op_tag_download"]</MudButton>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => _showGenerated = !_showGenerated)">@localizer[_showGenerated ? "op_tag_hide" : "op_tag_show"]</MudButton>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="DismissGenerated">@localizer["op_tag_dismiss"]</MudButton>
+                            </MudStack>
+                        </MudAlert>
+                    }
                 </MudPaper>
             </MudItem>
 
@@ -229,7 +251,8 @@
 
 @code {
     private OperatorSettingsView? _view;
-    private bool _busy, _showAddresses;
+    private bool _busy, _showAddresses, _showGenerated;
+    private string? _generatedSecret;
     private string _region = "";
     private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "", _pw1 = "", _pw2 = "", _pwCur = "";
     private string? _mmServer, _editing;
@@ -279,6 +302,41 @@
     }
 
     private async Task SaveTag() { await Save(new OperatorSettingsRequest { TagSecret = _tagSecret }); _tagSecret = ""; }
+
+    private async Task GenerateTag()
+    {
+        if (await DialogService.ShowMessageBox(localizer["op_tag_generate"], localizer["op_tag_generate_confirm"], yesText: localizer["op_tag_generate"], cancelText: localizer["op_cancel"]) != true) return;
+        _busy = true;
+        var res = await Api.Send<OperatorGenerateTagSecretResponse>(HttpMethod.Post, "ui/operator/tag-secret/generate", new { });
+        _busy = false;
+        if (res is not null && res.Success && !string.IsNullOrEmpty(res.TagSecret))
+        {
+            _generatedSecret = res.TagSecret;
+            _showGenerated = false;
+            res.TagSecret = null; // don't leave it in the snackbar path
+        }
+        Show(res);
+    }
+
+    private async Task CopyGenerated()
+    {
+        if (string.IsNullOrEmpty(_generatedSecret)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _generatedSecret);
+            Snackbar.Add(localizer["op_tag_copied"], Severity.Success);
+        }
+        catch (JSException) { Snackbar.Add(localizer["op_error"], Severity.Error); }
+    }
+
+    private async Task DownloadGenerated()
+    {
+        if (string.IsNullOrEmpty(_generatedSecret)) return;
+        try { await JS.InvokeVoidAsync("exvsUi.downloadText", "online-tag-secret.txt", _generatedSecret); }
+        catch (JSException) { Snackbar.Add(localizer["op_error"], Severity.Error); }
+    }
+
+    private void DismissGenerated() { _generatedSecret = null; _showGenerated = false; }
 
     private async Task ClearTag()
     {

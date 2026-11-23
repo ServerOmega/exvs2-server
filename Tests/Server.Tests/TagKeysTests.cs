@@ -72,6 +72,40 @@ public class TagKeysTests : IDisposable
     // ---- middleware ----
 
     [Fact]
+    public async Task RotatedSharedSecretIsAcceptedWithoutRebuildingMiddleware()
+    {
+        var cfg = Cfg("open", secret: "old-shared-secret-value-123456");
+        var reached = 0;
+        var mw = new SecurityGuardMiddleware(_ => { reached++; return Task.CompletedTask; }, Options.Create(cfg),
+            NullLogger<SecurityGuardMiddleware>.Instance, _store);
+
+        async Task<(int Status, bool Reached)> Hit(string? secret)
+        {
+            var before = reached;
+            var ctx = new DefaultHttpContext();
+            ctx.Request.Path = "/tag/friends/1";
+            ctx.Request.Method = "GET";
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.20");
+            if (secret is not null) ctx.Request.Headers["X-Tag-Secret"] = secret;
+            await mw.InvokeAsync(ctx);
+            return (ctx.Response.StatusCode, reached > before);
+        }
+
+        var oldOk = await Hit("old-shared-secret-value-123456");
+        Assert.True(oldOk.Reached);
+        Assert.Equal(200, oldOk.Status);
+
+        cfg.OnlineTag.TagSecret = "new-shared-secret-value-654321";
+        var oldAfter = await Hit("old-shared-secret-value-123456");
+        Assert.False(oldAfter.Reached);
+        Assert.Equal(401, oldAfter.Status);
+
+        var neu = await Hit("new-shared-secret-value-654321");
+        Assert.True(neu.Reached);
+        Assert.Equal(200, neu.Status);
+    }
+
+    [Fact]
     public async Task SharedSecretKeepsWorkingInEveryMode()
     {
         foreach (var mode in new[] { "legacy-only", "open", "invite" })

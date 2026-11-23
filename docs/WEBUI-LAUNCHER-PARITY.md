@@ -19,7 +19,7 @@ Status:
 | Wizard | Game folder, card server, IPs | **Built now** (cabs on this PC) | Setup step 5 "Game folders", Settings → Game folders. Cabs on other PCs: local agent |
 | Wizard | Card server path, controllers | Local agent | launching / local input config |
 | Card Server | Matchmaker (MatchUrl) + "Write server.json" | **Built now** | Setup step 2, Settings → Matchmaking server (restart needed) |
-| Card Server | Online tag secret | **Built now** | Setup step 3, Settings, and a write-only field per row in the Server Browser. Stored per matchmaker (`OnlineTag.TagSecrets`) so switching back reuses it; never returned or logged. The matching secret is applied automatically after a switch. Restart needed. |
+| Card Server | Online tag secret | **Built now** | Setup step 3, Settings, and a write-only field per row in the Server Browser. Stored per matchmaker (`OnlineTag.TagSecrets`) so switching back reuses it; never returned or logged. The matching secret is applied automatically after a switch. Settings on the built-in matchmaker can **Generate new secret** (copy / download once). A rotated secret is applied live (no restart). |
 | Card Server | Patched card server path, arguments, start/stop, "wait up to", LM → client delay | Local agent | launching processes |
 | Card Server | Card server updates (releases, swap, go back) | Local agent | replaces files on the PC |
 | Card Server | `config.ini` Game Server= | **Built now** (cabs on this PC) | Settings → Game folders → card server: this server, the matchmaker's, a server-browser entry or an address (also `lmnfig.ini`) |
@@ -98,14 +98,17 @@ Summary (45 rows): 15 built now, 11 done before, 12 need the local agent, 6 late
   `server.json.bak-web-yyyyMMdd-HHmmss-fff` (last 20, user-only on Linux), write a temp file and move it over.
   BOM, comments' neighbours and unknown keys are kept (comments themselves are dropped by the JSON writer).
 - **Live**: server name, images folder, password, loopback access, training time, event days, online limits, server
-  browser list. **Restart needed**: matchmaking server (MatchUrl / StunHost / Enabled) and the tag secret, because
-  the matchmaking and /tag clients are built at startup. The page lists what needs a restart until it happens.
+  browser list. Settings can also generate a new shared secret when this server is the matchmaker; the value is
+  returned once for copy or download and is never logged or shown again. **Restart needed**: matchmaking server
+  (MatchUrl / StunHost / Enabled), because those clients are built at startup. A changed tag secret is applied live
+  (SecurityGuardMiddleware and outbound /tag HttpClients). The page lists what needs a restart until it happens.
 - If the `CardServerConfig__OnlineTag__TagSecret` environment variable is set it wins; the page says so.
 
 Routes: `GET ui/operator/status` (public, no values), `POST ui/operator/login|logout`,
 `GET|POST ui/operator/settings`, `POST ui/operator/setup` (`step` = name, matchmaking, tagsecret, images, games, password,
 finish; `skip`), `POST ui/operator/servers` (`op` = add, update, remove), `POST ui/operator/use-server` (switch the active matchmaker;
-applies that server's stored tag secret), `POST ui/operator/images/scan|label`.
+applies that server's stored tag secret), `POST ui/operator/tag-secret/generate` (operator only; returns the new secret once),
+  `POST ui/operator/images/scan|label`.
 
 ## Game folders (built now, operator only)
 

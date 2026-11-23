@@ -10,7 +10,8 @@ namespace ServerInfinite.Middlewares;
 /// exvs2-lobbies security hardening (2026-11-15). Runs before static files, the WebUI and every controller:
 /// <list type="number">
 /// <item>Source filter (Security.AccessMode): LanOnly / PublicMatchmaker / Open. Refused requests get 403 with no body.</item>
-/// <item>/tag shared secret (OnlineTag.TagSecret, header X-Tag-Secret): 401 without it. No secret configured = LAN-only /tag.</item>
+/// <item>/tag shared secret (OnlineTag.TagSecret, header X-Tag-Secret): 401 without it. No secret configured = LAN-only /tag.
+/// The current <c>TagSecret</c> is read from the live config on each request, so an operator rotation takes effect without a restart.</item>
 /// <item>[2026-11-22 tag keys] Or a per-card-server key (OnlineTag.TagAccess open / invite, docs/TAG-KEYS.md) in the
 /// same header. /tag/keys (registration) needs neither and has its own per-IP bucket.</item>
 /// <item>Per source IP token buckets for /match + /mms and for /tag: 429 when exceeded.</item>
@@ -24,7 +25,7 @@ public sealed class SecurityGuardMiddleware
     private readonly ILogger<SecurityGuardMiddleware> _log;
     private readonly AccessMode _mode;
     private readonly IReadOnlyList<IPNetwork> _extra;
-    private readonly string _secret;
+    private readonly IOptions<CardServerConfig> _options;
     private readonly bool _exemptLoopback;
     private readonly IpRateLimiter _matchLimiter;
     private readonly IpRateLimiter _tagLimiter;
@@ -51,10 +52,10 @@ public sealed class SecurityGuardMiddleware
         _registerLimiter = IpRateLimiter.PerHour(options.Value.OnlineTag.RegisterPerHour, Math.Max(1, options.Value.OnlineTag.RegisterBurst));
         _next = next;
         _log = log;
+        _options = options;
         var cfg = options.Value;
         _mode = NetworkAccess.ParseMode(cfg.Security.AccessMode);
         _extra = NetworkAccess.ParseCidrs(cfg.Security.ExtraAllowedCidrs);
-        _secret = cfg.OnlineTag.TagSecret ?? "";
         _exemptLoopback = cfg.Security.ExemptLoopbackFromRateLimit;
         _matchLimiter = new IpRateLimiter(cfg.Security.MatchRequestsPerMinute, cfg.Security.MatchBurst);
         _tagLimiter = new IpRateLimiter(cfg.Security.TagRequestsPerMinute, cfg.Security.TagBurst);
@@ -124,7 +125,7 @@ public sealed class SecurityGuardMiddleware
                 }
                 context.Items[ServerInfinite.Matchmaking.TagCaller.ItemKey] = new ServerInfinite.Matchmaking.TagCaller(rec);
             }
-            else if (!NetworkAccess.TagAuthorized(_secret, presented, ip, _extra))
+            else if (!NetworkAccess.TagAuthorized(_options.Value.OnlineTag.TagSecret, presented, ip, _extra))
             {
                 if (_tagAccess != ServerInfinite.Matchmaking.TagAccessMode.LegacyOnly) context.Response.Headers["X-Tag-Key"] = "missing";
                 Refuse(context, StatusCodes.Status401Unauthorized, ip, "/tag without a valid shared secret", now);

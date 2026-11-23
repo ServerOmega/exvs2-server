@@ -90,6 +90,14 @@ HTTP (operator only, same rule as the other operator pages; LAN-only under `Publ
 `POST /ui/operator/tag-keys/pilots/{pilot}/release`, `POST /ui/operator/tag-keys/invites { uses, days, note }`,
 `POST /ui/operator/tag-keys/invites/{id}/revoke`. Lists never include keys, codes or hashes.
 
+The shared `OnlineTag.TagSecret` can be rotated from operator Settings (**Generate new secret**) or
+`POST /ui/operator/tag-secret/generate`. The new value is returned once for copy or download, written to
+`server.json` the same way as a pasted secret, and takes effect immediately (no restart). It is never logged
+or shown again. Card servers still using the old shared secret are cut off until they are updated; per-card-server
+keys are not affected. If `CardServerConfig__OnlineTag__TagSecret` is set, generation is refused (the environment
+variable wins over `server.json`). Previous secrets are not kept for a grace period: `OnlineTag.TagSecrets` is a
+per-matchmaker map (so switching servers reuses each stored secret), not a history of old shared secrets.
+
 Open mode can't stop someone from simply registering again after a revoke (they get a new key); the per-IP limit slows
 that down. If it becomes a problem, switch to `invite`.
 

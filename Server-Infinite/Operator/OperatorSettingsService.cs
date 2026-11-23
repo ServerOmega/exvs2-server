@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 using ServerInfinite.Common.Enum;
@@ -12,7 +13,8 @@ namespace ServerInfinite.Operator;
 /// <summary>
 /// [exvs2-lobbies 2026-11-18] The operator's setup and settings (docs/WEBUI-LAUNCHER-PARITY.md). Writes go through
 /// <see cref="ServerJsonStore"/> (validate, back up, write). Settings the running server reads per request are applied
-/// live by updating the bound config object; the rest (matchmaker URL, tag secret) say "restart needed".
+/// live by updating the bound config object; a rotated tag secret is applied live (middleware and outbound /tag clients).
+/// The rest (matchmaker URL) say "restart needed".
 /// Callers must check <see cref="OperatorAccess"/> first; this class never touches card data.
 /// </summary>
 public sealed class OperatorSettingsService
@@ -29,13 +31,15 @@ public sealed class OperatorSettingsService
     private readonly CardServerConfig _live;
     private readonly OperatorAccess _access;
     private readonly ServerBrowserService? _browser;
+    private readonly OutboundTagSecret? _outbound;
     private readonly IImageLabeler _labeler;
     private readonly ILogger<OperatorSettingsService> _log;
     private readonly string _connAtStart;
     private readonly (string match, string stun, bool enabled, string secret) _atStart;
 
     public OperatorSettingsService(ServerJsonStore store, IOptions<CardServerConfig> live, OperatorAccess access,
-        IImageLabeler labeler, ILogger<OperatorSettingsService> log, ServerBrowserService? browser = null)
+        IImageLabeler labeler, ILogger<OperatorSettingsService> log, ServerBrowserService? browser = null,
+        OutboundTagSecret? outbound = null)
     {
         _store = store;
         _live = live.Value;
@@ -43,6 +47,7 @@ public sealed class OperatorSettingsService
         _labeler = labeler;
         _log = log;
         _browser = browser;
+        _outbound = outbound;
         CardServerConfig? file = null;
         try { file = store.ReadConfig(); } catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException) { }
         file ??= _live;
@@ -79,6 +84,7 @@ public sealed class OperatorSettingsService
             OnlineMatchingEnabled = m.Enabled,
             TagSecretSet = !string.IsNullOrEmpty(f.OnlineTag.TagSecret) || TagSecretFromEnvironment,
             TagSecretFromEnvironment = TagSecretFromEnvironment,
+            CanGenerateTagSecret = string.IsNullOrWhiteSpace(m.MatchUrl) && !TagSecretFromEnvironment,
             ImagesFolder = f.WebSetup.ImagesFolder ?? "",
             PasswordSet = !string.IsNullOrEmpty(f.WebSetup.OperatorPasswordHash),
             LoopbackIsOperator = f.WebSetup.LoopbackIsOperator,
@@ -135,14 +141,17 @@ public sealed class OperatorSettingsService
         return null;
     }
 
-    private static bool TagSecretFromEnvironment => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TagSecretEnvVar));
+    /// <summary>Tests can replace this so an environment-variable refusal can be checked without mutating the process environment.</summary>
+    internal Func<string, string?> TagSecretEnvReader { get; set; } = static name => Environment.GetEnvironmentVariable(name);
+
+    private bool TagSecretFromEnvironment => !string.IsNullOrEmpty(TagSecretEnvReader(TagSecretEnvVar));
 
     private List<string> RestartNeeded(CardServerConfig f)
     {
         var r = new List<string>();
         if ((f.OnlineMatching.MatchUrl ?? "") != _atStart.match || (f.OnlineMatching.StunHost ?? "") != _atStart.stun || f.OnlineMatching.Enabled != _atStart.enabled)
             r.Add(RMatchmaker);
-        if ((f.OnlineTag.TagSecret ?? "") != _atStart.secret) r.Add(RTagSecret);
+        // TagSecret is applied live (SecurityGuardMiddleware + OutboundTagSecret); a matchmaker URL change still needs a restart.
         if (System.Text.Json.JsonSerializer.Serialize(ConnView(f)) != _connAtStart) r.Add(RConnFilter);
         return r;
     }
@@ -249,10 +258,14 @@ public sealed class OperatorSettingsService
         }
         if (r.ThresholdDelayedRtt is { } rtt2) { _live.LoadBlackList.ThresholdDelayedRtt = rtt2; applied.Add("Online RTT limit"); }
         if (r.ThresholdDelayedFrame is { } fr2) { _live.LoadBlackList.ThresholdDelayedFrame = fr2; applied.Add("Online delay limit"); }
+        ApplyLiveTagSecret(res.Config!.OnlineTag.TagSecret ?? "", applied);
         if (match is not null) msgs.Add(match.Value.url.Length == 0 ? "Matchmaking: built-in (this server)." : "Matchmaking server saved.");
         if (match?.warn is { } w) msgs.Add(w);
         if (r.ClearTagSecret) msgs.Add("Online tag secret cleared.");
-        else if (!string.IsNullOrEmpty(r.TagSecret)) msgs.Add("Online tag secret saved. It is never shown again.");
+        else if (!string.IsNullOrEmpty(r.TagSecret))
+            msgs.Add(TagSecretFromEnvironment
+                ? "Online tag secret saved in server.json. It is never shown again."
+                : "Online tag secret saved. It is never shown again. The running server is using it now.");
         else if (match is not null)
             msgs.Add(string.IsNullOrEmpty(res.Config!.OnlineTag.TagSecret)
                 ? "No online tag secret is stored for this server yet."
@@ -519,6 +532,64 @@ public sealed class OperatorSettingsService
     private static IEnumerable<string> SafeFiles(string d) { try { return Directory.GetFiles(d); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Array.Empty<string>(); } }
 
     // ---------- helpers ----------
+
+    /// <summary>
+    /// 32 cryptographically random bytes, URL-safe base64 without padding (43 characters).
+    /// Same encoding as per-card-server keys, without the <c>tk1.</c> prefix.
+    /// </summary>
+    public static string NewSharedSecret()
+    {
+        var raw = RandomNumberGenerator.GetBytes(32);
+        return Convert.ToBase64String(raw).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
+    /// <summary>
+    /// Operator-only: generate a new shared <see cref="OnlineTagConfigurations.TagSecret"/>, write it the same way
+    /// as a pasted secret, apply it live, and return the value once. Refuses when the secret comes from the
+    /// environment or this server is using a remote matchmaker (generate it there, then paste it here).
+    /// The previous secret is not kept: <c>TagSecrets</c> is a per-matchmaker map, not a grace list.
+    /// </summary>
+    public OperatorGenerateTagSecretResponse GenerateTagSecret(bool isLoopback)
+    {
+        if (TagSecretFromEnvironment)
+            return FailGenerate("FromEnvironment",
+                $"The secret comes from the {TagSecretEnvVar} environment variable, which wins over server.json. Unset that variable before generating a new secret here.");
+        var matchUrl = _store.ReadConfig().OnlineMatching.MatchUrl ?? "";
+        if (!string.IsNullOrWhiteSpace(matchUrl))
+            return FailGenerate("NotBuiltin",
+                "Generate a new secret on the matchmaking server (this server is using a remote matchmaker), then paste it here.");
+
+        var secret = NewSharedSecret();
+        var saved = Save(new OperatorSettingsRequest { TagSecret = secret }, isLoopback);
+        if (!saved.Success)
+            return new OperatorGenerateTagSecretResponse
+            {
+                Success = false, Status = saved.Status, Messages = saved.Messages, Applied = saved.Applied,
+                RestartNeeded = saved.RestartNeeded, Backup = saved.Backup, Settings = saved.Settings,
+            };
+
+        // The secret is returned once in this response only; it is never logged and never put in Settings.
+        _log.LogInformation("Operator generated a new online tag secret; backup {Backup}", saved.Backup);
+        return new OperatorGenerateTagSecretResponse
+        {
+            Success = true, Status = "Ok",
+            Messages = { "A new online tag secret was generated. Copy or download it now; it is never shown again. The running server is using it now. Card servers that still use the old shared secret will be cut off until they are updated. Per-card-server keys are not affected." },
+            Applied = saved.Applied, RestartNeeded = saved.RestartNeeded, Backup = saved.Backup,
+            Settings = saved.Settings, TagSecret = secret,
+        };
+    }
+
+    private static OperatorGenerateTagSecretResponse FailGenerate(string status, string message) =>
+        new() { Success = false, Status = status, Messages = { message } };
+
+    /// <summary>Push the saved active secret into the live config and outbound /tag clients. Never logs the value.</summary>
+    private void ApplyLiveTagSecret(string secret, List<string> applied)
+    {
+        if ((_live.OnlineTag.TagSecret ?? "") == secret) return;
+        _live.OnlineTag.TagSecret = secret;
+        _outbound?.Apply(secret);
+        applied.Add("Online tag secret");
+    }
 
     private static OperatorSaveResponse Fail(string status, string message) => new() { Success = false, Status = status, Messages = { message } };
 

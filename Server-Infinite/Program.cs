@@ -142,6 +142,7 @@ try
                 sp.GetRequiredService<ServerInfinite.Matchmaking.TagInviteStore>(),
                 sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>());
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("tag-invites");
+        sp.GetRequiredService<ServerInfinite.Operator.OutboundTagSecret>().Track(http);
         return new ServerInfinite.Common.TagInvites.HttpTagInviteClient(http, url, cfg.OnlineTag.TagSecret);
     });
     // exvs2-lobbies 2026-11-17: Custom Match rooms (store lives with /tag; card servers use /tag/rooms or LocalStore)
@@ -176,6 +177,7 @@ try
         if (string.IsNullOrEmpty(url))
             return new ServerInfinite.Matchmaking.InProcessCustomRoomClient(sp.GetRequiredService<ServerInfinite.Matchmaking.CustomRoomStore>());
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("custom-rooms");
+        sp.GetRequiredService<ServerInfinite.Operator.OutboundTagSecret>().Track(http);
         return new ServerInfinite.Common.CustomRooms.HttpCustomRoomClient(http, url, cfg.OnlineTag.TagSecret);
     });
     // exvs2-lobbies 2026-11-18: WebUI server browser, LM list with seats and LM picker for the LM relay hub
@@ -227,11 +229,13 @@ try
     builder.Services.AddSingleton(new ServerInfinite.Operator.ServerJsonStore(serverJsonPath));
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorAccess(sp.GetRequiredService<IOptions<CardServerConfig>>()));
     builder.Services.AddSingleton<ServerInfinite.Operator.IImageLabeler, ServerInfinite.Operator.NotBuiltImageLabeler>(); // STUB until the labeler exists
+    builder.Services.AddSingleton<ServerInfinite.Operator.OutboundTagSecret>();
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorSettingsService(
         sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<IOptions<CardServerConfig>>(),
         sp.GetRequiredService<ServerInfinite.Operator.OperatorAccess>(), sp.GetRequiredService<ServerInfinite.Operator.IImageLabeler>(),
         sp.GetRequiredService<ILogger<ServerInfinite.Operator.OperatorSettingsService>>(),
-        sp.GetRequiredService<ServerInfinite.LmRelay.ServerBrowserService>()));
+        sp.GetRequiredService<ServerInfinite.LmRelay.ServerBrowserService>(),
+        sp.GetRequiredService<ServerInfinite.Operator.OutboundTagSecret>()));
     // exvs2-lobbies 2026-11-19: operator game folders editor, and the server browser's "Add server" check
     builder.Services.AddSingleton<ServerInfinite.GameFolders.ICabProcessCheck, ServerInfinite.GameFolders.CabProcessCheck>();
     builder.Services.AddSingleton(sp => new ServerInfinite.GameFolders.GameFoldersService(
@@ -269,6 +273,7 @@ try
         if (string.IsNullOrEmpty(url))
             return new ServerInfinite.Matchmaking.InProcessFriendClient(sp.GetRequiredService<ServerInfinite.Matchmaking.FriendStore>());
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("friends");
+        sp.GetRequiredService<ServerInfinite.Operator.OutboundTagSecret>().Track(http);
         return new ServerInfinite.Common.Friends.HttpFriendClient(http, url, cfg.OnlineTag.TagSecret);
     });
     builder.Services.AddSingleton(sp =>
@@ -315,6 +320,7 @@ try
         if (string.IsNullOrEmpty(url))
             return new ServerInfinite.Matchmaking.InProcessLeaderboardClient(sp.GetRequiredService<ServerInfinite.Matchmaking.LeaderboardStore>());
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("leaderboard");
+        sp.GetRequiredService<ServerInfinite.Operator.OutboundTagSecret>().Track(http);
         return new ServerInfinite.Common.Leaderboard.HttpLeaderboardClient(http, url, cfg.OnlineTag.TagSecret);
     });
     builder.Services.AddSingleton(sp =>
@@ -475,6 +481,7 @@ try
         if (string.IsNullOrEmpty(url))
             return new ServerInfinite.PlayerList.InProcessPresenceClient(sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>());
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("presence");
+        sp.GetRequiredService<ServerInfinite.Operator.OutboundTagSecret>().Track(http);
         return new ServerInfinite.PlayerList.HttpPresenceClient(http, url + "/presence", cfg.OnlineTag.TagSecret);
     });
     // exvs2-lobbies 2026-11-20: connection filter (wired / Wi-Fi) with server-side UDP link probes, ConnectionFilter.*
