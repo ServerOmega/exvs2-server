@@ -528,3 +528,8 @@ Not deployed. Everything below is off unless `Federation.Enabled` (identity + si
   (the game's own timeout ends it). No stats are written for a room that never played.
 - Peers see each other's players' public IPs (needed for the P2P room).
 - Peers are pinned by hand; no enroll / rotation / revocation statements yet (4.4).
+
+## Match log (trust phase T0)
+
+Signed, hash-chained match log on disk plus watch-only result claims and verdicts (agree / mismatch / missing):
+see [FEDERATION-MATCHLOG.md](FEDERATION-MATCHLOG.md). Off by default (`Federation.MatchLog.Enabled`).

@@ -548,6 +548,22 @@ try
         var masters = ServerInfinite.MasterList.MasterPublisher.Targets(c.MasterServer).Select(t => t.Url).ToList();
         if (f.DiscoverViaMasters && masters.Count > 0)
             node.MasterDescriptors = ServerInfinite.Federation.MasterDescriptorFetcher.For(http, masters);
+        // [2026-11-23 federation trust T0] signed match log + watch-only result check (docs/FEDERATION-MATCHLOG.md), off by default.
+        // A log that can't be opened only turns this feature off; the server starts as before.
+        if (f.Enabled && f.MatchLog.Enabled)
+        {
+            var dir = Path.IsPathRooted(f.MatchLog.Directory) ? f.MatchLog.Directory : Path.Combine(builder.Environment.ContentRootPath, f.MatchLog.Directory);
+            try
+            {
+                var mlog = new ServerInfinite.Federation.FedMatchLog(dir, key, f.MatchLog, log: m => flog.LogWarning("{Message}", m));
+                node.Watch = new ServerInfinite.Federation.FedResultWatch(mlog, key, f.MatchLog, say: m => flog.LogInformation("{Message}", m));
+                flog.LogInformation("matchlog: on (watch only), head n={Head}, {Segments} segment(s), window {Hours} h", mlog.HeadN, mlog.SegmentCount, f.MatchLog.ClaimWindowHours);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                flog.LogWarning("matchlog: could not open {Dir} ({Error}); match log off", dir, ex.GetType().Name);
+            }
+        }
         return node;
     });
     builder.Services.AddHostedService(sp => new ServerInfinite.Federation.FederationService(

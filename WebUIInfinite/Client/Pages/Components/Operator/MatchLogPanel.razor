@@ -1,0 +1,77 @@
+@* exvs2-lobbies 2026-11-23 federation trust T0 (docs/FEDERATION-MATCHLOG.md): watch-only counts of the signed match log.
+   Operator only (ui/operator/matchlog). Read-only: nothing here changes a card, a stat or a leaderboard. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+
+@if (_v is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (!_v.Enabled)
+{
+    <MudAlert Severity="Severity.Info" Dense="true">@localizer["mlog_off"]</MudAlert>
+}
+else
+{
+    <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
+        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">@localizer["mlog_agree"]: @_v.Agree</MudChip>
+        <MudChip T="string" Size="Size.Small" Color="@(_v.Mismatch > 0 ? Color.Error : Color.Default)" Variant="Variant.Outlined">@localizer["mlog_mismatch"]: @_v.Mismatch</MudChip>
+        <MudChip T="string" Size="Size.Small" Color="@(_v.Missing > 0 ? Color.Warning : Color.Default)" Variant="Variant.Outlined">@localizer["mlog_missing"]: @_v.Missing</MudChip>
+        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@localizer["mlog_waiting"]: @_v.Pending</MudChip>
+        @if (_v.Last24h is { } d)
+        {
+            <MudText Typo="Typo.caption">@string.Format(localizer["mlog_last24"], d.Agree, d.Mismatch, d.Missing)</MudText>
+        }
+    </MudStack>
+    <MudText Typo="Typo.caption" Class="d-block mb-2">
+        @string.Format(localizer["mlog_log_line"], _v.HeadN, _v.Segments, Mb(_v.SizeBytes), Mb(_v.MaxBytes), _v.ClaimsLocal, _v.ClaimsFromPeers, _v.ForwardAcked, _v.ForwardWaiting)
+    </MudText>
+    @if (_v.Reasons.Count > 0)
+    {
+        <MudText Typo="Typo.caption" Class="d-block mb-2">@localizer["mlog_reasons"]: @string.Join(", ", _v.Reasons.Select(r => $"{r.Key} {r.Value}"))</MudText>
+    }
+    @if (_v.Peers.Count > 0)
+    {
+        <MudSimpleTable Dense="true" Outlined="true" Class="mb-2">
+            <thead><tr><th>@localizer["mlog_peer"]</th><th>@localizer["mlog_agree"]</th><th>@localizer["mlog_mismatch"]</th><th>@localizer["mlog_missing"]</th><th>%</th></tr></thead>
+            <tbody>
+                @foreach (var p in _v.Peers)
+                {
+                    <tr><td><code>@Short(p.ServerId)</code></td><td>@p.Agree</td><td>@p.Mismatch</td><td>@p.Missing</td><td>@(p.MismatchRate is double r ? r.ToString("0.#") : "-")</td></tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+    @foreach (var n in _v.OpenNotes)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-1">@n</MudAlert>
+    }
+    @if (_v.Chain is { } c)
+    {
+        <MudAlert Severity="@(c.Ok ? Severity.Success : Severity.Error)" Dense="true" Class="mb-2">
+            @(c.Ok ? string.Format(localizer["mlog_chain_ok"], c.Entries, c.FirstN, c.HeadN) : string.Format(localizer["mlog_chain_bad"], c.Error))
+        </MudAlert>
+    }
+    <MudStack Row="true" Spacing="2">
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => Load(false)">@localizer["mlog_refresh"]</MudButton>
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => Load(true)">@localizer["mlog_verify"]</MudButton>
+    </MudStack>
+}
+
+@code {
+    private MatchLogView? _v;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync() => Load(false);
+
+    private async Task Load(bool verify)
+    {
+        _busy = true;
+        _v = await Api.Send<MatchLogView>(HttpMethod.Get, verify ? "ui/operator/matchlog?verify=true" : "ui/operator/matchlog", null) ?? new MatchLogView();
+        _busy = false;
+    }
+
+    private static string Mb(long b) => (b / 1048576.0).ToString("0.0");
+    private static string Short(string id) => id.Length > 12 ? id[..12] + "…" : id;
+}

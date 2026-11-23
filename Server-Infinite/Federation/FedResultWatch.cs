@@ -1,0 +1,516 @@
+// [exvs2-lobbies 2026-11-23 federation trust T0] Watch-only result check (docs-local federation-trust-design.md section 5,
+// phase T0; docs/FEDERATION-MATCHLOG.md). Each home's players' results become signed result claims; the host of a
+// cross-server room compares every side's claim with its signed match record and writes a verdict
+// (verified / disputed / incomplete = agree / mismatch / missing) into its log. The verdicts are only counted and shown
+// to the operator: this class holds no reference to cards, stats, leaderboards, rooms or anything a Client sees.
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Exvs2.Master.Protocol;
+using ServerInfinite.Models.Config;
+
+namespace ServerInfinite.Federation;
+
+public static class FedOutcome
+{
+    public const string Win = "win", Loss = "loss", Draw = "draw", Abandon = "abandon";
+    public static bool Valid(string? o) => o is Win or Loss or Draw or Abandon;
+}
+
+public sealed class FedResultWatch
+{
+    public const string KindRecord = "match-record", KindClaim = "result-claim", KindVerdict = "verdict";
+    public const string Verified = "verified", Disputed = "disputed", Incomplete = "incomplete";
+    public const int MaxQueue = 10_000;
+    /// <summary>A claim's room may be committed a little after the claim's clock (clock skew between servers).</summary>
+    private const long SkewSeconds = 300;
+
+    private sealed class Rec
+    {
+        public string MatchId = "", Host = "";
+        public uint RoomId;
+        public long CommittedAt;
+        public readonly Dictionary<string, uint> Gids = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, Claim> Claims = new(StringComparer.Ordinal);
+        public readonly HashSet<string> Conflicts = new(StringComparer.Ordinal);
+        public readonly HashSet<string> Unknown = new(StringComparer.Ordinal);
+        public readonly List<string> ClaimHashes = new();
+        public bool Final;
+    }
+
+    private sealed record Claim(string Gid, string Outcome, string By, long At, string EntryHash);
+
+    private sealed class Orphan
+    {
+        public string Host = "";
+        public uint RoomId;
+        public long FirstAt;
+        public readonly List<string> ClaimHashes = new();
+        public readonly HashSet<string> Gids = new(StringComparer.Ordinal);
+        public readonly List<(JsonObject Claim, string Hash)> Claims = new();
+    }
+
+    public sealed class Forward
+    {
+        public JsonObject Claim = null!;
+        public string Host = "";
+        public long NextAt, Deadline;
+        public int Tries;
+    }
+
+    private abstract record Work;
+    private sealed record RecordWork(JsonObject Record) : Work;
+    private sealed record LocalClaimWork(uint Pilot, uint RoomId, string Outcome, string ResultHash, string Source) : Work;
+    private sealed record PeerClaimWork(JsonObject Claim) : Work;
+
+    private readonly object _gate = new();
+    private readonly FedMatchLog _log;
+    private readonly FedKey _key;
+    private readonly FedMatchLogConfigurations _cfg;
+    private readonly Func<DateTimeOffset> _utc;
+    private readonly Action<string>? _say;
+    private readonly ConcurrentQueue<Work> _queue = new();
+    private int _queued;
+    private readonly Dictionary<string, Rec> _records = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Host, uint Room), Orphan> _orphans = new();
+    private readonly Dictionary<(uint Room, string Gid), string> _localClaims = new();
+    private readonly Dictionary<(uint Room, string Gid), long> _localClaimAt = new();
+    private readonly HashSet<string> _finalIds = new(StringComparer.Ordinal);
+    private readonly List<Forward> _forwards = new();
+    private readonly long _startedAt;
+
+    /// <summary>Which server hosts a cross-server room (by the wire block in its id); null = unknown. Set by the node.</summary>
+    public Func<uint, string?>? HostOfRoom { get; set; }
+
+    // counters (verdict counters are rebuilt from the log at start, so they survive restarts)
+    public long VerifiedCount, DisputedCount, IncompleteCount;
+    public long ClaimsLocal, ClaimsFromPeers, ClaimsDuplicate, ClaimsConflicting, ClaimsUnknownHost, ClaimsRejected, ClaimsNotFed;
+    public long ForwardAcked, ForwardUnsupported, ForwardFailed, QueueDropped, AppendErrors;
+    public long RecordsLogged;
+    private readonly Dictionary<string, long> _reasons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (long V, long D, long I)> _perPeer = new(StringComparer.Ordinal);
+    private readonly List<(long At, string Verdict)> _recent = new();
+
+    public FedMatchLog Log => _log;
+    public FedMatchLogConfigurations Options => _cfg;
+    public string SelfId => _key.ServerId;
+    public long WindowSeconds => (long)Math.Clamp(_cfg.ClaimWindowHours * 3600, 60, 30 * 86400);
+
+    public FedResultWatch(FedMatchLog log, FedKey key, FedMatchLogConfigurations cfg, Func<DateTimeOffset>? utc = null, Action<string>? say = null)
+    {
+        _log = log; _key = key; _cfg = cfg; _utc = utc ?? (() => DateTimeOffset.UtcNow); _say = say;
+        _startedAt = _utc().ToUnixTimeSeconds();
+        Replay();
+    }
+
+    private long Now() => _utc().ToUnixTimeSeconds();
+
+    // ===================== inputs (cheap, thread-safe; the work happens in Pump) =====================
+
+    private bool Enqueue(Work w)
+    {
+        if (Interlocked.Increment(ref _queued) > MaxQueue)
+        {
+            Interlocked.Decrement(ref _queued);
+            Interlocked.Increment(ref QueueDropped);
+            return false;
+        }
+        _queue.Enqueue(w);
+        return true;
+    }
+
+    /// <summary>A match record this server built (host, at commit) or verified (home, at commit).</summary>
+    public void OnRecord(JsonObject record) => Enqueue(new RecordWork(Normalize(record)));
+
+    /// <summary>A result this server's card server (or a card server on this matchmaker) saved for one of its pilots.
+    /// Only cross-server rooms are watched; anything else is ignored (same-server matches stay exactly as today).</summary>
+    public bool OnLocalResult(uint pilotWire, uint roomId, string outcome, string? resultHash, string source)
+    {
+        if (!ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(roomId) || pilotWire == 0) { Interlocked.Increment(ref ClaimsNotFed); return false; }
+        if (!FedOutcome.Valid(outcome)) { Interlocked.Increment(ref ClaimsRejected); return false; }
+        return Enqueue(new LocalClaimWork(pilotWire, roomId, outcome, CleanHash(resultHash), source is "card-server" ? source : "local"));
+    }
+
+    /// <summary>A claim a peer home sent us as the host (already checked by the node: signed by that peer, for its own
+    /// players, addressed to us).</summary>
+    public void OnPeerClaim(JsonObject claim) => Enqueue(new PeerClaimWork(Normalize(claim)));
+
+    /// <summary>A parsed copy (numbers as JSON numbers, whatever CLR type built them), detached from the caller.</summary>
+    private static JsonObject Normalize(JsonObject o) => JsonNode.Parse(o.ToJsonString())!.AsObject();
+
+    public static string CleanHash(string? h) =>
+        h is { Length: > 0 and <= 80 } && h.All(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '-' or '_') ? h : "";
+
+    /// <summary>Hash of the saved result fields (no ids, no names): lets two copies of a claim be compared.</summary>
+    public static string ResultHash(params object[] fields) =>
+        "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", fields.Select(f => Convert.ToString(f, System.Globalization.CultureInfo.InvariantCulture)))))).ToLowerInvariant()[..32];
+
+    // ===================== pump: append + evaluate =====================
+
+    /// <summary>Write queued records / claims to the log, then write verdicts that are due. Called from the federation tick.</summary>
+    public void Pump()
+    {
+        lock (_gate)
+        {
+            while (_queue.TryDequeue(out var w))
+            {
+                Interlocked.Decrement(ref _queued);
+                try
+                {
+                    switch (w)
+                    {
+                        case RecordWork r: AppendRecord(r.Record); break;
+                        case LocalClaimWork c: AppendLocalClaim(c); break;
+                        case PeerClaimWork p: AppendPeerClaim(p.Claim); break;
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // one bad item (disk error, malformed input) is dropped and counted; it never stops the matchmaker
+                    AppendErrors++;
+                    _say?.Invoke($"matchlog: entry dropped ({ex.GetType().Name})");
+                }
+            }
+            try
+            {
+                Evaluate(Now());
+                Trim(Now());
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                AppendErrors++;
+                _say?.Invoke($"matchlog: verdict step failed ({ex.GetType().Name})");
+            }
+        }
+    }
+
+    private void AppendRecord(JsonObject rec)
+    {
+        var id = (string?)rec["matchId"] ?? "";
+        if (id.Length == 0 || _records.ContainsKey(id) || _finalIds.Contains(id)) return;   // the same record twice (commit retried)
+        _log.Append(KindRecord, rec, out _);
+        RecordsLogged++;
+        Ingest(rec);
+    }
+
+    private void AppendLocalClaim(LocalClaimWork c)
+    {
+        var gid = $"{SelfId}/{c.Pilot}";
+        var now = Now();
+        if (_localClaims.TryGetValue((c.RoomId, gid), out var prev) && now - _localClaimAt[(c.RoomId, gid)] <= WindowSeconds)
+        {
+            if (prev == c.Outcome) { ClaimsDuplicate++; return; }   // a retried save: nothing new
+            ClaimsConflicting++;                                    // a different outcome for the same seat: keep the evidence
+        }
+        var rec = FindRecord(SelfId, c.RoomId, gid, now, anyHost: true);
+        var host = rec?.Host ?? HostOfRoom?.Invoke(c.RoomId);
+        var claim = new JsonObject
+        {
+            ["type"] = "exvs2.result-claim", ["v"] = 1, ["by"] = SelfId, ["host"] = host ?? "", ["roomId"] = c.RoomId,
+            ["matchId"] = rec?.MatchId ?? "", ["gid"] = gid, ["outcome"] = c.Outcome, ["resultHash"] = c.ResultHash, ["at"] = now,
+            ["src"] = c.Source,
+        };
+        claim["sig"] = _key.Sign(FedCanonical.Bytes(claim));
+        claim = Normalize(claim);
+        _log.Append(KindClaim, claim, out var h);
+        ClaimsLocal++;
+        _localClaims[(c.RoomId, gid)] = c.Outcome;
+        _localClaimAt[(c.RoomId, gid)] = now;
+        if (host is null) { ClaimsUnknownHost++; return; }
+        Attach(claim, h, now);
+        if (host != SelfId && _cfg.ForwardClaims)
+            _forwards.Add(new Forward { Claim = claim, Host = host, NextAt = now, Deadline = now + WindowSeconds });
+    }
+
+    private void AppendPeerClaim(JsonObject claim)
+    {
+        var id = $"{(uint?)claim["roomId"]}|{(string?)claim["gid"]}|{(string?)claim["outcome"]}|{(long?)claim["at"]}";
+        if (!_seenPeerClaims.Add(id)) { ClaimsDuplicate++; return; }   // the same claim forwarded again (retry / restart)
+        _log.Append(KindClaim, claim, out var h);
+        ClaimsFromPeers++;
+        Attach(claim, h, Now());
+    }
+
+    private readonly HashSet<string> _seenPeerClaims = new(StringComparer.Ordinal);
+
+    // ===================== state =====================
+
+    private void Ingest(JsonObject rec)
+    {
+        var id = (string?)rec["matchId"] ?? "";
+        if (id.Length == 0 || _records.ContainsKey(id)) return;
+        var r = new Rec
+        {
+            MatchId = id, Host = (string?)rec["host"] ?? "", RoomId = (uint?)rec["roomId"] ?? 0, CommittedAt = (long?)rec["committedAt"] ?? Now(),
+            Final = _finalIds.Contains(id),
+        };
+        foreach (var side in rec["sides"] as JsonArray ?? new JsonArray())
+        {
+            var team = (uint?)side?["team"] ?? 0;
+            foreach (var g in side?["gids"] as JsonArray ?? new JsonArray())
+                if ((string?)g is { Length: > 0 } gid) r.Gids[gid] = team;
+        }
+        _records[id] = r;
+        // claims that arrived before the record (a home that took the room through /status)
+        if (r.Host == SelfId && _orphans.Remove((r.Host, r.RoomId), out var o))
+            foreach (var (c, h) in o.Claims) Attach(c, h, (long?)c["at"] ?? r.CommittedAt);
+    }
+
+    private Rec? FindRecord(string host, uint roomId, string gid, long at, bool anyHost = false) =>
+        _records.Values.Where(r => r.RoomId == roomId && (anyHost || r.Host == host) && r.CommittedAt <= at + SkewSeconds && at - r.CommittedAt <= WindowSeconds * 2)
+            .OrderByDescending(r => r.Gids.ContainsKey(gid)).ThenByDescending(r => r.CommittedAt).FirstOrDefault();
+
+    private void Attach(JsonObject claim, string entryHash, long now)
+    {
+        var host = (string?)claim["host"] ?? "";
+        if (host != SelfId) return;   // only the host decides; a home just forwards its own claims
+        var roomId = (uint?)claim["roomId"] ?? 0;
+        var gid = (string?)claim["gid"] ?? "";
+        var at = (long?)claim["at"] ?? now;
+        var matchId = (string?)claim["matchId"] ?? "";
+        var rec = matchId.Length > 0 && _records.TryGetValue(matchId, out var m) && m.Host == SelfId ? m : FindRecord(SelfId, roomId, gid, at);
+        if (rec is null)
+        {
+            if (_finalIds.Contains(matchId)) return;   // a late claim for a match already decided
+            if (!_orphans.TryGetValue((SelfId, roomId), out var o)) _orphans[(SelfId, roomId)] = o = new Orphan { Host = SelfId, RoomId = roomId, FirstAt = at };
+            o.ClaimHashes.Add(entryHash);
+            o.Gids.Add(gid);
+            o.Claims.Add((claim, entryHash));
+            return;
+        }
+        if (rec.Final) return;
+        rec.ClaimHashes.Add(entryHash);
+        var outcome = (string?)claim["outcome"] ?? "";
+        if (!rec.Gids.ContainsKey(gid)) { rec.Unknown.Add(gid); return; }
+        if (rec.Claims.TryGetValue(gid, out var had))
+        {
+            if (had.Outcome != outcome) rec.Conflicts.Add(gid);
+            return;
+        }
+        rec.Claims[gid] = new Claim(gid, outcome, (string?)claim["by"] ?? "", at, entryHash);
+    }
+
+    /// <summary>Verdict for one record now: null = still waiting.</summary>
+    private (string Verdict, List<string> Reasons)? Decide(Rec r, long now)
+    {
+        var reasons = new List<string>();
+        if (r.Unknown.Count > 0) reasons.Add("player-not-in-record");
+        if (r.Conflicts.Count > 0) reasons.Add("conflicting-claims");
+        var teams = r.Gids.Values.Distinct().OrderBy(t => t).ToList();
+        var teamOutcome = new Dictionary<uint, string>();
+        foreach (var t in teams)
+        {
+            var outs = r.Claims.Values.Where(c => r.Gids[c.Gid] == t).Select(c => c.Outcome).Distinct().ToList();
+            if (outs.Count > 1) reasons.Add("team-disagrees");
+            else if (outs.Count == 1) teamOutcome[t] = outs[0];
+        }
+        if (teamOutcome.Values.Contains(FedOutcome.Abandon)) reasons.Add("abandon");
+        if (teamOutcome.Count >= 2)
+        {
+            var o = teamOutcome.Values.ToList();
+            if (o.Count(x => x == FedOutcome.Win) > 1) reasons.Add("both-win");
+            if (o.All(x => x == FedOutcome.Loss)) reasons.Add("both-loss");
+            if (o.Contains(FedOutcome.Draw) && o.Any(x => x != FedOutcome.Draw)) reasons.Add("draw-vs-result");
+        }
+        var allClaimed = r.Gids.Keys.All(r.Claims.ContainsKey);
+        var expired = now - r.CommittedAt > WindowSeconds;
+        if (!allClaimed && !expired) return null;
+        if (reasons.Count > 0) return (Disputed, reasons.Distinct().ToList());
+        if (teams.All(teamOutcome.ContainsKey)) return (Verified, reasons);
+        return (Incomplete, new List<string> { "no-claim-from-a-side" });
+    }
+
+    private void Evaluate(long now)
+    {
+        foreach (var r in _records.Values.Where(r => !r.Final && r.Host == SelfId).ToList())
+        {
+            if (Decide(r, now) is not { } d) continue;
+            var peers = r.Gids.Keys.Select(HomeOfGid).Where(h => h != SelfId && h.Length > 0).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            WriteVerdict(r.MatchId, r.RoomId, d.Verdict, d.Reasons, r.ClaimHashes, r.Gids.Count, r.Claims.Count, r.Gids.Values.Distinct().Count(), peers);
+            r.Final = true;
+        }
+        foreach (var (k, o) in _orphans.Where(kv => now - kv.Value.FirstAt > WindowSeconds).ToList())
+        {
+            var peers = o.Gids.Select(HomeOfGid).Where(h => h != SelfId && h.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            WriteVerdict($"{o.Host}/{o.RoomId}/no-record", o.RoomId, Disputed, new List<string> { "no-record" }, o.ClaimHashes, 0, o.Gids.Count, 0, peers);
+            _orphans.Remove(k);
+        }
+    }
+
+    private void WriteVerdict(string matchId, uint roomId, string verdict, List<string> reasons, List<string> claimHashes, int players, int claimed, int teams, List<string> peers)
+    {
+        if (!_finalIds.Add(matchId)) return;
+        var body = new JsonObject
+        {
+            ["type"] = "exvs2.verdict", ["v"] = 1, ["matchId"] = matchId, ["host"] = SelfId, ["roomId"] = roomId, ["verdict"] = verdict,
+            ["reasons"] = new JsonArray(reasons.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+            ["claims"] = new JsonArray(claimHashes.Distinct().Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+            ["players"] = players, ["claimed"] = claimed, ["teams"] = teams,
+            ["peers"] = new JsonArray(peers.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+            ["observeOnly"] = true,
+        };
+        _log.Append(KindVerdict, body, out _);
+        Count(body, Now());
+        _say?.Invoke($"matchlog: verdict {verdict}{(reasons.Count > 0 ? " (" + string.Join(",", reasons) + ")" : "")} room={roomId} claimed={claimed}/{players} (watch only)");
+    }
+
+    private void Count(JsonObject v, long at)
+    {
+        var verdict = (string?)v["verdict"] ?? "";
+        switch (verdict)
+        {
+            case Verified: VerifiedCount++; break;
+            case Disputed: DisputedCount++; break;
+            case Incomplete: IncompleteCount++; break;
+            default: return;
+        }
+        foreach (var r in v["reasons"] as JsonArray ?? new JsonArray())
+            if ((string?)r is { Length: > 0 and <= 40 } s) _reasons[s] = _reasons.GetValueOrDefault(s) + 1;
+        foreach (var p in v["peers"] as JsonArray ?? new JsonArray())
+        {
+            if ((string?)p is not { Length: > 0 and <= 80 } id) continue;
+            var c = _perPeer.GetValueOrDefault(id);
+            _perPeer[id] = verdict == Verified ? (c.V + 1, c.D, c.I) : verdict == Disputed ? (c.V, c.D + 1, c.I) : (c.V, c.D, c.I + 1);
+        }
+        _recent.Add((at, verdict));
+    }
+
+    private static string HomeOfGid(string gid) => gid.IndexOf('/') is var i and > 0 ? gid[..i] : "";
+
+    /// <summary>Forget decided matches and stale state (the log keeps everything; memory stays small).</summary>
+    private void Trim(long now)
+    {
+        foreach (var r in _records.Values.Where(r => (r.Final || r.Host != SelfId) && now - r.CommittedAt > WindowSeconds * 2).ToList())
+            _records.Remove(r.MatchId);
+        foreach (var k in _localClaimAt.Where(kv => now - kv.Value > WindowSeconds * 2).Select(kv => kv.Key).ToList())
+        {
+            _localClaimAt.Remove(k);
+            _localClaims.Remove(k);
+        }
+        if (_seenPeerClaims.Count > 100_000) _seenPeerClaims.Clear();
+        _recent.RemoveAll(x => now - x.At > 86400);
+    }
+
+    // ===================== startup replay =====================
+
+    private void Replay()
+    {
+        var now = Now();
+        var claims = new List<(JsonObject Claim, string Hash)>();
+        long n = 0;
+        foreach (var e in _log.ReadAll())
+        {
+            if ((string?)e["log"] != SelfId || e["body"] is not JsonObject body) continue;
+            n++;
+            switch ((string?)e["kind"])
+            {
+                case KindRecord: RecordsLogged++; Ingest(body); break;
+                case KindClaim: claims.Add((body, FedMatchLog.HashOf(e))); break;
+                case KindVerdict:
+                    if ((string?)body["matchId"] is { Length: > 0 } id && _finalIds.Add(id))
+                    {
+                        if (_records.TryGetValue(id, out var r)) r.Final = true;
+                        Count(body, (long?)e["at"] ?? now);
+                    }
+                    break;
+            }
+        }
+        foreach (var r in _records.Values) if (_finalIds.Contains(r.MatchId)) r.Final = true;
+        foreach (var (c, h) in claims)
+        {
+            var by = (string?)c["by"] ?? "";
+            var at = (long?)c["at"] ?? now;
+            if (by == SelfId)
+            {
+                ClaimsLocal++;
+                var key = ((uint?)c["roomId"] ?? 0, (string?)c["gid"] ?? "");
+                _localClaims[key] = (string?)c["outcome"] ?? "";
+                _localClaimAt[key] = at;
+                var host = (string?)c["host"] ?? "";
+                // a claim for a peer's room may not have reached it before the restart: send it again (the host dedupes)
+                if (host.Length > 0 && host != SelfId && _cfg.ForwardClaims && now - at <= WindowSeconds)
+                    _forwards.Add(new Forward { Claim = c, Host = host, NextAt = now, Deadline = at + WindowSeconds });
+            }
+            else
+            {
+                ClaimsFromPeers++;
+                _seenPeerClaims.Add($"{(uint?)c["roomId"]}|{(string?)c["gid"]}|{(string?)c["outcome"]}|{(long?)c["at"]}");
+            }
+            Attach(c, h, now);
+        }
+        if (n > 0) _say?.Invoke($"matchlog: replayed {n} entries (head n={_log.HeadN}), {_records.Count(r => !r.Value.Final && r.Value.Host == SelfId)} match(es) waiting for claims");
+    }
+
+    // ===================== forwarding (the node sends) =====================
+
+    public List<Forward> DueForwards()
+    {
+        var now = Now();
+        lock (_gate)
+        {
+            foreach (var f in _forwards.Where(f => now > f.Deadline).ToList()) { _forwards.Remove(f); ForwardFailed++; }
+            return _forwards.Where(f => f.NextAt <= now).Take(50).ToList();
+        }
+    }
+
+    public void ForwardDone(Forward f, bool ok, bool unsupported)
+    {
+        lock (_gate)
+        {
+            if (ok || unsupported)
+            {
+                _forwards.Remove(f);
+                if (ok) ForwardAcked++; else ForwardUnsupported++;
+                return;
+            }
+            f.Tries++;
+            f.NextAt = Now() + (long)Math.Min(300, 5 * Math.Pow(2, Math.Min(6, f.Tries - 1)));
+        }
+    }
+
+    // ===================== operator view =====================
+
+    public JsonObject StatusJson(bool verify = false)
+    {
+        lock (_gate)
+        {
+            var now = Now();
+            var pending = _records.Values.Where(r => !r.Final && r.Host == SelfId).ToList();
+            var reasons = new JsonObject();
+            foreach (var (k, v) in _reasons.OrderBy(k => k.Key, StringComparer.Ordinal)) reasons[k] = v;
+            var peers = new JsonArray();
+            foreach (var (id, c) in _perPeer.OrderBy(k => k.Key, StringComparer.Ordinal))
+                peers.Add(new JsonObject { ["serverId"] = id, ["agree"] = c.V, ["mismatch"] = c.D, ["missing"] = c.I,
+                    ["mismatchRate"] = c.V + c.D + c.I > 0 ? Math.Round(100.0 * c.D / (c.V + c.D + c.I), 1) : null });
+            var o = new JsonObject
+            {
+                ["enabled"] = true, ["observeOnly"] = true,
+                ["logId"] = SelfId, ["headN"] = _log.HeadN, ["firstN"] = _log.FirstN, ["segments"] = _log.SegmentCount, ["sizeBytes"] = _log.SizeBytes,
+                ["maxBytes"] = (long)Math.Clamp(_cfg.MaxSegmentKb, 16, 1024 * 1024) * 1024L * Math.Clamp(_cfg.MaxSegments, 2, 100_000),
+                ["claimWindowHours"] = _cfg.ClaimWindowHours,
+                ["agree"] = VerifiedCount, ["mismatch"] = DisputedCount, ["missing"] = IncompleteCount,
+                ["pending"] = pending.Count, ["pendingMismatching"] = pending.Count(r => Decide(r, long.MaxValue / 4) is { Verdict: Disputed }),
+                ["last24h"] = new JsonObject
+                {
+                    ["agree"] = _recent.Count(x => x.Verdict == Verified), ["mismatch"] = _recent.Count(x => x.Verdict == Disputed),
+                    ["missing"] = _recent.Count(x => x.Verdict == Incomplete),
+                },
+                ["reasons"] = reasons, ["peers"] = peers,
+                ["records"] = RecordsLogged, ["claimsLocal"] = ClaimsLocal, ["claimsFromPeers"] = ClaimsFromPeers, ["claimsDuplicate"] = ClaimsDuplicate,
+                ["claimsConflicting"] = ClaimsConflicting, ["claimsUnknownHost"] = ClaimsUnknownHost, ["claimsRejected"] = ClaimsRejected,
+                ["noRecordWaiting"] = _orphans.Count,
+                ["forwardWaiting"] = _forwards.Count, ["forwardAcked"] = ForwardAcked, ["forwardUnsupported"] = ForwardUnsupported, ["forwardFailed"] = ForwardFailed,
+                ["queueDropped"] = QueueDropped, ["appendErrors"] = AppendErrors, ["tornTailsCut"] = _log.TornTailsCut,
+                ["openNotes"] = new JsonArray(_log.OpenNotes.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+                ["runningSeconds"] = now - _startedAt,
+            };
+            if (verify)
+            {
+                var v = _log.Verify();
+                o["chain"] = new JsonObject { ["ok"] = v.Ok, ["entries"] = v.Entries, ["firstN"] = v.FirstN, ["headN"] = v.HeadN, ["error"] = v.Error, ["badAt"] = v.BadAt };
+            }
+            return o;
+        }
+    }
+}

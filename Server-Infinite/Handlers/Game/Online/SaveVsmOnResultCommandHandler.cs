@@ -31,9 +31,14 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
 
     private readonly ServerInfinite.Leaderboards.LeaderboardSubmitter? _leaderboard;
 
+    /// <summary>[2026-11-23 federation trust T0] Watch-only result claim for cross-server rooms (after the save, never changes it).</summary>
+    private readonly ServerInfinite.Federation.FederationNode? _fed;
+
     public SaveVsmOnResultCommandHandler(ILogger<SaveVsmOnResultCommandHandler> logger, ServerDbContext context, IOptions<CardServerConfig> options,
-        ServerInfinite.Lobbies.FriendPlayedReporter? played = null, ServerInfinite.Leaderboards.LeaderboardSubmitter? leaderboard = null)
+        ServerInfinite.Lobbies.FriendPlayedReporter? played = null, ServerInfinite.Leaderboards.LeaderboardSubmitter? leaderboard = null,
+        ServerInfinite.Federation.FederationNode? fed = null)
     {
+        _fed = fed;
         _logger = logger;
         _context = context;
         _config = options.Value;
@@ -71,6 +76,7 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
                     _leaderboard?.ResultSaved();
                 // exvs2-lobbies 2026-11-15: friends' last played (partner + foes; background, after this reply)
                 _played?.Report(ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id), save.Result.Partner, save.Result.Foes, "SaveVsmOnResult");
+                ClaimForWatch(cardProfile.Id, save);
             }
         }
         return Task.FromResult(new Response
@@ -80,6 +86,23 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
             Error = Error.Success,
             save_vsm_on_result = new Response.SaveVsmOnResult()
         });
+    }
+
+    /// <summary>[2026-11-23 federation trust T0] Cross-server rooms only: queue a watch-only claim (who won, by this card's
+    /// own save). Runs after the save is done, never throws, never touches the database; a retried save is deduped.</summary>
+    private void ClaimForWatch(int cardId, Request.SaveVsmOnResult save)
+    {
+        if (_fed?.Watch is null || save.Result is null || !ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(save.Result.RoomId)) return;
+        try
+        {
+            var r = save.Result;
+            _fed.ResultSaved(ServerInfinite.Matchmaking.PilotId.Wire(cardId), r.RoomId, r.WinFlag,
+                ServerInfinite.Federation.FedResultWatch.ResultHash(r.RoomId, r.PlayedAt, r.MstMobileSuitId, r.WinFlag, (int)r.OnlineMatchingMode));
+        }
+        catch (Exception e)
+        {
+            _logger.LogDebug("matchlog: claim not queued ({Error})", e.GetType().Name);
+        }
     }
 
     /// <summary>Previous behaviour (and the fallback): badge exp / badge, then the class-match rate / class / grade.

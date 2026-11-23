@@ -3434,4 +3434,49 @@
   <data name="rg_help" xml:space="preserve">
     <value>Shown next to your players' names in player lists and the master list. The lookup asks one outside service for this server's own country; players' addresses are never sent.</value>
   </data>
+  <data name="mlog_title" xml:space="preserve">
+    <value>Cross-server match log (watch only)</value>
+  </data>
+  <data name="mlog_help" xml:space="preserve">
+    <value>Keeps the signed record of every cross-server match on disk and compares who each side's server says won. Only counted here: no card, stat or leaderboard changes. Turn on with Federation.MatchLog.Enabled.</value>
+  </data>
+  <data name="mlog_off" xml:space="preserve">
+    <value>The match log is off (Federation.MatchLog.Enabled, needs Federation.Enabled).</value>
+  </data>
+  <data name="mlog_agree" xml:space="preserve">
+    <value>Agree</value>
+  </data>
+  <data name="mlog_mismatch" xml:space="preserve">
+    <value>Mismatch</value>
+  </data>
+  <data name="mlog_missing" xml:space="preserve">
+    <value>Missing</value>
+  </data>
+  <data name="mlog_waiting" xml:space="preserve">
+    <value>Waiting</value>
+  </data>
+  <data name="mlog_last24" xml:space="preserve">
+    <value>last 24 h: {0} agree, {1} mismatch, {2} missing</value>
+  </data>
+  <data name="mlog_log_line" xml:space="preserve">
+    <value>Log: {0} entries in {1} file(s), {2} of {3} MB. Claims: {4} from this server, {5} from peers; sent to hosts {6}, waiting to send {7}.</value>
+  </data>
+  <data name="mlog_reasons" xml:space="preserve">
+    <value>Mismatch / missing reasons</value>
+  </data>
+  <data name="mlog_peer" xml:space="preserve">
+    <value>Peer server</value>
+  </data>
+  <data name="mlog_chain_ok" xml:space="preserve">
+    <value>Chain verified: {0} entries (n={1}..{2}), every signature and link checks out.</value>
+  </data>
+  <data name="mlog_chain_bad" xml:space="preserve">
+    <value>Chain check failed: {0}</value>
+  </data>
+  <data name="mlog_refresh" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="mlog_verify" xml:space="preserve">
+    <value>Verify chain</value>
+  </data>
 </root>

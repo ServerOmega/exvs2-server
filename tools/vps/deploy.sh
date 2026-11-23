@@ -17,7 +17,7 @@
 # Never uploaded or deleted: ServerInfinite.db* (card data/secrets), mms_nodeids.json, tag_invites.json (partner
 # codes), friends.json (friendships / blocks), friends_outbox.json, leaderboard*.json / leaderboard_salt.txt (global
 # leaderboards, 2026-11-16), tag_server_id.txt, master_server*.key (master list keys), Data/ (federation identity key +
-# peer cache, 2026-11-20: the server id is the key's hash, so losing it breaks peering), Logs/ - they live only on the VPS. tag_invites.json, friends.json and
+# peer cache, 2026-11-20: the server id is the key's hash, so losing it breaks peering; Data/federation/matchlog/, 2026-11-23), Logs/ - they live only on the VPS. tag_invites.json, friends.json and
 # leaderboard.json are also copied to <name>.bak-<timestamp> before every upload.
 # Security (2026-11-15): server.json gets Security.AccessMode=PublicMatchmaker if it has no AccessMode (internet may
 # reach only /match, /mms, /tag; the WebUI and card APIs answer loopback only) and is chmod 0640 root:exvs2mm.
