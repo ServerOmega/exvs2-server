@@ -84,7 +84,13 @@ public sealed partial class Matchmaker
     private readonly Queue<CrossProposal> _yieldAborts = new();
     // keyed by (offer, ticket): one offer can hold several of our tickets (two solos from here in one room)
     private readonly Dictionary<(string Offer, string Ticket), (uint RoomId, string Ticket, double At, Room Room)> _homeCommits = new();
-    private uint _fedRoomSeq;
+    /// <summary>[2026-11-23 fed-lab S6] Cross-server room ids are block + a 19-bit sequence. Starting the sequence at 0 on
+    /// every boot reused the previous boot's room ids right after a restart, so the match log (and the confirmed
+    /// leaderboard), which match claims by room id, attached claims for the new room to the old match. Seeded from the
+    /// clock in seconds instead: a later boot starts past every id the earlier one used unless that boot made more than
+    /// one cross room per second on average; the sequence wraps after about 6 days, well past a claim window.</summary>
+    internal static Func<uint> FedRoomSeqSeed { get; set; } = () => (uint)(DateTimeOffset.UtcNow.ToUnixTimeSeconds() & 0x7FFFF);
+    private uint _fedRoomSeq = FedRoomSeqSeed();
 
     public static string FedTagHash(string code) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("exvs2-tag-v1|" + code.Trim().ToUpperInvariant()))).ToLowerInvariant();

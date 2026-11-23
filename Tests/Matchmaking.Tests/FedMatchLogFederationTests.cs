@@ -288,4 +288,25 @@ public sealed class FedMatchLogFederationTests : IDisposable
         await w.Pump(3);
         Assert.Equal(1, hw.VerifiedCount);
     }
+
+    /// <summary>[2026-11-23 fed-lab S6] A host that restarts must not hand out the room ids of its previous boot again
+    /// (claims are matched to records by room id).</summary>
+    [Fact]
+    public async Task HostRestart_DoesNotReuseCrossRoomIds()
+    {
+        var old = Matchmaker.FedRoomSeqSeed;
+        try
+        {
+            Matchmaker.FedRoomSeqSeed = () => 1000;   // first boot
+            var (w1, la1, fr1) = Two();
+            var (_, _, room1, _, _) = await Match(w1, la1, fr1);
+            Matchmaker.FedRoomSeqSeed = () => 1060;   // the same servers a minute later (fresh processes)
+            var (w2, la2, fr2) = Two();
+            var (_, _, room2, _, _) = await Match(w2, la2, fr2);
+            Assert.NotEqual(room1, room2);
+            Assert.Equal(1001u, room1 & 0x7FFFFu);
+            Assert.Equal(1061u, room2 & 0x7FFFFu);
+        }
+        finally { Matchmaker.FedRoomSeqSeed = old; }
+    }
 }
