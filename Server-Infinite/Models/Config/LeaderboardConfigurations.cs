@@ -49,6 +49,27 @@ public class LeaderboardConfigurations
     /// <summary>Matchmaker: JSON file with the stored rows.</summary>
     public string StateFile { get; set; } = "leaderboard.json";
 
+    // ---------------- [2026-11-23 confirmed leaderboard] (docs/FEDERATION-MATCHLOG.md) ----------------
+    // Needs the signed match log (Federation.Enabled + Federation.MatchLog.Enabled): without it nothing can confirm a
+    // match, so the boards stay exactly as before (snapshot numbers) and the operator page says the gate is inactive.
+
+    /// <summary>Matchmaker: a cross-server match counts on the boards only after EVERY human cab in it (up to 4) reported the
+    /// same result (CPU seats exempt). Mismatched or missing = not shown; the players' own cards are never changed.</summary>
+    public bool RequireAllCabsConfirm { get; set; } = true;
+
+    /// <summary>Matchmaker: the same rule for matches this matchmaker made itself (all cabs on this matchmaker, any card
+    /// server). On by default so every board number means the same thing; switch off to count a local match on the
+    /// player's own card server's word (the old behaviour for local matches).</summary>
+    public bool RequireAllCabsConfirmLocal { get; set; } = true;
+
+    /// <summary>Matchmaker: hours a claimed match may wait for every cab (and, for a peer's room, for the host's verdict)
+    /// before it is withheld as missing. 0 = Federation.MatchLog.ClaimWindowHours + 1.</summary>
+    public double ConfirmPendingHours { get; set; } = 0;
+
+    /// <summary>Matchmaker: the confirm ledger (baselines, confirmed counts, decided (match, player) keys). Keep it with
+    /// <see cref="StateFile"/>: deleting it re-baselines at the next start (never takes numbers off the boards).</summary>
+    public string ConfirmLedgerFile { get; set; } = "leaderboard_confirmed.json";
+
     /// <summary>Region label shown on the boards (for example "Los Angeles" or "Europe"). Empty = none.</summary>
     public string RegionName { get; set; } = "";
 

@@ -35,6 +35,31 @@ public class MatchLogView
     public long TornTailsCut { get; set; }
     public List<string> OpenNotes { get; set; } = new();
     public ChainCheck? Chain { get; set; }
+    // [2026-11-23 confirmed leaderboard]
+    public bool WatchLocalRooms { get; set; }
+    public long LocalUnplayed { get; set; }
+    public long VerdictsSent { get; set; }
+    public long VerdictsFromPeers { get; set; }
+    public long VerdictsRefused { get; set; }
+    public int ForwardVerdictsWaiting { get; set; }
+    public LeaderboardGate? Leaderboard { get; set; }
+
+    /// <summary>[2026-11-23 confirmed leaderboard] The "every cab confirms" gate (null = no gate on this server).</summary>
+    public class LeaderboardGate
+    {
+        public bool Active { get; set; }
+        public bool RequireCross { get; set; }
+        public bool RequireLocal { get; set; }
+        public double PendingHours { get; set; }
+        public long ActivatedAt { get; set; }
+        public int Pending { get; set; }
+        public int PendingCross { get; set; }
+        public long Published { get; set; }
+        public long Withheld { get; set; }
+        public long Duplicates { get; set; }
+        public Dictionary<string, long> WithheldReasons { get; set; } = new();
+        public int Cards { get; set; }
+    }
 
     public class Counts
     {

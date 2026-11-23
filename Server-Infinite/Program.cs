@@ -556,8 +556,33 @@ try
             try
             {
                 var mlog = new ServerInfinite.Federation.FedMatchLog(dir, key, f.MatchLog, log: m => flog.LogWarning("{Message}", m));
-                node.Watch = new ServerInfinite.Federation.FedResultWatch(mlog, key, f.MatchLog, say: m => flog.LogInformation("{Message}", m));
-                flog.LogInformation("matchlog: on (watch only), head n={Head}, {Segments} segment(s), window {Hours} h", mlog.HeadN, mlog.SegmentCount, f.MatchLog.ClaimWindowHours);
+                var watch = new ServerInfinite.Federation.FedResultWatch(mlog, key, f.MatchLog, say: m => flog.LogInformation("{Message}", m));
+                // [2026-11-23 confirmed leaderboard] the boards show a match only once every human cab confirmed it
+                // (Leaderboard.RequireAllCabsConfirm / RequireAllCabsConfirmLocal). Only on the process that keeps the boards.
+                var lbc = c.Leaderboard;
+                if (lbc.Enabled && lbc.AcceptSubmissions && (lbc.RequireAllCabsConfirm || lbc.RequireAllCabsConfirmLocal))
+                {
+                    var lblog = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Leaderboard");
+                    var hours = lbc.ConfirmPendingHours > 0 ? lbc.ConfirmPendingHours : f.MatchLog.ClaimWindowHours + 1;
+                    var ledger = new ServerInfinite.Matchmaking.ConfirmedLeaderboard(
+                        string.IsNullOrWhiteSpace(lbc.ConfirmLedgerFile) ? "leaderboard_confirmed.json" : lbc.ConfirmLedgerFile,
+                        new ServerInfinite.Matchmaking.ConfirmedLeaderboard.Options
+                        {
+                            RequireCross = lbc.RequireAllCabsConfirm, RequireLocal = lbc.RequireAllCabsConfirmLocal,
+                            PendingSeconds = (long)Math.Clamp(hours * 3600, 600, 31 * 86400),
+                        },
+                        say: m => lblog.LogInformation("{Message}", m));
+                    var store = sp.GetRequiredService<ServerInfinite.Matchmaking.LeaderboardStore>();
+                    ledger.Activate(store.RawRows());   // first switch-on only: today's numbers become the baseline (nothing moves)
+                    store.Gate = ledger;
+                    watch.Ledger = ledger;
+                    watch.WatchLocalRooms = lbc.RequireAllCabsConfirmLocal;
+                    lblog.LogInformation("LEADERBOARD confirm gate: cross={Cross} local={Local} pending {Hours} h, since {Since}",
+                        lbc.RequireAllCabsConfirm, lbc.RequireAllCabsConfirmLocal, hours, DateTimeOffset.FromUnixTimeSeconds(ledger.ActivatedAt).ToString("u"));
+                }
+                node.Watch = watch;
+                flog.LogInformation("matchlog: on ({Mode}), head n={Head}, {Segments} segment(s), window {Hours} h", watch.Ledger is null ? "watch only" : "decides the leaderboards",
+                    mlog.HeadN, mlog.SegmentCount, f.MatchLog.ClaimWindowHours);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

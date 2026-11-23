@@ -146,7 +146,25 @@ public sealed class LeaderboardStore
     public TimeSpan MaxSnapshotAge { get; set; } = TimeSpan.FromHours(24);
     public Action<string>? Log { get; set; }
 
+    /// <summary>[2026-11-23 confirmed leaderboard] When set and active, the boards show only what every cab confirmed
+    /// (see <see cref="ConfirmedLeaderboard"/>). The stored rows stay the card servers' raw snapshots either way, so the
+    /// state file format is unchanged and switching the gate off shows today's numbers again.</summary>
+    public ILeaderboardGate? Gate { get; set; }
+
     public int Count { get { lock (_gate) return _rows.Count; } }
+
+    /// <summary>Every stored card's numbers per board, as the card servers sent them (for the gate's one-time baseline).</summary>
+    public List<(uint ServerId, string Key, string Board, LeaderboardStats Stats)> RawRows()
+    {
+        lock (_gate)
+        {
+            var list = new List<(uint, string, string, LeaderboardStats)>();
+            foreach (var r in _rows.Values)
+                foreach (var b in LeaderboardBoards.All)
+                    if (Pick(r, b) is { } st) list.Add((r.ServerId, r.Key, b, st));
+            return list;
+        }
+    }
 
     public LeaderboardSubmitResult Submit(LeaderboardSubmission? s)
     {
@@ -236,8 +254,10 @@ public sealed class LeaderboardStore
         lock (_gate)
         {
             PruneExpired(UtcNow());
+            var gate = Gate is { Active: true } g ? g : null;
             var candidates = _rows.Values
                 .Select(r => (Row: r, Stats: Pick(r, b)))
+                .Select(x => (x.Row, Stats: gate is null || x.Stats is null ? x.Stats : gate.Publish(x.Row.ServerId, x.Row.Key, b, x.Stats)))
                 .Where(x => x.Stats != null && x.Stats.Matches >= min)
                 .Select(x => (x.Row, Stats: x.Stats!))
                 .ToList();

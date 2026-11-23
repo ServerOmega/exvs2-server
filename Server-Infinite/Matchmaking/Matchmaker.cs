@@ -1858,6 +1858,7 @@ public sealed partial class Matchmaker
             RememberRoom(u, room);
         }
         _cpuRooms.Add(room);
+        EmitLocalRoom(room, units, units[0].WorldName);
         _humansVsCpuRoomAt[room.RoomId] = now;
         if (_humansVsCpuRoomAt.Count > LastRoomMax)
             foreach (var k in _humansVsCpuRoomAt.OrderBy(kv => kv.Value).Take(_humansVsCpuRoomAt.Count - LastRoomMax).Select(kv => kv.Key).ToList())
@@ -1882,6 +1883,7 @@ public sealed partial class Matchmaker
         _queue.Remove(team);
         team.Room = room;
         RememberRoom(team, room);
+        EmitLocalRoom(room, new[] { team }, team.WorldName);
         Log?.Invoke($"MATCH room={room.RoomId} {team.WorldName} lone-team-vs-cpu T[{string.Join(",", team.NodeIds)}] " +
                     $"vs CPU (humans={room.Humans}/4, LoneTeamVsCpu)");
         Log?.Invoke(NetDiag.MatchLine(room.RoomId, room.Clients.Select(c => (c.GroupId, c.Client)), team.SourceByNode, Realms));
@@ -1922,6 +1924,7 @@ public sealed partial class Matchmaker
             u.Room = room;
             RememberRoom(u, room);
         }
+        EmitLocalRoom(room, all, all[0].WorldName);
         string Desc(List<Unit> s) => string.Join("+", s.Select(u => $"{(u.IsTeam ? "T" : "S")}[{string.Join(",", u.NodeIds)}]"));
         Log?.Invoke($"MATCH room={room.RoomId} {all[0].WorldName} {Desc(sides.S0)} vs {Desc(sides.S1)} (humans={room.Humans}/4)");
         if (npcs.Count > 0) Log?.Invoke($"MATCH room={room.RoomId} cpu-stand-ins: {string.Join(", ", npcs)}");
@@ -1945,6 +1948,7 @@ public sealed partial class Matchmaker
             u.Room = room;
             RememberRoom(u, room);
         }
+        EmitLocalRoom(room, ordered, a.WorldName);
         Log?.Invoke($"MATCH room={room.RoomId} {a.WorldName} 1on1 S[{ordered[0].LeaderNode}] vs S[{ordered[1].LeaderNode}] " +
                     "(humans=2/2, no CPU seats)");
         var src = new Dictionary<uint, string>();
@@ -2263,6 +2267,31 @@ public sealed partial class Matchmaker
 
     private static string StatusKey(Client c) =>
         (string.IsNullOrEmpty(c.PcbSerial) ? "node:" + c.NodeId : c.PcbSerial) + "|" + NetDiag.Norm(c.GlobalIpaddress);
+
+    // ---- [2026-11-23 confirmed leaderboard] rooms this matchmaker made, for the result check (docs/FEDERATION-MATCHLOG.md) ----
+
+    /// <summary>A room this matchmaker made (not a cross-server room): its human seats (team, am_id, node). CPU seats and
+    /// other servers' cabinets are left out; am 0 = a human whose card id is unknown (it can never claim).</summary>
+    public sealed record LocalRoomInfo(uint RoomId, uint World, string WorldName, string BootId, IReadOnlyList<(uint Team, uint Am, uint Node)> Humans);
+
+    /// <summary>Called under the matchmaker lock right after a local battle room is made (must only queue). Null = off.</summary>
+    public Action<LocalRoomInfo>? LocalRoomFormed { get; set; }
+
+    private void EmitLocalRoom(Room room, IReadOnlyCollection<Unit> units, string worldName)
+    {
+        var cb = LocalRoomFormed;
+        if (cb is null || IsFedRoomId(room.RoomId) || room.FedOffer != null) return;
+        var humans = new List<(uint Team, uint Am, uint Node)>();
+        foreach (var rc in room.Clients)
+        {
+            if (!Unit.IsHuman(rc.Client) || room.IsForeign(rc.Client)) continue;
+            uint am = 0;
+            foreach (var u in units) if (u.Clients.Any(c => c.NodeId == rc.Client.NodeId)) { am = AmOf(u, rc.Client); break; }
+            humans.Add((rc.GroupId, am, rc.Client.NodeId));
+        }
+        try { cb(new LocalRoomInfo(room.RoomId, room.World, worldName, BootId, humans)); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Warn?.Invoke($"local room record not queued ({e.GetType().Name})"); }
+    }
 
     private static uint AmOf(Unit t, Client c)
     {

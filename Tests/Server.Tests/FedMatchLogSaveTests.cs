@@ -214,6 +214,66 @@ public sealed class FedMatchLogSaveTests : IDisposable
         Assert.Equal(1, node.Watch.ClaimsLocal);
     }
 
+    // [2026-11-23 confirmed leaderboard] ------------------------------------------------------------------------------
+
+    private (FederationNode Node, ConfirmedLeaderboard Ledger) GatedNode()
+    {
+        var node = Node();
+        var ledger = new ConfirmedLeaderboard(Path.Combine(_dir, "ledger.json"));
+        ledger.Activate(Array.Empty<(uint, string, string, LeaderboardStats)>());
+        node.Watch!.Ledger = ledger;
+        node.WatchLocalRooms(true);
+        return (node, ledger);
+    }
+
+    [Fact]
+    public void ConfirmedLeaderboard_SaveClaimsTheRightRow_AndTheHumansItSaw_DatabaseUnchanged()
+    {
+        var (node, ledger) = GatedNode();
+        var identity = new ServerInfinite.Leaderboards.LeaderboardIdentity(Enumerable.Repeat((byte)7, 32).ToArray());
+        using var off = new Db();
+        using var on = new Db();
+        var cOff = NewCard(off);
+        var cOn = NewCard(on);
+        var skip = RandomColumns(off.Dump(), on.Dump());
+        foreach (var (db, card, n) in new[] { (off, cOff, (FederationNode?)null), (on, cOn, node) })
+        {
+            OnlineBattleResults.ResetForTests();
+            var r = Save(card, 4242, win: true);   // a room this matchmaker made: watched now
+            r.save_vsm_on_result.Result.Foes.Add(new AdversaryManGroup { PilotId = 7_000_042, CpuFlag = 0 });
+            r.save_vsm_on_result.Result.Foes.Add(new AdversaryManGroup { PilotId = 0, CpuFlag = 1 });
+            using var ctx = db.Ctx();
+            var h = new SaveVsmOnResultCommandHandler(NullLogger<SaveVsmOnResultCommandHandler>.Instance, ctx,
+                Options.Create(new CardServerConfig { LogNetworkReport = false }), fed: n, identity: identity);
+            Assert.Equal(Error.Success, h.Handle(new SaveVsmOnResultCommand(r), CancellationToken.None).GetAwaiter().GetResult().Error);
+        }
+        node.Watch!.Pump();
+        Assert.Equal(off.Dump(skip), on.Dump(skip));   // the gate never touches the card's own stats
+        Assert.Equal(1, node.Watch.ClaimsLocal);
+        Assert.Equal(1, ledger.PendingCount);          // waiting for the other cabs; nothing published yet
+        Assert.Equal(0, ledger.PublishedCount);
+        var text = File.ReadAllText(Directory.GetFiles(_dir, "matchlog-*.jsonl").Single());
+        Assert.Contains("\"seen\":[7000042]", text);
+        Assert.DoesNotContain(identity.KeyFor(cOn.Id), text);   // the board key stays off the shared log
+    }
+
+    [Fact]
+    public void ConfirmedLeaderboard_TagResultClaim_LocalRoom_WithRowAndAbandon()
+    {
+        var (node, ledger) = GatedNode();
+        var on = new CardServerConfig();
+        on.Federation.MatchLog.Enabled = true;
+        var c = new ServerInfinite.Controllers.ResultClaimController(Options.Create(on), node);
+        var key = new string('a', 32);
+        Assert.Contains("gated = True", Body(c.Post(new() { PilotId = 2_000_001, RoomId = 99, Outcome = "loss", LbKey = key, Board = "mix", Seen = new() { 2_000_002 } })));
+        Assert.Contains("watched = True", Body(c.Post(new() { PilotId = 2_000_002, RoomId = 99, Outcome = "abandon" })));
+        Assert.Contains("watched = True", Body(c.Post(new() { PilotId = 2_000_001, RoomId = 99, Outcome = "loss", LbKey = key, Board = "mix" })));   // retry
+        node.Watch!.Pump();
+        Assert.Equal(2, node.Watch.ClaimsLocal);
+        Assert.Equal(1, node.Watch.ClaimsDuplicate);
+        Assert.Equal(2, ledger.PendingCount);   // both players wait for the rest of the room (the abandon moves no row)
+    }
+
     private static string Body(Microsoft.AspNetCore.Mvc.IActionResult r) =>
         ((Microsoft.AspNetCore.Mvc.ObjectResult)r).Value?.ToString() ?? "";
 }

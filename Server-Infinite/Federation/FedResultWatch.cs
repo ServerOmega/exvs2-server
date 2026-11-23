@@ -3,6 +3,11 @@
 // cross-server room compares every side's claim with its signed match record and writes a verdict
 // (verified / disputed / incomplete = agree / mismatch / missing) into its log. The verdicts are only counted and shown
 // to the operator: this class holds no reference to cards, stats, leaderboards, rooms or anything a Client sees.
+// [2026-11-23 confirmed leaderboard] With a ConfirmedLeaderboard attached (Leaderboard.RequireAllCabsConfirm), the same
+// verdicts also decide what the leaderboards may show: a match is published only when EVERY human seat of the record
+// claimed and all claims agree; the host sends its signed verdict to the other homes, which publish their own players.
+// Rooms this matchmaker made (no federation) get the same treatment when RequireAllCabsConfirmLocal is on. Still no
+// card or card-server write anywhere: a withheld match only stays off the boards.
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,7 +25,7 @@ public static class FedOutcome
 
 public sealed class FedResultWatch
 {
-    public const string KindRecord = "match-record", KindClaim = "result-claim", KindVerdict = "verdict";
+    public const string KindRecord = "match-record", KindClaim = "result-claim", KindVerdict = "verdict", KindPeerVerdict = "peer-verdict";
     public const string Verified = "verified", Disputed = "disputed", Incomplete = "incomplete";
     public const int MaxQueue = 10_000;
     /// <summary>A claim's room may be committed a little after the claim's clock (clock skew between servers).</summary>
@@ -37,9 +42,12 @@ public sealed class FedResultWatch
         public readonly HashSet<string> Unknown = new(StringComparer.Ordinal);
         public readonly List<string> ClaimHashes = new();
         public bool Final;
+        /// <summary>[confirmed leaderboard] A room this matchmaker made (not a cross-server room).</summary>
+        public bool Local;
     }
 
-    private sealed record Claim(string Gid, string Outcome, string By, long At, string EntryHash);
+    /// <summary><c>Seen</c>: the other human pilots the claiming cab's game reported (partner + foes), null = not sent.</summary>
+    private sealed record Claim(string Gid, string Outcome, string By, long At, string EntryHash, HashSet<string>? Seen = null);
 
     private sealed class Orphan
     {
@@ -57,11 +65,14 @@ public sealed class FedResultWatch
         public string Host = "";
         public long NextAt, Deadline;
         public int Tries;
+        /// <summary>[confirmed leaderboard] A host's signed verdict for a peer home (else a claim).</summary>
+        public bool IsVerdict;
     }
 
     private abstract record Work;
     private sealed record RecordWork(JsonObject Record) : Work;
-    private sealed record LocalClaimWork(uint Pilot, uint RoomId, string Outcome, string ResultHash, string Source) : Work;
+    private sealed record LocalClaimWork(uint Pilot, uint RoomId, string Outcome, string ResultHash, string Source,
+        ServerInfinite.Matchmaking.LeaderboardRowRef? Row = null, uint[]? Seen = null) : Work;
     private sealed record PeerClaimWork(JsonObject Claim) : Work;
 
     private readonly object _gate = new();
@@ -82,6 +93,14 @@ public sealed class FedResultWatch
 
     /// <summary>Which server hosts a cross-server room (by the wire block in its id); null = unknown. Set by the node.</summary>
     public Func<uint, string?>? HostOfRoom { get; set; }
+
+    /// <summary>[confirmed leaderboard] The ledger that decides what the boards show (null = watch only, as in T0).</summary>
+    public ServerInfinite.Matchmaking.ConfirmedLeaderboard? Ledger { get; set; }
+    /// <summary>[confirmed leaderboard] Also watch rooms this matchmaker made (records come from the matchmaker).</summary>
+    public bool WatchLocalRooms { get; set; }
+    /// <summary>[confirmed leaderboard] Gate on: verdicts decide the boards (not just counted).</summary>
+    public bool Gating => Ledger is { Active: true };
+    public long LocalUnplayed, VerdictsSent, VerdictsFromPeers, VerdictsRefused;
 
     // counters (verdict counters are rebuilt from the log at start, so they survive restarts)
     public long VerifiedCount, DisputedCount, IncompleteCount;
@@ -125,12 +144,17 @@ public sealed class FedResultWatch
 
     /// <summary>A result this server's card server (or a card server on this matchmaker) saved for one of its pilots.
     /// Only cross-server rooms are watched; anything else is ignored (same-server matches stay exactly as today).</summary>
-    public bool OnLocalResult(uint pilotWire, uint roomId, string outcome, string? resultHash, string source)
+    public bool OnLocalResult(uint pilotWire, uint roomId, string outcome, string? resultHash, string source,
+        ServerInfinite.Matchmaking.LeaderboardRowRef? row = null, IEnumerable<uint>? seen = null)
     {
-        if (!ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(roomId) || pilotWire == 0) { Interlocked.Increment(ref ClaimsNotFed); return false; }
+        if (pilotWire == 0 || roomId == 0 || (!ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(roomId) && !WatchLocalRooms)) { Interlocked.Increment(ref ClaimsNotFed); return false; }
         if (!FedOutcome.Valid(outcome)) { Interlocked.Increment(ref ClaimsRejected); return false; }
-        return Enqueue(new LocalClaimWork(pilotWire, roomId, outcome, CleanHash(resultHash), source is "card-server" ? source : "local"));
+        var s = seen?.Where(x => x != 0 && x != pilotWire).Distinct().Take(8).OrderBy(x => x).ToArray();
+        return Enqueue(new LocalClaimWork(pilotWire, roomId, outcome, CleanHash(resultHash), source is "card-server" ? source : "local", row, s is { Length: > 0 } ? s : null));
     }
+
+    /// <summary>[confirmed leaderboard] Whether claims for this room are watched (cross-server, or local with the local gate).</summary>
+    public bool Watches(uint roomId) => roomId != 0 && (ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(roomId) || WatchLocalRooms);
 
     /// <summary>A claim a peer home sent us as the host (already checked by the node: signed by that peer, for its own
     /// players, addressed to us).</summary>
@@ -174,8 +198,10 @@ public sealed class FedResultWatch
             }
             try
             {
+                ReplayVerdicts();
                 Evaluate(Now());
                 Trim(Now());
+                Ledger?.Expire();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -204,19 +230,24 @@ public sealed class FedResultWatch
             ClaimsConflicting++;                                    // a different outcome for the same seat: keep the evidence
         }
         var rec = FindRecord(SelfId, c.RoomId, gid, now, anyHost: true);
-        var host = rec?.Host ?? HostOfRoom?.Invoke(c.RoomId);
+        var local = !ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(c.RoomId);
+        var host = rec?.Host ?? (local ? SelfId : HostOfRoom?.Invoke(c.RoomId));
         var claim = new JsonObject
         {
             ["type"] = "exvs2.result-claim", ["v"] = 1, ["by"] = SelfId, ["host"] = host ?? "", ["roomId"] = c.RoomId,
             ["matchId"] = rec?.MatchId ?? "", ["gid"] = gid, ["outcome"] = c.Outcome, ["resultHash"] = c.ResultHash, ["at"] = now,
             ["src"] = c.Source,
         };
+        // [confirmed leaderboard] the cab's own view of who else played (partner + foes); left out when the card server didn't say
+        if (c.Seen is { Length: > 0 } seen) claim["seen"] = new JsonArray(seen.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
         claim["sig"] = _key.Sign(FedCanonical.Bytes(claim));
         claim = Normalize(claim);
         _log.Append(KindClaim, claim, out var h);
         ClaimsLocal++;
         _localClaims[(c.RoomId, gid)] = c.Outcome;
         _localClaimAt[(c.RoomId, gid)] = now;
+        // the leaderboard row stays on this server (never in the log, never sent): pending until the match is decided
+        Ledger?.NoteClaim(c.RoomId, gid, c.Outcome, c.Row, now);
         if (host is null) { ClaimsUnknownHost++; return; }
         Attach(claim, h, now);
         if (host != SelfId && _cfg.ForwardClaims)
@@ -243,7 +274,7 @@ public sealed class FedResultWatch
         var r = new Rec
         {
             MatchId = id, Host = (string?)rec["host"] ?? "", RoomId = (uint?)rec["roomId"] ?? 0, CommittedAt = (long?)rec["committedAt"] ?? Now(),
-            Final = _finalIds.Contains(id),
+            Final = _finalIds.Contains(id), Local = (string?)rec["scope"] == ServerInfinite.Matchmaking.LeaderboardScope.Local,
         };
         foreach (var side in rec["sides"] as JsonArray ?? new JsonArray())
         {
@@ -288,11 +319,26 @@ public sealed class FedResultWatch
             if (had.Outcome != outcome) rec.Conflicts.Add(gid);
             return;
         }
-        rec.Claims[gid] = new Claim(gid, outcome, (string?)claim["by"] ?? "", at, entryHash);
+        HashSet<string>? seen = null;
+        if (claim["seen"] is JsonArray sa)
+        {
+            seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var x in sa.Take(8)) { try { if ((uint?)x is uint v and > 0) seen.Add(v.ToString(System.Globalization.CultureInfo.InvariantCulture)); } catch (Exception) { } }
+        }
+        rec.Claims[gid] = new Claim(gid, outcome, (string?)claim["by"] ?? "", at, entryHash, seen);
     }
 
-    /// <summary>Verdict for one record now: null = still waiting.</summary>
-    private (string Verdict, List<string> Reasons)? Decide(Rec r, long now)
+    /// <summary>
+    /// Verdict for one record now: null = still waiting.
+    /// [confirmed leaderboard] agree needs a claim from EVERY human seat of the record (CPU seats are never in it) and all
+    /// of them consistent: one team won and every other team lost (or all drew), nobody's team disagrees with itself, and
+    /// each cab's own view of who played (when it sent one) has every other human who finished the match.
+    /// Abandon rule: a cab that dropped still claims, as <c>abandon</c> (its game saved no win or loss). An abandon agrees
+    /// with whatever its team and the others report and is published as "no win, no loss" for that player; the players
+    /// who finished get their result. A team where everyone abandoned counts as the side that didn't finish; if every
+    /// seat abandoned it is a no-contest (agree, nothing published).
+    /// </summary>
+    private (string Verdict, List<string> Reasons, Dictionary<string, string>? Outcomes)? Decide(Rec r, long now)
     {
         var reasons = new List<string>();
         if (r.Unknown.Count > 0) reasons.Add("player-not-in-record");
@@ -301,11 +347,10 @@ public sealed class FedResultWatch
         var teamOutcome = new Dictionary<uint, string>();
         foreach (var t in teams)
         {
-            var outs = r.Claims.Values.Where(c => r.Gids[c.Gid] == t).Select(c => c.Outcome).Distinct().ToList();
+            var outs = r.Claims.Values.Where(c => r.Gids[c.Gid] == t && c.Outcome != FedOutcome.Abandon).Select(c => c.Outcome).Distinct().ToList();
             if (outs.Count > 1) reasons.Add("team-disagrees");
             else if (outs.Count == 1) teamOutcome[t] = outs[0];
         }
-        if (teamOutcome.Values.Contains(FedOutcome.Abandon)) reasons.Add("abandon");
         if (teamOutcome.Count >= 2)
         {
             var o = teamOutcome.Values.ToList();
@@ -313,34 +358,55 @@ public sealed class FedResultWatch
             if (o.All(x => x == FedOutcome.Loss)) reasons.Add("both-loss");
             if (o.Contains(FedOutcome.Draw) && o.Any(x => x != FedOutcome.Draw)) reasons.Add("draw-vs-result");
         }
+        // each cab's view of the roster: every other human that finished must be in it (extra ids = CPU seats, ignored)
+        foreach (var c in r.Claims.Values.Where(c => c.Seen != null && c.Outcome != FedOutcome.Abandon))
+        {
+            var missing = r.Gids.Keys.Where(g => g != c.Gid && !(r.Claims.TryGetValue(g, out var oc) && oc.Outcome == FedOutcome.Abandon))
+                .Select(AmOfGid).Where(am => am.Length > 0 && !c.Seen!.Contains(am));
+            if (missing.Any()) { reasons.Add("roster-disagrees"); break; }
+        }
         var allClaimed = r.Gids.Keys.All(r.Claims.ContainsKey);
         var expired = now - r.CommittedAt > WindowSeconds;
         if (!allClaimed && !expired) return null;
-        if (reasons.Count > 0) return (Disputed, reasons.Distinct().ToList());
-        if (teams.All(teamOutcome.ContainsKey)) return (Verified, reasons);
-        return (Incomplete, new List<string> { "no-claim-from-a-side" });
+        if (reasons.Count > 0) return (Disputed, reasons.Distinct().ToList(), null);
+        if (allClaimed) return (Verified, reasons, r.Gids.Keys.ToDictionary(g => g, g => r.Claims[g].Outcome, StringComparer.Ordinal));
+        return (Incomplete, new List<string> { teams.All(teamOutcome.ContainsKey) || r.Claims.Count == 0 ? "missing-cab" : "no-claim-from-a-side" }, null);
     }
+
+    private static string AmOfGid(string gid) => gid.LastIndexOf('/') is var i and > 0 && i < gid.Length - 1 ? gid[(i + 1)..] : "";
 
     private void Evaluate(long now)
     {
         foreach (var r in _records.Values.Where(r => !r.Final && r.Host == SelfId).ToList())
         {
+            // [confirmed leaderboard] a local room nobody ever claimed was never played (cancelled, or cards without a card
+            // server that reports): nothing to decide or publish, so no verdict (it would only be noise in the counts)
+            if (r.Local && r.Claims.Count == 0 && r.Unknown.Count == 0 && now - r.CommittedAt > WindowSeconds)
+            {
+                r.Final = true;
+                LocalUnplayed++;
+                continue;
+            }
             if (Decide(r, now) is not { } d) continue;
             var peers = r.Gids.Keys.Select(HomeOfGid).Where(h => h != SelfId && h.Length > 0).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
-            WriteVerdict(r.MatchId, r.RoomId, d.Verdict, d.Reasons, r.ClaimHashes, r.Gids.Count, r.Claims.Count, r.Gids.Values.Distinct().Count(), peers);
+            WriteVerdict(r.MatchId, r.RoomId, d.Verdict, d.Reasons, r.ClaimHashes, r.Gids.Count, r.Claims.Count, r.Gids.Values.Distinct().Count(), peers,
+                r.Gids.Keys.ToList(), d.Outcomes, r.CommittedAt, r.Local);
             r.Final = true;
         }
         foreach (var (k, o) in _orphans.Where(kv => now - kv.Value.FirstAt > WindowSeconds).ToList())
         {
             var peers = o.Gids.Select(HomeOfGid).Where(h => h != SelfId && h.Length > 0).Distinct(StringComparer.Ordinal).ToList();
-            WriteVerdict($"{o.Host}/{o.RoomId}/no-record", o.RoomId, Disputed, new List<string> { "no-record" }, o.ClaimHashes, 0, o.Gids.Count, 0, peers);
+            WriteVerdict($"{o.Host}/{o.RoomId}/no-record", o.RoomId, Disputed, new List<string> { "no-record" }, o.ClaimHashes, 0, o.Gids.Count, 0, peers,
+                o.Gids.ToList(), null, o.FirstAt, !ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(o.RoomId));
             _orphans.Remove(k);
         }
     }
 
-    private void WriteVerdict(string matchId, uint roomId, string verdict, List<string> reasons, List<string> claimHashes, int players, int claimed, int teams, List<string> peers)
+    private void WriteVerdict(string matchId, uint roomId, string verdict, List<string> reasons, List<string> claimHashes, int players, int claimed, int teams, List<string> peers,
+        List<string> gids, Dictionary<string, string>? outcomes, long committedAt, bool local)
     {
         if (!_finalIds.Add(matchId)) return;
+        var gating = Gating;
         var body = new JsonObject
         {
             ["type"] = "exvs2.verdict", ["v"] = 1, ["matchId"] = matchId, ["host"] = SelfId, ["roomId"] = roomId, ["verdict"] = verdict,
@@ -348,11 +414,84 @@ public sealed class FedResultWatch
             ["claims"] = new JsonArray(claimHashes.Distinct().Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
             ["players"] = players, ["claimed"] = claimed, ["teams"] = teams,
             ["peers"] = new JsonArray(peers.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
-            ["observeOnly"] = true,
+            ["observeOnly"] = !gating,
         };
+        if (gating)
+        {
+            // [confirmed leaderboard] what the homes need to publish their own players (opaque gids, as in the record)
+            body["scope"] = local ? ServerInfinite.Matchmaking.LeaderboardScope.Local : ServerInfinite.Matchmaking.LeaderboardScope.Cross;
+            body["committedAt"] = committedAt;
+            body["gids"] = new JsonArray(gids.OrderBy(g => g, StringComparer.Ordinal).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+            if (outcomes != null)
+            {
+                var o = new JsonObject();
+                foreach (var (g, v) in outcomes.OrderBy(kv => kv.Key, StringComparer.Ordinal)) o[g] = v;
+                body["outcomes"] = o;
+            }
+            body["sig"] = _key.Sign(FedCanonical.Bytes(body));
+        }
         _log.Append(KindVerdict, body, out _);
         Count(body, Now());
-        _say?.Invoke($"matchlog: verdict {verdict}{(reasons.Count > 0 ? " (" + string.Join(",", reasons) + ")" : "")} room={roomId} claimed={claimed}/{players} (watch only)");
+        _say?.Invoke($"matchlog: verdict {verdict}{(reasons.Count > 0 ? " (" + string.Join(",", reasons) + ")" : "")} room={roomId} claimed={claimed}/{players}{(gating ? "" : " (watch only)")}");
+        if (gating) Publish(body);
+    }
+
+    /// <summary>[confirmed leaderboard] Host side, after a verdict: our own players go to our ledger; every other home gets
+    /// the signed verdict (retried until the window ends; a home that can't take it withholds its players on its own).</summary>
+    private void Publish(JsonObject verdict)
+    {
+        var gids = (verdict["gids"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Where(x => x.Length > 0).ToList();
+        ApplyVerdict(verdict, gids);
+        if (!_cfg.ForwardClaims) return;
+        var now = Now();
+        foreach (var peer in gids.Select(HomeOfGid).Where(h => h.Length > 0 && h != SelfId).Distinct(StringComparer.Ordinal))
+            _forwards.Add(new Forward { Claim = verdict, Host = peer, NextAt = now, Deadline = now + WindowSeconds, IsVerdict = true });
+    }
+
+    private void ApplyVerdict(JsonObject verdict, List<string> gids)
+    {
+        if (Ledger is null) return;
+        Dictionary<string, string>? outcomes = null;
+        if ((string?)verdict["verdict"] == Verified && verdict["outcomes"] is JsonObject o)
+            outcomes = o.Where(kv => kv.Value is JsonValue).ToDictionary(kv => kv.Key, kv => (string?)kv.Value ?? "", StringComparer.Ordinal);
+        var reasons = (verdict["reasons"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Where(x => x.Length > 0).ToList();
+        var why = (string?)verdict["verdict"] switch
+        {
+            Verified => "",
+            Incomplete => "missing",
+            _ => reasons.Count > 0 ? "mismatch:" + reasons[0] : "mismatch",
+        };
+        Ledger.Decide((string?)verdict["matchId"] ?? "", (uint?)verdict["roomId"] ?? 0, (long?)verdict["committedAt"] ?? Now(),
+            gids.Where(g => HomeOfGid(g) == SelfId), outcomes, why);
+    }
+
+    private readonly HashSet<string> _peerVerdicts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// [confirmed leaderboard] Home side: a peer host's verdict for a room it hosted, already checked by the node (sent and
+    /// signed by that host, about its own match id). Our players are published only if the verdict is agree, it lists the
+    /// same players as the record we verified at commit (when we still have it), and each of our players' outcome is what
+    /// our own card server claimed (the ledger checks that). Kept in our log as evidence. Idempotent by match id.
+    /// </summary>
+    public string OnPeerVerdict(JsonObject verdict)
+    {
+        verdict = Normalize(verdict);
+        var matchId = (string?)verdict["matchId"] ?? "";
+        lock (_gate)
+        {
+            if (!_peerVerdicts.Add(matchId)) { ClaimsDuplicate++; return "duplicate"; }
+            var gids = (verdict["gids"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Where(x => x.Length is > 0 and <= 120).ToList();
+            if (_records.TryGetValue(matchId, out var rec) && !rec.Gids.Keys.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(gids.OrderBy(x => x, StringComparer.Ordinal), StringComparer.Ordinal))
+            {
+                verdict["verdict"] = Disputed;
+                verdict["reasons"] = new JsonArray(JsonValue.Create("record-mismatch"));
+                verdict.Remove("outcomes");
+            }
+            try { _log.Append(KindPeerVerdict, Normalize(verdict), out _); } catch (IOException) { AppendErrors++; }
+            VerdictsFromPeers++;
+            ApplyVerdict(verdict, gids);
+            return "ok";
+        }
     }
 
     private void Count(JsonObject v, long at)
@@ -389,6 +528,7 @@ public sealed class FedResultWatch
             _localClaims.Remove(k);
         }
         if (_seenPeerClaims.Count > 100_000) _seenPeerClaims.Clear();
+        if (_peerVerdicts.Count > 100_000) _peerVerdicts.Clear();   // the ledger itself dedupes by (match id, player)
         _recent.RemoveAll(x => now - x.At > 86400);
     }
 
@@ -412,7 +552,14 @@ public sealed class FedResultWatch
                     {
                         if (_records.TryGetValue(id, out var r)) r.Final = true;
                         Count(body, (long?)e["at"] ?? now);
+                        // [confirmed leaderboard] a gated verdict: re-apply our players (the ledger ignores what it already has)
+                        // and re-send it to the other homes while the window lasts (they dedupe)
+                        if (body["sig"] is not null && body["gids"] is JsonArray && now - ((long?)e["at"] ?? now) <= WindowSeconds * 2)
+                            _replayVerdicts.Add(body);
                     }
+                    break;
+                case KindPeerVerdict:
+                    if ((string?)body["matchId"] is { Length: > 0 } pid) _peerVerdicts.Add(pid);
                     break;
             }
         }
@@ -442,6 +589,25 @@ public sealed class FedResultWatch
         if (n > 0) _say?.Invoke($"matchlog: replayed {n} entries (head n={_log.HeadN}), {_records.Count(r => !r.Value.Final && r.Value.Host == SelfId)} match(es) waiting for claims");
     }
 
+    private readonly List<JsonObject> _replayVerdicts = new();
+
+    /// <summary>[confirmed leaderboard] After a restart: gated verdicts of the last window go to the ledger again (no-op for
+    /// what it already has) and to the other homes again (they dedupe). Runs once, on the first pump with a ledger.</summary>
+    private void ReplayVerdicts()
+    {
+        if (_replayVerdicts.Count == 0 || Ledger is null) return;
+        var now = Now();
+        foreach (var v in _replayVerdicts)
+        {
+            var gids = (v["gids"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Where(x => x.Length > 0).ToList();
+            ApplyVerdict(v, gids);
+            if (!_cfg.ForwardClaims || now - ((long?)v["committedAt"] ?? now) > WindowSeconds) continue;
+            foreach (var peer in gids.Select(HomeOfGid).Where(h => h.Length > 0 && h != SelfId).Distinct(StringComparer.Ordinal))
+                _forwards.Add(new Forward { Claim = v, Host = peer, NextAt = now, Deadline = now + WindowSeconds, IsVerdict = true });
+        }
+        _replayVerdicts.Clear();
+    }
+
     // ===================== forwarding (the node sends) =====================
 
     public List<Forward> DueForwards()
@@ -461,7 +627,8 @@ public sealed class FedResultWatch
             if (ok || unsupported)
             {
                 _forwards.Remove(f);
-                if (ok) ForwardAcked++; else ForwardUnsupported++;
+                if (f.IsVerdict) { if (ok) VerdictsSent++; }
+                else if (ok) ForwardAcked++; else ForwardUnsupported++;
                 return;
             }
             f.Tries++;
@@ -485,7 +652,7 @@ public sealed class FedResultWatch
                     ["mismatchRate"] = c.V + c.D + c.I > 0 ? Math.Round(100.0 * c.D / (c.V + c.D + c.I), 1) : null });
             var o = new JsonObject
             {
-                ["enabled"] = true, ["observeOnly"] = true,
+                ["enabled"] = true, ["observeOnly"] = !Gating,
                 ["logId"] = SelfId, ["headN"] = _log.HeadN, ["firstN"] = _log.FirstN, ["segments"] = _log.SegmentCount, ["sizeBytes"] = _log.SizeBytes,
                 ["maxBytes"] = (long)Math.Clamp(_cfg.MaxSegmentKb, 16, 1024 * 1024) * 1024L * Math.Clamp(_cfg.MaxSegments, 2, 100_000),
                 ["claimWindowHours"] = _cfg.ClaimWindowHours,
@@ -500,7 +667,11 @@ public sealed class FedResultWatch
                 ["records"] = RecordsLogged, ["claimsLocal"] = ClaimsLocal, ["claimsFromPeers"] = ClaimsFromPeers, ["claimsDuplicate"] = ClaimsDuplicate,
                 ["claimsConflicting"] = ClaimsConflicting, ["claimsUnknownHost"] = ClaimsUnknownHost, ["claimsRejected"] = ClaimsRejected,
                 ["noRecordWaiting"] = _orphans.Count,
-                ["forwardWaiting"] = _forwards.Count, ["forwardAcked"] = ForwardAcked, ["forwardUnsupported"] = ForwardUnsupported, ["forwardFailed"] = ForwardFailed,
+                ["watchLocalRooms"] = WatchLocalRooms, ["localUnplayed"] = LocalUnplayed,
+                ["verdictsSent"] = VerdictsSent, ["verdictsFromPeers"] = VerdictsFromPeers, ["verdictsRefused"] = VerdictsRefused,
+                ["forwardVerdictsWaiting"] = _forwards.Count(f => f.IsVerdict),
+                ["leaderboard"] = Ledger?.StatusJson(),
+                ["forwardWaiting"] = _forwards.Count(f => !f.IsVerdict), ["forwardAcked"] = ForwardAcked, ["forwardUnsupported"] = ForwardUnsupported, ["forwardFailed"] = ForwardFailed,
                 ["queueDropped"] = QueueDropped, ["appendErrors"] = AppendErrors, ["tornTailsCut"] = _log.TornTailsCut,
                 ["openNotes"] = new JsonArray(_log.OpenNotes.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
                 ["runningSeconds"] = now - _startedAt,

@@ -100,7 +100,35 @@ public sealed class FederationNode
         {
             _watch = value;
             if (value != null) value.HostOfRoom = HostOfRoom;
+            // [confirmed leaderboard] rooms this matchmaker makes get a (self-signed) record too when local rooms are watched
+            _mm.LocalRoomFormed = value is { WatchLocalRooms: true } ? OnLocalRoom : null;
         }
+    }
+
+    /// <summary>[confirmed leaderboard] Turn the local-room watch on or off after the watch was attached.</summary>
+    public void WatchLocalRooms(bool on)
+    {
+        if (_watch is null) return;
+        _watch.WatchLocalRooms = on;
+        _mm.LocalRoomFormed = on ? OnLocalRoom : null;
+    }
+
+    /// <summary>[confirmed leaderboard] Called by the matchmaker (under its lock: only builds and queues) when it made a room
+    /// of its own: a record like the cross-server one, scope "local", humans only (CPU seats never claim).</summary>
+    private void OnLocalRoom(Matchmaker.LocalRoomInfo r)
+    {
+        var w = _watch;
+        if (w is null || r.Humans.Count == 0) return;
+        var sides = new JsonArray();
+        foreach (var g in r.Humans.GroupBy(h => h.Team).OrderBy(g => g.Key))
+            sides.Add(new JsonObject { ["team"] = g.Key, ["gids"] = new JsonArray(g.Select(x => (JsonNode)JsonValue.Create(x.Am == 0 ? $"{SelfId}/unknown-{x.Node}" : $"{SelfId}/{x.Am}")!).ToArray()) });
+        var rec = new JsonObject
+        {
+            ["type"] = "exvs2.match-record", ["v"] = 1, ["matchId"] = $"{SelfId}/L{r.BootId}/{r.RoomId}", ["host"] = SelfId, ["scope"] = "local",
+            ["roomId"] = r.RoomId, ["world"] = r.World, ["mode"] = r.WorldName, ["committedAt"] = _utc().ToUnixTimeSeconds(), ["sides"] = sides,
+        };
+        rec["sig"] = _key.Sign(FedCanonical.Bytes(rec));
+        w.OnRecord(rec);
     }
 
     /// <summary>[T0] Which server hosts a cross-server room: the wire block in its id (see Matchmaker fed room ids).</summary>
@@ -113,8 +141,13 @@ public sealed class FederationNode
     }
 
     /// <summary>[T0] This server's card server saved an online result for one of its cards (watch only; never blocks).</summary>
-    public void ResultSaved(uint pilotWire, uint roomId, bool win, string resultHash) =>
-        _watch?.OnLocalResult(pilotWire, roomId, win ? FedOutcome.Win : FedOutcome.Loss, resultHash, "local");
+    public void ResultSaved(uint pilotWire, uint roomId, bool win, string resultHash, LeaderboardRowRef? row = null, IEnumerable<uint>? seen = null) =>
+        _watch?.OnLocalResult(pilotWire, roomId, win ? FedOutcome.Win : FedOutcome.Loss, resultHash, "local", row, seen);
+
+    /// <summary>[confirmed leaderboard] This server's card server: the game reported the match as failed for this card
+    /// (SaveFailedBattleLogOn: it dropped, or the match broke); its seat still answers, as "abandon".</summary>
+    public void ResultAbandoned(uint pilotWire, uint roomId, LeaderboardRowRef? row = null) =>
+        _watch?.OnLocalResult(pilotWire, roomId, FedOutcome.Abandon, "", "local", row);
 
     public FederationNode(FederationConfigurations cfg, Matchmaker mm, FedKey key, IFedTransport transport, int wireBlock,
         string version, string gameVersion, Func<double>? clock = null, Func<DateTimeOffset>? utc = null, Action<string>? log = null)
@@ -361,6 +394,7 @@ public sealed class FederationNode
                 "/drop" => OnDrop(p, o),
                 "/profile" => OnProfile(o),   // [2026-11-22 profiles]
                 "/claim" => OnClaim(p, o),   // [2026-11-23 T0] older peers answer "not found"
+                "/verdict" => OnVerdict(p, o),   // [2026-11-23 confirmed leaderboard] older peers answer "not found"
                 "/log/head" => OnLogHead(),
                 "/log/entries" => OnLogEntries(o),
                 _ => new JsonObject { ["error"] = "not found" },
@@ -702,6 +736,31 @@ public sealed class FederationNode
         return new JsonObject { ["ok"] = true };
     }
 
+    /// <summary>[confirmed leaderboard] Home side: the host's signed verdict for a room it hosted with our players in it.</summary>
+    private JsonObject OnVerdict(FedPeer p, JsonObject o)
+    {
+        if (_watch is null) return new JsonObject { ["error"] = "match log off" };
+        if (o["verdict"] is not JsonObject v) return new JsonObject { ["error"] = "bad verdict" };
+        var matchId = (string?)v["matchId"] ?? "";
+        var gids = v["gids"] as JsonArray;
+        string? why =
+            (string?)v["type"] != "exvs2.verdict" ? "type"
+            : (string?)v["host"] != p.ServerId ? "not from its host"
+            : !matchId.StartsWith(p.ServerId + "/", StringComparison.Ordinal) || matchId.Length > 200 ? "not its match"
+            : gids is null || gids.Count is 0 or > 8 ? "players"
+            : !gids.Any(g => ((string?)g ?? "").StartsWith(SelfId + "/", StringComparison.Ordinal)) ? "none of our players"
+            : FedCanonical.Bytes(v, null).Length > 4096 ? "too large"
+            : p.Descriptor is null || !FedKey.Verify(p.Descriptor.PublicSpki, FedCanonical.Bytes(v), (string?)v["sig"]) ? "signature"
+            : null;
+        if (why != null)
+        {
+            Interlocked.Increment(ref _watch.VerdictsRefused);
+            _log?.Invoke($"matchlog: verdict from {Short(p.ServerId)} refused ({why})");
+            return new JsonObject { ["error"] = "verdict refused: " + why };
+        }
+        return new JsonObject { ["ok"] = true, ["result"] = _watch.OnPeerVerdict(v) };
+    }
+
     private JsonObject OnLogHead() =>
         _watch is null || !_watch.Options.ServeToPeers ? new JsonObject { ["error"] = "match log off" } : new JsonObject { ["head"] = _watch.Log.SignedHead() };
 
@@ -738,9 +797,12 @@ public sealed class FederationNode
         {
             var p = Peer(f.Host);
             if (p is null || !p.Enabled) { w.ForwardDone(f, ok: false, unsupported: true); continue; }
-            var (ok, body, _) = await CallAsync(p, "/claim", new JsonObject { ["claim"] = f.Claim.DeepClone() }, _cfg.RequestTimeoutMs, ct);
+            var (ok, body, _) = f.IsVerdict
+                ? await CallAsync(p, "/verdict", new JsonObject { ["verdict"] = f.Claim.DeepClone() }, _cfg.RequestTimeoutMs, ct)
+                : await CallAsync(p, "/claim", new JsonObject { ["claim"] = f.Claim.DeepClone() }, _cfg.RequestTimeoutMs, ct);
             var err = (string?)body?["error"] ?? "";
-            w.ForwardDone(f, ok, unsupported: !ok && (err == "not found" || err == "match log off" || err.StartsWith("claim refused", StringComparison.Ordinal)));
+            w.ForwardDone(f, ok, unsupported: !ok && (err == "not found" || err == "match log off"
+                || err.StartsWith("claim refused", StringComparison.Ordinal) || err.StartsWith("verdict refused", StringComparison.Ordinal)));
         }
     }
 

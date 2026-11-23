@@ -82,8 +82,93 @@ In `server.json`: `"Federation": { …, "MatchLog": { "Enabled": true } }`.
 500 entries / 200 KB. Signed peer calls only (configured peers). Older peers answer "not found": claims for their
 rooms are dropped quietly (counted as "unsupported"), nothing else changes. Mirroring and comparing heads is T1.
 
+## Confirmed leaderboard (all cabs confirm, then publish)
+
+Added 2026-11-23. With the match log on, the leaderboard only counts a match once **every human cab in it** has
+reported the same result. This matters most for cross-matchmaker rooms, but it is on for local rooms too (see below).
+
+**What a cab's card server sends.** After `SaveVsmOnResult` the card server sends a claim: who it is, the room, the
+outcome (`win` / `loss` / `draw` / `abandon`), a result hash and, optionally, the human pilot ids its game reported
+(`seen`) and its leaderboard row (`lbKey` + `board`). The in-process card server does this itself. Remote card servers
+use `POST /tag/result-claim`, and the Client card server queues and retries it (branch `feature/result-claims`).
+The leaderboard row stays on the home matchmaker. It is never written to the shared log or sent to peers.
+
+**Who decides.** For each match, the server that made the room writes one verdict:
+
+- **published**: every human in the signed match record claimed, the claims agree, and every player who finished is
+  in every `seen` list that was sent. CPU seats are not in the record and never claim.
+- **withheld, mismatch**: a team claims both win and loss, both teams claim a win or both claim a loss, one side
+  claims a draw, `seen` is missing a player who played, or a pilot claims who isn't in the record.
+- **withheld, missing**: a human cab never claimed within the window.
+
+For a cross-matchmaker room, the host sends its signed verdict to every other home (`POST /fed/v1/verdict`, a signed
+peer call). Each home checks that the verdict lists exactly the players in its own copy of the match record. It then
+publishes **its own players only**, and only when the verdict's outcome equals what that player's own card server
+claimed (otherwise `home-disagrees`). A home that has not been updated yet ignores the call, so it never blocks the
+host.
+
+**Abandon rule (disconnects).** A cab that drops (its game saved no win or loss, `SaveFailedBattleLogOn`) claims
+`abandon`:
+
+- An abandon agrees with any result. The others are published normally, and the dropped player's row does not move.
+- The winner is taken from the cabs that finished. If those claims disagree, the match is still a mismatch.
+- If everyone abandoned, the match is a no-contest: verified, with nothing to publish.
+- A cab that sends nothing (crash, power cut, a Client without claims) leaves the match **missing → withheld** after
+  the window.
+
+**Exactly once.** Each match is published once per player, keyed by (match id + player). A retried save, a claim sent
+twice, a host that re-sends its verdict after a restart, a mirror and a server restart all count it once.
+Restarts keep the pending claims and decided matches (`leaderboard_confirmed.json`). Card stats are never touched:
+the gate only changes what the boards show.
+
+**How the boards are computed.** Card servers still send their usual snapshots, and the stored rows stay raw. A
+board shows `min(snapshot, baseline + confirmed)` wins and losses per row.
+
+- The **baseline** is each row's totals at the moment the gate was first switched on, so existing boards look
+  exactly the same after deploy.
+- Cards first seen after that start at 0 and grow by confirmed matches only.
+- While a match is pending for a row, its class, grade, rate and top suit stay at the last clean values.
+- Turning the gate off shows the raw rows again, and turning it back on keeps the original baseline.
+
+### Settings (`CardServerConfig.Leaderboard`)
+
+| Setting | Default | |
+|---|---|---|
+| `RequireAllCabsConfirm` | `true` | Cross-matchmaker matches count only when confirmed |
+| `RequireAllCabsConfirmLocal` | `true` | The same for rooms this matchmaker made by itself |
+| `ConfirmPendingHours` | `0` | `0` = `Federation.MatchLog.ClaimWindowHours` + 1. How long the home keeps a claim waiting before it is withheld |
+| `ConfirmLedgerFile` | `leaderboard_confirmed.json` | Next to `leaderboard.json` |
+
+The gate is active only when `Federation.Enabled`, `Federation.MatchLog.Enabled`, `Leaderboard.Enabled` and
+`Leaderboard.AcceptSubmissions` are all on. Otherwise the boards behave as before.
+
+**Why local is on by default.** It keeps every number on a board meaning the same thing ("confirmed by every cab").
+Without it, a server could inflate its own players' rows through its own rooms, and those rows sit on the same boards
+as the cross-server ones. The cost is that while some cab servers run a Client without claims, their matches
+are withheld. Set `RequireAllCabsConfirmLocal=false` to count local rooms on the card server's word, as before.
+Local rooms where no cab ever claims (old Clients only) are closed quietly after the window and counted as
+`localUnplayed`, with no verdict.
+
+### Operator view
+
+The match log panel shows **Pending / Published / Withheld** chips, the scope (cross, local), withheld reasons
+and how many verdicts were sent and received. `GET /ui/operator/matchlog` has the same data under `leaderboard`.
+
+### Deploy requirements
+
+- Update all three matchmakers together. A matchmaker that is not updated still claims and decides, but it ignores
+  verdicts, so its own players' cross matches are not gated on its boards.
+- Turn on `Federation.MatchLog.Enabled`. Without it the gate is off.
+- Keep `leaderboard_confirmed.json`. The deploy tar already skips `leaderboard*.json*`.
+- Card servers that run the Client need the `feature/result-claims` build. Until they have it, their matches are
+  withheld (or switch local off for the time being).
+
 ## Tests
 
 `Tests/Matchmaking.Tests/FedMatchLogTests.cs` (chain, restart, tamper, torn tail, rotation, verdicts),
 `FedMatchLogFederationTests.cs` (two servers: claims, forwarding, restarts, forged claims, pulling a peer's log) and
 `Tests/Server.Tests/FedMatchLogSaveTests.cs` (the database is identical with the watch on and off; `/tag/result-claim`).
+Confirmed leaderboard: `Tests/Matchmaking.Tests/ConfirmedLeaderboardTests.cs` (all four agree, missing, disagreeing,
+roster, CPU seats, abandon, restart, existing boards unchanged), `ConfirmedLeaderboardFederationTests.cs` (two
+matchmakers: verdict to the other home, missing, disagree, host restart re-send, forged or lying verdicts, an old peer)
+and the confirmed-leaderboard cases in `FedMatchLogSaveTests.cs`.

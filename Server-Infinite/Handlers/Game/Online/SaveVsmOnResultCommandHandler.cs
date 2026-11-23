@@ -34,11 +34,16 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
     /// <summary>[2026-11-23 federation trust T0] Watch-only result claim for cross-server rooms (after the save, never changes it).</summary>
     private readonly ServerInfinite.Federation.FederationNode? _fed;
 
+    /// <summary>[2026-11-23 confirmed leaderboard] The card's opaque board key, so the matchmaker can tell which board row
+    /// a confirmed match belongs to (stays on this server: never in the signed log, never sent to a peer).</summary>
+    private readonly ServerInfinite.Leaderboards.LeaderboardIdentity? _identity;
+
     public SaveVsmOnResultCommandHandler(ILogger<SaveVsmOnResultCommandHandler> logger, ServerDbContext context, IOptions<CardServerConfig> options,
         ServerInfinite.Lobbies.FriendPlayedReporter? played = null, ServerInfinite.Leaderboards.LeaderboardSubmitter? leaderboard = null,
-        ServerInfinite.Federation.FederationNode? fed = null)
+        ServerInfinite.Federation.FederationNode? fed = null, ServerInfinite.Leaderboards.LeaderboardIdentity? identity = null)
     {
         _fed = fed;
+        _identity = identity;
         _logger = logger;
         _context = context;
         _config = options.Value;
@@ -88,21 +93,39 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
         });
     }
 
-    /// <summary>[2026-11-23 federation trust T0] Cross-server rooms only: queue a watch-only claim (who won, by this card's
-    /// own save). Runs after the save is done, never throws, never touches the database; a retried save is deduped.</summary>
+    /// <summary>[2026-11-23 federation trust T0] Cross-server rooms (and, with the confirmed leaderboard, this matchmaker's own
+    /// rooms): queue a claim (who won, by this card's own save, plus the human pilots its game reported). Runs after the
+    /// save is done, never throws, never touches the database; a retried save is deduped.</summary>
     private void ClaimForWatch(int cardId, Request.SaveVsmOnResult save)
     {
-        if (_fed?.Watch is null || save.Result is null || !ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(save.Result.RoomId)) return;
+        if (_fed?.Watch is not { } watch || save.Result is null || !watch.Watches(save.Result.RoomId)) return;
         try
         {
             var r = save.Result;
+            var seen = r.Foes.Where(f => f.CpuFlag == 0).Select(f => f.PilotId).ToList();
+            if (r.Partner is { CpuFlag: 0 } p) seen.Add(p.PilotId);
             _fed.ResultSaved(ServerInfinite.Matchmaking.PilotId.Wire(cardId), r.RoomId, r.WinFlag,
-                ServerInfinite.Federation.FedResultWatch.ResultHash(r.RoomId, r.PlayedAt, r.MstMobileSuitId, r.WinFlag, (int)r.OnlineMatchingMode));
+                ServerInfinite.Federation.FedResultWatch.ResultHash(r.RoomId, r.PlayedAt, r.MstMobileSuitId, r.WinFlag, (int)r.OnlineMatchingMode),
+                RowOf(cardId, r.OnlineMatchingMode, save.ShuffleFlag), seen);
         }
         catch (Exception e)
         {
             _logger.LogDebug("matchlog: claim not queued ({Error})", e.GetType().Name);
         }
+    }
+
+    /// <summary>[confirmed leaderboard] Which board row this result moves (Class solo / team, Mix), or null (no board).</summary>
+    private ServerInfinite.Matchmaking.LeaderboardRowRef? RowOf(int cardId, OnlineMatchingMode mode, bool shuffle)
+    {
+        if (_identity is null) return null;
+        var board = mode switch
+        {
+            OnlineMatchingMode.OmmClass => shuffle ? ServerInfinite.Matchmaking.LeaderboardBoards.ClassSolo : ServerInfinite.Matchmaking.LeaderboardBoards.ClassTeam,
+            OnlineMatchingMode.OmmFree => ServerInfinite.Matchmaking.LeaderboardBoards.Mix,
+            _ => null,
+        };
+        return board is null ? null
+            : ServerInfinite.Matchmaking.LeaderboardRowRef.Clean((uint)Math.Max(1, ServerInfinite.Matchmaking.PilotId.ServerId), _identity.KeyFor(cardId), board);
     }
 
     /// <summary>Previous behaviour (and the fallback): badge exp / badge, then the class-match rate / class / grade.

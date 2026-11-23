@@ -1,5 +1,5 @@
 @* exvs2-lobbies 2026-11-23 federation trust T0 (docs/FEDERATION-MATCHLOG.md): watch-only counts of the signed match log.
-   Operator only (ui/operator/matchlog). Read-only: nothing here changes a card, a stat or a leaderboard. *@
+   Operator only (ui/operator/matchlog). Read-only: nothing here changes a card, a stat or a leaderboard (the confirm gate's counts are shown, not changed). *@
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Shared.Dto.Response
 @inject OperatorApi Api
@@ -42,6 +42,28 @@ else
                 }
             </tbody>
         </MudSimpleTable>
+    }
+    @* [2026-11-23 confirmed leaderboard] pending / published / withheld (per match and player) *@
+    <MudText Typo="Typo.subtitle2" Class="mt-2">@localizer["mlog_lb_title"]</MudText>
+    @if (_v.Leaderboard is { Active: true } lb)
+    {
+        <MudText Typo="Typo.caption" Class="d-block mb-1">@string.Format(localizer["mlog_lb_active"], localizer[lb.RequireCross && lb.RequireLocal ? "mlog_lb_scope_both" : lb.RequireCross ? "mlog_lb_scope_cross" : "mlog_lb_scope_local"])</MudText>
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@localizer["mlog_lb_pending"]: @lb.Pending</MudChip>
+            <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">@localizer["mlog_lb_published"]: @lb.Published</MudChip>
+            <MudChip T="string" Size="Size.Small" Color="@(lb.Withheld > 0 ? Color.Warning : Color.Default)" Variant="Variant.Outlined">@localizer["mlog_lb_withheld"]: @lb.Withheld</MudChip>
+        </MudStack>
+        <MudText Typo="Typo.caption" Class="d-block mb-1">
+            @string.Format(localizer["mlog_lb_line"], lb.PendingHours, lb.ActivatedAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(lb.ActivatedAt).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "-", _v.VerdictsSent, _v.VerdictsFromPeers)
+        </MudText>
+        @if (lb.WithheldReasons.Count > 0)
+        {
+            <MudText Typo="Typo.caption" Class="d-block mb-2">@localizer["mlog_lb_reasons"]: @string.Join(", ", lb.WithheldReasons.Select(r => $"{r.Key} {r.Value}"))</MudText>
+        }
+    }
+    else
+    {
+        <MudText Typo="Typo.caption" Class="d-block mb-2">@localizer["mlog_lb_inactive"]</MudText>
     }
     @foreach (var n in _v.OpenNotes)
     {

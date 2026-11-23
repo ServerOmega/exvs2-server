@@ -225,7 +225,7 @@ public sealed class FedMatchLogTests : IDisposable
     [Theory]
     [InlineData("win", "win", "both-win")]
     [InlineData("loss", "loss", "both-loss")]
-    [InlineData("win", "abandon", "abandon")]
+    [InlineData("draw", "win", "draw-vs-result")]
     public void BothSidesDisagree_IsDisputed(string mine, string theirs, string reason)
     {
         var w = Watch();
@@ -237,6 +237,25 @@ public sealed class FedMatchLogTests : IDisposable
         Assert.Equal(1, w.DisputedCount);
         Assert.Equal(0, w.VerifiedCount);
         Assert.Contains(reason, w.StatusJson()["reasons"]!.AsObject().Select(kv => kv.Key));
+    }
+
+    [Fact]
+    public void Abandon_AgreesWithTheOtherSidesResult_ButBothSidesAbandoningIsANoContest()
+    {
+        // [2026-11-23 confirmed leaderboard] abandon rule: the cab that dropped still claims ("abandon"); it never contradicts
+        // the result of the cabs that finished (T0 counted it as a mismatch)
+        var w = Watch();
+        var room = Room(2);
+        w.OnRecord(Record(room, Peer, 7_000_001, 9_000_001));
+        w.OnLocalResult(7_000_001, room, FedOutcome.Win, "", "local");
+        w.OnPeerClaim(PeerClaim(room, Peer, 9_000_001, FedOutcome.Abandon));
+        var both = Room(3);
+        w.OnRecord(Record(both, Peer, 7_000_002, 9_000_002));
+        w.OnLocalResult(7_000_002, both, FedOutcome.Abandon, "", "local");
+        w.OnPeerClaim(PeerClaim(both, Peer, 9_000_002, FedOutcome.Abandon));
+        w.Pump();
+        Assert.Equal(2, w.VerifiedCount);
+        Assert.Equal(0, w.DisputedCount);
     }
 
     [Fact]
@@ -322,14 +341,16 @@ public sealed class FedMatchLogTests : IDisposable
     [Fact]
     public void WatchHoldsNoReferenceToStatsBoardsOrRooms()
     {
-        // structural guarantee for "watch only": no field of these types can reach cards, stats, leaderboards or rooms
+        // structural guarantee: no field of these types can reach cards, stats, the board rows or rooms. [2026-11-23
+        // confirmed leaderboard] the one exception is the confirm ledger (its own counters), which itself holds none of them
         var forbidden = new[] { typeof(Matchmaker), typeof(LeaderboardStore), typeof(PlayerProfileStore), typeof(PlayerPresenceStore), typeof(FriendStore), typeof(FederationNode) };
-        foreach (var t in new[] { typeof(FedResultWatch), typeof(FedMatchLog) })
+        foreach (var t in new[] { typeof(FedResultWatch), typeof(FedMatchLog), typeof(ConfirmedLeaderboard) })
             foreach (var f in t.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public))
             {
                 Assert.DoesNotContain(f.FieldType, forbidden);
                 Assert.DoesNotContain("DbContext", f.FieldType.FullName ?? "");
-                Assert.DoesNotContain("Leaderboard", f.FieldType.FullName ?? "");
+                if (f.FieldType != typeof(ConfirmedLeaderboard))
+                    Assert.DoesNotContain("LeaderboardStore", f.FieldType.FullName ?? "");
             }
     }
 

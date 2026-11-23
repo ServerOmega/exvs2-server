@@ -1,0 +1,384 @@
+// [exvs2-lobbies 2026-11-23 confirmed leaderboard] Publish a match on the leaderboards only after every human cab in it
+// confirmed the same result (docs/FEDERATION-MATCHLOG.md "Confirmed leaderboard"; docs-local federation-trust-design.md).
+// The card servers keep sending full snapshots (their cards' own totals, unchanged); this ledger decides how much of
+// each card's totals the boards may show: the totals at switch-on (grandfathered, so nothing on the boards moves at
+// deploy) plus every match that all cabs confirmed, once per (match id, player). Pending, mismatched or missing
+// matches are simply not shown. Nothing here ever writes a card or a card server: cards stay owner-only.
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ServerInfinite.Matchmaking;
+
+/// <summary>Which matches a claim belongs to: a cross-server room (federation) or a room this matchmaker made.</summary>
+public static class LeaderboardScope
+{
+    public const string Cross = "cross", Local = "local";
+    public static string Of(uint roomId) => Matchmaker.IsFedRoomId(roomId) ? Cross : Local;
+}
+
+/// <summary>A claim's leaderboard row: card server id, opaque card key, board. Kept on this matchmaker only (never
+/// written to the signed log and never sent to a peer).</summary>
+public sealed record LeaderboardRowRef(uint ServerId, string Key, string Board)
+{
+    public static LeaderboardRowRef? Clean(uint serverId, string? key, string? board)
+    {
+        var k = (key ?? "").Trim().ToLowerInvariant();
+        var b = LeaderboardBoards.Normalize(board);
+        if (serverId == 0 || b is null || k.Length is < 16 or > 64 || !k.All(Uri.IsHexDigit)) return null;
+        return new LeaderboardRowRef(serverId, k, b);
+    }
+}
+
+/// <summary>What the leaderboard store asks before it shows a card's numbers (null = no gate, show the snapshot).</summary>
+public interface ILeaderboardGate
+{
+    bool Active { get; }
+    /// <summary>The numbers the boards may show for this card on this board (null = not listed).</summary>
+    LeaderboardStats? Publish(uint serverId, string key, string board, LeaderboardStats raw);
+}
+
+public sealed class ConfirmedLeaderboard : ILeaderboardGate
+{
+    public const string Published = "published", Withheld = "withheld";
+    public const int MaxPending = 50_000, MaxDecided = 200_000, MaxAccounts = 200_000;
+    /// <summary>A claim may be made a little before the room's commit time on another server's clock.</summary>
+    private const long SkewSeconds = 300;
+
+    public sealed class Options
+    {
+        /// <summary>Cross-server matches count only when every human cab confirmed the same result.</summary>
+        public bool RequireCross { get; set; } = true;
+        /// <summary>Matches this matchmaker made count only when every human cab confirmed the same result.</summary>
+        public bool RequireLocal { get; set; } = true;
+        /// <summary>How long a claimed match may stay pending before it is withheld as missing (claim window + verdict delivery).</summary>
+        public long PendingSeconds { get; set; } = 25 * 3600;
+        /// <summary>Decided (match, player) keys are remembered this long, so a retried claim or verdict is a no-op.</summary>
+        public long DecidedKeepSeconds { get; set; } = 14 * 86400;
+    }
+
+    private sealed class Account
+    {
+        public uint S { get; set; }
+        public string K { get; set; } = "";
+        public string B { get; set; } = "";
+        /// <summary>Baseline wins / losses (the card's totals when the gate was switched on: grandfathered).</summary>
+        public uint Bw { get; set; }
+        public uint Bl { get; set; }
+        /// <summary>Confirmed wins / losses since then.</summary>
+        public uint Cw { get; set; }
+        public uint Cl { get; set; }
+        /// <summary>Withheld wins / losses (by the card's own claim; for the operator only).</summary>
+        public uint Ww { get; set; }
+        public uint Wl { get; set; }
+        /// <summary>Class / grade / rate / top suit as last shown with no match pending.</summary>
+        public LeaderboardStats? Clean { get; set; }
+        [JsonIgnore] public int Pending;
+    }
+
+    private sealed class Pend
+    {
+        public uint Room { get; set; }
+        public string Gid { get; set; } = "";
+        public long At { get; set; }
+        public string Out { get; set; } = "";
+        public string Scope { get; set; } = LeaderboardScope.Local;
+        public uint S { get; set; }
+        public string? K { get; set; }
+        public string? B { get; set; }
+        /// <summary>Decided already (kept until the window passes so a retried claim stays a duplicate).</summary>
+        public bool Done { get; set; }
+    }
+
+    private sealed class State
+    {
+        public int V { get; set; } = 1;
+        public long ActivatedAt { get; set; }
+        public List<Account> Accounts { get; set; } = new();
+        public List<Pend> Pending { get; set; } = new();
+        public Dictionary<string, long> Decided { get; set; } = new();
+        public long PublishedCount { get; set; }
+        public long WithheldCount { get; set; }
+        public long DuplicateCount { get; set; }
+        public Dictionary<string, long> WithheldReasons { get; set; } = new();
+    }
+
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = false, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    private readonly object _gate = new();
+    private readonly string? _path;
+    private readonly Options _opt;
+    private readonly Func<DateTimeOffset> _utc;
+    private readonly Action<string>? _say;
+    private State _st = new();
+    private readonly Dictionary<(uint, string, string), Account> _acct = new();
+
+    public ConfirmedLeaderboard(string? path, Options? options = null, Func<DateTimeOffset>? utc = null, Action<string>? say = null)
+    {
+        _path = string.IsNullOrWhiteSpace(path) ? null : path;
+        _opt = options ?? new Options();
+        _utc = utc ?? (() => DateTimeOffset.UtcNow);
+        _say = say;
+        Load();
+    }
+
+    public Options Settings => _opt;
+    public bool Active { get { lock (_gate) return _st.ActivatedAt > 0 && (_opt.RequireCross || _opt.RequireLocal); } }
+    public bool Required(string scope) => scope == LeaderboardScope.Cross ? _opt.RequireCross : _opt.RequireLocal;
+    public long ActivatedAt { get { lock (_gate) return _st.ActivatedAt; } }
+    public long PublishedCount { get { lock (_gate) return _st.PublishedCount; } }
+    public long WithheldCount { get { lock (_gate) return _st.WithheldCount; } }
+    public long DuplicateCount { get { lock (_gate) return _st.DuplicateCount; } }
+    public int PendingCount { get { lock (_gate) return _st.Pending.Count(p => !p.Done); } }
+    private long Now() => _utc().ToUnixTimeSeconds();
+
+    /// <summary>
+    /// First switch-on only: every card already on the boards keeps exactly the numbers it shows today (its baseline).
+    /// Later calls change nothing, so a restart or a redeploy never resets or re-baselines anyone.
+    /// </summary>
+    public bool Activate(IEnumerable<(uint ServerId, string Key, string Board, LeaderboardStats Stats)> currentRows)
+    {
+        lock (_gate)
+        {
+            if (_st.ActivatedAt > 0 || !(_opt.RequireCross || _opt.RequireLocal)) return false;
+            var n = 0;
+            foreach (var (s, k, b, st) in currentRows)
+            {
+                var a = Get(s, k, b, create: true);
+                if (a is null) break;
+                a.Bw = st.Wins; a.Bl = st.Losses; a.Clean = CleanOf(st);
+                n++;
+            }
+            _st.ActivatedAt = Now();
+            Save();
+            _say?.Invoke($"LEADERBOARD confirm gate on: {n} card board(s) kept as they are (baseline); new matches count once every cab confirmed");
+            return true;
+        }
+    }
+
+    /// <summary>A card server on this matchmaker (or this server's own) saved a result for one of its pilots.</summary>
+    public void NoteClaim(uint roomId, string gid, string outcome, LeaderboardRowRef? row, long? at = null)
+    {
+        var now = at ?? Now();
+        var scope = LeaderboardScope.Of(roomId);
+        lock (_gate)
+        {
+            if (_st.ActivatedAt <= 0) return;
+            var dup = _st.Pending.FirstOrDefault(p => p.Room == roomId && p.Gid == gid && Math.Abs(p.At - now) <= _opt.PendingSeconds);
+            if (dup != null)
+            {
+                _st.DuplicateCount++;
+                if (!dup.Done && dup.K is null && row != null) { dup.S = row.ServerId; dup.K = row.Key; dup.B = row.Board; Recount(); Save(); }
+                return;
+            }
+            if (_st.Pending.Count >= MaxPending) Prune(now, force: true);
+            var p = new Pend { Room = roomId, Gid = gid, At = now, Out = outcome, Scope = scope, S = row?.ServerId ?? 0, K = row?.Key, B = row?.Board };
+            _st.Pending.Add(p);
+            if (!Required(scope))
+                Apply(p, $"{scope}:{roomId}:{gid}:{now}", publish: true, reason: "");   // that scope isn't gated: own claim counts
+            Recount();
+            Save();
+        }
+    }
+
+    /// <summary>
+    /// A decided match (this server hosted it, or the host's signed verdict for a peer room). For each of OUR players in
+    /// <paramref name="ourGids"/>: published once when the match was confirmed and the outcome matches what our own card
+    /// server claimed; otherwise withheld. Idempotent by (match id, gid).
+    /// </summary>
+    public int Decide(string matchId, uint roomId, long committedAt, IEnumerable<string> ourGids, IReadOnlyDictionary<string, string>? confirmed, string reason)
+    {
+        var applied = 0;
+        lock (_gate)
+        {
+            if (_st.ActivatedAt <= 0) return 0;
+            foreach (var gid in ourGids)
+            {
+                var id = matchId + "|" + gid;
+                if (_st.Decided.ContainsKey(id)) { _st.DuplicateCount++; continue; }
+                var p = _st.Pending.Where(x => !x.Done && x.Room == roomId && x.Gid == gid && x.At >= committedAt - SkewSeconds && x.At - committedAt <= _opt.PendingSeconds * 2)
+                    .OrderBy(x => Math.Abs(x.At - committedAt)).FirstOrDefault();
+                if (p is null)
+                {
+                    // nothing claimed here for this player: nothing to show, but remember the decision
+                    _st.Decided[id] = Now();
+                    continue;
+                }
+                var ok = confirmed != null && confirmed.TryGetValue(gid, out var o) && o == p.Out;
+                Apply(p, id, ok, ok ? "" : confirmed != null ? "home-disagrees" : reason);
+                applied++;
+            }
+            if (applied > 0) { Recount(); Save(); }
+        }
+        return applied;
+    }
+
+    /// <summary>Claims nobody decided in time are withheld (missing). Old decided keys are forgotten. Call periodically.</summary>
+    public int Expire()
+    {
+        var now = Now();
+        var n = 0;
+        lock (_gate)
+        {
+            if (_st.ActivatedAt <= 0) return 0;
+            foreach (var p in _st.Pending.Where(p => !p.Done && now - p.At > _opt.PendingSeconds).ToList())
+            {
+                Apply(p, $"expired:{p.Room}:{p.Gid}:{p.At}", publish: false, reason: "missing");
+                n++;
+            }
+            var pruned = Prune(now, force: false);
+            if (n > 0 || pruned) { Recount(); Save(); }
+        }
+        return n;
+    }
+
+    private void Apply(Pend p, string id, bool publish, string reason)
+    {
+        p.Done = true;
+        _st.Decided[id] = Now();
+        var a = p.K is null || p.B is null ? null : Get(p.S, p.K, p.B, create: true);
+        if (publish)
+        {
+            _st.PublishedCount++;
+            if (a != null)
+            {
+                if (p.Out == "win") a.Cw++;
+                else if (p.Out == "loss") a.Cl++;
+            }
+        }
+        else
+        {
+            _st.WithheldCount++;
+            var r = string.IsNullOrEmpty(reason) ? "withheld" : reason;
+            _st.WithheldReasons[r] = _st.WithheldReasons.GetValueOrDefault(r) + 1;
+            if (a != null)
+            {
+                if (p.Out == "win") a.Ww++;
+                else if (p.Out == "loss") a.Wl++;
+            }
+            _say?.Invoke($"LEADERBOARD withheld room={p.Room} ({r}); the card keeps its own result");
+        }
+    }
+
+    /// <summary>The numbers the boards show: never more wins or losses than baseline + confirmed, and the card's class /
+    /// grade / rate only when none of its matches on that board is still pending.</summary>
+    public LeaderboardStats? Publish(uint serverId, string key, string board, LeaderboardStats raw)
+    {
+        lock (_gate)
+        {
+            if (_st.ActivatedAt <= 0 || !(_opt.RequireCross || _opt.RequireLocal)) return raw;
+            _acct.TryGetValue((serverId, key, board), out var a);
+            var w = Math.Min(raw.Wins, (a?.Bw ?? 0) + (a?.Cw ?? 0));
+            var l = Math.Min(raw.Losses, (a?.Bl ?? 0) + (a?.Cl ?? 0));
+            if (w + l == 0) return null;
+            LeaderboardStats? shown;
+            if (a is null || a.Pending == 0)
+            {
+                shown = CleanOf(raw);
+                if (a != null) a.Clean = shown;
+            }
+            else shown = a.Clean;
+            return new LeaderboardStats
+            {
+                Wins = w, Losses = l,
+                ClassId = shown?.ClassId ?? 0, Grade = shown?.Grade ?? 0, Rate = shown?.Rate ?? 0, TopSuitId = shown?.TopSuitId ?? 0,
+            };
+        }
+    }
+
+    private static LeaderboardStats CleanOf(LeaderboardStats s) => new() { ClassId = s.ClassId, Grade = s.Grade, Rate = s.Rate, TopSuitId = s.TopSuitId };
+
+    private Account? Get(uint s, string k, string b, bool create)
+    {
+        if (_acct.TryGetValue((s, k, b), out var a)) return a;
+        if (!create || _acct.Count >= MaxAccounts) return null;
+        a = new Account { S = s, K = k, B = b };
+        _acct[(s, k, b)] = a;
+        _st.Accounts.Add(a);
+        return a;
+    }
+
+    private void Recount()
+    {
+        foreach (var a in _st.Accounts) a.Pending = 0;
+        foreach (var p in _st.Pending)
+            if (!p.Done && p.K != null && p.B != null && _acct.TryGetValue((p.S, p.K, p.B), out var a)) a.Pending++;
+    }
+
+    private bool Prune(long now, bool force)
+    {
+        var before = _st.Pending.Count + _st.Decided.Count;
+        _st.Pending.RemoveAll(p => p.Done && now - p.At > _opt.PendingSeconds * 2);
+        foreach (var k in _st.Decided.Where(kv => now - kv.Value > _opt.DecidedKeepSeconds).Select(kv => kv.Key).ToList()) _st.Decided.Remove(k);
+        if (force || _st.Decided.Count > MaxDecided)
+        {
+            foreach (var k in _st.Decided.OrderBy(kv => kv.Value).Take(Math.Max(0, _st.Decided.Count - MaxDecided * 9 / 10)).Select(kv => kv.Key).ToList())
+                _st.Decided.Remove(k);
+            if (_st.Pending.Count >= MaxPending)
+                _st.Pending.RemoveAll(p => p.Done);
+        }
+        return _st.Pending.Count + _st.Decided.Count != before;
+    }
+
+    // ---------------- operator view ----------------
+
+    public System.Text.Json.Nodes.JsonObject StatusJson()
+    {
+        lock (_gate)
+        {
+            var reasons = new System.Text.Json.Nodes.JsonObject();
+            foreach (var (k, v) in _st.WithheldReasons.OrderBy(k => k.Key, StringComparer.Ordinal)) reasons[k] = v;
+            var pend = _st.Pending.Where(p => !p.Done).ToList();
+            return new System.Text.Json.Nodes.JsonObject
+            {
+                ["active"] = _st.ActivatedAt > 0 && (_opt.RequireCross || _opt.RequireLocal),
+                ["requireCross"] = _opt.RequireCross, ["requireLocal"] = _opt.RequireLocal,
+                ["pendingHours"] = Math.Round(_opt.PendingSeconds / 3600.0, 1),
+                ["activatedAt"] = _st.ActivatedAt,
+                ["pending"] = pend.Count, ["pendingCross"] = pend.Count(p => p.Scope == LeaderboardScope.Cross),
+                ["published"] = _st.PublishedCount, ["withheld"] = _st.WithheldCount, ["duplicates"] = _st.DuplicateCount,
+                ["withheldReasons"] = reasons, ["cards"] = _st.Accounts.Count,
+            };
+        }
+    }
+
+    // ---------------- persistence (atomic replace; a bad file never stops the server) ----------------
+
+    private void Load()
+    {
+        if (_path == null || !File.Exists(_path)) return;
+        try
+        {
+            var st = JsonSerializer.Deserialize<State>(File.ReadAllText(_path), Json);
+            if (st == null) return;
+            _st = st;
+            _st.Accounts ??= new(); _st.Pending ??= new(); _st.Decided ??= new(); _st.WithheldReasons ??= new();
+            foreach (var a in _st.Accounts.Where(a => a.S != 0 && a.K.Length > 0 && a.B.Length > 0)) _acct[(a.S, a.K, a.B)] = a;
+            _st.Accounts = _acct.Values.ToList();
+            Recount();
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // keep the unreadable file for inspection and start a new ledger: the next switch-on takes today's numbers as the
+            // baseline again, so a broken file can only stop hiding matches, never take anything off the boards
+            try { File.Copy(_path, _path + ".corrupt-" + Now(), overwrite: false); } catch (Exception) { }
+            _say?.Invoke($"LEADERBOARD confirm ledger unreadable ({ex.GetType().Name}); kept as .corrupt, starting a new one");
+        }
+    }
+
+    private void Save()
+    {
+        if (_path == null) return;
+        try
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(_path));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var tmp = _path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_st, Json));
+            File.Move(tmp, _path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _say?.Invoke($"LEADERBOARD confirm ledger not saved ({ex.GetType().Name})");
+        }
+    }
+}

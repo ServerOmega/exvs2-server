@@ -2417,10 +2417,10 @@
     <value>Shown next to your players' names in player lists and the master list. The lookup asks one outside service for this server's own country; players' addresses are never sent.</value>
   </data>
   <data name="mlog_title" xml:space="preserve">
-    <value>Cross-server match log (watch only)</value>
+    <value>Cross-server match log</value>
   </data>
   <data name="mlog_help" xml:space="preserve">
-    <value>Keeps the signed record of every cross-server match on disk and compares who each side's server says won. Only counted here: no card, stat or leaderboard changes. Turn on with Federation.MatchLog.Enabled.</value>
+    <value>Keeps the signed record of every cross-server match on disk and compares who each side's server says won. Cards and stats are never changed. Turn on with Federation.MatchLog.Enabled; with Leaderboard.RequireAllCabsConfirm (default on) it also decides which matches the leaderboards show.</value>
   </data>
   <data name="mlog_off" xml:space="preserve">
     <value>The match log is off (Federation.MatchLog.Enabled, needs Federation.Enabled).</value>
@@ -2460,5 +2460,38 @@
   </data>
   <data name="mlog_verify" xml:space="preserve">
     <value>Verify chain</value>
+  </data>
+  <data name="mlog_lb_title" xml:space="preserve">
+    <value>Leaderboard: every cab confirms</value>
+  </data>
+  <data name="mlog_lb_active" xml:space="preserve">
+    <value>On: a match goes on the leaderboards only after every human cab in it reported the same result ({0}). Withheld matches stay off the boards; players' own cards are never changed.</value>
+  </data>
+  <data name="mlog_lb_scope_both" xml:space="preserve">
+    <value>cross-server and this server's own matches</value>
+  </data>
+  <data name="mlog_lb_scope_cross" xml:space="preserve">
+    <value>cross-server matches only</value>
+  </data>
+  <data name="mlog_lb_scope_local" xml:space="preserve">
+    <value>this server's own matches only</value>
+  </data>
+  <data name="mlog_lb_inactive" xml:space="preserve">
+    <value>Off: the leaderboards show the card servers' numbers as sent (Leaderboard.RequireAllCabsConfirm, needs the match log).</value>
+  </data>
+  <data name="mlog_lb_pending" xml:space="preserve">
+    <value>Pending</value>
+  </data>
+  <data name="mlog_lb_published" xml:space="preserve">
+    <value>Published</value>
+  </data>
+  <data name="mlog_lb_withheld" xml:space="preserve">
+    <value>Withheld</value>
+  </data>
+  <data name="mlog_lb_line" xml:space="preserve">
+    <value>Pending waits up to {0} h for every cab (and the host's verdict for another server's room). Since {1}. Verdicts sent to other servers {2}, received {3}.</value>
+  </data>
+  <data name="mlog_lb_reasons" xml:space="preserve">
+    <value>Withheld because</value>
   </data>
 </root>
