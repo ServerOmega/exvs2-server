@@ -57,6 +57,13 @@ public sealed class MaintenanceService : BackgroundService
         if (removed > 0) _log.LogInformation("forgot {Count} silent server(s)", removed);
         var o = _opt.CurrentValue;
         if (!o.VerifyEndpoints) return;
+        // [fed-release] servers relayed from peer masters: checked here too, so they stay listed while their own master is down
+        if (o.RelayPeerLists)
+            foreach (var e in _registry.RelayedDue())
+            {
+                var (rok, rerr) = await Probe(e.Endpoint, o, ct);
+                _registry.MarkRelayedVerified(e.Id, e.Endpoint, rok, rerr);
+            }
         var now = _clock.UtcNow;
         var due = _registry.All().Where(e => !_registry.IsStale(e)
             && (e.VerifyAttemptAt is null || (now - e.VerifyAttemptAt.Value).TotalSeconds >= (e.Verified ? Math.Max(30, o.VerifyEverySeconds) : 30))).Take(20).ToList();

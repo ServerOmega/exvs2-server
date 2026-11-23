@@ -189,3 +189,20 @@ other fields: the host must be a name or a public IP (private only with `AllowPr
 `cardSignin` is true when `HubPass.Enabled` is on and `HubKey` is set.
 
 Card sign-in itself is docs/LM-HUB.md "Card sign-in"; the hub side is the standin's docs/CARD-SIGNIN.md.
+
+## 2026-11-23: masters serve each other's servers (`Master:RelayPeerLists`, default on)
+
+With `Master:GossipPeers` set, each gossip round now also pulls every peer master's public list
+(`GET /api/v1/servers`) after its descriptors, and this master serves those servers too, marked
+`"relayedBy": "<peer host>"`. A Client on any master then sees every server, also while the master it
+heartbeats to is down.
+
+- A relayed row is taken only when the server's own signed descriptor names the same endpoint; its id is the
+  server's federation id (`srv1-…`) and its name / versions come from that descriptor (a peer master can't add
+  endpoints or rename servers). Counts (online, searching …) are the peer's last numbers.
+- It stays listed while the peer saw the server within `StaleAfterSeconds`, or while this master's own `/status`
+  check of it (with `VerifyEndpoints`, every 30 s) succeeded within `StaleAfterSeconds`. A dead server drops off
+  like a local one. With `VerifyEndpoints` off, relayed rows end `StaleAfterSeconds` after the peer goes down.
+- A server registered here wins over a relayed copy (same endpoint). `RequireVerified` applies to relayed rows by
+  this master's own check.
+- For a full mesh give each master the others in `GossipPeers` (rows also travel one master further).

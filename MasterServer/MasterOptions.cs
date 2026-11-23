@@ -43,6 +43,11 @@ public sealed class MasterOptions
     /// <summary>[2026-11-20 F3] Other masters to pull signed server descriptors from (their base URLs). Empty = no gossip.</summary>
     public List<string> GossipPeers { get; set; } = new();
     public int GossipEverySeconds { get; set; } = 30;
+    /// <summary>[2026-11-23 fed-release] Also pull each gossip peer's public server list and serve its servers here
+    /// (marked <c>relayedBy</c>), so a Client on this master still sees servers that only heartbeat to a master that is
+    /// down. A relayed row is taken only when the server's own signed descriptor names that endpoint, and stays listed
+    /// while the peer saw it recently or this master's own /status check of it succeeds (VerifyEndpoints).</summary>
+    public bool RelayPeerLists { get; set; } = true;
 
     public string KeysPath => Path.Combine(Path.GetFullPath(DataDir), "keys.json");
     public string OperatorPath => Path.Combine(Path.GetFullPath(DataDir), "operator.json");

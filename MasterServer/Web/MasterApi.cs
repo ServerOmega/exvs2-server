@@ -106,6 +106,7 @@ public static class MasterApi
             h.Response.Headers.AccessControlAllowOrigin = "*";
             if (!lim.List.TryTake(ClientAddress(h, o))) return Results.StatusCode(429);
             var e = reg.All().FirstOrDefault(x => x.Id == id);
+            if (e is null && reg.FindRelayed(id) is { } relayed && (!o.RequireVerified || relayed.Verified)) return Results.Json(ServerRegistry.ToPublic(relayed), Json);   // [fed-release]
             if (e is null || !e.Data.Listed || reg.IsStale(e) || keys.Find(id)?.Enabled != true || (o.RequireVerified && !e.Verified)) return Results.NotFound();
             return Results.Json(ServerRegistry.ToPublic(e), Json);
         });

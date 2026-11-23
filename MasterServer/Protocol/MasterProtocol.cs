@@ -179,6 +179,8 @@ public sealed class ServerListEntry
     [JsonPropertyName("caps")] public List<string> Caps { get; set; } = new();
     /// <summary>[2026-11-20 card sign-in] The server's relay hub (null = not shared).</summary>
     [JsonPropertyName("hub")] public HubInfo? Hub { get; set; }
+    /// <summary>[2026-11-23 fed-release] Null = registered on this master; else the peer master's host it came from.</summary>
+    [JsonPropertyName("relayedBy"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? RelayedBy { get; set; }
 }
 
 public sealed class ServerListReply
