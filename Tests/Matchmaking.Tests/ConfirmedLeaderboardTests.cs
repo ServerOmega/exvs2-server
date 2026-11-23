@@ -64,10 +64,11 @@ public sealed class ConfirmedLeaderboardTests : IDisposable
     private static uint FedRoom(uint seq) => 0x80000000u | (7u << 19) | seq;
 
     /// <summary>A 2v2 record: team 0 = a, b; team 1 = c, d (gids "home/pilot").</summary>
-    private JsonObject Record(uint room, string scope, params (string Home, uint Pilot, uint Team)[] seats) => new()
+    private JsonObject Record(uint room, string scope, params (string Home, uint Pilot, uint Team)[] seats) => Record(room, scope, 23, seats);
+    private JsonObject Record(uint room, string scope, int world, params (string Home, uint Pilot, uint Team)[] seats) => new()
     {
         ["type"] = "exvs2.match-record", ["v"] = 1, ["matchId"] = $"{_key.ServerId}/{(scope == "local" ? "Lboot" : "x")}/{room}", ["host"] = _key.ServerId,
-        ["scope"] = scope, ["roomId"] = room, ["world"] = 23, ["mode"] = "mix", ["committedAt"] = Utc().ToUnixTimeSeconds(),
+        ["scope"] = scope, ["roomId"] = room, ["world"] = world, ["mode"] = world == 23 ? "mix" : "2on2", ["committedAt"] = Utc().ToUnixTimeSeconds(),
         ["sides"] = new JsonArray(seats.GroupBy(s => s.Team).OrderBy(g => g.Key).Select(g => (JsonNode)new JsonObject
         {
             ["team"] = g.Key, ["gids"] = new JsonArray(g.Select(x => (JsonNode)JsonValue.Create($"{x.Home}/{x.Pilot}")!).ToArray()),
@@ -497,7 +498,7 @@ public sealed class ConfirmedLeaderboardTests : IDisposable
         raw.Gate = l;
         var w = Watch(l);
         var room = LocalRoom(53);
-        w.OnRecord(Record(room, "local", (_key.ServerId, 7_000_001, 0), (_key.ServerId, 7_000_002, 1)));
+        w.OnRecord(Record(room, "local", 13, (_key.ServerId, 7_000_001, 0), (_key.ServerId, 7_000_002, 1)));
         w.OnLocalResult(7_000_001, room, FedOutcome.Win, "", "local", Row(7_000_001, LeaderboardBoards.ClassSolo));
         w.Pump();
         raw.Submit(new LeaderboardSubmission { ServerId = Srv, GeneratedUnixMs = Utc().ToUnixTimeMilliseconds() + 5, Entries =

@@ -70,9 +70,15 @@ public class LeaderboardTagController : ControllerBase
         // otherwise wipe another server's rows); shared-secret submitters mark their id as taken
         if (submission is not null && HttpContext.Items[TagCaller.ItemKey] is TagCaller caller)
         {
-            if (caller.Key is { } key && (key.ServerId <= 0 || submission.ServerId != (uint)key.ServerId))
-                return StatusCode(403, new { ok = false, error = "server-id-mismatch",
-                    message = "This card server's key was registered for another server id." });
+            // [2026-11-23 result-fixes] a registered key owns its server id; stamp it on the snapshot so a Client
+            // that doesn't store the numeric id can still submit (Full replaces only this key's rows)
+            if (caller.Key is { } key)
+            {
+                if (key.ServerId <= 0)
+                    return StatusCode(403, new { ok = false, error = "server-id-mismatch",
+                        message = "This card server's key was registered for another server id." });
+                submission.ServerId = (uint)key.ServerId;
+            }
             if (caller.Key is null && HttpContext.RequestServices.GetService<TagKeyStore>() is { } keys)
             {
                 // [2026-11-23 fed-release] the shared secret can't replace (Full = true wipes) a keyed card server's rows

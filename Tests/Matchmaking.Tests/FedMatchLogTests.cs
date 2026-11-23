@@ -421,4 +421,38 @@ public sealed class FedMatchLogTests : IDisposable
         if (!OperatingSystem.IsWindows())
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Seg(Dir())));
     }
+
+    [Fact]
+    public void ContinuedTagTeam_ClaimWithThisServersPrefix_IsAcceptedUnderTheTeamHomeGid()
+    {
+        // [2026-11-23 result-fixes] a cab that continued into a cross-server tag team is listed under the team's
+        // home, but its Client still posts the claim with this matchmaker's prefix (same wire pilot id)
+        var w = Watch(Cfg(windowHours: 1));
+        var room = Room(50);
+        var teamHome = "srv1-taipeitaipetaipeitai";
+        var rec = new JsonObject
+        {
+            ["type"] = "exvs2.match-record", ["v"] = 1, ["matchId"] = $"{_key.ServerId}/{room}/offer{room}",
+            ["host"] = _key.ServerId, ["roomId"] = room, ["world"] = 14, ["mode"] = "2on2",
+            ["committedAt"] = Utc().ToUnixTimeSeconds(),
+            ["sides"] = new JsonArray(
+                new JsonObject { ["team"] = 0, ["gids"] = new JsonArray($"{teamHome}/7000001", $"{teamHome}/7000002") },
+                new JsonObject { ["team"] = 1, ["gids"] = new JsonArray($"{Peer}/9000001", $"{Peer}/9000002") }),
+        };
+        w.OnRecord(rec);
+        w.Pump();
+        Assert.Null(w.CheckClaim(room, $"{_key.ServerId}/7000001", asHost: true));
+        Assert.Equal($"{teamHome}/7000001", FedResultWatch.CanonicalGid(new[] { $"{teamHome}/7000001", $"{teamHome}/7000002", $"{Peer}/9000001", $"{Peer}/9000002" }, $"{_key.ServerId}/7000001"));
+        Assert.Equal(FedResultWatch.NotInMatch, w.CheckClaim(room, $"{_key.ServerId}/7000999", asHost: true));
+        w.OnLocalResult(7_000_001, room, FedOutcome.Win, "", "local");
+        w.OnLocalResult(7_000_002, room, FedOutcome.Win, "", "local");
+        w.OnPeerClaim(PeerClaim(room, Peer, 9_000_001, FedOutcome.Loss));
+        w.OnPeerClaim(PeerClaim(room, Peer, 9_000_002, FedOutcome.Loss));
+        w.Pump();
+        Assert.Equal(1, w.VerifiedCount);
+        Assert.Equal(0, w.DisputedCount);
+        Assert.Equal(1, w.ClaimsNotInRecord); // the stray CheckClaim only; the remapped local claims were accepted
+        Assert.Equal(2, w.ClaimsLocal);
+    }
+
 }

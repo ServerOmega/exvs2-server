@@ -131,7 +131,7 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
     /// (<see cref="LeaderboardStore.RowOfPilot"/>). It wins over a row the claim named (a claim can't move another card's
     /// row), and fills one in when the claim named none. Must not call back into this ledger.</summary>
     public Func<uint, (uint ServerId, string Key)?>? RowOfPilot { get; set; }
-    public long RowsFromPilot, RowsOverridden;
+    public long RowsFromPilot, RowsOverridden, BoardsFromWorld;
 
     /// <summary>Resolve (server, key, board) for a pending claim; leaves it unresolved when nothing is known yet.</summary>
     private void Resolve(Pend p)
@@ -142,7 +142,15 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
             else if (p.S != r.ServerId || p.K != r.Key) RowsOverridden++;
             p.S = r.ServerId; p.K = r.Key;
         }
-        if (p.B is null && p.W != 0) p.B = LeaderboardBoards.OfWorld(p.W);
+        // [2026-11-23 result-fixes] the match world's board wins over a board the Client named (a continued tag team
+        // was sometimes tagged class-solo because the cab still thought it was in that queue)
+        var fromWorld = p.W != 0 ? LeaderboardBoards.OfWorld(p.W) : null;
+        if (fromWorld is { Length: > 0 })
+        {
+            if (p.B is { Length: > 0 } && !string.Equals(p.B, fromWorld, StringComparison.OrdinalIgnoreCase))
+                BoardsFromWorld++;
+            p.B = fromWorld;
+        }
     }
 
     private static uint PilotOfGid(string gid) =>

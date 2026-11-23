@@ -462,7 +462,8 @@ public class TagKeysTests : IDisposable
     public async Task LeaderboardSnapshotMustBeForTheKeysOwnServerId()
     {
         var k = _store.Register(TagAccessMode.Open, 21, "A", null).Record!;
-        Assert.Equal(403, await Submit(new TagCaller(k), 22));
+        // [result-fixes] a registered key may omit or mistype serverId; the matchmaker stamps the key's id (never another server's)
+        Assert.NotEqual(403, await Submit(new TagCaller(k), 22));
         Assert.NotEqual(403, await Submit(new TagCaller(k), 21));
         var noId = _store.Register(TagAccessMode.Open, 0, "B", null).Record!;
         Assert.Equal(403, await Submit(new TagCaller(noId), 0));

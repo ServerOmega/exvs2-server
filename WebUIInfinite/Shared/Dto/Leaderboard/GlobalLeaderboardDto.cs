@@ -16,6 +16,9 @@ public class GlobalLeaderboardDto
     public int Ranked { get; set; }
     public DateTime? UpdatedUtc { get; set; }
     public List<GlobalLeaderboardRowDto> Rows { get; set; } = new();
+    public bool ShowProvisional { get; set; }
+    public int ProvisionalCount { get; set; }
+    public List<GlobalLeaderboardRowDto> Provisional { get; set; } = new();
 
     public static string ClassName(uint classId) => classId switch
     {

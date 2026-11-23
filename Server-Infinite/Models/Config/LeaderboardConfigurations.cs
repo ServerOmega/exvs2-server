@@ -76,6 +76,11 @@ public class LeaderboardConfigurations
     /// <summary>Matchmaker: a player is listed on a board after this many matches on it.</summary>
     public int MinMatches { get; set; } = 5;
 
+    /// <summary>Matchmaker: also return players who have at least one match but fewer than <see cref="MinMatches"/>,
+    /// in a separate provisional / unranked list. Ranked rows are unchanged. Default on so early records are visible
+    /// after a wipe; set false to hide them.</summary>
+    public bool ShowProvisional { get; set; } = true;
+
     /// <summary>Matchmaker: most rows a board reply returns (also caps ?limit=).</summary>
     public int MaxRows { get; set; } = 100;
 

@@ -2350,6 +2350,12 @@ public sealed partial class Matchmaker
     /// saved): an in-match entry older than that is over. Null = unknown (old Client): InMatchWindowSeconds decides.</summary>
     public Func<uint, double?>? MatchEndedAt { get; set; }
 
+    /// <summary>
+    /// [2026-11-23 result-fixes] An in-match seat with no wire pilot id (a nameless leftover) is cleared after this
+    /// many seconds. Fresh nameless mid-match rows are kept. 0 = only InMatchWindowSeconds / MatchEndedAt decide.
+    /// </summary>
+    public double InMatchNoPresenceGrace { get; set; } = 90;
+
     /// <summary>Call under _gate. [2026-11-20 status] A search that ended without a room (cancelled, timed out, stale)
     /// stops counting the cabinet as online at once, unless it is still searching in another unit; it used to stay
     /// "online" for the whole OnlineWindowSeconds (10 min).</summary>
@@ -2368,25 +2374,57 @@ public sealed partial class Matchmaker
 
     /// <summary>Call under _gate. [2026-11-20 status] Forget cabinets whose card the card server says is out, and the
     /// (cancelled rooms are cleared where they are cancelled).</summary>
+    private void ClearInMatchRoom(uint roomId, double seenAt)
+    {
+        foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == roomId).Select(kv => kv.Key).ToList())
+        {
+            _statusInMatch.Remove(k);
+            _statusSeen[k] = Math.Max(seenAt, _statusSeen.TryGetValue(k, out var s0) ? s0 : 0);
+        }
+    }
+
     private void StatusPrune(double now, HashSet<string> searching)
     {
-        if (CardIn is null && MatchEndedAt is null) return;
-        foreach (var k in _statusSeen.Keys.Concat(_statusInMatch.Keys).Distinct().ToList())
+        // [2026-11-23 result-fixes] if any cab in a room has a reported result, clear every in-match seat in that
+        // room (a remapped tag-team partner never talks to the team-home server, so its nameless seat used to linger)
+        if (MatchEndedAt is not null)
         {
-            if (searching.Contains(k)) continue;
-            var am = _statusMeta.TryGetValue(k, out var m) ? m.AmId : 0;
-            if (am == 0) continue;
-            if (MatchEndedAt is not null && _statusInMatch.TryGetValue(k, out var im))
+            var endedRooms = new Dictionary<uint, double>();
+            foreach (var kv in _statusInMatch)
             {
+                if (searching.Contains(kv.Key)) continue;
+                var am = _statusMeta.TryGetValue(kv.Key, out var m) ? m.AmId : 0;
+                if (am == 0) continue;
                 double? ended;
                 try { ended = MatchEndedAt(am); } catch (Exception) { ended = null; }
-                // still online (results / continue screen); the "seen" time moves to when the match ended
-                if (ended is double e && e > im.At) { _statusInMatch.Remove(k); _statusSeen[k] = Math.Max(e, _statusSeen.TryGetValue(k, out var s0) ? s0 : 0); }
+                if (ended is double e && e > kv.Value.At)
+                    endedRooms[kv.Value.Room] = endedRooms.TryGetValue(kv.Value.Room, out var was) ? Math.Max(was, e) : e;
             }
-            if (CardIn is null) continue;
-            bool? cardIn;
-            try { cardIn = CardIn(am, now); } catch (Exception) { cardIn = null; }
-            if (cardIn == false) { _statusSeen.Remove(k); _statusInMatch.Remove(k); }
+            foreach (var (room, at) in endedRooms) ClearInMatchRoom(room, at);
+        }
+
+        if (CardIn is not null)
+        {
+            foreach (var k in _statusSeen.Keys.Concat(_statusInMatch.Keys).Distinct().ToList())
+            {
+                if (searching.Contains(k)) continue;
+                var am = _statusMeta.TryGetValue(k, out var m) ? m.AmId : 0;
+                if (am == 0) continue;
+                bool? cardIn;
+                try { cardIn = CardIn(am, now); } catch (Exception) { cardIn = null; }
+                if (cardIn == false) { _statusSeen.Remove(k); _statusInMatch.Remove(k); }
+            }
+        }
+
+        // nameless leftover (no wire pilot id) after a grace; mid-match fresh nameless rows stay
+        if (InMatchNoPresenceGrace > 0)
+        {
+            foreach (var k in _statusInMatch.Where(kv =>
+                         !searching.Contains(kv.Key)
+                         && now - kv.Value.At >= InMatchNoPresenceGrace
+                         && (!_statusMeta.TryGetValue(kv.Key, out var m) || m.AmId == 0))
+                         .Select(kv => kv.Key).ToList())
+                _statusInMatch.Remove(k);
         }
     }
 

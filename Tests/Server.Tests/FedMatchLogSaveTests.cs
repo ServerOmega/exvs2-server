@@ -302,6 +302,35 @@ public sealed class FedMatchLogSaveTests : IDisposable
         Assert.Equal(1, node.Watch.ClaimsNotInRecord);
     }
 
+    [Fact]
+    public void ResultClaimEndpoint_AcceptsARemappedTagTeamPilot_AndStillRefusesAStray()
+    {
+        // [2026-11-23 result-fixes] the LA cab is listed as Taipei/{pilot} in the record; the cab still posts to LA
+        var node = Node();
+        var on = new CardServerConfig();
+        on.Federation.MatchLog.Enabled = true;
+        var c = new ServerInfinite.Controllers.ResultClaimController(Options.Create(on), node);
+        var room = FedRoom(40);
+        var self = node.Watch!.SelfId;
+        const string teamHome = "srv1-taipeitaipetaipeitai";
+        node.Watch.OnRecord(new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "exvs2.match-record", ["v"] = 1, ["matchId"] = $"{self}/{room}/o2", ["host"] = self, ["roomId"] = room, ["world"] = 14,
+            ["committedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            ["sides"] = new System.Text.Json.Nodes.JsonArray(
+                new System.Text.Json.Nodes.JsonObject { ["team"] = 0, ["gids"] = new System.Text.Json.Nodes.JsonArray($"{teamHome}/7000001", $"{teamHome}/7000002") },
+                new System.Text.Json.Nodes.JsonObject { ["team"] = 1, ["gids"] = new System.Text.Json.Nodes.JsonArray("srv1-peerpeerpeerpeerpe/9000001", "srv1-peerpeerpeerpeerpe/9000002") }),
+        });
+        node.Watch.Pump();
+        Assert.Contains("watched = True", Body(c.Post(new() { PilotId = 7_000_001, RoomId = room, Outcome = "win" })));
+        var refused = c.Post(new() { PilotId = 7_000_009, RoomId = room, Outcome = "win" });
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>(refused);
+        Assert.Contains("not-in-match", Body(refused));
+        node.Watch.Pump();
+        Assert.Equal(1, node.Watch.ClaimsLocal);
+        Assert.Equal(1, node.Watch.ClaimsNotInRecord);
+    }
+
     private static string Body(Microsoft.AspNetCore.Mvc.IActionResult r) =>
         ((Microsoft.AspNetCore.Mvc.ObjectResult)r).Value?.ToString() ?? "";
 }

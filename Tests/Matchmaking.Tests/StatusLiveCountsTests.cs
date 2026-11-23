@@ -184,4 +184,22 @@ public class StatusLiveCountsTests
         Assert.DoesNotContain("SIM-0", names);
         Assert.DoesNotContain("SIM-1", names);
     }
+
+    [Fact]
+    public void One_reported_result_clears_every_in_match_seat_in_that_room()
+    {
+        // [2026-11-23 result-fixes] a remapped tag-team partner never talks to the team-home server; one teammate's
+        // result must clear the leftover nameless in-match seat too
+        var mm = New();
+        var es = Enumerable.Range(0, 4).Select(_ => Entry()).ToList();
+        es.ForEach(e => mm.Entry(e, 0));
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        Assert.Equal(4, mm.GetStatusCounts(2).InMatch);
+        mm.MatchEndedAt = p => p == es[0].Myplayer.BanapassportAmId ? 50 : null;
+        var c = mm.GetStatusCounts(51);
+        Assert.Equal(0, c.InMatch);
+        Assert.Equal(0, c.Matches);
+        Assert.Equal(4, c.Online);
+    }
+
 }

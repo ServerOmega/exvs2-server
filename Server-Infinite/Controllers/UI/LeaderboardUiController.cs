@@ -111,5 +111,12 @@ public class LeaderboardUiController : BaseController<LeaderboardUiController>
             Rank = r.Rank, Name = r.Name, Hidden = r.Hidden, ClassId = r.ClassId, Grade = r.Grade, Rate = r.Rate,
             Wins = r.Wins, Losses = r.Losses, Matches = r.Matches, WinRate = r.WinRate, TopSuitId = r.TopSuitId,
         }).ToList(),
+        ShowProvisional = p.ShowProvisional,
+        ProvisionalCount = p.ProvisionalCount,
+        Provisional = p.Provisional.Select(r => new GlobalLeaderboardRowDto
+        {
+            Rank = r.Rank, Name = r.Name, Hidden = r.Hidden, ClassId = r.ClassId, Grade = r.Grade, Rate = r.Rate,
+            Wins = r.Wins, Losses = r.Losses, Matches = r.Matches, WinRate = r.WinRate, TopSuitId = r.TopSuitId,
+        }).ToList(),
     };
 }

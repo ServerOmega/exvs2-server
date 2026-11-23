@@ -42,6 +42,16 @@ try
     // exvs2-lobbies 2026-11-18: --no-browser (don't open /setup in the browser) isn't a configuration key.
     var (cliArgs, noBrowserFlag) = ServerInfinite.Operator.SetupBrowser.StripFlag(args);
     var builder = WebApplication.CreateBuilder(cliArgs);
+
+    // [2026-11-23 result-fixes] presence posts can stall on a slow cab / Wi-Fi link; the default min body rate
+    // (240 B/s, 5s grace) was 500-ing /tag/presence mid-match. Relax it; do not disable the other limits.
+    builder.WebHost.ConfigureKestrel(k =>
+    {
+        k.Limits.MinRequestBodyDataRate = new Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate(
+            bytesPerSecond: 80, gracePeriod: TimeSpan.FromSeconds(30));
+        k.Limits.MinResponseDataRate = new Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate(
+            bytesPerSecond: 80, gracePeriod: TimeSpan.FromSeconds(30));
+    });
     
     const string configurationsDirectory = "Configurations";
     builder.Configuration.AddJsonFile($"{configurationsDirectory}/kestrel.json", optional: false)
@@ -302,6 +312,7 @@ try
             AcceptSubmissions = lb.Enabled && lb.AcceptSubmissions,
             Region = lb.RegionName ?? "",
             MinMatches = Math.Max(1, lb.MinMatches),
+            ShowProvisional = lb.ShowProvisional,
             MaxRows = Math.Clamp(lb.MaxRows, 1, 1000),
             MinSubmitInterval = TimeSpan.FromSeconds(Math.Max(0, lb.MinSubmitIntervalSeconds)),
             MaxEntriesPerSubmit = Math.Max(1, lb.MaxEntriesPerSubmit),
@@ -337,11 +348,20 @@ try
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.Leaderboards.LeaderboardSubmitter>());
     builder.Services.AddSingleton(sp =>
     {
-        var mm = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching;
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var mm = cfg.OnlineMatching;
         var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Matchmaker");
         var alloc = sp.GetRequiredService<ServerInfinite.Matchmaking.INodeIdAllocator>();
         var invites = sp.GetRequiredService<ServerInfinite.Matchmaking.TagInviteStore>();
-        return new ServerInfinite.Matchmaking.Matchmaker(mm.FillAfterSeconds, mm.AllowPartialRooms,
+        var fill = ServerInfinite.Federation.FederationFillPolicy.PreferCrossServerHumans(
+            mm.FillAfterSeconds, cfg.Federation.Enabled && cfg.Federation.SharedQueues, cfg.Federation.CrossServerAfterSeconds, out var raised);
+        if (raised)
+        {
+            logger.LogWarning("Federation: raising FillAfterSeconds from {Was}s to {Fill}s so CrossServerAfterSeconds ({Cross}s) can offer humans before a CPU fill",
+                mm.FillAfterSeconds, fill, cfg.Federation.CrossServerAfterSeconds);
+            mm.FillAfterSeconds = fill;
+        }
+        return new ServerInfinite.Matchmaking.Matchmaker(fill, mm.AllowPartialRooms,
             mm.SoftAttributeWaitSeconds, mm.ShuffleSeed)
         {
             Invites = invites,
@@ -640,7 +660,8 @@ try
             string.IsNullOrEmpty(config.Federation.PublicUrl) ? "-" : "set");
         if (fedNode.SharedQueues && config.Federation.CrossServerAfterSeconds >= config.OnlineMatching.FillAfterSeconds)
             Log.Warning("Federation: CrossServerAfterSeconds ({Cross}s) >= OnlineMatching.FillAfterSeconds ({Fill}s): team-world solos " +
-                        "get their CPU-filled room before they are offered to peers (1on1 and tag pairs still go cross-server)",
+                        "get their CPU-filled room before they are offered to peers (1on1 and tag pairs still go cross-server). " +
+                        "Raise FillAfterSeconds above CrossServerAfterSeconds (code default is 15 vs 10), or remove a lower override.",
                 config.Federation.CrossServerAfterSeconds, config.OnlineMatching.FillAfterSeconds);
     }
     var inviteUrl = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(config.OnlineTag.InviteUrl, config.OnlineMatching.MatchUrl);

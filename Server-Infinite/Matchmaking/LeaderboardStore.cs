@@ -122,6 +122,11 @@ public sealed class LeaderboardPage
     public int Ranked { get; set; }
     public DateTime? UpdatedUtc { get; set; }
     public List<LeaderboardRow> Rows { get; set; } = new();
+    /// <summary>[2026-11-23 result-fixes] Players with at least one match but fewer than <see cref="MinMatches"/>,
+    /// when <see cref="ShowProvisional"/> is on. Ranked <see cref="Rows"/> are unchanged.</summary>
+    public bool ShowProvisional { get; set; }
+    public int ProvisionalCount { get; set; }
+    public List<LeaderboardRow> Provisional { get; set; } = new();
 }
 
 /// <summary>
@@ -151,6 +156,7 @@ public sealed class LeaderboardStore
     public bool AcceptSubmissions { get; set; } = true;
     public string Region { get; set; } = "";
     public int MinMatches { get; set; } = 5;
+    public bool ShowProvisional { get; set; } = true;
     public int MaxRows { get; set; } = 100;
     public TimeSpan MinSubmitInterval { get; set; } = TimeSpan.FromSeconds(20);
     public int MaxEntriesPerSubmit { get; set; } = 2000;
@@ -316,6 +322,47 @@ public sealed class LeaderboardStore
                     WinRate = st.Matches == 0 ? 0 : Math.Round(100.0 * st.Wins / st.Matches, 1),
                     TopSuitId = st.TopSuitId,
                 });
+            }
+            page.ShowProvisional = ShowProvisional;
+            if (ShowProvisional)
+            {
+                var under = _rows.Values
+                    .Select(r => (Row: r, Stats: Pick(r, b)))
+                    .Select(x => (x.Row, Stats: gate is null || x.Stats is null ? x.Stats : gate.Publish(x.Row.ServerId, x.Row.Key, b, x.Stats)))
+                    .Where(x => x.Stats != null && x.Stats.Matches > 0 && x.Stats.Matches < min)
+                    .Select(x => (x.Row, Stats: x.Stats!))
+                    .ToList();
+                var orderedUnder = LeaderboardBoards.IsClass(b)
+                    ? under.OrderByDescending(x => x.Stats.ClassId)
+                        .ThenByDescending(x => x.Stats.Rate)
+                        .ThenByDescending(x => Wilson(x.Stats.Wins, x.Stats.Matches))
+                        .ThenByDescending(x => x.Stats.Matches)
+                    : under.OrderByDescending(x => Wilson(x.Stats.Wins, x.Stats.Matches))
+                        .ThenByDescending(x => x.Stats.Wins)
+                        .ThenByDescending(x => x.Stats.Matches);
+                var underList = orderedUnder.ThenBy(x => x.Row.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(x => x.Row.Key, StringComparer.Ordinal)
+                    .ToList();
+                page.ProvisionalCount = underList.Count;
+                var pr = 0;
+                foreach (var (row, st) in underList.Take(take))
+                {
+                    pr++;
+                    page.Provisional.Add(new LeaderboardRow
+                    {
+                        Rank = pr,
+                        Name = row.Hidden || string.IsNullOrEmpty(row.Name) ? null : row.Name,
+                        Hidden = row.Hidden,
+                        ClassId = st.ClassId,
+                        Grade = st.Grade,
+                        Rate = MathF.Round(st.Rate, 1),
+                        Wins = st.Wins,
+                        Losses = st.Losses,
+                        Matches = st.Matches,
+                        WinRate = st.Matches == 0 ? 0 : Math.Round(100.0 * st.Wins / st.Matches, 1),
+                        TopSuitId = st.TopSuitId,
+                    });
+                }
             }
             return page;
         }

@@ -186,9 +186,36 @@ public sealed class FedResultWatch
 
     public const string NotInMatch = "not-in-match";
 
+    /// <summary>The wire pilot id in a gid ("{home}/{am_id}"), or 0 if it isn't a number.</summary>
+    public static uint PilotOfGid(string gid)
+    {
+        var i = gid.LastIndexOf('/');
+        return i >= 0 && uint.TryParse(gid.AsSpan(i + 1), out var v) ? v : 0;
+    }
+
+    /// <summary>
+    /// The seat in the record that this claim is for. Exact gid wins; otherwise a unique seat with the same wire
+    /// pilot id (a cab that continued into a cross-server tag team is listed under the team's home, but its Client
+    /// still claims with this matchmaker's prefix). Null = not in the record (or two seats share the pilot id).
+    /// </summary>
+    public static string? CanonicalGid(IEnumerable<string> gids, string requested)
+    {
+        if (string.IsNullOrEmpty(requested)) return null;
+        var hit = (string?)null;
+        var n = 0;
+        var pilot = PilotOfGid(requested);
+        foreach (var g in gids)
+        {
+            if (g == requested) return g;
+            if (pilot != 0 && PilotOfGid(g) == pilot) { hit = g; n++; }
+        }
+        return n == 1 ? hit : null;
+    }
+
     /// <summary>[2026-11-23 fed-release] Claim-time check: null = fine (or no record known yet), <see cref="NotInMatch"/> =
     /// the newest record of this room (any host for a home's own card servers; only ours for a peer's claim) doesn't have
-    /// this player, so the claim is refused instead of turning the whole match into a mismatch.</summary>
+    /// this player, so the claim is refused instead of turning the whole match into a mismatch.
+    /// [2026-11-23 result-fixes] A cab whose gid was remapped to the tag-team home is accepted under that seat.</summary>
     public string? CheckClaim(uint roomId, string gid, bool asHost = false)
     {
         if (roomId == 0 || gid.Length == 0) return null;
@@ -196,7 +223,7 @@ public sealed class FedResultWatch
         {
             var now = Now();
             var rec = FindRecord(SelfId, roomId, gid, now, anyHost: !asHost);
-            if (rec is null || rec.Gids.ContainsKey(gid)) return null;
+            if (rec is null || CanonicalGid(rec.Gids.Keys, gid) != null) return null;
             ClaimsNotInRecord++;
             return NotInMatch;
         }
@@ -268,16 +295,18 @@ public sealed class FedResultWatch
 
     private void AppendLocalClaim(LocalClaimWork c)
     {
-        var gid = $"{SelfId}/{c.Pilot}";
+        var requested = $"{SelfId}/{c.Pilot}";
         var now = Now();
+        var rec = FindRecord(SelfId, c.RoomId, requested, now, anyHost: true);
+        // [result-fixes] use the record's seat when this cab is listed under the tag-team home (same wire pilot id)
+        var gid = rec is null ? requested : CanonicalGid(rec.Gids.Keys, requested) ?? requested;
         if (_localClaims.TryGetValue((c.RoomId, gid), out var prev) && now - _localClaimAt[(c.RoomId, gid)] <= WindowSeconds)
         {
             if (prev == c.Outcome) { ClaimsDuplicate++; return; }   // a retried save: nothing new
             ClaimsConflicting++;                                    // a different outcome for the same seat: keep the evidence
         }
-        var rec = FindRecord(SelfId, c.RoomId, gid, now, anyHost: true);
         // [fed-release] a claim for a player who isn't in this room's record is refused (counted, not logged, not pending)
-        if (rec != null && !rec.Gids.ContainsKey(gid)) { ClaimsNotInRecord++; ClaimsRejected++; return; }
+        if (rec != null && CanonicalGid(rec.Gids.Keys, requested) is null) { ClaimsNotInRecord++; ClaimsRejected++; return; }
         var local = !ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(c.RoomId);
         var host = rec?.Host ?? (local ? SelfId : HostOfRoom?.Invoke(c.RoomId));
         var claim = new JsonObject
@@ -339,7 +368,7 @@ public sealed class FedResultWatch
 
     private Rec? FindRecord(string host, uint roomId, string gid, long at, bool anyHost = false) =>
         _records.Values.Where(r => r.RoomId == roomId && (anyHost || r.Host == host) && r.CommittedAt <= at + SkewSeconds && at - r.CommittedAt <= WindowSeconds * 2)
-            .OrderByDescending(r => r.Gids.ContainsKey(gid)).ThenByDescending(r => r.CommittedAt).FirstOrDefault();
+            .OrderByDescending(r => CanonicalGid(r.Gids.Keys, gid) != null).ThenByDescending(r => r.CommittedAt).FirstOrDefault();
 
     private void Attach(JsonObject claim, string entryHash, long now)
     {
@@ -364,6 +393,8 @@ public sealed class FedResultWatch
         if (rec.Final) return;
         rec.ClaimHashes.Add(entryHash);
         var outcome = (string?)claim["outcome"] ?? "";
+        // [result-fixes] map a remapped tag-team seat (same wire pilot, team-home prefix) onto the record gid
+        gid = CanonicalGid(rec.Gids.Keys, gid) ?? gid;
         // [fed-release] a player who isn't in the record: refused at claim time when we can tell (CheckClaim); one that still
         // gets here (sent before the record arrived) is counted but never decides the match, so a stray or griefing claim
         // can't hold back the four cabs who really played
@@ -516,8 +547,12 @@ public sealed class FedResultWatch
             _ => reasons.Count > 0 ? "mismatch:" + reasons[0] : "mismatch",
         };
         var matchId = (string?)verdict["matchId"] ?? "";
-        Ledger.Decide(matchId, (uint?)verdict["roomId"] ?? 0, (long?)verdict["committedAt"] ?? Now(),
-            gids.Where(g => HomeOfGid(g) == SelfId), outcomes, why, _records.TryGetValue(matchId, out var rec) ? rec.World : 0);
+        var roomId = (uint?)verdict["roomId"] ?? 0;
+        // [result-fixes] a remapped tag-team seat is logged under the team-home gid, but the claim and the card's
+        // snapshot live on this matchmaker (the cab's real home). Count it as ours when we took the local claim.
+        var ours = gids.Where(g => HomeOfGid(g) == SelfId || _localClaims.ContainsKey((roomId, g)));
+        Ledger.Decide(matchId, roomId, (long?)verdict["committedAt"] ?? Now(),
+            ours, outcomes, why, _records.TryGetValue(matchId, out var rec) ? rec.World : 0);
     }
 
     private readonly HashSet<string> _peerVerdicts = new(StringComparer.Ordinal);
