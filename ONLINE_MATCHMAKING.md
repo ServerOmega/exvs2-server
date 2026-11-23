@@ -879,6 +879,44 @@ while probes run), `MaxPairRttMs` 0. With `ConnectionFilter.Enabled` false the p
 region preference needs federation (home-server region). Rank: presence has the card's class, but no skill rating
 the server could honestly filter on; not invented.
 
+### Ping tiebreak (2026-11-23, branch `feature/ping-tiebreak`)
+
+Before this, ping was only a pass/fail filter (connection type, bars, region, `MaxPairRttMs`, the cross-server pair
+estimate). Now, **among rooms that pass every filter**, the matchmaker prefers the room with the lower estimated **worst
+pair ping**. Order of preference for a 4-player room:
+
+1. all-human before rooms with a CPU-partner team;
+2. same soft flag (veteran / win-rate) before mixed flags; ranked: level fairness (smallest spread, most even split);
+3. **lower ping bucket** (new);
+4. queue order (FIFO); casual: a random split among the same four.
+
+- **Estimate:** A's median RTT to its matchmaker + B's + the server-to-server hop when they're on different servers,
+  exactly the cross-server filter's pair estimate (a team counts as its worst member). Room score = worst pair.
+- **Buckets** (`PingTiebreakBucketMs`, default 20): `floor(worst / bucket)`. Rooms in the same bucket keep queue order,
+  so a few ms never beat fairness.
+- **Unknown RTT is neutral:** a pair with no estimate (old Client, no probes yet, unknown hop) is left out of the
+  room's worst pair; a room with no known pair is bucket 0. It is never treated as the worst.
+- **Starvation cap** (`PingTiebreakMaxWaitSeconds`, default 30, 0 = no cap): a room holding a unit that has searched
+  that long scores bucket 0, so that unit is matched in plain FIFO order again. Remote tickets count their home wait.
+- **1on1 / pair worlds:** the earliest compatible partner in the lowest bucket (same cap).
+- **Cross-server:** the same score picks the remote tickets for a hosted cross room, and the nearest remote for 1on1 /
+  pair worlds.
+- Local RTTs are measured only while the link probes run (`ConnectionFilter.Enabled` + `Probe.Enabled`); with them off,
+  local players are "unknown" (neutral) and only peers' tickets carry RTTs. The switch itself doesn't need `Enabled`.
+- Note: rooms form as soon as four compatible searches exist, so the tiebreak only matters when more than one valid room
+  is open at once (filters / bands releasing several searches together, cross-server ticket batches, busy queues).
+- Log: `ping-tiebreak: room [...] (bucket N) over FIFO [...]` / `ping-tiebreak: node=X paired with node=Y ...` when it
+  changed the pick.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `PingTiebreak` | `true` | prefer lower ping among valid rooms |
+| `PingTiebreakBucketMs` | `20` | 1–500 in the operator panel |
+| `PingTiebreakMaxWaitSeconds` | `30` | 0 = no cap; 0–3600 in the operator panel |
+
+The operator panel (Settings > Connection filter) has the switch and both numbers; like the rest of `ConnectionFilter`
+they need a matchmaker restart.
+
 Operator UI: Settings → Connection filter and setup step "Connection filter" (restart needed).
 
 

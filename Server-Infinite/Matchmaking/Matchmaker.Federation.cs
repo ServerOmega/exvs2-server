@@ -304,7 +304,7 @@ public sealed partial class Matchmaker
                 {
                     foreach (var a in bucket.Where(u => u.Remote == null))
                     {
-                        var b = bucket.FirstOrDefault(u => u.Remote != null && Compatible(a, u, now));
+                        var b = PingPick(a, bucket.Where(u => u.Remote != null), now, u => Compatible(a, u, now));   // [ping tiebreak]
                         if (b == null) continue;
                         if (a.OneOnOne)
                         {
