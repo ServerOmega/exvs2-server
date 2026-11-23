@@ -18,7 +18,11 @@ public sealed class RemoteTicket
 
 /// <summary>[federation] One search ticket this server exports to its peers (no card data: the EntryMatching the
 /// cabinet sent, its wait, and the home's connection view of each player).</summary>
-public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null);
+public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null)
+{
+    /// <summary>[2026-11-23 room federation] A search in another server's custom room: sent to that home only.</summary>
+    public string? OnlyTo { get; init; }
+}
 
 /// <summary>[federation] A ticket as received from a peer (already parsed).</summary>
 public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null);
@@ -42,6 +46,8 @@ public sealed class CrossProposal
     public string Reason = "";
     /// <summary>(team, gid) per human for the signed match record; gid = "{homeServerId}/{wire am_id}".</summary>
     public List<(uint Team, string Gid)> Sides = new();
+    /// <summary>[room federation] Custom room this match is for (0 = a public-queue cross match).</summary>
+    public long CustomRoomId;
 }
 
 public enum ReserveAnswer { Ack, Gone, Matched, Reserved }
@@ -75,6 +81,19 @@ public sealed partial class Matchmaker
     public double FedProposalTimeout { get; set; } = 15;
     public int FedMaxRemotePerHome { get; set; } = 400;
 
+    // ---- [2026-11-23 room federation] custom rooms across servers ----
+    /// <summary>Custom rooms work across peers: a search in a room is matched on the room's home server (the server
+    /// whose wire block is in the room id), with the normal cross-server offer / commit. Needs <see cref="FedEnabled"/>.</summary>
+    public bool FedRooms { get; set; } = true;
+    /// <summary>Room id -> the peer that keeps that room, when it is another server's room and that peer can be reached
+    /// now (null = our own room, an older single-server id, an unknown block, or the home is down).</summary>
+    public Func<long, string?>? FedRoomHome { get; set; }
+    /// <summary>Home side: is this one of our rooms and open now? (null = any id with our block counts as open)</summary>
+    public Func<long, bool>? FedRoomOpenHere { get; set; }
+    /// <summary>True when this server can reach that peer now (room tickets: the room's home always hosts).</summary>
+    public Func<string, bool>? FedReach { get; set; }
+    public int FedRoomTicketsIn, FedRoomTicketsOut, FedRoomRooms, FedRoomGone, FedRoomFallbacks;
+
     public int FedProposed, FedCommitted, FedAborted, FedHomeCommits, FedYields;
 
     private readonly Dictionary<(string Home, string Ticket), Unit> _remote = new();
@@ -98,6 +117,51 @@ public sealed partial class Matchmaker
     public static bool IsFedRoomId(uint roomId) => (roomId & 0x80000000u) != 0;
 
     private static bool IsCrossPair(Unit a, Unit b) => a.Remote != null || b.Remote != null;
+
+    /// <summary>[room federation] One of this server's own federated rooms (our block in the id).</summary>
+    public bool IsOwnFedRoom(long roomId) =>
+        FedEnabled && FedRooms && FedRoomBlock > 0 && CustomRoomStore.BlockOfRoom(roomId) == (FedRoomBlock & 0xFFFu);
+
+    /// <summary>[room federation] The peer to send this local search to (its custom room lives there), or null.</summary>
+    private string? ForwardHome(Unit u, double now)
+    {
+        if (!FedEnabled || !FedRooms || u.Remote != null || u.CustomRoomId <= 0 || u.RoomGone || !IsCustomRoomWorld(u.World)) return null;
+        var block = CustomRoomStore.BlockOfRoom(u.CustomRoomId);
+        if (block == 0 || block == (FedRoomBlock & 0xFFFu)) return null;
+        string? home = null;
+        try { home = FedRoomHome?.Invoke(u.CustomRoomId); } catch (Exception) { }
+        if (home == null)
+        {
+            if (!u.RoomHomeDownLogged)
+            {
+                u.RoomHomeDownLogged = true;
+                FedRoomFallbacks++;
+                Log?.Invoke($"ROOM-FED room={u.CustomRoomId} nodes=[{string.Join(",", u.NodeIds)}]: the room's home (block {block}) is not a " +
+                            "reachable peer; searching on this server only");
+            }
+            return null;
+        }
+        if (u.RoomHomeDownLogged) { u.RoomHomeDownLogged = false; Log?.Invoke($"ROOM-FED room={u.CustomRoomId} nodes=[{string.Join(",", u.NodeIds)}]: home {Short(home)} reachable again"); }
+        return home;
+    }
+
+    /// <summary>[room federation] A local search that waits for its room's home server (never matched here).</summary>
+    private bool IsForwarded(Unit u, double now) => ForwardHome(u, now) != null;
+
+    /// <summary>[room federation] The home said these tickets' room is closed (expired, reset, or closed by its owner):
+    /// they stop going to the home and search on this server only, like a room before federation.</summary>
+    public void FedRoomsGone(string home, IEnumerable<string> ticketIds)
+    {
+        lock (_gate)
+            foreach (var t in ticketIds)
+                if (_exported.TryGetValue(t, out var u) && !u.RoomGone && u.Room == null)
+                {
+                    u.RoomGone = true;
+                    FedRoomGone++;
+                    Log?.Invoke($"ROOM-FED room={u.CustomRoomId} nodes=[{string.Join(",", u.NodeIds)}]: closed on its home {Short(home)} " +
+                                "(expired, daily reset or closed); searching on this server only");
+                }
+    }
 
     private static string HomeOf(Unit u, string self) => u.Remote?.Home ?? self;
 
@@ -166,10 +230,18 @@ public sealed partial class Matchmaker
 
     private bool FedEligibleLocal(Unit u, double now) =>
         u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
-        now - u.Created >= CrossAfterSeconds && !IsQuarantinedUnit(u, now) && !Lagging(u, now) && u.Clients.All(Unit.IsHuman) &&
-        !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&
-        !(u.Pair && u.World == OnlineTagWorld && u.Attr2 == 0 && u.TagCodes.Length == 0) &&
-        !(u.Pair && u.Slots > 1) && !(u.OneOnOne && u.Slots > 1);
+        !IsQuarantinedUnit(u, now) && !Lagging(u, now) && u.Clients.All(Unit.IsHuman) &&
+        (FedRoomUnit(u, now) ||
+         (now - u.Created >= CrossAfterSeconds &&
+          !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&
+          !(u.Pair && u.World == OnlineTagWorld && u.Attr2 == 0 && u.TagCodes.Length == 0) &&
+          !(u.Pair && u.Slots > 1) && !(u.OneOnOne && u.Slots > 1)));
+
+    /// <summary>[room federation] A search in a federated custom room: ours (matched here with peers' tickets for it) or
+    /// a reachable peer's (sent there). No local-first wait: a room is one bucket wherever its players are.</summary>
+    private bool FedRoomUnit(Unit u, double now) =>
+        u.CustomRoomId > 0 && IsCustomRoomWorld(u.World) && !u.Pair && !(u.OneOnOne && u.Slots > 1) &&
+        (IsOwnFedRoom(u.CustomRoomId) || IsForwarded(u, now));
 
     // ================= home side: export =================
 
@@ -183,6 +255,12 @@ public sealed partial class Matchmaker
             foreach (var u in _queue)
             {
                 if (!FedEligibleLocal(u, now)) continue;
+                string? onlyTo = null;
+                if (u.CustomRoomId > 0 && IsCustomRoomWorld(u.World))
+                {
+                    onlyTo = ForwardHome(u, now);
+                    if (onlyTo == null) continue;   // our own room: matched here, never sent out
+                }
                 if (u.FedTicketId == null)
                 {
                     u.FedTicketId = Guid.NewGuid().ToString("N");
@@ -196,7 +274,7 @@ public sealed partial class Matchmaker
                 using var ms = new MemoryStream();
                 ProtoBuf.Serializer.Serialize(ms, u.Entry!);
                 list.Add(new FedTicketOut(u.FedTicketId, ms.ToArray(), Math.Round(now - u.Created, 1), conns,
-                    u.TagCodes.Select(FedTagHash).ToArray(), UnitProfiles(u, now)));
+                    u.TagCodes.Select(FedTagHash).ToArray(), UnitProfiles(u, now)) { OnlyTo = onlyTo });
             }
             foreach (var k in _exported.Where(kv => !_queue.Contains(kv.Value) && kv.Value.Room == null).Select(kv => kv.Key).ToList())
                 _exported.Remove(k);
@@ -209,7 +287,7 @@ public sealed partial class Matchmaker
     /// <summary>Replace the set of tickets from <paramref name="home"/> (tickets held by an offer stay until it ends).
     /// <paramref name="wireBlock"/> &gt; 0: every am_id must be in that server's block (no impersonating another
     /// server's players). Returns how many were accepted.</summary>
-    public int IngestTickets(string home, IReadOnlyList<FedTicketIn> tickets, double now, int wireBlock)
+    public int IngestTickets(string home, IReadOnlyList<FedTicketIn> tickets, double now, int wireBlock, ICollection<string>? roomGone = null)
     {
         var accepted = 0;
         lock (_gate)
@@ -234,7 +312,24 @@ public sealed partial class Matchmaker
                 try { u = Unit.From(e, now); } catch (Exception) { continue; }
                 u.OneOnOne = !u.Pair && OneOnOneWorlds.Contains(u.World);
                 if (u.Pair && u.Slots > 1 || u.OneOnOne && u.Slots > 1) continue;
-                if (IsCustomRoomWorld(u.World) || InStoreWorlds.Contains(u.World) || u.World == 17 || !u.Clients.All(Unit.IsHuman)) continue;
+                if (IsCustomRoomWorld(u.World))
+                {
+                    // [room federation] a peer's search in one of OUR rooms (its id carries our block): matched here. Any
+                    // other room id is refused (not ours to host). A room that closed tells the sender (roomGone).
+                    if (u.CustomRoomId <= 0 || !IsOwnFedRoom(u.CustomRoomId) || u.Pair || !u.Clients.All(Unit.IsHuman)) continue;
+                    var open = true;
+                    try { open = FedRoomOpenHere?.Invoke(u.CustomRoomId) ?? true; } catch (Exception) { open = false; }
+                    if (!open) { roomGone?.Add(t.TicketId); continue; }
+                    if (!u.OneOnOne && CustomRoomFesRule != null)
+                    {
+                        uint? fes = null;
+                        try { fes = CustomRoomFesRule(u.CustomRoomId); } catch (Exception) { }
+                        if (fes is uint f && CustomRoomLimits.IsOneOnOneFes(f)) u.OneOnOne = true;
+                    }
+                    if (u.OneOnOne && u.Slots > 1) continue;
+                    if (!_remote.ContainsKey((home, t.TicketId))) FedRoomTicketsIn++;
+                }
+                else if (InStoreWorlds.Contains(u.World) || u.World == 17 || !u.Clients.All(Unit.IsHuman)) continue;
                 if (u.Clients.Count != u.Players.Count) continue;
                 // Who may a peer speak for? Its own cards, and cards from card servers that are nobody's peer (a public
                 // matchmaker serves cabs whose cards live on their own AIO server). Never our cards or another peer's:
@@ -290,21 +385,27 @@ public sealed partial class Matchmaker
         while (made && guard++ < 64)
         {
             made = false;
-            var locals = _queue.Where(u => FedEligibleLocal(u, now)).ToList();
-            if (locals.Count == 0) return;
-            var remotes = _remote.Values.Where(u => u.Reserved == null && u.Remote!.ExpiresAt > now &&
-                                                    (FedMayHostWith?.Invoke(u.Remote.Home) ?? true)).ToList();
+            // [room federation] searches waiting for another server's room are never matched here
+            var locals = _queue.Where(u => FedEligibleLocal(u, now) && !IsForwarded(u, now)).ToList();
+            // a peer's ticket for one of OUR rooms: this server hosts it whatever the id order (the room's home hosts)
+            bool Hostable(Unit u) => u.CustomRoomId > 0 && IsCustomRoomWorld(u.World)
+                ? IsOwnFedRoom(u.CustomRoomId) && (FedReach?.Invoke(u.Remote!.Home) ?? true)
+                : FedMayHostWith?.Invoke(u.Remote!.Home) ?? true;
+            var remotes = _remote.Values.Where(u => u.Reserved == null && u.Remote!.ExpiresAt > now && Hostable(u)).ToList();
             if (remotes.Count == 0) return;
+            if (locals.Count == 0 && !remotes.Any(u => u.CustomRoomId > 0)) return;
             foreach (var bucket in locals.Concat(remotes).GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key)
                          .Select(g => g.OrderBy(u => u.Created).ThenBy(u => u.Remote == null ? 0 : 1).ToList()))
             {
-                if (!bucket.Any(u => u.Remote == null) || !bucket.Any(u => u.Remote != null)) continue;
+                // a room of ours may be all peers' players (nobody from here): any member can anchor the room
+                var roomBucket = bucket[0].CustomRoomId > 0 && IsOwnFedRoom(bucket[0].CustomRoomId);
+                if (!bucket.Any(u => u.Remote != null) || (!roomBucket && !bucket.Any(u => u.Remote == null))) continue;
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
                 if (bucket[0].OneOnOne || bucket[0].Pair)
                 {
-                    foreach (var a in bucket.Where(u => u.Remote == null))
+                    foreach (var a in bucket.Where(u => u.Remote == null || roomBucket))
                     {
-                        var b = bucket.FirstOrDefault(u => u.Remote != null && Compatible(a, u, now));
+                        var b = bucket.FirstOrDefault(u => !ReferenceEquals(u, a) && (u.Remote != null || a.Remote != null) && Compatible(a, u, now));
                         if (b == null) continue;
                         if (a.OneOnOne)
                         {
@@ -327,10 +428,10 @@ public sealed partial class Matchmaker
                 {
                     foreach (var ignoreSoft in new[] { false, true })
                     {
-                        foreach (var a in bucket.Where(u => u.Remote == null))
+                        foreach (var a in bucket.Where(u => u.Remote == null || roomBucket))
                         {
                             var pool = bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft)).Take(PoolMax).ToList();
-                            if (!pool.Any(u => u.Remote != null)) continue;
+                            if (a.Remote == null && !pool.Any(u => u.Remote != null)) continue;
                             var sides = BestRoom(a, pool, idx, now, false, ignoreSoft);
                             if (sides == null) continue;
                             var all = sides.Value.Item1.Concat(sides.Value.Item2).ToList();
@@ -382,9 +483,14 @@ public sealed partial class Matchmaker
         _proposals[p.OfferId] = p;
         _newProposals.Enqueue(p);
         FedProposed++;
+        if (units[0].CustomRoomId > 0 && IsCustomRoomWorld(units[0].World))
+        {
+            p.CustomRoomId = units[0].CustomRoomId;
+            FedRoomRooms++;
+        }
         string D(Unit u) => $"{(u.IsTeam ? "T" : "S")}[{string.Join(",", u.NodeIds)}]@{Short(HomeOf(u, FedSelfId))}";
         Log?.Invoke($"XMATCH-OFFER offer={p.OfferId[..8]} room={p.RoomId} {p.WorldName} {string.Join(" + ", units.Select(D))} " +
-                    $"homes={string.Join(",", p.Homes.Keys.Select(Short))}");
+                    $"homes={string.Join(",", p.Homes.Keys.Select(Short))}{(p.CustomRoomId > 0 ? $" custom_room={p.CustomRoomId}" : "")}");
     }
 
     /// <summary>Proposals made since the last call (the federation node sends their offers) and own proposals that were

@@ -16,6 +16,7 @@
     <Compile Include="..\..\Server-Infinite\Federation\FedMatchLog.cs" Link="Federation\FedMatchLog.cs" />
     <Compile Include="..\..\Server-Infinite\Federation\FedResultWatch.cs" Link="Federation\FedResultWatch.cs" />
     <Compile Include="..\..\Server-Infinite\Federation\FederationFillPolicy.cs" Link="Federation\FederationFillPolicy.cs" />
+    <Compile Include="..\..\Server-Infinite\Federation\FedRooms.cs" Link="Federation\FedRooms.cs" />
     <Compile Include="..\..\Server-Infinite\Models\Config\FederationConfigurations.cs" Link="Config\FederationConfigurations.cs" />
     <Compile Include="..\..\Server-Infinite\Proto\Match.cs" Link="Proto\Match.cs" />
     <Compile Include="..\..\Server-Infinite\Proto\Game.cs" Link="Proto\Game.cs" />

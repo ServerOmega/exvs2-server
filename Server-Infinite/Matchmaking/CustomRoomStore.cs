@@ -62,6 +62,13 @@ public sealed class CustomRoom
     /// <summary>Closing time (LoadRoom end_date, matching_tag.end_date). The room is removed then.</summary>
     public DateTime ExpiresUtc { get; set; }
 
+    /// <summary>[2026-11-23 room federation] Display name of the server that keeps this room (its "home"). Null on a
+    /// single-server registry. Rooms made with federation on carry the home's wire block in <see cref="RoomId"/>
+    /// (<see cref="CustomRoomStore.BlockOfRoom"/>), so any peer can tell where to send a search for it.</summary>
+    public string? HomeServer { get; set; }
+    /// <summary>[room federation] Federation id ("srv1-...") of the home server; null on a single-server registry.</summary>
+    public string? HomeServerId { get; set; }
+
     [JsonIgnore] public DateTime OpensUtc => StartUtc == default ? CreatedUtc : StartUtc;
     public bool IsOpenAt(DateTime utc) => OpensUtc <= utc && utc < ExpiresUtc;
 }
@@ -122,6 +129,22 @@ public enum CustomRoomStatus
     NotOwner = 6,
     /// <summary>The card is outside the room's class range (card-server check on join).</summary>
     NotAllowed = 7,
+    /// <summary>[room federation] The room lives on another server that did not answer (down or unreachable).
+    /// <see cref="CustomRoomResult.Error"/> says which. Older Clients show the error text.</summary>
+    HomeUnreachable = 8,
+}
+
+/// <summary>[room federation] This registry's membership of a room kept by another server (so the pilot's room list
+/// and LM pick still work here). The home stays the authority: this is a cache plus the home's id.</summary>
+public sealed class RemoteRoomRef
+{
+    public uint PilotId { get; set; }
+    public string Home { get; set; } = "";
+    public uint RoomId { get; set; }
+    public string Code { get; set; } = "";
+    public DateTime ExpiresUtc { get; set; }
+    /// <summary>Last copy the home sent (settings, members, hours).</summary>
+    public CustomRoom? Copy { get; set; }
 }
 
 /// <summary>Outcome of create / join / leave / register. <see cref="Room"/> is a copy. <see cref="Error"/> explains Invalid.</summary>
@@ -153,6 +176,19 @@ public sealed class CustomRoomStore
     private readonly Dictionary<string, CustomRoom> _byCode = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<uint, uint> _selected = new(); // pilot -> room id (LM RegisterRoom)
     private uint _nextRoomId = 1;
+    private readonly List<RemoteRoomRef> _remote = new();
+
+    /// <summary>[room federation] Room id = wire block (12 bits) &lt;&lt; 19 | a 19-bit sequence, always below 2^31 (a signed
+    /// 32-bit id on the cabinet stays positive). Ids below 2^19 are single-server rooms (block 0, the pre-federation ids).</summary>
+    public const int RoomSeqBits = 19;
+    public const uint RoomSeqMask = (1u << RoomSeqBits) - 1;
+    /// <summary>The home block a room id names (0 = single-server / older room id).</summary>
+    public static uint BlockOfRoom(long roomId) => roomId is > 0 and <= 0x7FFFFFFF ? (uint)(roomId >> RoomSeqBits) & 0xFFFu : 0;
+    /// <summary>[room federation] Wire block (OnlineTag.ServerId) put into new room ids; 0 = single-server ids (1, 2, 3 ...).
+    /// Read on every create, so it follows the server id once it is known.</summary>
+    public Func<uint> HomeBlock { get; set; } = () => 0;
+    /// <summary>[room federation] This server's name and federation id, stamped on room copies it hands out (null = off).</summary>
+    public Func<(string Id, string Name)?> HomeInfo { get; set; } = () => null;
 
     public Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
     public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Local;
@@ -180,7 +216,9 @@ public sealed class CustomRoomStore
                     _byCode[Normalize(r.Code)] = r;
                 }
             foreach (var kv in snap.Selected ?? new()) _selected[kv.Key] = kv.Value;
-            _nextRoomId = Math.Max(snap.NextRoomId, _byCode.Values.Select(r => r.RoomId).DefaultIfEmpty(0u).Max() + 1);
+            foreach (var x in snap.RemoteRooms ?? new())
+                if (x.PilotId != 0 && x.RoomId != 0 && x.Home.Length > 0) _remote.Add(x);
+            _nextRoomId = Math.Max(snap.NextRoomId, _byCode.Values.Select(r => r.RoomId & RoomSeqMask).DefaultIfEmpty(0u).Max() + 1);
         }
         catch (Exception)
         {
@@ -281,7 +319,7 @@ public sealed class CustomRoomStore
             var owner = TagInviteStore.CleanName(ownerName);
             var room = new CustomRoom
             {
-                RoomId = _nextRoomId++,
+                RoomId = NextId(),
                 Code = code,
                 Name = TagInviteStore.CleanName(o.Name),
                 OwnerPilotId = ownerPilotId,
@@ -313,8 +351,23 @@ public sealed class CustomRoomStore
             Persist();
             Log?.Invoke($"ROOM-CREATE id={room.RoomId} code={MaskCode(code)} owner={ownerPilotId} matching={room.MatchingType} " +
                         $"tag={room.TagType} limit={room.MemberLimit} fes={room.FesRuleType} rule={room.RuleType}");
-            return new(CustomRoomStatus.Ok, Clone(room));
+            return new(CustomRoomStatus.Ok, Own(room));
         }
+    }
+
+    /// <summary>Next free room id: the plain counter on a single-server registry, block + 19-bit sequence with federation.</summary>
+    private uint NextId()
+    {
+        var block = HomeBlock() & 0xFFFu;
+        if (block == 0) return _nextRoomId++;
+        for (var i = 0u; i <= RoomSeqMask; i++)
+        {
+            var seq = (_nextRoomId - 1) % RoomSeqMask + 1;   // 1 .. 2^19-1
+            _nextRoomId = seq + 1;
+            var id = (block << RoomSeqBits) | seq;
+            if (!_byCode.Values.Any(r => r.RoomId == id)) return id;
+        }
+        throw new InvalidOperationException("no free room id");
     }
 
     public CustomRoomResult Join(string code, uint pilotId, string? name = null)
@@ -332,16 +385,16 @@ public sealed class CustomRoomStore
                     room.MemberNames[pilotId] = clean;
                     Persist();
                 }
-                return new(CustomRoomStatus.Ok, Clone(room));
+                return new(CustomRoomStatus.Ok, Own(room));
             }
-            if (room.Members.Count >= room.MemberLimit) return new(CustomRoomStatus.Full, Clone(room));
+            if (room.Members.Count >= room.MemberLimit) return new(CustomRoomStatus.Full, Own(room));
             if (_byCode.Values.Count(r => r.Members.Contains(pilotId)) >= Math.Max(1, MaxRoomsPerPilot))
                 return new(CustomRoomStatus.TooManyRooms);
             room.Members.Add(pilotId);
             if (clean.Length > 0) room.MemberNames[pilotId] = clean;
             Persist();
             Log?.Invoke($"ROOM-JOIN id={room.RoomId} pilot={pilotId} members={room.Members.Count}");
-            return new(CustomRoomStatus.Ok, Clone(room));
+            return new(CustomRoomStatus.Ok, Own(room));
         }
     }
 
@@ -366,7 +419,7 @@ public sealed class CustomRoomStore
                 Log?.Invoke($"ROOM-LEAVE id={room.RoomId} pilot={pilotId}");
             }
             Persist();
-            return new(CustomRoomStatus.Ok, Clone(room));
+            return new(CustomRoomStatus.Ok, Own(room));
         }
     }
 
@@ -381,7 +434,7 @@ public sealed class CustomRoomStore
             RemoveRoom(room);
             Persist();
             Log?.Invoke($"ROOM-CLOSE id={room.RoomId} by owner");
-            return new(CustomRoomStatus.Ok, Clone(room));
+            return new(CustomRoomStatus.Ok, Own(room));
         }
     }
 
@@ -392,7 +445,7 @@ public sealed class CustomRoomStore
         {
             Prune();
             var r = _byCode.Values.FirstOrDefault(x => x.RoomId == roomId);
-            return r == null ? null : Clone(r);
+            return r == null ? null : Own(r);
         }
     }
 
@@ -401,7 +454,7 @@ public sealed class CustomRoomStore
         lock (_gate)
         {
             Prune();
-            return _byCode.TryGetValue(Normalize(code), out var r) ? Clone(r) : null;
+            return _byCode.TryGetValue(Normalize(code), out var r) ? Own(r) : null;
         }
     }
 
@@ -411,7 +464,7 @@ public sealed class CustomRoomStore
         lock (_gate)
         {
             Prune();
-            return _byCode.Values.Where(r => r.Members.Contains(pilotId)).OrderBy(r => r.RoomId).Select(Clone).ToList();
+            return _byCode.Values.Where(r => r.Members.Contains(pilotId)).OrderBy(r => r.RoomId).Select(Own).ToList();
         }
     }
 
@@ -427,7 +480,7 @@ public sealed class CustomRoomStore
             _selected[pilotId] = roomId;
             Persist();
             Log?.Invoke($"ROOM-REGISTER id={roomId} pilot={pilotId}");
-            return new(CustomRoomStatus.Ok, Clone(room));
+            return new(CustomRoomStatus.Ok, Own(room));
         }
     }
 
@@ -440,8 +493,105 @@ public sealed class CustomRoomStore
             if (!_selected.TryGetValue(pilotId, out var id)) return null;
             var room = _byCode.Values.FirstOrDefault(r => r.RoomId == id && r.Members.Contains(pilotId));
             // not open yet (start time in the future): no matching_tag, the credit plays normally
-            return room == null || !room.IsOpenAt(UtcNow()) ? null : Clone(room);
+            return room == null || !room.IsOpenAt(UtcNow()) ? null : Own(room);
         }
+    }
+
+    // ---------------- [room federation] this registry's pilots in rooms kept by other servers ----------------
+
+    /// <summary>Remember that <paramref name="pilotId"/> is in another server's room (after the home said Ok).</summary>
+    public void AddRemote(uint pilotId, string home, CustomRoom room)
+    {
+        lock (_gate)
+        {
+            PruneRemote();
+            _remote.RemoveAll(x => x.PilotId == pilotId && x.RoomId == room.RoomId);
+            _remote.Add(new RemoteRoomRef { PilotId = pilotId, Home = home, RoomId = room.RoomId, Code = Normalize(room.Code), ExpiresUtc = room.ExpiresUtc, Copy = Clone(room) });
+            // keep the newest MaxRoomsPerPilot per pilot
+            var mine = _remote.Where(x => x.PilotId == pilotId).ToList();
+            foreach (var old in mine.Take(Math.Max(0, mine.Count - Math.Max(1, MaxRoomsPerPilot)))) _remote.Remove(old);
+            Persist();
+        }
+    }
+
+    /// <summary>Forget a remote membership (left, closed, or the home says it is gone). Also drops it as the LM pick.</summary>
+    public bool RemoveRemote(uint pilotId, uint roomId)
+    {
+        lock (_gate)
+        {
+            var n = _remote.RemoveAll(x => x.PilotId == pilotId && x.RoomId == roomId);
+            if (_selected.TryGetValue(pilotId, out var sel) && sel == roomId && !_byCode.Values.Any(r => r.RoomId == roomId)) { _selected.Remove(pilotId); n++; }
+            if (n > 0) Persist();
+            return n > 0;
+        }
+    }
+
+    /// <summary>The home's fresh list of this pilot's rooms there: refresh the copies, drop the ones it no longer lists.</summary>
+    public void ReplaceRemote(uint pilotId, string home, IReadOnlyList<CustomRoom> rooms)
+    {
+        lock (_gate)
+        {
+            var had = _remote.Where(x => x.PilotId == pilotId && x.Home == home).ToList();
+            foreach (var x in had.Where(x => rooms.All(r => r.RoomId != x.RoomId)))
+            {
+                _remote.Remove(x);
+                if (_selected.TryGetValue(pilotId, out var sel) && sel == x.RoomId) _selected.Remove(pilotId);
+            }
+            foreach (var r in rooms)
+            {
+                var x = _remote.FirstOrDefault(y => y.PilotId == pilotId && y.RoomId == r.RoomId);
+                if (x == null) continue;   // only rooms joined through this registry are mirrored here
+                x.Copy = Clone(r); x.ExpiresUtc = r.ExpiresUtc; x.Code = Normalize(r.Code);
+            }
+            Persist();
+        }
+    }
+
+    /// <summary>Copies of the pilot's open (not expired) memberships of other servers' rooms.</summary>
+    public IReadOnlyList<RemoteRoomRef> RemoteFor(uint pilotId)
+    {
+        lock (_gate)
+        {
+            PruneRemote();
+            return _remote.Where(x => x.PilotId == pilotId).Select(x => new RemoteRoomRef
+            {
+                PilotId = x.PilotId, Home = x.Home, RoomId = x.RoomId, Code = x.Code, ExpiresUtc = x.ExpiresUtc,
+                Copy = x.Copy == null ? null : Clone(x.Copy),
+            }).ToList();
+        }
+    }
+
+    public RemoteRoomRef? RemoteByCode(uint pilotId, string code) =>
+        RemoteFor(pilotId).FirstOrDefault(x => x.Code == Normalize(code));
+
+    public RemoteRoomRef? RemoteById(uint pilotId, uint roomId) =>
+        RemoteFor(pilotId).FirstOrDefault(x => x.RoomId == roomId);
+
+    /// <summary>The pilot's pick (local or another server's room id), or null.</summary>
+    public uint? SelectedId(uint pilotId)
+    {
+        lock (_gate) { Prune(); return _selected.TryGetValue(pilotId, out var id) ? id : null; }
+    }
+
+    /// <summary>LM / web pick of another server's room (after its home confirmed the membership). Last pick wins.</summary>
+    public void SelectRemote(uint pilotId, uint roomId)
+    {
+        lock (_gate) { _selected[pilotId] = roomId; Persist(); Log?.Invoke($"ROOM-REGISTER id={roomId} pilot={pilotId} (remote room)"); }
+    }
+
+    public int RemoteCount { get { lock (_gate) { PruneRemote(); return _remote.Count; } } }
+
+    private void PruneRemote()
+    {
+        var now = UtcNow();
+        var dead = _remote.Where(x => x.ExpiresUtc <= now).ToList();
+        if (dead.Count == 0) return;
+        foreach (var x in dead)
+        {
+            _remote.Remove(x);
+            if (_selected.TryGetValue(x.PilotId, out var sel) && sel == x.RoomId) _selected.Remove(x.PilotId);
+        }
+        Persist();
     }
 
     private void RemoveRoom(CustomRoom room)
@@ -453,6 +603,7 @@ public sealed class CustomRoomStore
     private void Prune()
     {
         var now = UtcNow();
+        PruneRemote();
         var dead = _byCode.Values.Where(r => r.ExpiresUtc <= now).ToList();
         if (dead.Count == 0) return;
         foreach (var r in dead) RemoveRoom(r);
@@ -475,10 +626,22 @@ public sealed class CustomRoomStore
         Comment = r.Comment, ClassIdMin = r.ClassIdMin, ClassIdMax = r.ClassIdMax, GradeIdMin = r.GradeIdMin,
         GradeIdMax = r.GradeIdMax, WinRateUpper = r.WinRateUpper, WinRateLower = r.WinRateLower, Timer = r.Timer,
         RevengeFlag = r.RevengeFlag, RandomStageOnly = r.RandomStageOnly, WorldId = r.WorldId,
-        MemberLimit = r.MemberLimit, Members = r.Members.ToList(), MemberCount = r.Members.Count,
+        MemberLimit = r.MemberLimit, Members = r.Members.ToList(), MemberCount = r.Members.Count > 0 ? r.Members.Count : r.MemberCount,
         MemberNames = new Dictionary<uint, string>(r.MemberNames ?? new()),
         CreatedUtc = r.CreatedUtc, StartUtc = r.OpensUtc, ExpiresUtc = r.ExpiresUtc,
+        HomeServer = r.HomeServer, HomeServerId = r.HomeServerId,
     };
+
+    /// <summary>A copy of one of this registry's own rooms, stamped with this server as its home when federation is on.</summary>
+    private CustomRoom Own(CustomRoom r)
+    {
+        var c = Clone(r);
+        if (HomeInfo() is { } h && BlockOfRoom(r.RoomId) != 0) { c.HomeServerId = h.Id; c.HomeServer = h.Name; }
+        return c;
+    }
+
+    /// <summary>Deep copy for callers outside the store (remote copies are never handed out by reference).</summary>
+    public static CustomRoom Copy(CustomRoom r) => Clone(r);
 
     private void Persist()
     {
@@ -490,6 +653,7 @@ public sealed class CustomRoomStore
                 NextRoomId = _nextRoomId,
                 Rooms = _byCode.Values.ToList(),
                 Selected = _selected.ToDictionary(kv => kv.Key, kv => kv.Value),
+                RemoteRooms = _remote.Count == 0 ? null : _remote.ToList(),
             };
             var dir = Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -508,5 +672,6 @@ public sealed class CustomRoomStore
         public uint NextRoomId { get; set; } = 1;
         public List<CustomRoom>? Rooms { get; set; }
         public Dictionary<uint, uint>? Selected { get; set; }
+        public List<RemoteRoomRef>? RemoteRooms { get; set; }
     }
 }

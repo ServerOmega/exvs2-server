@@ -53,7 +53,7 @@ try
     await Setup();
     var all = new (string Name, Func<Task> Run)[]
     {
-        ("topology", Topology), ("singles", Singles), ("localfirst", LocalFirst), ("tag", TagAndTeams), ("filters", Filters),
+        ("topology", Topology), ("singles", Singles), ("localfirst", LocalFirst), ("tag", TagAndTeams), ("rooms", Rooms), ("filters", Filters),
         ("bars", Bars), ("regions", Regions), ("oldclient", OldClient), ("oldserver", OldServer), ("peerdrop", PeerDrop),
         ("masterdown", MasterDown), ("race", Race), ("load", Load),
     };
@@ -143,6 +143,9 @@ void WriteServerConfig(Srv s)
             // the endpoint other servers learn from the descriptor: FR reaches LA through its own delayed link
             ["PublicUrl"] = s == la ? proxies[(fr, la)].Url : s.Url,
             ["CrossServerAfterSeconds"] = crossAfter, ["PushIntervalMs"] = 1000, ["Peers"] = peers,
+            // [2026-11-23 room federation] shared rooms (the default) + the signed match log, so the rooms scenario can
+            // check that result claims land once on the room's host
+            ["SharedRooms"] = true, ["MatchLog"] = new JsonObject { ["Enabled"] = true },
         };
     }
     var master = new JsonObject
@@ -311,6 +314,106 @@ async Task Topology()
     Check("forged peer request (bad signature + forwarding header) refused", (int)fres.StatusCode == 401, ((int)fres.StatusCode).ToString());
     var st2 = await h.GetAsync(proxies[(fr, la)].Url + "/fed/v1/status");
     Check("operator status is loopback-only (proxy is loopback here, so it answers; real peers get 404)", (int)st2.StatusCode == 200);
+}
+
+// ---------------- [2026-11-23] cross-server custom rooms (docs/ROOM-FEDERATION.md) ----------------
+async Task<JsonObject> RoomCall(Srv s, string path, object body)
+{
+    var resp = await s.Http.PostAsJsonAsync("tag/rooms" + path, body);
+    var text = await resp.Content.ReadAsStringAsync();
+    try { return JsonNode.Parse(text)!.AsObject(); } catch { return new JsonObject { ["http"] = (int)resp.StatusCode, ["text"] = text }; }
+}
+
+async Task Rooms()
+{
+    // like the user's PC: cabs 1-2 queue on LA, cab 3 on Taipei (SG here), cab 4 on Paris (FR); the room is made on LA
+    var c1 = NewCab(la, "rm", world: 6); var c2 = NewCab(la, "rm", world: 6);
+    var c3 = NewCab(sg, "rm", world: 6); var c4 = NewCab(fr, "rm", world: 6);
+    var cabs = new List<Cab> { c1, c2, c3, c4 };
+    var made = await RoomCall(la, "", new { ownerPilotId = c1.Pilot, ownerName = c1.Name, name = "Nice Nature", tagType = 4, matchingType = 1, memberLimit = 4 });
+    var room = made["room"] as JsonObject;
+    var roomId = (uint?)room?["roomId"] ?? 0; var code = (string)room?["code"];
+    Check("room made on LA carries LA's block and home name", roomId >> 19 == (uint)la.Block && ((string)room?["homeServer"] ?? "").Contains("LA"),
+        $"id={roomId} block={roomId >> 19} home={room?["homeServer"]}");
+    // the other cabs join by code on THEIR OWN server: FR / SG forward the join to LA
+    var sw = Stopwatch.StartNew();
+    var j3 = await RoomCall(sg, "/join", new { code, pilotId = c3.Pilot, name = c3.Name });
+    var j4 = await RoomCall(fr, "/join", new { code, pilotId = c4.Pilot, name = c4.Name });
+    var j2 = await RoomCall(la, "/join", new { code, pilotId = c2.Pilot, name = c2.Name });
+    Check("joins on SG and FR are forwarded to LA (same room id)", (int?)j3["status"] == 0 && (int?)j4["status"] == 0 && (int?)j2["status"] == 0 &&
+        (uint?)j3["room"]?["roomId"] == roomId && (uint?)j4["room"]?["roomId"] == roomId, $"sg={j3["status"]} fr={j4["status"]} la={j2["status"]} ({sw.ElapsedMilliseconds} ms)");
+    var listed = JsonNode.Parse(await sg.Http.GetStringAsync($"tag/rooms/pilot/{c3.Pilot}"));
+    Check("SG lists the LA room for its pilot", listed?.ToJsonString().Contains($"\"roomId\":{roomId}") == true);
+    var stuffed = await RoomCall(fr, "/join", new { code, pilotId = c4.Pilot + 1000, name = "fifth" });
+    Check("a 5th player is refused (room full, checked on the home)", (int?)stuffed["status"] is int st5 && st5 != 0, $"status={stuffed["status"]}");
+    var spoof = await RoomCall(fr, "/join", new { code, pilotId = c3.Pilot, name = "spoof" });   // FR can't speak for SG's pilot
+    Check("FR can't join a pilot of SG's block (refused at LA)", (int?)spoof["status"] is int ss && ss != 0, $"status={spoof["status"]}");
+
+    var before = new Dictionary<Srv, JsonObject>();
+    foreach (var s in news) before[s] = (await FedStatus(s))?["matchLog"]?.AsObject();
+    foreach (var c in cabs) c.Attr2 = roomId;
+    // a public cab on FR at the same time must not land in the room
+    var pub = NewCab(fr, "rmpub", world: 6); var pub2 = NewCab(sg, "rmpub", world: 6);
+    var all = new List<Cab>(cabs) { pub, pub2 };
+    await Prepare(all);
+    await Enter(all);
+    await Poll(cabs, crossAfter + 20);
+    Describe(all);
+    Check("all 4 room cabs (LA x2, SG, FR) got the same match", cabs.All(c => c.Room != 0 && c.Room == c1.Room), string.Join("/", cabs.Select(c => c.Room)));
+    Check("it is one cross-server match with 4 players", c1.Cross && c1.RoomNodes.Count == 4);
+    Check("public cabs did not join the room match", pub.Room != c1.Room && pub2.Room != c1.Room);
+    Check("room matched without the local-first wait (< cross wait + 4 s)", cabs.All(c => c.Waited >= 0 && c.Waited < crossAfter + 4), string.Join("/", cabs.Select(c => c.Waited.ToString("0.0"))));
+    Check("room invariants", RoomInvariants(all, rules: false) == 0);
+    var lst = await FedStatus(la);
+    Check("LA status counts the room match", (lst?["rooms"]?["matches"]?.GetValue<long>() ?? 0) >= 1 && (lst?["rooms"]?["ticketsIn"]?.GetValue<long>() ?? 0) >= 2, lst?["rooms"]?.ToJsonString());
+
+    // result claims: each card server reports its own pilots (twice, like a retry); the host (LA) decides once
+    if (c1.Room != 0 && cabs.All(c => c.Room == c1.Room))
+    {
+        foreach (var c in cabs)
+        {
+            var team = c.RoomGroups[c.RoomNodes.IndexOf(c.Node)];
+            for (var k = 0; k < 2; k++)
+            {
+                var resp = await c.S.Http.PostAsJsonAsync("tag/result-claim", new { pilotId = c.Pilot, roomId = c.Room, outcome = team == 0 ? "win" : "loss", resultHash = "sim" });
+                if (!resp.IsSuccessStatusCode) Console.WriteLine($"  claim {c.Label}: HTTP {(int)resp.StatusCode} {await resp.Content.ReadAsStringAsync()}");
+            }
+        }
+        async Task<long> D(Srv s, string k) => ((await FedStatus(s))?["matchLog"]?[k]?.GetValue<long>() ?? 0) - (before[s]?[k]?.GetValue<long>() ?? 0);
+        var got = await WaitFor(async () => await D(la, "agree") >= 1, 20);
+        var fromPeers = await D(la, "claimsFromPeers"); var local = await D(la, "claimsLocal"); var dup = await D(la, "claimsDuplicate");
+        Check("LA (room host) has one 'agree' verdict for the match", got && await D(la, "agree") == 1 && await D(la, "mismatch") == 0, $"agree+{await D(la, "agree")} mismatch+{await D(la, "mismatch")} missing+{await D(la, "missing")}");
+        Check("claims landed once: 2 local (LA) + 2 from peers (FR, SG); retries counted as duplicates", local == 2 && fromPeers == 2, $"local+{local} fromPeers+{fromPeers} dup+{dup}");
+        Check("no verdict on FR / SG (they didn't host)", await D(fr, "agree") + await D(sg, "agree") == 0);
+    }
+    await Finish(all);
+
+    // a room whose home (SG) has NO cab in it: two LA cabs and one FR... 2 on LA + 2 on FR, matched on SG
+    var r2 = await RoomCall(sg, "", new { ownerPilotId = NewCab(sg, "own").Pilot, ownerName = "own", name = "Away", memberLimit = 4 });
+    var id2 = (uint?)r2["room"]?["roomId"] ?? 0;
+    var away = new List<Cab> { NewCab(la, "aw", world: 6), NewCab(la, "aw", world: 6), NewCab(fr, "aw", world: 6), NewCab(fr, "aw", world: 6) };
+    foreach (var c in away) c.Attr2 = id2;
+    await Prepare(away);
+    await Enter(away);
+    await Poll(away, crossAfter + 20);
+    Describe(away);
+    Check("a room with no cab on its home (SG) still matches its 4 players", away.All(c => c.Room != 0 && c.Room == away[0].Room) && away[0].Cross,
+        string.Join("/", away.Select(c => c.Room)));
+    await Finish(away);
+
+    // home down: LA unreachable from FR -> joins answer HomeUnreachable fast, no hang
+    proxies[(fr, la)].Down = true; proxies[(fr, la)].CutAll();
+    await WaitFor(async () => PeerOf(await FedStatus(fr), la)?["up"]?.GetValue<bool>() == false, 30);
+    sw.Restart();
+    var made3 = await RoomCall(la, "", new { ownerPilotId = NewCab(la, "own3").Pilot, ownerName = "o3", name = "Down", memberLimit = 4 });
+    var down = await RoomCall(fr, "/join", new { code = (string)made3["room"]?["code"], pilotId = NewCab(fr, "dn").Pilot, name = "dn" });
+    Check("LA down: FR's join answers quickly with an error, not a hang", sw.Elapsed.TotalSeconds < 12 && (int?)down["status"] is int ds && ds != 0,
+        $"status={down["status"]} msg={down["error"] ?? down["message"]} in {sw.Elapsed.TotalSeconds:0.0}s");
+    var lk = await fr.Http.PostAsJsonAsync("tag/rooms/lookup", new { code = (string)made3["room"]?["code"] });
+    Check("LA down: FR's code lookup says 503 / HomeUnreachable (not 'no such room')", (int)lk.StatusCode == 503 && (await lk.Content.ReadAsStringAsync()).Contains("\"status\":8"), ((int)lk.StatusCode).ToString());
+    proxies[(fr, la)].Down = false;
+    var back = await WaitFor(() => PeersUp(la, fr), 40);
+    Check("LA <-> FR back up after the link returns", back);
 }
 
 async Task<JsonNode> GetJson(string url)

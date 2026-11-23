@@ -170,6 +170,10 @@ public sealed class FederationNode
         mm.MaxCrossPairRttMs = cfg.MaxCrossPairRttMs;
         mm.FedProposalTimeout = (cfg.OfferTimeoutMs + cfg.CommitTimeoutMs) / 1000.0 + 6;
         mm.FedMayHostWith = MayHostWith;
+        // [2026-11-23 room federation] a custom room's id carries its home's wire block
+        mm.FedRooms = cfg.SharedRooms;
+        mm.FedRoomHome = RoomHomePeer;
+        mm.FedReach = id => Peer(id) is { } rp && rp.Compatible && _clock() - rp.LastOutOk <= _cfg.PeerDownAfterSeconds;
         mm.FedHopRttMs = h => Peer(h)?.HopRttMs;
         mm.FedPeerBlocks = () => Peers.Where(p => p.Descriptor is { WireBlock: > 0 }).Select(p => p.Descriptor!.WireBlock).ToList();
         // [2026-11-20 current room] server names for the room view ("LA", "France")
@@ -202,6 +206,33 @@ public sealed class FederationNode
 
     /// <summary>First cabinet node id for a server with this wire block when Federation.NodeIdRanges is on (below 2^31).</summary>
     public static uint NodeIdStart(int wireBlock) => 1000u + (uint)(Math.Max(0, wireBlock) % 2000) * 1_000_000u;
+
+    /// <summary>[room federation] The peer whose wire block is in this custom room id, if it is up and compatible now.</summary>
+    public string? RoomHomePeer(long roomId)
+    {
+        var block = ServerInfinite.Matchmaking.CustomRoomStore.BlockOfRoom(roomId);
+        if (block == 0 || block == ((uint)Math.Max(0, WireBlock) & 0xFFFu)) return null;
+        var p = PeerByBlock(block);
+        if (p is null || !p.Compatible) return null;
+        return _clock() - p.LastOutOk <= _cfg.PeerDownAfterSeconds ? p.ServerId : null;
+    }
+
+    /// <summary>[room federation] The enabled peer with this wire block (low 12 bits), whatever its state.</summary>
+    public FedPeer? PeerByBlock(uint block) =>
+        block == 0 ? null : Peers.FirstOrDefault(p => p.Enabled && p.Descriptor is { WireBlock: > 0 } d && ((uint)d.WireBlock & 0xFFFu) == block);
+
+    /// <summary>[room federation] Is this peer usable for room calls right now (descriptor known, compatible, answered lately)?</summary>
+    public bool PeerUp(string id) => Peer(id) is { } p && p.Enabled && p.Compatible && p.Descriptor != null &&
+                                     _clock() - p.LastOutOk <= _cfg.PeerDownAfterSeconds;
+
+    /// <summary>[room federation] Display name of a peer (descriptor name, else the configured one), or of this server.</summary>
+    public string NameOf(string id) => id == SelfId ? (_cfg.Name.Length > 0 ? _cfg.Name : SelfId[..Math.Min(10, SelfId.Length)])
+        : Peer(id) is { } p ? (p.Descriptor?.Name is { Length: > 0 } dn ? dn : p.Name.Length > 0 ? p.Name : Short(id)) : Short(id);
+
+    public string SelfName => NameOf(SelfId);
+
+    /// <summary>[room federation] Rooms API for peers (POST /fed/v1/rooms); set by <see cref="FedRooms"/>.</summary>
+    public Func<FedPeer, JsonObject, JsonObject>? RoomsHandler { get; set; }
 
     /// <summary>Lower server id hosts; the other side hosts when the lower one can't reach it (no request from it lately).</summary>
     private bool MayHostWith(string home)
@@ -395,6 +426,7 @@ public sealed class FederationNode
                 "/profile" => OnProfile(o),   // [2026-11-22 profiles]
                 "/claim" => OnClaim(p, o),   // [2026-11-23 T0] older peers answer "not found"
                 "/verdict" => OnVerdict(p, o),   // [2026-11-23 confirmed leaderboard] older peers answer "not found"
+                "/rooms" => RoomsHandler is { } rh && SharedQueues && _cfg.SharedRooms ? rh(p, o) : new JsonObject { ["error"] = "rooms off" },   // [room federation]
                 "/log/head" => OnLogHead(),
                 "/log/entries" => OnLogEntries(o),
                 _ => new JsonObject { ["error"] = "not found" },
@@ -450,17 +482,21 @@ public sealed class FederationNode
 
     private JsonObject OnTickets(FedPeer p, JsonObject o)
     {
-        IngestBatch(p, o);
-        return SharedQueues && p.Compatible ? BuildBatch(p) : new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["tickets"] = new JsonArray(), ["off"] = !SharedQueues };
+        var gone = IngestBatch(p, o);
+        var reply = SharedQueues && p.Compatible ? BuildBatch(p) : new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["tickets"] = new JsonArray(), ["off"] = !SharedQueues };
+        // [room federation] the sender's searches for rooms of ours that are closed now: it stops sending them
+        if (gone.Count > 0) reply["roomGone"] = new JsonArray(gone.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+        return reply;
     }
 
-    private void IngestBatch(FedPeer p, JsonNode? o)
+    private List<string> IngestBatch(FedPeer p, JsonNode? o)
     {
-        if (o is null) return;
+        var gone = new List<string>();
+        if (o is null) return gone;
         var seq = (long?)o["seq"] ?? 0;
         if ((double?)o["rttMs"] is double rr && rr is > 0 and < 5000) p.ReportedRttMs = rr;
-        if (!SharedQueues || !p.Compatible) return;
-        lock (p) { if (seq <= p.LastSeqIn) return; p.LastSeqIn = seq; }
+        if (!SharedQueues || !p.Compatible) return gone;
+        lock (p) { if (seq <= p.LastSeqIn) return gone; p.LastSeqIn = seq; }
         var list = new List<FedTicketIn>();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Take(400))
         {
@@ -477,13 +513,17 @@ public sealed class FederationNode
             list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs));
         }
         p.TicketsIn += list.Count;
-        _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0);
+        _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0, gone);
+        return gone;
     }
 
     private JsonObject BuildBatch(FedPeer p)
     {
         var arr = new JsonArray();
         foreach (var t in _mm.ExportTickets(_clock()))
+        {
+            if (t.OnlyTo != null && t.OnlyTo != p.ServerId) continue;   // [room federation] room searches go to the room's home only
+            if (t.OnlyTo != null) Interlocked.Increment(ref _mm.FedRoomTicketsOut);
             arr.Add(new JsonObject
             {
                 ["id"] = t.TicketId, ["entry"] = FedB64.Url(t.Entry), ["waited"] = t.Waited,
@@ -491,6 +531,7 @@ public sealed class FederationNode
                 ["tags"] = new JsonArray(t.TagHashes.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray()),
                 ["pub"] = new JsonArray((t.Pubs ?? Array.Empty<SeatProfile?>()).Select(x => (JsonNode?)PubTo(x)).ToArray()),
             });
+        }
         p.TicketsOut += arr.Count;
         return new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr };
     }
@@ -972,7 +1013,10 @@ public sealed class FederationNode
     private async Task PushAsync(FedPeer p, CancellationToken ct)
     {
         var (ok, body, _) = await CallAsync(p, "/tickets", BuildBatch(p), _cfg.RequestTimeoutMs, ct);
-        if (ok) IngestBatch(p, body);
+        if (!ok) return;
+        IngestBatch(p, body);
+        if (body?["roomGone"] is JsonArray gone && gone.Count > 0)
+            _mm.FedRoomsGone(p.ServerId, gone.Select(x => (string?)x ?? "").Where(x => x.Length is > 0 and <= 64).Take(400));
     }
 
     private async Task RunProposalAsync(CrossProposal pr, CancellationToken ct)
@@ -1127,6 +1171,11 @@ public sealed class FederationNode
             ["serverId"] = SelfId, ["sharedQueues"] = SharedQueues, ["crossAfterSeconds"] = _cfg.CrossServerAfterSeconds,
             ["remoteTickets"] = c.Remote, ["pendingRooms"] = c.Pending, ["proposed"] = c.Proposed, ["committed"] = c.Committed,
             ["aborted"] = c.Aborted, ["homeCommits"] = c.HomeCommits, ["yields"] = c.Yields, ["peers"] = peers,
+            ["rooms"] = new JsonObject   // [room federation]
+            {
+                ["enabled"] = SharedQueues && _cfg.SharedRooms, ["ticketsIn"] = _mm.FedRoomTicketsIn, ["ticketsOut"] = _mm.FedRoomTicketsOut,
+                ["matches"] = _mm.FedRoomRooms, ["closedOnHome"] = _mm.FedRoomGone, ["homeDownFallbacks"] = _mm.FedRoomFallbacks,
+            },
             ["matchLog"] = _watch?.StatusJson() ?? new JsonObject { ["enabled"] = false },   // [T0]
         };
     }
