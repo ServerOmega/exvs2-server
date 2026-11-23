@@ -180,12 +180,28 @@ try
     });
     builder.Services.AddHttpClient("custom-rooms");
     builder.Services.AddScoped<ServerInfinite.Handlers.UI.CustomRooms.CustomRoomsUiService>();
+    // [2026-11-23 room federation] the store plus forwarding to the home peer of another server's room (docs/ROOM-FEDERATION.md)
+    builder.Services.AddSingleton(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var store = sp.GetRequiredService<ServerInfinite.Matchmaking.CustomRoomStore>();
+        var f = cfg.Federation;
+        var on = f.Enabled && f.SharedQueues && f.SharedRooms;
+        var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("CustomRooms");
+        if (on)
+        {
+            // new room ids carry this server's wire block, so every peer knows the room's home
+            store.HomeBlock = () => (uint)Math.Max(0, ServerInfinite.Matchmaking.PilotId.ServerId);
+        }
+        return new ServerInfinite.Federation.FedRooms(store, on ? sp.GetRequiredService<ServerInfinite.Federation.FederationNode>() : null, on,
+            m => log.LogInformation("{Message}", m));
+    });
     builder.Services.AddSingleton<ServerInfinite.Matchmaking.ICustomRoomClient>(sp =>
     {
         var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
         var url = cfg.CustomRooms.LocalStore ? null : ServerInfinite.Matchmaking.TagInviteUrl.Resolve(cfg.OnlineTag.InviteUrl, cfg.OnlineMatching.MatchUrl);
         if (string.IsNullOrEmpty(url))
-            return new ServerInfinite.Matchmaking.InProcessCustomRoomClient(sp.GetRequiredService<ServerInfinite.Matchmaking.CustomRoomStore>());
+            return sp.GetRequiredService<ServerInfinite.Federation.FedRooms>();
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("custom-rooms");
         sp.GetRequiredService<ServerInfinite.Operator.OutboundTagSecret>().Track(http);
         return new ServerInfinite.Common.CustomRooms.HttpCustomRoomClient(http, url, cfg.OnlineTag.TagSecret);
@@ -399,6 +415,8 @@ try
             InStoreMaxFillWait = mm.InStoreMaxFillWaitSeconds,
             OneOnOneWorlds = ServerInfinite.Matchmaking.Matchmaker.ParseWorlds(mm.OneOnOneWorlds),
             CustomRoomFesRule = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.GetById(id)?.FesRuleType,
+            // [2026-11-23 room federation] home side: a peer's search for one of our rooms only while the room is open
+            FedRoomOpenHere = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.GetById(id) is { } r && r.ExpiresUtc > DateTime.UtcNow,
             StaleAfter = Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
             // [2026-11-22 bug hunt] hold back (not drop) a unit with a cabinet silent for 2 polls + 2 s, at least half of StaleAfter
             MatchFresh = Math.Min(Math.Max(3 * Math.Max(1u, mm.PollingIntervalSeconds), mm.StaleAfterSeconds),
@@ -658,6 +676,10 @@ try
         Log.Information("Federation: ServerId={Id} SharedQueues={Queues} CrossAfter={After}s Peers={Peers} PublicUrl={Url}",
             fedNode.SelfId, fedNode.SharedQueues, config.Federation.CrossServerAfterSeconds, config.Federation.Peers.Count,
             string.IsNullOrEmpty(config.Federation.PublicUrl) ? "-" : "set");
+        // [2026-11-23 room federation] built now so peers' POST /fed/v1/rooms is answered from the first request
+        var fedRooms = app.Services.GetRequiredService<ServerInfinite.Federation.FedRooms>();
+        Log.Information("Federation: SharedRooms={Rooms} (custom rooms across peers; room ids carry wire block {Block})",
+            fedRooms.Federated, ServerInfinite.Matchmaking.PilotId.ServerId);
         if (fedNode.SharedQueues && config.Federation.CrossServerAfterSeconds >= config.OnlineMatching.FillAfterSeconds)
             Log.Warning("Federation: CrossServerAfterSeconds ({Cross}s) >= OnlineMatching.FillAfterSeconds ({Fill}s): team-world solos " +
                         "get their CPU-filled room before they are offered to peers (1on1 and tag pairs still go cross-server). " +

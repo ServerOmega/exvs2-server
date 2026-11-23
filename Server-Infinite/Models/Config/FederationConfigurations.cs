@@ -8,6 +8,11 @@ namespace ServerInfinite.Models.Config;
 /// </summary>
 public sealed class FederationConfigurations
 {
+    /// <summary>[2026-11-23 room federation] Custom rooms work across peers: room ids carry this server's wire block, a
+    /// search for another server's room is matched on that home (normal cross-server offer / commit), and the room API
+    /// (join, leave, pick) forwards to the home. Needs <see cref="Enabled"/> and <see cref="SharedQueues"/>.</summary>
+    public bool SharedRooms { get; set; } = true;
+
     public bool Enabled { get; set; }
     /// <summary>Opt-in: offer this server's long-waiting searches to peers and host cross-server rooms.</summary>
     public bool SharedQueues { get; set; }

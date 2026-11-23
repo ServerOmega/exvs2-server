@@ -147,6 +147,10 @@ public sealed partial class Matchmaker
         public string? ReservedHost;
         /// <summary>[federation] Ticket id this unit is exported under (home side), assigned on first export.</summary>
         public string? FedTicketId;
+        /// <summary>[2026-11-23 room federation] The room's home said the room is closed: search here only.</summary>
+        public bool RoomGone;
+        /// <summary>[room federation] "home not reachable, searching here" was logged (cleared when it is back).</summary>
+        public bool RoomHomeDownLogged;
 
         public static Unit From(Request.EntryMatching e, double now)
         {
@@ -183,6 +187,9 @@ public sealed partial class Matchmaker
                 // registry. One bucket per room, so two rooms in the same custom world never mix. Room ids are
                 // unique per registry: card servers sharing the matchmaker's /tag/rooms (LocalStore = false) can
                 // meet in a room; local-store rooms on different card servers may reuse an id.
+                // [room federation] a cabinet that keeps the id as a signed 32-bit value never sends it negative (ids
+                // stay below 2^31), but fold a sign-extended value back just in case.
+                if (u.Attr2 is < 0 and >= int.MinValue) u.Attr2 &= 0xFFFFFFFFL;
                 u.CustomRoomId = u.Attr2;
                 u.Key += $"|room{u.Attr2}";
             }
@@ -1350,7 +1357,9 @@ public sealed partial class Matchmaker
                 made = true;
                 continue;
             }
-            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now))
+            // [room federation] a search in another server's room waits for that home (never a local room here)
+            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now) &&
+                                                     !(u.CustomRoomId > 0 && FedEnabled && IsForwarded(u, now)))
                          .GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
@@ -1410,6 +1419,11 @@ public sealed partial class Matchmaker
                         }
                     }
                 }
+                // [room federation] peers' players are searching in this room of ours: no short-handed / CPU room here,
+                // the cross pass below makes the full room with them.
+                if (!made && bucket[0].CustomRoomId > 0 && FedEnabled && IsOwnFedRoom(bucket[0].CustomRoomId) &&
+                    _remote.Values.Any(r => r.Key == bucket[0].Key && r.Remote!.ExpiresAt > now))
+                    continue;
                 for (var i = 0; i < bucket.Count && !made; i++)
                 {
                     var a = bucket[i];

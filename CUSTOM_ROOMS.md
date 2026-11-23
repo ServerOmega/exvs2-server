@@ -144,3 +144,11 @@ such a room are refused.
 **Dual Select (1) is not 1v1.** Each player picks two MS and chooses one just before the VS screen; it is still a 2v2
 battle, so a solo still needs a partner and `NoCpuPartner` still waits for 4 humans. The same holds for the other
 1–7 rules. Card servers using a remote registry need no change; only the matchmaker hosting the registry does.
+
+## Cross-server rooms (2026-11-23)
+
+With federation on (`Federation.Enabled` + `SharedQueues` + `SharedRooms`, the default), a room has one home
+matchmaker, and its code and id work on every federated server: joins, lookups and picks are forwarded to the
+home, and searches for the room are matched on the home as a cross-server match. Room ids carry the home's block
+(`block << 19 | seq`). Rooms made before that build keep small legacy ids and stay single-server until they
+expire. See `docs/ROOM-FEDERATION.md`.

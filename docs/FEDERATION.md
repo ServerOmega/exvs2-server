@@ -533,3 +533,11 @@ Not deployed. Everything below is off unless `Federation.Enabled` (identity + si
 
 Signed, hash-chained match log on disk plus watch-only result claims and verdicts (agree / mismatch / missing):
 see [FEDERATION-MATCHLOG.md](FEDERATION-MATCHLOG.md). Off by default (`Federation.MatchLog.Enabled`).
+
+## Shared custom rooms (2026-11-23, branch `feature/room-federation`)
+
+Custom Match rooms have a home server. Other servers forward room API calls to it over the signed
+`POST /fed/v1/rooms`, and they send room searches only to the home (`OnlyTo`), which ingests them for its own open
+rooms and always hosts the room match. Closed rooms come back as `roomGone` in the `/tickets` reply. When the home
+is down, the search falls back to local matching. Config: `Federation.SharedRooms` (default true). Details,
+id layout and failure handling: `docs/ROOM-FEDERATION.md`.

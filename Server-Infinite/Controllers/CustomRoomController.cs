@@ -14,9 +14,13 @@ namespace ServerInfinite.Controllers;
 [Route("tag/rooms")]
 public class CustomRoomController : ControllerBase
 {
-    private readonly CustomRoomStore _store;
+    // [2026-11-23 room federation] FedRooms = this server's store, plus forwarding to a peer for its rooms
+    private readonly ServerInfinite.Federation.FedRooms _rooms;
 
-    public CustomRoomController(CustomRoomStore store) => _store = store;
+    // A host without the FedRooms singleton (single-server registry, tests) still serves the plain local store.
+    public CustomRoomController(CustomRoomStore store, IServiceProvider services) =>
+        _rooms = services.GetService(typeof(ServerInfinite.Federation.FedRooms)) as ServerInfinite.Federation.FedRooms
+                 ?? new ServerInfinite.Federation.FedRooms(store, null, false);
 
     /// <summary>Create body: owner + every <see cref="CustomRoomOptions"/> field (camelCase JSON).</summary>
     public sealed class CreateRequest
@@ -77,55 +81,58 @@ public class CustomRoomController : ControllerBase
     }
 
     [HttpPost("")]
-    public IActionResult Create([FromBody] CreateRequest b)
+    public async Task<IActionResult> Create([FromBody] CreateRequest b)
     {
         if (b.OwnerPilotId == 0) return BadRequest(new { error = "ownerPilotId is required." });
-        return Ok(_store.Create(b.OwnerPilotId, b.OwnerName ?? "", b.ToOptions()));
+        return Ok(await _rooms.CreateAsync(b.OwnerPilotId, b.OwnerName ?? "", b.ToOptions(), HttpContext.RequestAborted));
     }
 
     [HttpPost("join")]
-    public IActionResult Join([FromBody] CodeRequest b)
+    public async Task<IActionResult> Join([FromBody] CodeRequest b)
     {
         if (b.PilotId == 0 || string.IsNullOrWhiteSpace(b.Code)) return BadRequest(new { error = "code and pilotId are required." });
-        return Ok(_store.Join(b.Code, b.PilotId, b.Name));
+        return Ok(await _rooms.JoinAsync(b.Code, b.PilotId, b.Name, HttpContext.RequestAborted));
     }
 
     [HttpPost("leave")]
-    public IActionResult Leave([FromBody] CodeRequest b)
+    public async Task<IActionResult> Leave([FromBody] CodeRequest b)
     {
         if (b.PilotId == 0 || string.IsNullOrWhiteSpace(b.Code)) return BadRequest(new { error = "code and pilotId are required." });
-        return Ok(_store.Leave(b.Code, b.PilotId));
+        return Ok(await _rooms.LeaveAsync(b.Code, b.PilotId, HttpContext.RequestAborted));
     }
 
     [HttpPost("close")]
-    public IActionResult Close([FromBody] CodeRequest b)
+    public async Task<IActionResult> Close([FromBody] CodeRequest b)
     {
         if (b.PilotId == 0 || string.IsNullOrWhiteSpace(b.Code)) return BadRequest(new { error = "code and pilotId are required." });
-        return Ok(_store.Close(b.Code, b.PilotId));
+        return Ok(await _rooms.CloseAsync(b.Code, b.PilotId, HttpContext.RequestAborted));
     }
 
     [HttpPost("register")]
-    public IActionResult Register([FromBody] RegisterRequest b)
+    public async Task<IActionResult> Register([FromBody] RegisterRequest b)
     {
         if (b.PilotId == 0 || b.RoomId == 0) return BadRequest(new { error = "pilotId and roomId are required." });
-        return Ok(_store.Register(b.PilotId, b.RoomId));
+        return Ok(await _rooms.RegisterAsync(b.PilotId, b.RoomId, HttpContext.RequestAborted));
     }
 
     [HttpGet("pilot/{pilotId}")]
-    public IActionResult RoomsFor(uint pilotId) => Ok(_store.RoomsFor(pilotId));
+    public async Task<IActionResult> RoomsFor(uint pilotId) => Ok(await _rooms.RoomsForAsync(pilotId, HttpContext.RequestAborted));
 
     [HttpGet("pilot/{pilotId}/selected")]
-    public IActionResult Selected(uint pilotId)
+    public async Task<IActionResult> Selected(uint pilotId)
     {
-        var room = _store.SelectedFor(pilotId);
+        var room = await _rooms.SelectedForAsync(pilotId, HttpContext.RequestAborted);
         return room == null ? NoContent() : Ok(room);
     }
 
     /// <summary>Room summary by code (POST so the code never lands in a URL / request log).</summary>
     [HttpPost("lookup")]
-    public IActionResult Lookup([FromBody] CodeRequest b)
+    public async Task<IActionResult> Lookup([FromBody] CodeRequest b)
     {
-        var room = CustomRoomStore.Summary(_store.Get(b.Code ?? ""));
-        return room == null ? NotFound(new { status = CustomRoomStatus.NotFound }) : Ok(room);
+        var (room, unreachable) = await _rooms.LookupAsync(b.Code ?? "", HttpContext.RequestAborted);
+        if (room != null) return Ok(room);
+        // [room federation] a peer that may keep the room did not answer: 503 {status 8, error}, not "no such room"
+        if (unreachable != null) return StatusCode(503, new { status = CustomRoomStatus.HomeUnreachable, error = unreachable });
+        return NotFound(new { status = CustomRoomStatus.NotFound });
     }
 }
