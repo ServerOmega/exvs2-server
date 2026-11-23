@@ -519,7 +519,8 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.False(_svc.Save(new OperatorSettingsRequest { ConnFilter = new OperatorConnFilterSettings { Rtt5Ms = 90 } }, true).Success);
         var ok = _svc.Save(new OperatorSettingsRequest
         {
-            ConnFilter = new OperatorConnFilterSettings { Enabled = true, BarsFilterEnabled = true, WidenSteps = new() { 45, 90, 150 }, MaxPairRttMs = 220 },
+            ConnFilter = new OperatorConnFilterSettings { Enabled = true, BarsFilterEnabled = true, WidenSteps = new() { 45, 90, 150 }, MaxPairRttMs = 220,
+                PingTiebreak = false, PingTiebreakBucketMs = 30, PingTiebreakMaxWaitSeconds = 45 },
         }, true);
         Assert.True(ok.Success);
         Assert.Contains(OperatorSettingsService.RConnFilter, ok.RestartNeeded);
@@ -528,6 +529,7 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.True(f.ConnectionFilter.Bars.FilterEnabled);
         Assert.Equal(new double[] { 45, 90, 150 }, f.ConnectionFilter.Steps());
         Assert.Equal(220, f.ConnectionFilter.MaxPairRttMs);
+        Assert.Equal((false, 30.0, 45.0), (f.ConnectionFilter.PingTiebreak, f.ConnectionFilter.PingTiebreakBucketMs, f.ConnectionFilter.PingTiebreakMaxWaitSeconds));
         // empty = never widen (saved as [0], not the default)
         Assert.True(_svc.Save(new OperatorSettingsRequest { ConnFilter = new OperatorConnFilterSettings { Enabled = true, WidenSteps = new() } }, true).Success);
         Assert.Empty(File_().ConnectionFilter.Steps());

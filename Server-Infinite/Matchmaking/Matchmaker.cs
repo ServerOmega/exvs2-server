@@ -1282,26 +1282,32 @@ public sealed partial class Matchmaker
             }
     }
 
-    private (double, double, double) Score((List<Unit> S0, List<Unit> S1) sides, Dictionary<Unit, int> idx)
+    /// <param name="ping">[2026-11-23 ping tiebreak] The room's ping bucket (<see cref="PingTerm"/>; 0 = off / neutral),
+    /// ranked after all-human / same-flag (ranked: after level fairness) and before FIFO order.</param>
+    private (double, double, double) Score((List<Unit> S0, List<Unit> S1) sides, Dictionary<Unit, int> idx, double ping = 0)
     {
         var units = sides.S0.Concat(sides.S1).ToList();
         double order = units.Sum(u => idx[u]);
         if (units[0].Ranked)
         {
-            // most even split by level, then smallest level spread, then FIFO
+            // most even split by level, then smallest level spread, then lower ping bucket, then FIFO
             double Avg(List<Unit> s) => s.Sum(u => (double)u.Level * u.Slots) / Math.Max(1, s.Sum(u => u.Slots));
             var spread = units.Max(u => u.Level) - units.Min(u => u.Level);
-            return (units.Count(u => u.HasCpuPartner) * 1e6 + spread * 1000 + Math.Abs(Avg(sides.S0) - Avg(sides.S1)), order, 0);
+            return (units.Count(u => u.HasCpuPartner) * 1e6 + spread * 1000 + Math.Abs(Avg(sides.S0) - Avg(sides.S1)), ping, order);
         }
         var softs = units.Where(u => u.Soft != null).Select(u => u.Soft).Distinct().Count();
         var cpuTeams = units.Count(u => u.HasCpuPartner);                      // PlaceCpuPartnerTeams: all-human first
-        return (cpuTeams * 10000 + Math.Max(0, softs - 1) * 100 + order, _rng.NextDouble(), 0);   // random split = shuffle
+        // order is a whole number, so + rng/2 keeps FIFO between rooms and only shuffles one room's splits (random split)
+        return (cpuTeams * 10000 + Math.Max(0, softs - 1) * 100, ping, order + _rng.NextDouble() * 0.5);
     }
 
     private (List<Unit>, List<Unit>)? BestRoom(Unit anchor, List<Unit> pool, Dictionary<Unit, int> idx, double now, bool shortHanded, bool ignoreSoft = false)
     {
         (double, (double, double, double))? bestScore = null;
         (List<Unit>, List<Unit>)? best = null;
+        (double, (double, double, double))? fifoScore = null;   // [ping tiebreak] the pick without it (diagnostics)
+        (List<Unit>, List<Unit>)? fifo = null;
+        var rttCache = new Dictionary<Unit, double?>();
         for (var r = 1; r <= Math.Min(3, pool.Count); r++)
         {
             foreach (var combo in Combinations(pool, r))
@@ -1332,16 +1338,33 @@ public sealed partial class Matchmaker
                     continue;
                 }
 
+                var ping = PingTerm(units, now, rttCache);
                 foreach (var sides in SideSplits(units))
                 {
-                    var s = ((double)(shortHanded ? -slots : 0), Score(sides, idx));
+                    var sc = Score(sides, idx, ping);
+                    var s = ((double)(shortHanded ? -slots : 0), sc);
                     if (bestScore == null || s.CompareTo(bestScore.Value) < 0)
                     {
                         bestScore = s;
                         best = sides;
                     }
+                    var f = ((double)(shortHanded ? -slots : 0), (sc.Item1, 0.0, sc.Item3));
+                    if (fifoScore == null || f.CompareTo(fifoScore.Value) < 0)
+                    {
+                        fifoScore = f;
+                        fifo = sides;
+                    }
                 }
             }
+        }
+        if (best is { } b && fifo is { } fb &&
+            !b.Item1.Concat(b.Item2).ToHashSet().SetEquals(fb.Item1.Concat(fb.Item2)))
+        {
+            PingTiebreakPicks++;
+            string D(IEnumerable<Unit> us) => string.Join(",", us.SelectMany(u => u.NodeIds));
+            List<Unit> All((List<Unit>, List<Unit>) x) => x.Item1.Concat(x.Item2).ToList();
+            Log?.Invoke($"ping-tiebreak: room [{D(All(b))}] (bucket {bestScore!.Value.Item2.Item2:0}) over FIFO [{D(All(fb))}] " +
+                        $"(bucket {PingTerm(All(fb), now, rttCache):0}, {PingTiebreakBucketMs:0} ms buckets)");
         }
         return best;
     }
@@ -1368,7 +1391,7 @@ public sealed partial class Matchmaker
                     // 1on1 worlds: first come, first matched; exactly 2 cabinets, one per side; no fill timer / CPU seats
                     for (var i = 0; i < bucket.Count && !made; i++)
                     {
-                        var b = bucket.Skip(i + 1).FirstOrDefault(u => Compatible(bucket[i], u, now) &&
+                        var b = PingPick(bucket[i], bucket.Skip(i + 1), now, u => Compatible(bucket[i], u, now) &&
                                                                        !CooldownDefer(new List<Unit> { bucket[i], u }, now));
                         if (b == null) continue;
                         MakeOneOnOneRoom(bucket[i], b, now);
@@ -1382,7 +1405,7 @@ public sealed partial class Matchmaker
                     // pair worlds: first come, first paired; exactly 2 cabinets; never short rooms / CPU fill
                     for (var i = 0; i < bucket.Count && !made; i++)
                     {
-                        var b = bucket.Skip(i + 1).FirstOrDefault(u => Compatible(bucket[i], u, now));
+                        var b = PingPick(bucket[i], bucket.Skip(i + 1), now, u => Compatible(bucket[i], u, now));
                         if (b == null) continue;
                         MakePairRoom(bucket[i], b, now);
                         made = true;

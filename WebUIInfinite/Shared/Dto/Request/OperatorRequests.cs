@@ -48,6 +48,11 @@ public class OperatorConnFilterSettings
     public double Rtt2Ms { get; set; } = 200;
     /// <summary>View only: the UDP probe port to open in the firewall.</summary>
     public int ProbePort { get; set; } = 28091;
+    /// <summary>[2026-11-23] Prefer the lower-ping room among valid ones (after fairness, before queue order).</summary>
+    public bool PingTiebreak { get; set; } = true;
+    public double PingTiebreakBucketMs { get; set; } = 20;
+    /// <summary>0 = no cap.</summary>
+    public double PingTiebreakMaxWaitSeconds { get; set; } = 30;
 }
 
 public class OperatorSetupStepRequest : OperatorSettingsRequest

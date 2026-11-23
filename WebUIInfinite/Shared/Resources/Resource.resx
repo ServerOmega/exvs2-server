@@ -2344,6 +2344,18 @@
   <data name="cf_advanced" xml:space="preserve">
     <value>Advanced: bar limits</value>
   </data>
+  <data name="cf_ping_tiebreak" xml:space="preserve">
+    <value>Prefer lower ping among valid rooms</value>
+  </data>
+  <data name="cf_ping_bucket" xml:space="preserve">
+    <value>Ping step (ms)</value>
+  </data>
+  <data name="cf_ping_maxwait" xml:space="preserve">
+    <value>Plain order after (s, 0 = never)</value>
+  </data>
+  <data name="cf_ping_tiebreak_help" xml:space="preserve">
+    <value>After all-human, same-flag and (ranked) level fairness, rooms with a lower estimated worst pair ping (both players' ping to their server + the server hop) go first; differences inside one step don't count. Unknown ping is neutral. A search that has waited longer than the limit goes back to plain queue order.</value>
+  </data>
   <data name="cf_pair_rtt" xml:space="preserve">
     <value>Max pair RTT (ms, 0 = off)</value>
   </data>

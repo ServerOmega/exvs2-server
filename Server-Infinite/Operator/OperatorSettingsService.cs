@@ -126,6 +126,7 @@ public sealed class OperatorSettingsService
             AllowNeverWiden = c.AllowNeverWiden, BarsFilterEnabled = c.Bars.FilterEnabled, ShowBarsOnPlayerList = c.Bars.ShowOnPlayerList,
             MaxPairRttMs = c.MaxPairRttMs, Rtt5Ms = c.Bars.Rtt5Ms, Rtt4Ms = c.Bars.Rtt4Ms, Rtt3Ms = c.Bars.Rtt3Ms, Rtt2Ms = c.Bars.Rtt2Ms,
             ProbePort = c.Probe.Port,
+            PingTiebreak = c.PingTiebreak, PingTiebreakBucketMs = c.PingTiebreakBucketMs, PingTiebreakMaxWaitSeconds = c.PingTiebreakMaxWaitSeconds,
         };
     }
 
@@ -136,6 +137,8 @@ public sealed class OperatorSettingsService
         for (var i = 1; i < c.WidenSteps.Count; i++)
             if (c.WidenSteps[i] <= c.WidenSteps[i - 1]) return "Widening steps must go up (for example 60, 120).";
         if (c.MaxPairRttMs is < 0 or > 1000) return "Max pair RTT must be 0 (off) to 1000 ms.";
+        if (c.PingTiebreakBucketMs is < 1 or > 500) return "Ping tiebreak bucket must be 1 to 500 ms.";
+        if (c.PingTiebreakMaxWaitSeconds is < 0 or > 3600) return "Ping tiebreak max wait must be 0 (no cap) to 3600 seconds.";
         if (!(c.Rtt5Ms > 0 && c.Rtt5Ms < c.Rtt4Ms && c.Rtt4Ms < c.Rtt3Ms && c.Rtt3Ms < c.Rtt2Ms && c.Rtt2Ms <= 1000))
             return "Bar RTT limits must go up: 5 bars < 4 bars < 3 bars < 2 bars (at most 1000 ms).";
         return null;
@@ -226,6 +229,9 @@ public sealed class OperatorSettingsService
                 o["WidenSteps"] = steps;
                 o["AllowNeverWiden"] = cf.AllowNeverWiden;
                 o["MaxPairRttMs"] = cf.MaxPairRttMs;
+                o["PingTiebreak"] = cf.PingTiebreak;
+                o["PingTiebreakBucketMs"] = cf.PingTiebreakBucketMs;
+                o["PingTiebreakMaxWaitSeconds"] = cf.PingTiebreakMaxWaitSeconds;
                 var b = ServerJsonStore.Obj(o, "Bars");
                 b["FilterEnabled"] = cf.BarsFilterEnabled;
                 b["ShowOnPlayerList"] = cf.ShowBarsOnPlayerList;

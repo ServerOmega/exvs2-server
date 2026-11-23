@@ -43,6 +43,20 @@ public class ConnectionFilterConfigurations
     /// players' measured RTT to this matchmaker) is above this. 0 = off.</summary>
     public double MaxPairRttMs { get; set; } = 0;
 
+    /// <summary>[2026-11-23 ping tiebreak] Among rooms that pass every filter, prefer the lower estimated worst pair ping
+    /// (both players' RTT to their matchmaker + the server hop), after all-human / same-flag (ranked: level fairness) and
+    /// before queue order. Works whether or not <see cref="Enabled"/> is on, but local RTTs are only measured while the
+    /// probes run (Enabled + Probe.Enabled); unknown RTT is neutral.</summary>
+    public bool PingTiebreak { get; set; } = true;
+
+    /// <summary>[2026-11-23 ping tiebreak] Bucket width (ms) of the worst pair estimate: rooms in the same bucket keep queue
+    /// order, so a few ms never override fairness.</summary>
+    public double PingTiebreakBucketMs { get; set; } = 20;
+
+    /// <summary>[2026-11-23 ping tiebreak] A search that has waited this long goes back to plain FIFO (nobody starves for a
+    /// better ping). 0 = no cap.</summary>
+    public double PingTiebreakMaxWaitSeconds { get; set; } = 30;
+
     public LinkProbeConfigurations Probe { get; set; } = new();
 }
 

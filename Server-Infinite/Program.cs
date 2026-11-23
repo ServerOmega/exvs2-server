@@ -430,6 +430,10 @@ try
             ConnFilterWidenAfter = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.WidenAfterSeconds,
             ConnFilterWidenSteps = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.Steps(),
             ConnFilterMaxPairRttMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.MaxPairRttMs,
+            // [2026-11-23 ping tiebreak]
+            PingTiebreak = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingTiebreak,
+            PingTiebreakBucketMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingTiebreakBucketMs,
+            PingTiebreakMaxWaitSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingTiebreakMaxWaitSeconds,
             ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),
         };
     });
