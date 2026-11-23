@@ -468,6 +468,8 @@ public sealed class FedResultWatch
     }
 
     private readonly HashSet<string> _peerVerdicts = new(StringComparer.Ordinal);
+    /// <summary>[fed-release] <see cref="OnPeerVerdict"/>: the verdict names no match this home has a record of.</summary>
+    public const string PeerVerdictNoRecord = "no-record";
 
     /// <summary>
     /// [confirmed leaderboard] Home side: a peer host's verdict for a room it hosted, already checked by the node (sent and
@@ -479,11 +481,21 @@ public sealed class FedResultWatch
     {
         verdict = Normalize(verdict);
         var matchId = (string?)verdict["matchId"] ?? "";
+        var host = (string?)verdict["host"] ?? "";
+        uint roomId;
+        try { roomId = (uint?)verdict["roomId"] ?? 0; } catch (Exception ex) when (ex is FormatException or InvalidOperationException or OverflowException) { roomId = 0; }
         lock (_gate)
         {
+            // [2026-11-23 fed-release] a verdict counts only for a match this home itself took part in: the host-signed record
+            // we verified at commit, with this exact match id, from the same host, for the same cross-server room. Anything
+            // else (a peer "deciding" a room it didn't host, one of our own local rooms, a made-up match id) is refused and
+            // never touches the boards; it doesn't use up the match id either, so the real host's verdict still counts.
+            if (!_records.TryGetValue(matchId, out var rec) || rec.Local || rec.Host != host || rec.RoomId != roomId || rec.Host == SelfId)
+                return PeerVerdictNoRecord;
             if (!_peerVerdicts.Add(matchId)) { ClaimsDuplicate++; return "duplicate"; }
+            verdict["committedAt"] = rec.CommittedAt;   // our own record's time, not the sender's
             var gids = (verdict["gids"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Where(x => x.Length is > 0 and <= 120).ToList();
-            if (_records.TryGetValue(matchId, out var rec) && !rec.Gids.Keys.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(gids.OrderBy(x => x, StringComparer.Ordinal), StringComparer.Ordinal))
+            if (!rec.Gids.Keys.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(gids.OrderBy(x => x, StringComparer.Ordinal), StringComparer.Ordinal))
             {
                 verdict["verdict"] = Disputed;
                 verdict["reasons"] = new JsonArray(JsonValue.Create("record-mismatch"));

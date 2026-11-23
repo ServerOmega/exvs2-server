@@ -747,10 +747,16 @@ public sealed class FederationNode
         if (o["verdict"] is not JsonObject v) return new JsonObject { ["error"] = "bad verdict" };
         var matchId = (string?)v["matchId"] ?? "";
         var gids = v["gids"] as JsonArray;
+        uint roomId;
+        try { roomId = (uint?)v["roomId"] ?? 0; } catch (Exception ex) when (ex is FormatException or InvalidOperationException or OverflowException) { roomId = 0; }
         string? why =
             (string?)v["type"] != "exvs2.verdict" ? "type"
             : (string?)v["host"] != p.ServerId ? "not from its host"
             : !matchId.StartsWith(p.ServerId + "/", StringComparison.Ordinal) || matchId.Length > 200 ? "not its match"
+            // [2026-11-23 fed-release] only the room's own host decides it: a cross-server room id names its host (wire block),
+            // and a room this matchmaker made itself (local scope) is never decided by a peer
+            : (string?)v["scope"] == LeaderboardScope.Local ? "local room"
+            : !Matchmaker.IsFedRoomId(roomId) || HostOfRoom(roomId) != p.ServerId ? "not its room"
             : gids is null || gids.Count is 0 or > 8 ? "players"
             : !gids.Any(g => ((string?)g ?? "").StartsWith(SelfId + "/", StringComparison.Ordinal)) ? "none of our players"
             : FedCanonical.Bytes(v, null).Length > 4096 ? "too large"
@@ -762,7 +768,14 @@ public sealed class FederationNode
             _log?.Invoke($"matchlog: verdict from {Short(p.ServerId)} refused ({why})");
             return new JsonObject { ["error"] = "verdict refused: " + why };
         }
-        return new JsonObject { ["ok"] = true, ["result"] = _watch.OnPeerVerdict(v) };
+        var result = _watch.OnPeerVerdict(v);
+        if (result == FedResultWatch.PeerVerdictNoRecord)
+        {
+            Interlocked.Increment(ref _watch.VerdictsRefused);
+            _log?.Invoke($"matchlog: verdict from {Short(p.ServerId)} refused (no matching record here)");
+            return new JsonObject { ["error"] = "verdict refused: no matching record" };
+        }
+        return new JsonObject { ["ok"] = true, ["result"] = result };
     }
 
     private JsonObject OnLogHead() =>

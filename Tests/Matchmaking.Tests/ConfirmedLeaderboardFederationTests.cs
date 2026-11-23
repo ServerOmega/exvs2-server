@@ -218,13 +218,108 @@ public sealed class ConfirmedLeaderboardFederationTests : IDisposable
         Assert.False(ok2);
         Assert.Contains("not its match", (string?)b2?["error"]);
         Assert.Equal(2, homeH.W.VerdictsRefused);
-        // a validly signed verdict that says the home's players WON although their own cabs said loss: withheld, not published
-        var (ok3, _, _) = await host.Node.CallPeerAsync(homeH.S.Key.ServerId, "/verdict", new JsonObject { ["verdict"] = Verdict(host.Key, host.Key.ServerId, "win") });
+        // [fed-release] the real host, but a match id the home has no record of: refused, nothing decided
+        var (ok2b, b2b, _) = await host.Node.CallPeerAsync(homeH.S.Key.ServerId, "/verdict", new JsonObject { ["verdict"] = Verdict(host.Key, host.Key.ServerId, "loss") });
+        Assert.False(ok2b);
+        Assert.Contains("no matching record", (string?)b2b?["error"]);
+        Assert.Equal(3, homeH.W.VerdictsRefused);
+        Assert.Equal(0, homeH.L.WithheldCount);
+        // a validly signed verdict for the real match that says the home's players WON although their own cabs said loss:
+        // withheld, not published
+        var real = RecordId(homeH, room);
+        var lying = Verdict(host.Key, host.Key.ServerId, "win");
+        lying["matchId"] = real;
+        lying.Remove("sig");
+        lying["sig"] = host.Key.Sign(FedCanonical.Bytes(lying));
+        var (ok3, _, _) = await host.Node.CallPeerAsync(homeH.S.Key.ServerId, "/verdict", new JsonObject { ["verdict"] = lying });
         Assert.True(ok3);
         Assert.Equal(0, homeH.L.PublishedCount);
         Assert.Equal(2, homeH.L.WithheldCount);
         Assert.Equal(2, (long)homeH.L.StatusJson()["withheldReasons"]!["home-disagrees"]!);
         Assert.Equal(0, hostH.L.PublishedCount);
+    }
+
+    /// <summary>The match id of the record a home logged for a room.</summary>
+    private static string RecordId(Home h, uint room) =>
+        h.W.Log.ReadAll().Where(e => (string?)e["kind"] == FedResultWatch.KindRecord && (uint?)e["body"]?["roomId"] == room)
+            .Select(e => (string?)e["body"]?["matchId"] ?? "").Last();
+
+    private static JsonObject SignedVerdict(FedKey signer, string matchId, uint room, IEnumerable<string> gids, string scope, string outcome = "win")
+    {
+        var g = gids.OrderBy(x => x, StringComparer.Ordinal).ToList();
+        var v = new JsonObject
+        {
+            ["type"] = "exvs2.verdict", ["v"] = 1, ["matchId"] = matchId, ["host"] = signer.ServerId, ["roomId"] = room,
+            ["verdict"] = "verified", ["reasons"] = new JsonArray(), ["claims"] = new JsonArray(), ["players"] = g.Count, ["claimed"] = g.Count, ["teams"] = 2,
+            ["peers"] = new JsonArray(), ["observeOnly"] = false, ["scope"] = scope, ["committedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            ["gids"] = new JsonArray(g.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
+            ["outcomes"] = new JsonObject(g.Select(x => new KeyValuePair<string, JsonNode?>(x, outcome))),
+        };
+        v["sig"] = signer.Sign(FedCanonical.Bytes(v));
+        return v;
+    }
+
+    [Fact]
+    public async Task LinkedPeerThatIsNotTheHost_CannotDecideACrossRoom()
+    {
+        // [fed-lab FV2] la and fr play a cross room with one cab silent; z (linked to both, not in the room) "verifies" it
+        var w = new FedWorld();
+        var a = w.Add("la", 101);
+        var b = w.Add("fr", 202);
+        var zs = w.Add("zz", 303);
+        w.Start();
+        var la = Attach(a);
+        var fr = Attach(b);
+        Attach(zs);
+        var (room, cabs) = await TwoVTwo(w, la, fr);
+        Baseline(la, fr, cabs);
+        var silent = cabs.Last();
+        foreach (var c in cabs.Where(c => c != silent)) c.H.S.Node.ResultSaved(c.Am, room, c.Team == 0, "h", Row(c.H, c.Am));
+        await w.Pump(2);
+        var gids = cabs.Select(c => $"{c.H.S.Key.ServerId}/{c.Am}").ToList();
+        foreach (var target in new[] { la, fr })
+        {
+            var forged = SignedVerdict(zs.Key, $"{zs.Key.ServerId}/forged-{room}", room, gids, "cross");
+            var (ok, body, _) = await zs.Node.CallPeerAsync(target.S.Key.ServerId, "/verdict", new JsonObject { ["verdict"] = forged });
+            Assert.False(ok);
+            Assert.Contains("not its room", (string?)body?["error"]);
+            // the same forged verdict wearing the real match id (and still signed by z): not from that match's host
+            var worn = SignedVerdict(zs.Key, RecordId(target, room), room, gids, "cross");
+            var (ok2, body2, _) = await zs.Node.CallPeerAsync(target.S.Key.ServerId, "/verdict", new JsonObject { ["verdict"] = worn });
+            Assert.False(ok2);
+            Assert.Contains("not its match", (string?)body2?["error"]);
+        }
+        Assert.Equal(0, la.L.PublishedCount + fr.L.PublishedCount);
+        SnapAfter(la, fr, cabs, winner: 0);
+        foreach (var c in cabs) Assert.Equal((10u, 10u), Shown(c.H, c.Am));
+    }
+
+    [Fact]
+    public async Task LinkedPeer_CannotDecideARoomTheHomeMadeItself()
+    {
+        // [fed-lab FV1] a local 2v2 on la with one cab silent; peer fr sends la a signed "verified" verdict for it
+        var (w, la, fr) = Two();
+        var e = Enumerable.Range(0, 4).Select(_ => w.Enter(la.S, Mix, Wired(), waited: 0)).ToList();
+        await w.Pump(2);
+        var room = w.Room(la.S, e[0].Node)!;
+        Assert.False(Matchmaker.IsFedRoomId(room.RoomId));
+        await w.Pump(1);
+        Snap(la, e.Select(x => (x.Am, 10u, 10u)).ToArray());
+        la.L = new ConfirmedLeaderboard(Path.Combine(_root, "la", "ledger-local.json"), new ConfirmedLeaderboard.Options { PendingSeconds = 2 * 3600 }, Utc);
+        Assert.True(la.L.Activate(la.Board.RawRows()));
+        la.Board.Gate = la.L; la.W.Ledger = la.L;
+        foreach (var x in e.Take(3)) la.S.Node.ResultSaved(x.Am, room.RoomId, room.Clients.Single(c => c.Client.NodeId == x.Node).GroupId == 0, "h", Row(la, x.Am));
+        await w.Pump(2);
+        var gids = e.Select(x => $"{la.S.Key.ServerId}/{x.Am}").ToList();
+        foreach (var scope in new[] { "local", "cross" })
+        {
+            var forged = SignedVerdict(fr.S.Key, $"{fr.S.Key.ServerId}/forged/{scope}", room.RoomId, gids, scope);
+            var (ok, body, _) = await fr.S.Node.CallPeerAsync(la.S.Key.ServerId, "/verdict", new JsonObject { ["verdict"] = forged });
+            Assert.False(ok);
+            Assert.Contains(scope == "local" ? "local room" : "not its room", (string?)body?["error"]);
+        }
+        Assert.Equal(0, la.L.PublishedCount);
+        Assert.Equal(3, la.L.PendingCount);
     }
 
     [Fact]
