@@ -11,6 +11,9 @@ public class FriendItem
     /// <summary>game | web</summary>
     public string Source { get; set; } = "";
     public bool HasTagTeam { get; set; }
+    /// <summary>[2026-11-23] Opaque profile key when this player is sharing a profile; omitted otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileKey { get; set; }
 }
 
 public class FriendTabCounts
