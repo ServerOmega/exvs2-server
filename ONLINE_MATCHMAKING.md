@@ -907,7 +907,9 @@ players** on (Player settings on the Client). Older Clients send neither field; 
   6 hours after the last report so a name in a just-finished match can still be opened; at most 4096 profiles.
 - **Opt-out**: `"shareProfile": false` (or a hidden player) drops it at once.
 - **Served**: `GET /tag/profile/{key}` (card servers only: /tag secret + rate limit) → `{ ok, home: "self"|"peer", profile }`,
-  404 when not shared. `GET /players` rows and `GET /tag/room` seats carry `profileKey` only for players who share.
+  404 when not shared. `GET /players` rows, `GET /tag/room` seats and `GET /tag/friends/{pilotId}` list items carry
+  `profileKey` only for players who share (same rule as this endpoint). The friends list does not store the key;
+  older Clients ignore the field.
 - **Federation**: the key rides on the seat profile in tickets (`pub.pk`), and a server that doesn't hold a profile asks
   its peers with the signed `/profile` call (first hit wins, re-validated, cached 60 s, misses 20 s). Older peers answer
   "not found".

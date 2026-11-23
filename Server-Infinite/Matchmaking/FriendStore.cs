@@ -110,6 +110,13 @@ public sealed class FriendEntry
     public string Source { get; set; } = "";
     /// <summary>The two share at least one online tag team on the matchmaker.</summary>
     public bool HasTagTeam { get; set; }
+    /// <summary>
+    /// [2026-11-23] Opaque profile key when this player is currently sharing a profile (the same rule as
+    /// GET /tag/profile/{key}: present while the profile is stored, dropped on opt-out / hide / expiry). Null or
+    /// omitted otherwise. Never a card, chip or pilot id. Older Clients ignore the field.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileKey { get; set; }
 }
 
 public sealed class FriendCounts
@@ -186,6 +193,13 @@ public sealed class FriendStore
     /// <summary>Online tag store used to create / find / delete the pair's team. Null = no tag integration.</summary>
     public TagInviteStore? Tags { get; set; }
     public bool AutoTagTeam { get; set; } = true;
+
+    /// <summary>
+    /// [2026-11-23] Profile key of a pilot who is sharing a profile (null = not sharing). Set by Program to
+    /// <see cref="PlayerProfileStore.KeyOf"/>. Null (default) leaves <see cref="FriendEntry.ProfileKey"/> unset, so
+    /// existing tests and older deployments stay unchanged.
+    /// </summary>
+    public Func<uint, double, string?>? ProfileKeyOf { get; set; }
 
     public int MaxFriends { get; set; } = 500;
     public int MaxBlocked { get; set; } = 500;
@@ -520,6 +534,15 @@ public sealed class FriendStore
         if (Tags != null)
             foreach (var e in items.Where(e => e.Kind == "friend"))
                 e.HasTagTeam = Tags.PairCodes(pilot, e.PilotId).Count > 0;
+        // [2026-11-23] Attach a profile key only when that player is sharing (KeyOf is null otherwise). Applied to
+        // every tab (friends, incoming, outgoing, blocked): the key is already public on /players and seats when
+        // they share, and GET /tag/profile/{key} uses the same rule. Never stored in friends.json.
+        if (ProfileKeyOf != null)
+        {
+            var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+            foreach (var e in items)
+                e.ProfileKey = LookupProfileKey(e.PilotId, now);
+        }
         return new FriendPage
         {
             Tab = q.Tab, Q = q.Q, Sort = q.Sort, Dir = q.Dir!, Page = page, PageSize = q.PageSize,
@@ -539,6 +562,14 @@ public sealed class FriendStore
     public string NameOf(uint pilot)
     {
         lock (_gate) return _names.TryGetValue(pilot, out var n) ? n : "";
+    }
+
+    /// <summary>A sharing pilot's profile key, cleaned; null if not sharing, unknown, or the hook throws.</summary>
+    private string? LookupProfileKey(uint pilot, double now)
+    {
+        if (ProfileKeyOf is null || pilot == 0) return null;
+        try { return PlayerProfileStore.CleanKey(ProfileKeyOf(pilot, now)); }
+        catch (Exception) { return null; }
     }
 
     // ---------------------------------------------------------------- internals (lock held)

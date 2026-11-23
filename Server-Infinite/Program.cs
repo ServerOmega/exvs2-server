@@ -258,6 +258,8 @@ try
             MaxIncoming = Math.Max(1, f.MaxIncomingRequests),
             PendingTtl = f.PendingExpiryDays > 0 ? TimeSpan.FromDays(f.PendingExpiryDays) : null,
             Log = m => logger.LogInformation("{Message}", m),
+            // [2026-11-23] friends list profileKey: only when that player is sharing (PlayerProfileStore.KeyOf)
+            ProfileKeyOf = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>().KeyOf,
         };
     });
     builder.Services.AddHttpClient("friends");

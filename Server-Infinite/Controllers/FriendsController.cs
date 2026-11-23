@@ -84,7 +84,11 @@ public class FriendsController : ControllerBase
         return Ok(new { ok = true, updated = _store.RecordPlayed(body.PilotId, body.Others) });
     }
 
-    /// <summary>GET /tag/friends/{pilotId}?tab=friends|incoming|outgoing|requests|blocked&amp;q=&amp;sort=name|added|lastPlayed&amp;dir=asc|desc&amp;page=1&amp;pageSize=25</summary>
+    /// <summary>
+    /// GET /tag/friends/{pilotId}?tab=friends|incoming|outgoing|requests|blocked&amp;q=&amp;sort=name|added|lastPlayed&amp;dir=asc|desc&amp;page=1&amp;pageSize=25
+    /// Items may include <c>profileKey</c> when that player is sharing a profile (same rule as GET /tag/profile/{key}).
+    /// Older Clients ignore the field.
+    /// </summary>
     [HttpGet("{pilotId}")]
     public IActionResult List(uint pilotId, [FromQuery] string? tab, [FromQuery] string? q, [FromQuery] string? sort,
         [FromQuery] string? dir, [FromQuery] int page = 1, [FromQuery] int pageSize = 25)

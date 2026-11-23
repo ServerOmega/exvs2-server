@@ -72,6 +72,7 @@ public class FriendsUiService
             {
                 PilotId = i.PilotId, Name = i.Name, Kind = i.Kind, AddedUtc = i.AddedUtc,
                 LastPlayedUtc = i.LastPlayedUtc, Source = i.Source, HasTagTeam = i.HasTagTeam,
+                ProfileKey = i.ProfileKey,
             }).ToList();
         }
         catch (Exception ex)
