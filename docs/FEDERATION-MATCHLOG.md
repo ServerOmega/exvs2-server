@@ -163,6 +163,22 @@ and how many verdicts were sent and received. `GET /ui/operator/matchlog` has th
 - Card servers that run the Client need the `feature/result-claims` build. Until they have it, their matches are
   withheld (or switch local off for the time being).
 
+### 2026-11-23 fed-release changes
+
+- **Only the room's host decides.** A peer verdict counts only from the server that hosted that cross room, only for
+  a match id this home has its own record of, and never for a room this matchmaker made itself (lab FV1/FV2).
+- **A claim for a player who is not in the match is refused at claim time**: `/tag/result-claim` answers
+  `400 not-in-match` (card servers drop a 400), `/fed/v1/claim` refuses it, and it never turns the match into a
+  mismatch (lab R3 / PF4). `claimsNotInRecord` counts them.
+- **The row is found from the pilot id.** Card server snapshots now carry each card's pilot id (kept on the
+  matchmaker, never shown); a claim without `lbKey` (every Client before `feature/result-claims-lbkey`) moves the
+  right row, the board comes from the record's world when the claim names none, and the pilot index wins over a
+  caller's `lbKey`. Card servers that send neither a pilot id in their snapshot nor an `lbKey` still can't move a row.
+- **Records are on disk before the room starts** (host and homes), so a crash right after a commit keeps the match.
+- **Local room ids start from a clock seed**, so a restart doesn't reuse ids still inside the claim window.
+- **Remote Server-Infinite card servers send no claims yet.** With the gate on, their players' matches stay at the
+  baseline (withheld as missing). Only the matchmaker's own in-process card server and Clients claim.
+
 ## Tests
 
 `Tests/Matchmaking.Tests/FedMatchLogTests.cs` (chain, restart, tamper, torn tail, rotation, verdicts),
