@@ -473,13 +473,24 @@ public sealed partial class Matchmaker
     public bool PairNeverCpu { get; set; } = false;
 
     /// <summary>
+    /// After a pair forms (TEAM REQUEST / continue pair): never fill a CPU stand-in room. The duo stays in the
+    /// queue and keeps polling, so the cabinets can sit in their waiting practice (CAcSecPcbPracticeBattle) with
+    /// only the teammate until another human team arrives. 4-human rooms (team vs team) still form immediately.
+    /// Solos are never placed with the pair (CrossWorldTeamRooms stays independent and should remain false).
+    /// Off by default. When on, overrides ContinuePairMode=VsCpu / Cancel and ignores <see cref="PairHoldMaxSeconds"/>
+    /// (that cap exists only to dodge the ~28 s partner-lost / black screen; turning this on accepts that risk until
+    /// a hook keeps the in-game pair timer alive while CheckMatching still polls).
+    /// </summary>
+    public bool PairPracticeSearch { get; set; } = false;
+
+    /// <summary>
     /// 0 = same as <see cref="PairNeverCpu"/> (never a CPU fallback for a searching duo).
     /// Negative (default -1) = leave <see cref="ContinuePairMode"/> alone. Only 0 changes behaviour.
     /// </summary>
     public double PairCpuFallbackSeconds { get; set; } = -1;
 
     /// <summary>True when a searching all-human duo must be kept queued with no CPU room.</summary>
-    public bool HoldPairsWithoutCpu => PairNeverCpu || PairCpuFallbackSeconds == 0;
+    public bool HoldPairsWithoutCpu => PairNeverCpu || PairCpuFallbackSeconds == 0 || PairPracticeSearch;
 
     /// <summary>
     /// Black-screen fix (4-cab test 2026-11-23 12:10 PT): with <see cref="HoldPairsWithoutCpu"/> a lone all-human duo
@@ -1467,7 +1478,8 @@ public sealed partial class Matchmaker
                     var fullPool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
                     // [2026-11-23 release] never consume a custom-room member, and prefer a cross-server human
                     // team (TryCrossMatch runs at the end of this pass) over CPU if one is already available.
-                    if (HoldPairsWithoutCpu && IsLoneDuo(a) && PairHoldMaxSeconds > 0 && now - a.Created >= PairHoldMaxSeconds
+                    if (HoldPairsWithoutCpu && IsLoneDuo(a) && PairHoldMaxSeconds > 0 && !PairPracticeSearch
+                        && now - a.Created >= PairHoldMaxSeconds
                         && a.CustomRoomId <= 0 && !CrossHumanTeamAvailable(a, now))
                     {
                         Log?.Invoke(PairSearchLine("vs-cpu", a, now, "ROOM",
@@ -1484,10 +1496,12 @@ public sealed partial class Matchmaker
                         if (!a.PairHoldLogged && now - a.Created >= Math.Min(Math.Max(1, ContinuePairSeconds), PairTimerHintSeconds))
                         {
                             a.PairHoldLogged = true;
-                            Log?.Invoke(PairSearchLine("hold", a, now, "WAIT",
-                                extra: "no CPU room; keeping the pair queued until 4 humans arrive or the cabinet " +
-                                       "stops / times out (polls past ~30s = waiting practice; stop or CancelMatching " +
-                                       "= partner-lost)"));
+                            Log?.Invoke(PairSearchLine(PairPracticeSearch ? "practice-search" : "hold", a, now, "WAIT",
+                                extra: PairPracticeSearch
+                                    ? "PairPracticeSearch: no CPU fill; pair stays queued in waiting practice until a human team arrives or the cabinet stops / times out (the in-game pair timer can still partner-lost at ~28s without a hook)"
+                                    : "no CPU room; keeping the pair queued until 4 humans arrive or the cabinet " +
+                                      "stops / times out (polls past ~30s = waiting practice; stop or CancelMatching " +
+                                      "= partner-lost)"));
                         }
                         // fall through to the NoCpuPartner hold (or keep waiting)
                     }

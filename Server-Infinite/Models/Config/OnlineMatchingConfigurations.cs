@@ -143,6 +143,14 @@ public class OnlineMatchingConfigurations
     /// <summary>0 = same as PairNeverCpu (no CPU fallback for a searching duo). Negative (default -1) = unchanged.</summary>
     public double PairCpuFallbackSeconds { get; set; } = -1;
     /// <summary>
+    /// After a pair forms: never fill a CPU stand-in room; keep the duo queued (cabinets can sit in waiting practice
+    /// with only the teammate) until a human team arrives. Off by default. When on, overrides ContinuePairMode=VsCpu /
+    /// Cancel and ignores PairHoldMaxSeconds. 4-human rooms still form immediately. Solos are never placed with the
+    /// pair. CrossWorldTeamRooms is unchanged (keep false). The game's ~28 s pair timer can still end in partner-lost
+    /// and a black screen until a hook keeps waiting practice alive.
+    /// </summary>
+    public bool PairPracticeSearch { get; set; } = false;
+    /// <summary>
     /// With PairNeverCpu (or PairCpuFallbackSeconds 0): a lone all-human duo that has no 4-human room after this many
     /// seconds gets the team vs 2 CPU stand-ins room instead of being held. Holding longer ends in the game's
     /// partner-lost popup and a black screen (~28 s, 4-cab test 2026-11-23 12:10 PT). Default 20. 0 = hold until
