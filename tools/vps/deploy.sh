@@ -14,7 +14,7 @@
 #   --tag-secret-file FILE  set OnlineTag.TagSecret (the /tag shared secret, also in every card server's server.json)
 #                   from FILE (first line). Sent over ssh stdin, never on a command line, never printed.
 #
-# Never uploaded or deleted: ServerInfinite.db* (card data/secrets), mms_nodeids.json, tag_invites.json (partner
+# Never uploaded or deleted: ServerInfinite.db* (card data/secrets), custom_rooms.json, lm_pair_secret.txt, leaderboard_confirmed.json, mms_nodeids.json, tag_invites.json (partner
 # codes), friends.json (friendships / blocks), friends_outbox.json, leaderboard*.json / leaderboard_salt.txt (global
 # leaderboards, 2026-11-16), tag_server_id.txt, master_server*.key (master list keys), Data/ (federation identity key +
 # peer cache, 2026-11-20: the server id is the key's hash, so losing it breaks peering; Data/federation/matchlog/, 2026-11-23), Logs/ - they live only on the VPS. tag_invites.json, friends.json and
@@ -55,7 +55,7 @@ if [ -z "$PUBDIR" ]; then
   echo "$SHA" > "$PUBDIR/BUILD_COMMIT"
 fi
 if [ -n "$SECRET_FILE" ] && [ ! -s "$SECRET_FILE" ]; then echo "error: --tag-secret-file $SECRET_FILE is missing or empty" >&2; exit 2; fi
-rm -f "$PUBDIR"/ServerInfinite.db* "$PUBDIR"/mms_nodeids.json "$PUBDIR"/tag_invites.json* "$PUBDIR"/tag_keys.json* "$PUBDIR"/tag_server_id.txt \
+rm -f "$PUBDIR"/custom_rooms.json* "$PUBDIR"/lm_pair_secret.txt* "$PUBDIR"/ServerInfinite.db* "$PUBDIR"/mms_nodeids.json "$PUBDIR"/tag_invites.json* "$PUBDIR"/tag_keys.json* "$PUBDIR"/tag_server_id.txt \
   "$PUBDIR"/friends.json* "$PUBDIR"/friends_outbox.json* "$PUBDIR"/leaderboard*.json* "$PUBDIR"/leaderboard_salt.txt
 
 if [ "$BOOTSTRAP" = 1 ]; then
@@ -91,10 +91,12 @@ echo "== upload to $HOST:/opt/exvs2-mm"
   [ -f leaderboard.json ] && cp -p leaderboard.json "leaderboard.json.bak-$ts" && echo "   backed up leaderboard.json -> leaderboard.json.bak-$ts"
   find . -mindepth 1 -maxdepth 1 ! -name "ServerInfinite.db*" ! -name mms_nodeids.json ! -name "tag_invites.json*" ! -name "tag_keys.json*" \
     ! -name "friends.json*" ! -name "friends_outbox.json*" ! -name "leaderboard*.json*" ! -name leaderboard_salt.txt \
-    ! -name tag_server_id.txt ! -name "master_server*.key" ! -name Data ! -name Logs ! -name Configurations -exec rm -rf {} +'
+    ! -name tag_server_id.txt ! -name "master_server*.key" ! -name "custom_rooms.json*" ! -name "lm_pair_secret.txt*" \
+    ! -name "redecide-*.json" ! -name Data ! -name Logs ! -name Configurations -exec rm -rf {} +'
 tar -C "$PUBDIR" --exclude=./Configurations --exclude='./ServerInfinite.db*' --exclude=./mms_nodeids.json --exclude=./Logs \
   --exclude='./tag_invites.json*' --exclude='./tag_keys.json*' --exclude='./friends.json*' --exclude='./friends_outbox.json*' --exclude=./tag_server_id.txt \
   --exclude='./leaderboard*.json*' --exclude=./leaderboard_salt.txt --exclude='./master_server*.key' --exclude=./Data \
+  --exclude='./custom_rooms.json*' --exclude='./lm_pair_secret.txt*' \
   -czf - . | "${SSH[@]}" 'tar -C /opt/exvs2-mm --no-same-owner -xzf -'
 "${SSH[@]}" "install -d -o root -g root -m 0755 /opt/exvs2-mm/Configurations"
 for f in kestrel server log; do
@@ -115,7 +117,11 @@ scp -q -i "$KEY" -o BatchMode=yes "$HERE/exvs2-mm.service" "root@$HOST:/etc/syst
 set -e
 cd /opt/exvs2-mm
 chown -R root:root . ; chown exvs2mm:exvs2mm . ; chmod 0755 Server-Infinite
-for f in ServerInfinite.db ServerInfinite.db-shm ServerInfinite.db-wal mms_nodeids.json tag_invites.json friends.json friends_outbox.json leaderboard.json leaderboard_salt.txt leaderboard_hidden.json tag_server_id.txt master_server.key Data Logs; do [ -e "$f" ] && chown -R exvs2mm:exvs2mm "$f"; done
+# [2026-11-24] every runtime file the service writes must stay its own: a root-owned 0600 ledger is unreadable to the
+# service, which then starts an empty one (leaderboard_confirmed.json was lost that way on the 78c1558 deploy)
+for f in ServerInfinite.db ServerInfinite.db-shm ServerInfinite.db-wal mms_nodeids.json tag_invites.json tag_keys.json friends.json friends_outbox.json \
+         leaderboard.json leaderboard_salt.txt leaderboard_hidden.json leaderboard_confirmed.json custom_rooms.json lm_pair_secret.txt \
+         tag_server_id.txt master_server.key Data Logs; do [ -e "$f" ] && chown -R exvs2mm:exvs2mm "$f"; done
 chmod 0644 Configurations/kestrel.json Configurations/log.json
 chown root:exvs2mm Configurations/server.json; chmod 0640 Configurations/server.json   # holds the /tag shared secret
 systemctl daemon-reload; systemctl enable --now exvs2-mm; systemctl restart exvs2-mm
