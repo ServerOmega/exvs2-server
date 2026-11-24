@@ -939,6 +939,7 @@ public sealed class FederationNode
             var p = Peer(n.To);
             if (p is null || !p.Enabled || p.PartnersOffUntil > _clock()) return;
             var body = new JsonObject { ["roomId"] = n.RoomId, ["pks"] = new JsonArray(n.PilotKeys.Select(k => (JsonNode)JsonValue.Create(k)!).ToArray()) };
+            if (n.FirstDropPk is { Length: 16 } fp) body["firstPk"] = fp;
             for (var i = 0; i < 2; i++)
             {
                 var (ok, reply, _) = await CallAsync(p, "/drop", body, _cfg.RequestTimeoutMs, ct);
@@ -953,13 +954,15 @@ public sealed class FederationNode
     {
         uint roomId; try { roomId = (uint?)o["roomId"] ?? 0; } catch (Exception) { roomId = 0; }
         var pks = (o["pks"] as JsonArray ?? new JsonArray()).Take(8).Select(x => { try { return (string?)x ?? ""; } catch (Exception) { return ""; } }).ToList();
-        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerDrop(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, pks, _clock()) };
+        string? firstPk = null;
+        try { firstPk = (string?)o["firstPk"]; } catch (Exception) { firstPk = null; }
+        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerDrop(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, pks, _clock(), firstPk) };
     }
 
     internal static JsonObject PartnerRoomTo(PartnerRoom r) => new()
     {
         ["roomId"] = r.RoomId, ["world"] = r.World, ["mode"] = r.Mode, ["age"] = r.AgeSeconds, ["cross"] = r.Cross, ["host"] = r.Host,
-        ["ended"] = r.Ended, ["endedAgo"] = r.EndedAgoSeconds,
+        ["ended"] = r.Ended, ["endedAgo"] = r.EndedAgoSeconds, ["firstPk"] = r.FirstDropPk,
         ["seats"] = new JsonArray(r.Seats.Take(8).Select(s => (JsonNode)new JsonObject
         {
             ["g"] = s.Group, ["cpu"] = s.Cpu, ["h"] = s.Home, ["pk"] = s.PilotKey, ["sk"] = s.SerialKey, ["pub"] = PubTo(s.Pub),
@@ -989,8 +992,14 @@ public sealed class FederationNode
             if (mode.Length > 40 || !mode.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) mode = "";
             var ended = (string?)o["ended"] == "drop" ? "drop" : null;
             double? endedAgo = (double?)o["endedAgo"] is double ea && ea is >= 0 and < 86400 ? ea : null;
+            var firstPk = Key(o["firstPk"]);
+            if (firstPk is null && ended is not null)
+            {
+                var dropped = seats.Where(s => s.Dropped && s.PilotKey is not null).Select(s => s.PilotKey!).Distinct().ToList();
+                if (dropped.Count == 1) firstPk = dropped[0];
+            }
             return new PartnerRoom(roomId, Math.Min((uint?)o["world"] ?? 0, 1000), mode, Math.Clamp((double?)o["age"] ?? 0, 0, 86400),
-                (bool?)o["cross"] ?? true, Srv(o["host"]), seats, ended, ended is null ? null : endedAgo);
+                (bool?)o["cross"] ?? true, Srv(o["host"]), seats, ended, ended is null ? null : endedAgo, firstPk);
         }
         catch (Exception ex) when (ex is InvalidOperationException or FormatException) { return null; }
     }

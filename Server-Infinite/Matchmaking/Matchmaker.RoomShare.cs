@@ -6,13 +6,13 @@ public sealed record PartnerSeat(uint Group, bool Cpu, string? Home, string? Pil
 
 /// <summary>[2026-11-22 batch] A room held on another server that one of this server's cards is in (as a team partner).</summary>
 public sealed record PartnerRoom(uint RoomId, uint World, string Mode, double AgeSeconds, bool Cross, string? Host,
-    IReadOnlyList<PartnerSeat> Seats, string? Ended = null, double? EndedAgoSeconds = null);
+    IReadOnlyList<PartnerSeat> Seats, string? Ended = null, double? EndedAgoSeconds = null, string? FirstDropPk = null);
 
 /// <summary>[2026-11-22 batch] What this server asks a card's home about: the card (and the room it is in here, if any).</summary>
 public sealed record PartnerQuery(int Block, uint Pilot, PartnerRoom? Room);
 
 /// <summary>[2026-11-22 batch] A drop to tell the other servers of a cross-server room (or a partner room's holder).</summary>
-public sealed record DropNotice(string To, uint RoomId, IReadOnlyList<string> PilotKeys);
+public sealed record DropNotice(string To, uint RoomId, IReadOnlyList<string> PilotKeys, string? FirstDropPk = null);
 
 /// <summary>
 /// [2026-11-22 batch] Cross-server team partners and drops.
@@ -111,7 +111,7 @@ public sealed partial class Matchmaker
             seats.Add(new PartnerSeat(s.Group, false, s.Home == "self" ? FedSelfId : s.Home, s.PilotKey, sk, pub, conn, s.Dropped, ping, ping is null ? null : s.GamePingMaxMs));
         }
         return new PartnerRoom(cr.RoomId, cr.World, cr.WorldName, Math.Round(Math.Max(0, now - cr.At), 1), cr.Cross,
-            cr.Host is null or "self" ? FedSelfId : cr.Host, seats, cr.EndReason, cr.EndReason is null ? null : Math.Round(Math.Max(0, now - cr.EndedAt), 1));
+            cr.Host is null or "self" ? FedSelfId : cr.Host, seats, cr.EndReason, cr.EndReason is null ? null : Math.Round(Math.Max(0, now - cr.EndedAt), 1), cr.FirstDropPk);
     }
 
     /// <summary>The card's home answered: its public profile and connection (only cards of that home's block count).</summary>
@@ -191,7 +191,8 @@ public sealed partial class Matchmaker
                 hidden ? 0 : PresenceFlair.MsId(pub?.FavMsId ?? 0), hidden ? 0 : PresenceFlair.ClassId(pub?.ClassId ?? 0),
                 hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
                 s.PilotKey, s.SerialKey, s.GamePingMs, s.GamePingMs is null ? null : s.GamePingMaxMs, s.GamePingMs is null ? null : "game",
-                serverRtt, s.Dropped));
+                serverRtt, s.Dropped)
+            { FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == r.FirstDropPk });
         }
         var age = Math.Max(0, now - pr.FirstSeen);
         return new CurrentRoomView(r.RoomId, r.Mode, r.World, Math.Round(age, 1), true, Name(r.Host), seats,
@@ -222,8 +223,9 @@ public sealed partial class Matchmaker
             foreach (var kv in _partnerRooms.Where(kv => kv.Value.Room.RoomId == roomId).ToList())
             {
                 if (!kv.Value.Room.Seats.Any(s => s.PilotKey == reporterPk)) continue;
-                _partnerRooms[kv.Key] = kv.Value with { Room = WithDrops(kv.Value.Room, pks) };
-                _dropOut.Add(new DropNotice(kv.Value.From, roomId, pks));
+                var next = WithDrops(kv.Value.Room, pks);
+                _partnerRooms[kv.Key] = kv.Value with { Room = next };
+                _dropOut.Add(new DropNotice(kv.Value.From, roomId, pks, next.FirstDropPk));
                 return true;
             }
             return false;
@@ -240,23 +242,24 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>A peer of the room says these seats dropped (only a server with a seat in the room, or its host).</summary>
-    public bool ApplyPeerDrop(string from, int fromBlock, uint roomId, IReadOnlyCollection<string> pks, double now)
+    public bool ApplyPeerDrop(string from, int fromBlock, uint roomId, IReadOnlyCollection<string> pks, double now, string? firstDropPk = null)
     {
         var keys = pks.Where(Hex16).Distinct().Take(8).ToList();
+        var hint = Hex16(firstDropPk) ? firstDropPk : null;
         lock (_gate)
         {
             // the host, a home with a seat, or the home of a partner card in a team here
             if (_curRooms.TryGetValue(roomId, out var cr) && (cr.Host == from || cr.Seats.Any(s => s.Home == from) ||
                 fromBlock > 0 && cr.Seats.Any(s => !s.Foreign && s.AmId / (uint)PilotId.Block == (uint)fromBlock && IsPeerCard(s.AmId))))
             {
-                if (MarkDrop(cr, cr.Seats.Where(s => s.PilotKey is not null && keys.Contains(s.PilotKey)), now, $"peer {Short(from)}"))
+                if (MarkDrop(cr, cr.Seats.Where(s => s.PilotKey is not null && keys.Contains(s.PilotKey)), now, $"peer {Short(from)}", hint))
                     QueueDrop(cr, from);   // the other homes of the room too (not back to the sender)
                 return true;
             }
             var hit = false;
             foreach (var kv in _partnerRooms.Where(kv => kv.Value.From == from && kv.Value.Room.RoomId == roomId).ToList())
             {
-                _partnerRooms[kv.Key] = kv.Value with { Room = WithDrops(kv.Value.Room, keys) };
+                _partnerRooms[kv.Key] = kv.Value with { Room = WithDrops(kv.Value.Room, keys, hint) };
                 hit = true;
             }
             return hit;
@@ -275,13 +278,22 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>Call under _gate. True when anything changed.</summary>
-    private bool MarkDrop(CurRoom cr, IEnumerable<CurSeat> seats, double now, string why)
+    /// <param name="firstHint">A peer's first-drop key, when it already decided who dropped first.</param>
+    private bool MarkDrop(CurRoom cr, IEnumerable<CurSeat> seats, double now, string why, string? firstHint = null)
     {
+        var list = seats.ToList();
         var changed = false;
-        foreach (var s in seats) if (!s.Dropped) { s.Dropped = true; changed = true; }
+        foreach (var s in list) if (!s.Dropped) { s.Dropped = true; changed = true; }
         if (cr.EndReason is null) { cr.EndReason = "drop"; cr.EndedAt = now; changed = true; }
+        if (cr.FirstDropPk is null)
+        {
+            var named = list.Where(s => s.PilotKey is not null).Select(s => s.PilotKey!).Distinct().ToList();
+            var pick = firstHint is not null && named.Contains(firstHint) ? firstHint
+                : named.Count == 1 ? named[0] : null;
+            if (pick is not null) { cr.FirstDropPk = pick; changed = true; }
+        }
         if (changed)
-            Log?.Invoke($"ROOM-DROP room={cr.RoomId} {cr.WorldName} {why} dropped={cr.Seats.Count(s => s.Dropped)}/{cr.Seats.Count(s => s.Human)}");
+            Log?.Invoke($"ROOM-DROP room={cr.RoomId} {cr.WorldName} {why} dropped={cr.Seats.Count(s => s.Dropped)}/{cr.Seats.Count(s => s.Human)} first={(cr.FirstDropPk ?? "-")}");
         return changed;
     }
 
@@ -293,15 +305,27 @@ public sealed partial class Matchmaker
         var pks = cr.Seats.Where(s => s.Dropped && s.PilotKey is not null).Select(s => s.PilotKey!).ToList();
         var to = cr.Seats.Select(s => s.Home).Append(cr.Host)
             .Where(h => h is { Length: > 0 } && h != "self" && h != FedSelfId && h != except).Distinct().ToList();
-        foreach (var h in to) _dropOut.Add(new DropNotice(h!, cr.RoomId, pks));
+        foreach (var h in to) _dropOut.Add(new DropNotice(h!, cr.RoomId, pks, cr.FirstDropPk));
         // (a peer card of a team here gets the room again, with the drop, on the next partner round: asked at once above)
     }
 
-    private static PartnerRoom WithDrops(PartnerRoom r, IReadOnlyCollection<string> pks) => r with
+    private static PartnerRoom WithDrops(PartnerRoom r, IReadOnlyCollection<string> pks, string? firstHint = null)
     {
-        Seats = r.Seats.Select(s => s.PilotKey is not null && pks.Contains(s.PilotKey) ? s with { Dropped = true } : s).ToList(),
-        Ended = "drop", EndedAgoSeconds = r.Ended is null ? 0 : r.EndedAgoSeconds,
-    };
+        var seats = r.Seats.Select(s => s.PilotKey is not null && pks.Contains(s.PilotKey) ? s with { Dropped = true } : s).ToList();
+        var first = r.FirstDropPk;
+        if (first is null)
+        {
+            var named = pks.Where(Hex16).Distinct().ToList();
+            if (firstHint is not null && named.Contains(firstHint)) first = firstHint;
+            else if (named.Count == 1) first = named[0];
+        }
+        return r with
+        {
+            Seats = seats,
+            Ended = "drop", EndedAgoSeconds = r.Ended is null ? 0 : r.EndedAgoSeconds,
+            FirstDropPk = first,
+        };
+    }
 
     private static bool Hex16(string? s) => s is { Length: 16 } && s.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 }

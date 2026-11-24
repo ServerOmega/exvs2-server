@@ -128,6 +128,9 @@ public class CurrentRoomControllerTests
         Assert.Equal("drop", room.GetProperty("ended").GetString());
         var other = room.GetProperty("seats").EnumerateArray().Single(s => !s.GetProperty("you").GetBoolean());
         Assert.True(other.GetProperty("dropped").GetBoolean());
-        Assert.False(room.GetProperty("seats").EnumerateArray().Single(s => s.GetProperty("you").GetBoolean()).TryGetProperty("dropped", out _));
+        Assert.True(other.GetProperty("firstDrop").GetBoolean());
+        var you = room.GetProperty("seats").EnumerateArray().Single(s => s.GetProperty("you").GetBoolean());
+        Assert.False(you.TryGetProperty("dropped", out _));
+        Assert.False(you.TryGetProperty("firstDrop", out _));
     }
 }

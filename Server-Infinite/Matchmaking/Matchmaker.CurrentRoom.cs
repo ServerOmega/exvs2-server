@@ -48,6 +48,11 @@ public sealed record CurrentSeatView(
     /// <summary>[2026-11-22 profiles] Opaque profile key when this player shares a profile (GET /tag/profile/{key}).</summary>
     [JsonPropertyName("profileKey"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ProfileKey { get; init; }
+
+    /// <summary>[2026-11-24 first drop] This seat was the first one named in the earliest drop report the matchmaker
+    /// received. Left out when not, so older Clients ignore it.</summary>
+    [JsonPropertyName("firstDrop"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FirstDrop { get; init; }
 }
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
@@ -105,6 +110,9 @@ public sealed partial class Matchmaker
         /// <summary>[2026-11-22 batch] "drop" when someone dropped out; when (Stopwatch seconds).</summary>
         public string? EndReason;
         public double EndedAt;
+        /// <summary>[2026-11-24 first drop] Per-room pilot key of the first seat named in the earliest drop report
+        /// this matchmaker received (or a peer's firstPk). Null when the first report named more than one seat or none.</summary>
+        public string? FirstDropPk;
     }
 
     private readonly Dictionary<uint, CurRoom> _curRooms = new();
@@ -302,7 +310,7 @@ public sealed partial class Matchmaker
                     hidden ? 0 : PresenceFlair.MsId(pub?.FavMsId ?? 0), hidden ? 0 : PresenceFlair.ClassId(pub?.ClassId ?? 0),
                     hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
                     s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt, s.Dropped)
-                { ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey) });
+                { ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == cr.FirstDropPk });
             }
             string? hostName = null;
             if (cr.Host is { } host) try { hostName = ServerName?.Invoke(host == "self" ? FedSelfId : host); } catch (Exception) { }

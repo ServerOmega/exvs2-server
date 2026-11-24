@@ -170,8 +170,12 @@ public class PartnerDropTests
         var v = la.Mm.CurrentRoomOf(a.Am, w.Now())!;
         Assert.Equal("drop", v.Ended);
         Assert.True(Assert.Single(v.Seats, s => s.PilotKey == pkB).Dropped);
+        Assert.True(Assert.Single(v.Seats, s => s.PilotKey == pkB).FirstDrop);
         Assert.False(Assert.Single(v.Seats, s => s.PilotKey == pkA).Dropped);
-        Assert.Contains("\"dropped\":true", JsonSerializer.Serialize(v));
+        Assert.False(Assert.Single(v.Seats, s => s.PilotKey == pkA).FirstDrop);
+        var json = JsonSerializer.Serialize(v);
+        Assert.Contains("\"dropped\":true", json);
+        Assert.Contains("\"firstDrop\":true", json);
         Assert.Contains(la.Log, l => l.Contains("ROOM-DROP"));
     }
 
@@ -182,7 +186,9 @@ public class PartnerDropTests
         la.Mm.Cancel(b.Node, w.Now());
         var v = la.Mm.CurrentRoomOf(a.Am, w.Now())!;
         Assert.Equal("drop", v.Ended);
-        Assert.True(Assert.Single(v.Seats, s => s.PilotKey == Matchmaker.SeatPilotKey(roomId, b.Am)).Dropped);
+        var dropped = Assert.Single(v.Seats, s => s.PilotKey == Matchmaker.SeatPilotKey(roomId, b.Am));
+        Assert.True(dropped.Dropped);
+        Assert.True(dropped.FirstDrop);
     }
 
     [Fact]
@@ -236,7 +242,9 @@ public class PartnerDropTests
         var v = la.Mm.CurrentRoomOf(a.Am, w.Now())!;
         Assert.Equal("drop", v.Ended);
         Assert.True(Assert.Single(v.Seats, s => s.You).Dropped);
+        Assert.True(Assert.Single(v.Seats, s => s.You).FirstDrop);
         Assert.False(Assert.Single(v.Seats, s => !s.You).Dropped);
+        Assert.False(Assert.Single(v.Seats, s => !s.You).FirstDrop);
     }
 
     [Fact]
@@ -256,10 +264,56 @@ public class PartnerDropTests
         await w.Pump(3);   // next partner round carries it
         var home = la.Mm.CurrentRoomOf(team.PartnerAm, w.Now())!;
         Assert.Equal("drop", home.Ended);
-        Assert.True(Assert.Single(home.Seats, s => s.PilotKey == Matchmaker.SeatPilotKey(room.RoomId, s2.Am)).Dropped);
+        var first = Assert.Single(home.Seats, s => s.PilotKey == Matchmaker.SeatPilotKey(room.RoomId, s2.Am));
+        Assert.True(first.Dropped);
+        Assert.True(first.FirstDrop);
         // and the partner's Client can report one too: it goes back to the holder
         Assert.True(la.Mm.NoteRoomDrop(room.RoomId, new[] { Matchmaker.SeatPilotKey(room.RoomId, s1.Am) }, Matchmaker.SeatPilotKey(room.RoomId, team.PartnerAm), w.Now()));
         await w.Pump(2);
-        Assert.True(Assert.Single(tp.Mm.CurrentRoomOf(team.LeaderAm, w.Now())!.Seats, s => s.PilotKey == Matchmaker.SeatPilotKey(room.RoomId, s1.Am)).Dropped);
+        var holder = tp.Mm.CurrentRoomOf(team.LeaderAm, w.Now())!;
+        Assert.True(Assert.Single(holder.Seats, s => s.PilotKey == Matchmaker.SeatPilotKey(room.RoomId, s1.Am)).Dropped);
+        Assert.False(Assert.Single(holder.Seats, s => s.PilotKey == Matchmaker.SeatPilotKey(room.RoomId, s1.Am)).FirstDrop);
+        Assert.True(Assert.Single(holder.Seats, s => s.PilotKey == Matchmaker.SeatPilotKey(room.RoomId, s2.Am)).FirstDrop);
+    }
+
+    [Fact]
+    public void First_drop_is_the_seat_named_in_the_earliest_report_and_stays()
+    {
+        var (w, la, a, b, roomId) = LocalPair();
+        var pkA = Matchmaker.SeatPilotKey(roomId, a.Am);
+        var pkB = Matchmaker.SeatPilotKey(roomId, b.Am);
+        Assert.True(la.Mm.NoteRoomDrop(roomId, new[] { pkB }, pkA, w.Now()));
+        Assert.True(la.Mm.NoteRoomDrop(roomId, new[] { pkA, pkB }, pkB, w.Now() + 1));
+        var v = la.Mm.CurrentRoomOf(a.Am, w.Now())!;
+        Assert.True(Assert.Single(v.Seats, s => s.PilotKey == pkA).Dropped);
+        Assert.False(Assert.Single(v.Seats, s => s.PilotKey == pkA).FirstDrop);
+        Assert.True(Assert.Single(v.Seats, s => s.PilotKey == pkB).FirstDrop);
+        Assert.DoesNotContain("\"firstDrop\":false", JsonSerializer.Serialize(v));
+    }
+
+    [Fact]
+    public void A_first_report_that_names_two_seats_does_not_pick_a_first_drop()
+    {
+        var (w, la, a, b, roomId) = LocalPair();
+        var pkA = Matchmaker.SeatPilotKey(roomId, a.Am);
+        var pkB = Matchmaker.SeatPilotKey(roomId, b.Am);
+        Assert.True(la.Mm.NoteRoomDrop(roomId, new[] { pkA, pkB }, pkA, w.Now()));
+        var v = la.Mm.CurrentRoomOf(a.Am, w.Now())!;
+        Assert.All(v.Seats.Where(s => !s.Cpu), s => Assert.True(s.Dropped));
+        Assert.DoesNotContain(v.Seats, s => s.FirstDrop);
+        Assert.DoesNotContain("firstDrop", JsonSerializer.Serialize(v));
+    }
+
+    [Fact]
+    public void An_empty_then_a_named_report_makes_that_seat_first()
+    {
+        var (w, la, a, b, roomId) = LocalPair();
+        var pkA = Matchmaker.SeatPilotKey(roomId, a.Am);
+        var pkB = Matchmaker.SeatPilotKey(roomId, b.Am);
+        Assert.True(la.Mm.NoteRoomDrop(roomId, Array.Empty<string>(), pkA, w.Now()));
+        Assert.Equal("drop", la.Mm.CurrentRoomOf(a.Am, w.Now())!.Ended);
+        Assert.DoesNotContain(la.Mm.CurrentRoomOf(a.Am, w.Now())!.Seats, s => s.FirstDrop);
+        Assert.True(la.Mm.NoteRoomDrop(roomId, new[] { pkB }, pkA, w.Now() + 1));
+        Assert.True(Assert.Single(la.Mm.CurrentRoomOf(a.Am, w.Now())!.Seats, s => s.PilotKey == pkB).FirstDrop);
     }
 }
