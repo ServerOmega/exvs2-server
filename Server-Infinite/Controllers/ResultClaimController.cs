@@ -53,6 +53,8 @@ public class ResultClaimController : ControllerBase
         public string? Board { get; set; }
         /// <summary>[confirmed leaderboard] Optional: wire pilot ids of the other human players the game reported.</summary>
         public List<uint>? Seen { get; set; }
+        /// <summary>[partner verdict] Optional in-game human partner's wire pilot id. 0 = CPU / none, null = old Client.</summary>
+        public uint? Partner { get; set; }
     }
 
     [HttpPost("result-claim")]
@@ -77,7 +79,7 @@ public class ResultClaimController : ControllerBase
         var key = (HttpContext?.Items[ServerInfinite.Matchmaking.TagCaller.ItemKey] as ServerInfinite.Matchmaking.TagCaller)?.Key;
         var server = key is { ServerId: > 0 } ? (uint)key.ServerId : r.PilotId / ServerInfinite.Matchmaking.PilotId.Block;
         var row = r.LbKey is { Length: > 0 } ? ServerInfinite.Matchmaking.LeaderboardRowRef.Clean(server, r.LbKey, r.Board) : null;
-        var queued = watch.OnLocalResult(r.PilotId, r.RoomId, outcome, r.ResultHash, "card-server", row, r.Seen?.Take(8));
+        var queued = watch.OnLocalResult(r.PilotId, r.RoomId, outcome, r.ResultHash, "card-server", row, r.Seen?.Take(8), r.Partner);
         return Ok(new { ok = true, watched = queued, gated = watch.Gating });
     }
 

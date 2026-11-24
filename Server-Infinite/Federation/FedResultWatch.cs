@@ -48,8 +48,10 @@ public sealed class FedResultWatch
         public bool Local;
     }
 
-    /// <summary><c>Seen</c>: the other human pilots the claiming cab's game reported (partner + foes), null = not sent.</summary>
-    private sealed record Claim(string Gid, string Outcome, string By, long At, string EntryHash, HashSet<string>? Seen = null);
+    /// <summary><c>Seen</c>: the other human pilots the claiming cab's game reported (partner + foes), null = not sent.
+    /// [2026-11-23 partner verdict] <c>Partner</c>: the wire pilot id of the human partner the claiming cab's game reported
+    /// ("0" = its partner was a CPU or it had none), null = not sent (an older card server, or an abandon).</summary>
+    private sealed record Claim(string Gid, string Outcome, string By, long At, string EntryHash, HashSet<string>? Seen = null, string? Partner = null);
 
     private sealed class Orphan
     {
@@ -74,7 +76,7 @@ public sealed class FedResultWatch
     private abstract record Work;
     private sealed record RecordWork(JsonObject Record) : Work;
     private sealed record LocalClaimWork(uint Pilot, uint RoomId, string Outcome, string ResultHash, string Source,
-        ServerInfinite.Matchmaking.LeaderboardRowRef? Row = null, uint[]? Seen = null) : Work;
+        ServerInfinite.Matchmaking.LeaderboardRowRef? Row = null, uint[]? Seen = null, uint? Partner = null) : Work;
     private sealed record PeerClaimWork(JsonObject Claim) : Work;
 
     private readonly object _gate = new();
@@ -173,12 +175,13 @@ public sealed class FedResultWatch
     /// <summary>A result this server's card server (or a card server on this matchmaker) saved for one of its pilots.
     /// Only cross-server rooms are watched; anything else is ignored (same-server matches stay exactly as today).</summary>
     public bool OnLocalResult(uint pilotWire, uint roomId, string outcome, string? resultHash, string source,
-        ServerInfinite.Matchmaking.LeaderboardRowRef? row = null, IEnumerable<uint>? seen = null)
+        ServerInfinite.Matchmaking.LeaderboardRowRef? row = null, IEnumerable<uint>? seen = null, uint? partner = null)
     {
         if (pilotWire == 0 || roomId == 0 || (!ServerInfinite.Matchmaking.Matchmaker.IsFedRoomId(roomId) && !WatchLocalRooms)) { Interlocked.Increment(ref ClaimsNotFed); return false; }
         if (!FedOutcome.Valid(outcome)) { Interlocked.Increment(ref ClaimsRejected); return false; }
         var s = seen?.Where(x => x != 0 && x != pilotWire).Distinct().Take(8).OrderBy(x => x).ToArray();
-        return Enqueue(new LocalClaimWork(pilotWire, roomId, outcome, CleanHash(resultHash), source is "card-server" ? source : "local", row, s is { Length: > 0 } ? s : null));
+        return Enqueue(new LocalClaimWork(pilotWire, roomId, outcome, CleanHash(resultHash), source is "card-server" ? source : "local", row, s is { Length: > 0 } ? s : null,
+            outcome == FedOutcome.Abandon ? null : partner));
     }
 
     /// <summary>[confirmed leaderboard] Whether claims for this room are watched (cross-server, or local with the local gate).</summary>
@@ -302,7 +305,7 @@ public sealed class FedResultWatch
         var gid = rec is null ? requested : CanonicalGid(rec.Gids.Keys, requested) ?? requested;
         if (_localClaims.TryGetValue((c.RoomId, gid), out var prev) && now - _localClaimAt[(c.RoomId, gid)] <= WindowSeconds)
         {
-            if (prev == c.Outcome) { ClaimsDuplicate++; return; }   // a retried save: nothing new
+            if (prev == ClaimFingerprint(c.Outcome, c.Partner)) { ClaimsDuplicate++; return; }   // a retried save: nothing new
             ClaimsConflicting++;                                    // a different outcome for the same seat: keep the evidence
         }
         // [fed-release] a claim for a player who isn't in this room's record is refused (counted, not logged, not pending)
@@ -317,11 +320,14 @@ public sealed class FedResultWatch
         };
         // [confirmed leaderboard] the cab's own view of who else played (partner + foes); left out when the card server didn't say
         if (c.Seen is { Length: > 0 } seen) claim["seen"] = new JsonArray(seen.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+        // [partner verdict] the cab's in-game partner (0 = CPU / none); left out when the card server didn't say. Older
+        // peers verify the signature over the whole object and ignore the field
+        if (c.Partner is { } mate) claim["partner"] = mate;
         claim["sig"] = _key.Sign(FedCanonical.Bytes(claim));
         claim = Normalize(claim);
         _log.Append(KindClaim, claim, out var h);
         ClaimsLocal++;
-        _localClaims[(c.RoomId, gid)] = c.Outcome;
+        _localClaims[(c.RoomId, gid)] = ClaimFingerprint(c.Outcome, c.Partner);
         _localClaimAt[(c.RoomId, gid)] = now;
         // the leaderboard row stays on this server (never in the log, never sent): pending until the match is decided
         Ledger?.NoteClaim(c.RoomId, gid, c.Outcome, c.Row, now, rec?.World ?? 0);
@@ -399,18 +405,21 @@ public sealed class FedResultWatch
         // gets here (sent before the record arrived) is counted but never decides the match, so a stray or griefing claim
         // can't hold back the four cabs who really played
         if (!rec.Gids.ContainsKey(gid)) { rec.ClaimHashes.Remove(entryHash); ClaimsNotInRecord++; return; }
-        if (rec.Claims.TryGetValue(gid, out var had))
-        {
-            if (had.Outcome != outcome) rec.Conflicts.Add(gid);
-            return;
-        }
         HashSet<string>? seen = null;
         if (claim["seen"] is JsonArray sa)
         {
             seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var x in sa.Take(8)) { try { if ((uint?)x is uint v and > 0) seen.Add(v.ToString(System.Globalization.CultureInfo.InvariantCulture)); } catch (Exception) { } }
         }
-        rec.Claims[gid] = new Claim(gid, outcome, (string?)claim["by"] ?? "", at, entryHash, seen);
+        string? partner = null;
+        try { if (outcome != FedOutcome.Abandon && claim["partner"] is JsonValue pv && (uint?)pv is uint pu) partner = pu.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+        catch (Exception) { partner = null; }
+        if (rec.Claims.TryGetValue(gid, out var had))
+        {
+            if (had.Outcome != outcome || had.Partner != partner) rec.Conflicts.Add(gid);
+            return; // neither a changed outcome nor a changed partner can replace an earlier claim
+        }
+        rec.Claims[gid] = new Claim(gid, outcome, (string?)claim["by"] ?? "", at, entryHash, seen, partner);
     }
 
     /// <summary>
@@ -428,11 +437,12 @@ public sealed class FedResultWatch
         var reasons = new List<string>();
         if (r.Unknown.Count > 0) reasons.Add("player-not-in-record");
         if (r.Conflicts.Count > 0) reasons.Add("conflicting-claims");
-        var teams = r.Gids.Values.Distinct().OrderBy(t => t).ToList();
+        var sides = PartnerSides(r, reasons);
+        var teams = sides.Values.Distinct().OrderBy(t => t).ToList();
         var teamOutcome = new Dictionary<uint, string>();
         foreach (var t in teams)
         {
-            var outs = r.Claims.Values.Where(c => r.Gids[c.Gid] == t && c.Outcome != FedOutcome.Abandon).Select(c => c.Outcome).Distinct().ToList();
+            var outs = r.Claims.Values.Where(c => sides[c.Gid] == t && c.Outcome != FedOutcome.Abandon).Select(c => c.Outcome).Distinct().ToList();
             if (outs.Count > 1) reasons.Add("team-disagrees");
             else if (outs.Count == 1) teamOutcome[t] = outs[0];
         }
@@ -456,6 +466,63 @@ public sealed class FedResultWatch
         if (reasons.Count > 0) return (Disputed, reasons.Distinct().ToList(), null);
         if (allClaimed) return (Verified, reasons, r.Gids.Keys.ToDictionary(g => g, g => r.Claims[g].Outcome, StringComparer.Ordinal));
         return (Incomplete, new List<string> { teams.All(teamOutcome.ContainsKey) || r.Claims.Count == 0 ? "missing-cab" : "no-claim-from-a-side" }, null);
+    }
+
+    private static string ClaimFingerprint(string outcome, uint? partner) => $"{outcome}|{partner?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "missing"}";
+
+    /// <summary>
+    /// [2026-11-23 partner verdict] Four class-solo cabs can report mutually consistent teams different from the planned
+    /// record (5 of 8 live cross-server matches today). Never infer partners from winners. Use the game's pairs only
+    /// when every non-abandon claim supplies its partner, and require reciprocity and exactly two disjoint teams. A 0
+    /// means no human partner (CPU / 1v1), not an old Client. With mixed versions keep the planned teams ONLY when all
+    /// supplied partners agree with that record. A partial re-pair is withheld, never guessed. Missing claims still
+    /// wait for the ordinary claim window, and abandon retains the old, conservative record-based rule.
+    /// </summary>
+    private static Dictionary<string, uint> PartnerSides(Rec r, List<string> reasons)
+    {
+        var supplied = r.Claims.Values.Where(c => c.Partner != null).ToList();
+        if (supplied.Count == 0) return r.Gids; // legacy: no partner information
+        var byPilot = r.Gids.Keys.GroupBy(AmOfGid).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        if (byPilot.Values.Any(g => g.Count != 1)) { reasons.Add("partner-ambiguous-pilot"); return r.Gids; }
+        var complete = r.Gids.Keys.All(g => r.Claims.TryGetValue(g, out var c) && c.Partner != null);
+        var sides = new Dictionary<string, uint>(StringComparer.Ordinal);
+        uint side = 0;
+        foreach (var c in supplied)
+        {
+            var mate = c.Partner!;
+            if (mate == AmOfGid(c.Gid)) { reasons.Add("partner-is-self"); continue; }
+            string? mg = null;
+            if (mate != "0")
+            {
+                if (!byPilot.TryGetValue(mate, out var gids)) { reasons.Add("partner-not-in-record"); continue; }
+                mg = gids[0];
+                // If the other side supplied a partner it MUST point back, even in a mixed-version room
+                if (r.Claims.TryGetValue(mg, out var other) && other.Partner != null && other.Partner != AmOfGid(c.Gid))
+                    reasons.Add("partner-not-mutual");
+            }
+            if (!complete)
+            {
+                // An older Client didn't say: a one-way report cannot authorize replacing the recorded teams
+                var recordedMates = r.Gids.Where(x => x.Key != c.Gid && x.Value == r.Gids[c.Gid]).Select(x => x.Key).ToList();
+                if (mg == null ? recordedMates.Count != 0 : recordedMates.Count != 1 || recordedMates[0] != mg)
+                    reasons.Add("partner-incomplete-record-disagrees");
+                continue;
+            }
+            if (!sides.ContainsKey(c.Gid))
+            {
+                sides[c.Gid] = side;
+                if (mg != null)
+                {
+                    if (sides.ContainsKey(mg)) reasons.Add("partner-overlapping-pairs");
+                    else sides[mg] = side;
+                }
+                side++;
+            }
+        }
+        if (!complete) return r.Gids;
+        if (sides.Count != r.Gids.Count || sides.Values.Distinct().Count() != 2) reasons.Add("partner-team-count");
+        // For invalid topology use a total map to keep diagnostics safe; the reasons above always withhold the result
+        return sides.Count == r.Gids.Count ? sides : r.Gids;
     }
 
     private static string AmOfGid(string gid) => gid.LastIndexOf('/') is var i and > 0 && i < gid.Length - 1 ? gid[(i + 1)..] : "";
@@ -674,7 +741,7 @@ public sealed class FedResultWatch
             {
                 ClaimsLocal++;
                 var key = ((uint?)c["roomId"] ?? 0, (string?)c["gid"] ?? "");
-                _localClaims[key] = (string?)c["outcome"] ?? "";
+                _localClaims[key] = ClaimFingerprint((string?)c["outcome"] ?? "", (uint?)c["partner"]);
                 _localClaimAt[key] = at;
                 var host = (string?)c["host"] ?? "";
                 // a claim for a peer's room may not have reached it before the restart: send it again (the host dedupes)

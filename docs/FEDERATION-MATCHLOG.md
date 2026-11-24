@@ -179,6 +179,31 @@ and how many verdicts were sent and received. `GET /ui/operator/matchlog` has th
 - **Remote Server-Infinite card servers send no claims yet.** With the gate on, their players' matches stay at the
   baseline (withheld as missing). Only the matchmaker's own in-process card server and Clients claim.
 
+### 2026-11-23 partner verdict (teams from the game's partners)
+
+In class solo the cabs' games formed teams that differed from the matchmaker's planned record in 5 of 8 live
+cross-server matches on 2026-11-23, so every such match was withheld as `team-disagrees` although all four cabs agreed.
+A result claim may now carry `partner`: the wire pilot id of the human partner the cab's game saved in its result
+(`0` = a CPU partner or none). An older card server leaves it out (absent is never read as 0); abandon claims carry none.
+
+The host decides the teams like this:
+
+1. **No claim has `partner`** (all old Clients): the recorded teams, exactly as before.
+2. **Every seat claimed, none abandoned, and every claim has `partner`**: the teams are the reported pairs. Each named
+   partner must be a player of the record (`partner-not-in-record`), not the claimer (`partner-is-self`), and must
+   name the claimer back (`partner-not-mutual`). Pairs may not overlap (`partner-overlapping-pairs`) and every seat
+   must land in exactly two teams (`partner-team-count`). Then the usual checks run on those teams: partners share an
+   outcome (`team-disagrees`), one side wins and the other loses (`both-win`, `both-loss`, `draw-vs-result`), rosters
+   (`roster-disagrees`).
+3. **Mixed versions, an abandon, or a missing claim**: the recorded teams decide, but only if every supplied
+   partner matches the record (a supplied partner that points elsewhere is `partner-incomplete-record-disagrees`).
+   A missing pair is never guessed from who won.
+
+Anything inconsistent stays withheld with its reason. A changed partner for the same seat is `conflicting-claims`; the
+same claim retried is a duplicate. Verdicts stay once per match id, so a replay never publishes twice and card stats
+are never touched. Old peers verify the signed claim as a whole and ignore `partner`; Paris and Taipei must run this
+version before their cabs' partners reach the host.
+
 ## Tests
 
 `Tests/Matchmaking.Tests/FedMatchLogTests.cs` (chain, restart, tamper, torn tail, rotation, verdicts),
