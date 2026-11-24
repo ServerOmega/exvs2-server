@@ -465,11 +465,89 @@ public class TagKeysTests : IDisposable
         // [result-fixes] a registered key may omit or mistype serverId; the matchmaker stamps the key's id (never another server's)
         Assert.NotEqual(403, await Submit(new TagCaller(k), 22));
         Assert.NotEqual(403, await Submit(new TagCaller(k), 21));
+        // [2026-11-24 leaderboard-fix] a key without a server id (exvs2-client) is no longer refused outright: its
+        // cards go under their pilot ids' prefixes (see ClientKeySnapshot_* below)
         var noId = _store.Register(TagAccessMode.Open, 0, "B", null).Record!;
-        Assert.Equal(403, await Submit(new TagCaller(noId), 0));
+        Assert.Equal(200, await Submit(new TagCaller(noId), 0));
         Assert.NotEqual(403, await Submit(new TagCaller(null), 30));
         // a shared-secret server id can't be taken by open registration afterwards
         Assert.Equal(TagRegisterStatus.ServerIdTaken, _store.Register(TagAccessMode.Open, 30, "squat", null).Status);
+    }
+
+    private async Task<(int Status, LeaderboardSubmitResult? Body, LeaderboardStore Store)> SubmitEntries(TagCaller caller, LeaderboardStore? store,
+        long generated, params object[] entries)
+    {
+        var cfg = new CardServerConfig();
+        cfg.Leaderboard.Enabled = true;
+        cfg.Leaderboard.AcceptSubmissions = true;
+        store ??= new LeaderboardStore { MinMatches = 1, MinSubmitInterval = TimeSpan.Zero };
+        var c = new LeaderboardTagController(store, Options.Create(cfg));
+        var http = new DefaultHttpContext();
+        http.Items[TagCaller.ItemKey] = caller;
+        http.RequestServices = new ServiceCollection().AddSingleton(_store).BuildServiceProvider();
+        var json = JsonSerializer.Serialize(new { version = 1, serverId = 0, generatedUnixMs = generated, full = true, entries });
+        http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        http.Request.ContentLength = json.Length;
+        c.ControllerContext = new ControllerContext { HttpContext = http };
+        var r = await c.Submit(CancellationToken.None);
+        var o = r as ObjectResult;
+        return (o?.StatusCode ?? 200, o?.Value as LeaderboardSubmitResult, store);
+    }
+
+    private static object Entry(string key, uint pilot, string name, uint wins, uint losses) =>
+        new { key, pilotId = pilot, name, hidden = false, classSolo = new { wins, losses, classId = 1, grade = 0, rate = 1500f, topSuitId = 0 } };
+
+    private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    [Fact]
+    public async Task ClientKeySnapshot_IsStoredUnderEachPilotsPrefix()
+    {
+        // live LA 2026-11-24: every snapshot from the Client's own key (server id 0) got 403 server-id-mismatch, so the
+        // community boards stayed empty while the confirm ledger had 20 published results for the same cards
+        var client = _store.Register(TagAccessMode.Open, 0, "EXVS2 Client", null).Record!;
+        var (status, body, store) = await SubmitEntries(new TagCaller(client), null, NowMs(),
+            Entry(new string('a', 32), 2_133_680_843u, "server", 9, 0),
+            Entry(new string('b', 32), 2_131_559_272u, "Amuro", 3, 6));
+        Assert.Equal(200, status);
+        Assert.Equal(2, body!.Accepted);
+        var raw = store.RawRows();
+        Assert.Contains(raw, r => r.ServerId == 2133 && r.Key == new string('a', 32) && r.Board == LeaderboardBoards.ClassSolo);
+        Assert.Contains(raw, r => r.ServerId == 2131 && r.Key == new string('b', 32));
+        // the same (server, key) a result claim resolves to by pilot id, so the confirm gate counts these rows
+        Assert.Equal((2133u, new string('a', 32)), store.RowOfPilot(2_133_680_843u));
+        var page = store.Board(LeaderboardBoards.ClassSolo);
+        Assert.Equal(2, page.Rows.Count);
+    }
+
+    [Fact]
+    public async Task ClientKeySnapshot_NeverRemovesOtherRowsUnderTheSamePrefix()
+    {
+        var a = _store.Register(TagAccessMode.Open, 0, "Client A", null).Record!;
+        var b = _store.Register(TagAccessMode.Open, 0, "Client B", null).Record!;
+        var (_, _, store) = await SubmitEntries(new TagCaller(a), null, NowMs() - 5000, Entry(new string('a', 32), 2_131_000_001u, "A", 5, 0));
+        var (status, _, _) = await SubmitEntries(new TagCaller(b), store, NowMs(), Entry(new string('b', 32), 2_131_000_002u, "B", 5, 0));
+        Assert.Equal(200, status);
+        Assert.Equal(2, store.Count);   // B's snapshot (no A card in it) did not wipe A's row with the same prefix
+    }
+
+    [Fact]
+    public async Task ClientKeySnapshot_SkipsUnprefixedPilotsAndKeyedServersAndOthersPilots()
+    {
+        _store.Register(TagAccessMode.Open, 2145, "real card server", null);
+        var holder = _store.Register(TagAccessMode.Open, 0, "holder", null).Record!;
+        Assert.Equal(TagPilotCheck.Allowed, _store.CheckPilot(holder.Id, 2_140_000_007u));
+        var client = _store.Register(TagAccessMode.Open, 0, "EXVS2 Client", null).Record!;
+        var caller = new TagCaller(client);
+        Assert.True(caller.Restricted);
+        var (status, body, store) = await SubmitEntries(caller, null, NowMs(),
+            Entry(new string('c', 32), 4_243u, "unprefixed", 5, 0),
+            Entry(new string('d', 32), 2_145_000_001u, "keyed server's pilot", 5, 0),
+            Entry(new string('e', 32), 2_140_000_007u, "another key's pilot", 5, 0),
+            Entry(new string('f', 32), 2_141_000_001u, "mine", 5, 0));
+        Assert.Equal(200, status);
+        Assert.Equal(1, body!.Accepted);
+        Assert.Equal(3, body.Rejected);
+        Assert.Equal(1, store.Count);
     }
 
     // ---- operator API ----
