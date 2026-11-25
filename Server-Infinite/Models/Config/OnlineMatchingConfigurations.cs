@@ -158,6 +158,19 @@ public class OnlineMatchingConfigurations
     /// </summary>
     public bool ShuffleHoldForMerge { get; set; } = true;
     /// <summary>
+    /// Class Match (worlds 13 / 14): when queues are thin, let a searcher that has waited ClassMergeAfterSeconds
+    /// without a same-class room meet the adjacent class, widening one class per ClassMergeWidenSeconds up to
+    /// ClassMergeMaxDistance. Same-class rooms are always preferred; solo and team entries never mix; the level band
+    /// still applies. Off by default. CrossWorldTeamRooms stays false.
+    /// </summary>
+    public bool ClassMergeWhenThin { get; set; } = false;
+    /// <summary>Seconds before the adjacent class is allowed (default 20).</summary>
+    public double ClassMergeAfterSeconds { get; set; } = 20;
+    /// <summary>Seconds per extra class of distance after the first (default 30; 0 = straight to the max).</summary>
+    public double ClassMergeWidenSeconds { get; set; } = 30;
+    /// <summary>Largest class distance merged (default 1 = adjacent only; 0 = off).</summary>
+    public int ClassMergeMaxDistance { get; set; } = 1;
+    /// <summary>
     /// With PairNeverCpu (or PairCpuFallbackSeconds 0): a lone all-human duo that has no 4-human room after this many
     /// seconds gets the team vs 2 CPU stand-ins room instead of being held. Holding longer ends in the game's
     /// partner-lost popup and a black screen (~28 s, 4-cab test 2026-11-23 12:10 PT). Default 20. 0 = hold until

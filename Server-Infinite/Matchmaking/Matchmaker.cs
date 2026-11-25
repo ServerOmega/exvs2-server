@@ -96,6 +96,9 @@ public sealed partial class Matchmaker
         /// tag code can still pair when the two cabinets' attr2 values disagree.</summary>
         public string BaseKey = "";
         public string Key = "";
+        /// <summary>[class merge] <see cref="Key"/> without the class (attr2) of a Class Match entry; equal to Key for
+        /// every other world. Used as the bucket key only when <see cref="ClassMergeWhenThin"/> is on.</summary>
+        public string MergeKey = "";
         /// <summary>Shared cross-server tag codes registered for this cabinet's am_id; empty for same-server / legacy.</summary>
         public string[] TagCodes = Array.Empty<string>();
         public long? Soft;
@@ -195,6 +198,7 @@ public sealed partial class Matchmaker
             }
             else if (policy is Policy.Class or Policy.Hard || (u.Pair && u.World != CasualRecruitWorld))
                 u.Key += $"|{attrs.GetValueOrDefault(AExtra)}";
+            u.MergeKey = policy == Policy.Class ? u.BaseKey : u.Key;
             u.Soft = policy == Policy.Soft ? attrs.GetValueOrDefault(AExtra) : null;
             u.Level = attrs.GetValueOrDefault(ALevel);
             if (e.BlBanapassportAmIds != null) u.BlAm.UnionWith(e.BlBanapassportAmIds);
@@ -493,6 +497,50 @@ public sealed partial class Matchmaker
     /// CrossWorldTeamRooms is unchanged (keep false).
     /// </summary>
     public bool ShuffleHoldForMerge { get; set; } = false;
+
+    /// <summary>
+    /// [class merge] Class Match (worlds 13 solo / 14 team) normally keeps each class (attr2: 1 Pilot, 2 Valiant,
+    /// 3 Ace, 4 Over) in its own queue. With few players online a promoted card would then only ever meet CPUs. When
+    /// on, a ranked searcher that has waited <see cref="ClassMergeAfterSeconds"/> without a same-class room may meet
+    /// the adjacent class (distance 1); every further <see cref="ClassMergeWidenSeconds"/> widens by one class, up to
+    /// <see cref="ClassMergeMaxDistance"/>. Same-class rooms are always preferred (room score), the level band still
+    /// applies, and solo (13) and team (14) entries never mix (different worlds). Unknown class (0 / out of range)
+    /// never merges. Off by default (matchmaker and config). CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public bool ClassMergeWhenThin { get; set; } = false;
+    /// <summary>Seconds (longer waiter) before the adjacent class is allowed. Default 20.</summary>
+    public double ClassMergeAfterSeconds { get; set; } = 20;
+    /// <summary>Seconds per extra class of distance after the first. 0 = jump to <see cref="ClassMergeMaxDistance"/>. Default 30.</summary>
+    public double ClassMergeWidenSeconds { get; set; } = 30;
+    /// <summary>Largest class distance ever merged (1 = adjacent only). Default 1; 0 turns the merge off.</summary>
+    public int ClassMergeMaxDistance { get; set; } = 1;
+    /// <summary>[class merge] rooms formed with more than one class (status / tests).</summary>
+    public long ClassMergeRooms { get; private set; }
+
+    private static bool KnownClass(Unit u) => u.Attr2 is >= 1 and <= 4;
+
+    /// <summary>Bucket key: the class-free key for ranked entries when <see cref="ClassMergeWhenThin"/> is on.</summary>
+    private string BucketKey(Unit u) =>
+        u.World == OnlineTagWorld ? u.BaseKey
+        : ClassMergeWhenThin && u.Ranked && ClassMergeMaxDistance > 0 && KnownClass(u) && u.MergeKey.Length > 0 ? u.MergeKey
+        : u.Key;
+
+    /// <summary>Largest class distance allowed after waiting <paramref name="waited"/> seconds (0 = same class only).</summary>
+    public int ClassMergeDistance(double waited)
+    {
+        if (!ClassMergeWhenThin || ClassMergeMaxDistance <= 0 || waited < ClassMergeAfterSeconds) return 0;
+        if (ClassMergeWidenSeconds <= 0) return ClassMergeMaxDistance;
+        var extra = (int)Math.Floor((waited - ClassMergeAfterSeconds) / ClassMergeWidenSeconds);
+        return Math.Min(ClassMergeMaxDistance, 1 + Math.Max(0, extra));
+    }
+
+    /// <summary>[class merge] set while the same-class passes run on a merged bucket.</summary>
+    private bool _classStrict;
+
+    private bool ClassMergeAllowed(Unit a, Unit b, double now) =>
+        !_classStrict && a.Ranked && b.Ranked && a.World == b.World && KnownClass(a) && KnownClass(b) &&
+        a.MergeKey.Length > 0 && a.MergeKey == b.MergeKey &&
+        Math.Abs(a.Attr2 - b.Attr2) <= ClassMergeDistance(now - Math.Min(a.Created, b.Created));
 
     /// <summary>Mix Match and free-mixed: the shuffle / solo-sortie pool.</summary>
     public static bool IsShuffleWorld(uint world) => world is 23 or 25;
@@ -911,7 +959,11 @@ public sealed partial class Matchmaker
         if (Realms != null)
             t.Realms = t.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
         if (InStoreWorlds.Contains(t.World) && !string.Equals(InStoreScope, "ShopCode", StringComparison.OrdinalIgnoreCase))
-            t.Key += "|" + NetDiag.ShopSite(e.Myclient, sourceIp, Realms, ShopKeys);   // different stores never meet
+        {
+            var site = "|" + NetDiag.ShopSite(e.Myclient, sourceIp, Realms, ShopKeys);   // different stores never meet
+            t.Key += site;
+            t.MergeKey += site;
+        }
         if (!string.IsNullOrEmpty(sourceIp)) t.SourceByNode[e.Myclient.NodeId] = NetDiag.Norm(sourceIp);
         lock (_gate)
         {
@@ -1276,7 +1328,7 @@ public sealed partial class Matchmaker
                 if (a.Key != b.Key) return false;
             }
         }
-        else if (a.Key != b.Key) return false;
+        else if (a.Key != b.Key && !ClassMergeAllowed(a, b, now)) return false;
         if (a.Pair != b.Pair) return false;
         if (a.OneOnOne != b.OneOnOne) return false;
         if (a.Pair && a.World == OnlineTagWorld && a.Attr2 == 0 && a.TagCodes.Length == 0) return false;   // no pair key: never pair at random
@@ -1338,7 +1390,8 @@ public sealed partial class Matchmaker
             // most even split by level, then smallest level spread, then lower ping bucket, then FIFO
             double Avg(List<Unit> s) => s.Sum(u => (double)u.Level * u.Slots) / Math.Max(1, s.Sum(u => u.Slots));
             var spread = units.Max(u => u.Level) - units.Min(u => u.Level);
-            return (units.Count(u => u.HasCpuPartner) * 1e6 + spread * 1000 + Math.Abs(Avg(sides.S0) - Avg(sides.S1)), ping, order);
+            var classSpread = units.Max(u => u.Attr2) - units.Min(u => u.Attr2);   // [class merge] same class first
+            return (units.Count(u => u.HasCpuPartner) * 1e6 + classSpread * 1e5 + spread * 1000 + Math.Abs(Avg(sides.S0) - Avg(sides.S1)), ping, order);
         }
         var softs = units.Where(u => u.Soft != null).Select(u => u.Soft).Distinct().Count();
         var cpuTeams = units.Count(u => u.HasCpuPartner);                      // PlaceCpuPartnerTeams: all-human first
@@ -1428,7 +1481,7 @@ public sealed partial class Matchmaker
             // [room federation] a search in another server's room waits for that home (never a local room here)
             foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now) &&
                                                      !(u.CustomRoomId > 0 && FedEnabled && IsForwarded(u, now)))
-                         .GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key).Select(g => g.ToList()))
+                         .GroupBy(BucketKey).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
                 if (bucket[0].OneOnOne)
@@ -1458,6 +1511,12 @@ public sealed partial class Matchmaker
                     if (made) break;
                     continue;
                 }
+                // [class merge] a merged class bucket first tries same-class full rooms (passes 1 and 2) so a merge never
+                // takes players a same-class room could use; then the same passes again with merging allowed.
+                var strictFirst = ClassMergeWhenThin && bucket[0].Ranked && bucket.Select(u => u.Attr2).Distinct().Count() > 1;
+                foreach (var strict in strictFirst ? new[] { true, false } : new[] { false })
+                {
+                _classStrict = strict;
                 // Pass 1: a complete 4-human room of the same soft flag (veteran / win-rate bucket).
                 for (var i = 0; i < bucket.Count && !made; i++)
                 {
@@ -1487,6 +1546,9 @@ public sealed partial class Matchmaker
                         }
                     }
                 }
+                if (made) break;
+                }
+                _classStrict = false;
                 // [room federation] peers' players are searching in this room of ours: no short-handed / CPU room here,
                 // the cross pass below makes the full room with them.
                 if (!made && bucket[0].CustomRoomId > 0 && FedEnabled && IsOwnFedRoom(bucket[0].CustomRoomId) &&
@@ -2003,6 +2065,12 @@ public sealed partial class Matchmaker
         var clients = new List<RoomClient>();
         var all = sides.S0.Concat(sides.S1).ToList();
         var npcs = new List<string>();
+        if (all[0].Ranked && all.Select(u => u.Attr2).Distinct().Count() > 1)
+        {
+            ClassMergeRooms++;
+            Log?.Invoke($"CLASS merge: {all[0].WorldName} classes=[{string.Join(",", all.Select(u => u.Attr2))}] " +
+                        $"waited={now - all.Min(u => u.Created):0.#}s (no same-class room; max distance {ClassMergeMaxDistance})");
+        }
         void AddSide(List<Unit> side, uint group)
         {
             foreach (var u in side) clients.AddRange(u.Clients.Select(c => new RoomClient(group, c)));
@@ -2136,7 +2204,7 @@ public sealed partial class Matchmaker
         return _remote.Values.Any(u =>
             u.Reserved == null && u.Remote is { } r && r.ExpiresAt > now &&
             (FedMayHostWith?.Invoke(r.Home) ?? true) &&
-            u.Key == a.Key && IsLoneDuo(u) && Compatible(a, u, now, ignoreSoft: true));
+            BucketKey(u) == BucketKey(a) && IsLoneDuo(u) && Compatible(a, u, now, ignoreSoft: true));
     }
 
     /// <summary>duo fix: a 2-slot team entry of two humans (not a pair-world entry, not 1on1).</summary>

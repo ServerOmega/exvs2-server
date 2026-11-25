@@ -394,7 +394,7 @@ public sealed partial class Matchmaker
             var remotes = _remote.Values.Where(u => u.Reserved == null && u.Remote!.ExpiresAt > now && Hostable(u)).ToList();
             if (remotes.Count == 0) return;
             if (locals.Count == 0 && !remotes.Any(u => u.CustomRoomId > 0)) return;
-            foreach (var bucket in locals.Concat(remotes).GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key)
+            foreach (var bucket in locals.Concat(remotes).GroupBy(BucketKey)
                          .Select(g => g.OrderBy(u => u.Created).ThenBy(u => u.Remote == null ? 0 : 1).ToList()))
             {
                 // a room of ours may be all peers' players (nobody from here): any member can anchor the room
