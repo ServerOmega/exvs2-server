@@ -484,6 +484,27 @@ public sealed partial class Matchmaker
     public bool PairPracticeSearch { get; set; } = false;
 
     /// <summary>
+    /// Mix / free-mixed shuffle (worlds 23 / 25): never form a short 2-human room, even when
+    /// <see cref="NoCpuPartner"/> is off. Two or three solos stay queued so a later 1v1 group can merge
+    /// into one 4-human 2v2 before CheckMatching answers. Once a 2-human room has been answered the game
+    /// starts a 1+CPU vs 1+CPU match that cannot be merged and hangs on the results screen
+    /// (hang-0034 / hang-0057 / hang-0114, official LM). Off on the matchmaker object (tests opt in);
+    /// OnlineMatching.ShuffleHoldForMerge defaults true. Not applied to Fes 1on1 (world 20).
+    /// CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public bool ShuffleHoldForMerge { get; set; } = false;
+
+    /// <summary>Mix Match and free-mixed: the shuffle / solo-sortie pool.</summary>
+    public static bool IsShuffleWorld(uint world) => world is 23 or 25;
+
+    /// <summary>True when this unit must not get a short-handed or CPU-fill room.</summary>
+    private bool HoldShortRooms(Unit a) =>
+        !a.OneOnOne && !a.Pair && (NoCpuPartner || (ShuffleHoldForMerge && IsShuffleWorld(a.World)));
+
+    /// <summary>Shuffle hold only (Mix / free-mixed), independent of the global NoCpuPartner switch.</summary>
+    private bool ShuffleHold(Unit a) => ShuffleHoldForMerge && IsShuffleWorld(a.World) && !a.OneOnOne && !a.Pair;
+
+    /// <summary>
     /// 0 = same as <see cref="PairNeverCpu"/> (never a CPU fallback for a searching duo).
     /// Negative (default -1) = leave <see cref="ContinuePairMode"/> alone. Only 0 changes behaviour.
     /// </summary>
@@ -1522,20 +1543,22 @@ public sealed partial class Matchmaker
                         made = true;
                         continue;
                     }
-                    if (NoCpuPartner && SoloPairVsCpuSeconds > 0 && TrySoloPairVsCpu(a, bucket, now))
+                    if (NoCpuPartner && SoloPairVsCpuSeconds > 0 && !ShuffleHold(a) && TrySoloPairVsCpu(a, bucket, now))
                     {
                         made = true;
                         continue;
                     }
-                    if (NoCpuPartner)
+                    if (HoldShortRooms(a))
                     {
-                        // never a short-handed room: some solo would get a CPU partner (results hang). Keep waiting.
+                        // never a short-handed room: a solo would get a CPU partner and hang on results
+                        // (hang-0034 / 0057 / 0114). Keep waiting so later solos can merge into a 2v2.
                         if (!a.NoCpuHoldLogged && ReadyForPartial(a, pool, now))
                         {
                             a.NoCpuHoldLogged = true;
                             // count everyone who could join a full room, including different soft flags
                             var humans = a.Humans.Count() + fullPool.Sum(u => u.Humans.Count());
-                            Log?.Invoke($"NOCPU hold {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] slots={a.Slots} " +
+                            var tag = NoCpuPartner ? "NOCPU hold" : "SHUFFLE hold";
+                            Log?.Invoke($"{tag} {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] slots={a.Slots} " +
                                         $"compatible-humans={humans}/4: no short-handed room (a solo would get a CPU partner); " +
                                         $"waiting for 4 humans or the cabinet's own timeout ({a.Timeout:0}s)");
                         }

@@ -79,6 +79,7 @@
       "PairNeverCpu": false,
       "PairCpuFallbackSeconds": -1,
       "PairPracticeSearch": false,
+      "ShuffleHoldForMerge": true,
       "PairHoldMaxSeconds": 20,
       "PairSearchLog": false,
       "AllowPartialRooms": true,

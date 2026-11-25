@@ -151,6 +151,13 @@ public class OnlineMatchingConfigurations
     /// </summary>
     public bool PairPracticeSearch { get; set; } = false;
     /// <summary>
+    /// Mix / free-mixed shuffle (worlds 23 / 25): never form a short 2-human room, even if NoCpuPartner is off.
+    /// Waiting 1v1 groups stay queued and merge into one 4-human 2v2 when another group arrives. Once a 2-human
+    /// room has been answered the game starts 1+CPU vs 1+CPU, which cannot be merged and hangs on results
+    /// (hang-0034 / 0057 / 0114). Default true. Fes 1on1 (world 20) is unchanged. CrossWorldTeamRooms stays false.
+    /// </summary>
+    public bool ShuffleHoldForMerge { get; set; } = true;
+    /// <summary>
     /// With PairNeverCpu (or PairCpuFallbackSeconds 0): a lone all-human duo that has no 4-human room after this many
     /// seconds gets the team vs 2 CPU stand-ins room instead of being held. Holding longer ends in the game's
     /// partner-lost popup and a black screen (~28 s, 4-cab test 2026-11-23 12:10 PT). Default 20. 0 = hold until
