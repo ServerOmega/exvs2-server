@@ -86,6 +86,39 @@ apart across card servers, so for them the shared secret still acts for anyone a
 (release a stuck one with the operator tools). Full protection needs every card server on its own key and the shared
 secret rotated/retired; `true` restores the old rule if a deployed card server needs it during the move.
 
+## Card proof and claim limits (2026-11-24 security audit)
+
+Before this, an `open` key without a server id (exvs2-client) could act for any pilot nobody had used yet, and a
+squatter that got there first locked the real player out for `PilotClaimIdleDays`. Now:
+
+- **Card proof** (`OnlineTag.PilotProof`). A Client signs each `/tag` request that acts for one of its cards with
+  that card's sign-in key (the P-256 key the hub card sign-in uses, derived from the card, so it is the same on every
+  Client). Header `X-Pilot-Proof: v1.{pilot}.{card SPKI}.{unix time}.{nonce}.{signature}` (base64url; several joined
+  with `,`), signature ES256 over
+  `exvs2-tag-pilot-v1\n{pilot}\n{METHOD}\n{path from /tag}\n{unix time}\n{nonce}\n{sha256 hex of the body}`.
+  Clock window `PilotProofMaxSkewSeconds` (300); a nonce works once.
+  - `bind` (default): the first valid proof binds the pilot to that card, but only when the caller could act for the
+    pilot under the old rules (so a proof never takes over a pilot an older Client is using). After that only that
+    card's proof acts for the pilot, through any key, and the pilot's claim moves to the key the card came through
+    (a player who moves to another Client keeps playing). Pilots that never sent a proof keep the old rules: older
+    Clients and other card servers see no change. A bad proof is refused (`403 pilot-proof-invalid`), never treated
+    as "no proof". `MaxPilotsPerCard` (4) caps bindings per card.
+  - `require`: also refuse an untrusted key without a server id that acts for a pilot without a proof
+    (`403 pilot-proof-required`, header `X-Tag-Key: proof-required`). **Turn this on only once every Client using this
+    matchmaker has the update**: set `"PilotProof": "require"` in the `OnlineTag` block of server.json and restart.
+  - `off`: ignore proofs and bindings (the behaviour before 2026-11-24).
+  - `tag-keys release PILOT` (or the operator API) now also removes the pilot's card binding.
+- **Server-id-0 keys stay out of other servers' prefixes** (`ZeroIdKeysStayOutOfServerPrefixes`, default true): a key
+  without a server id may not act for a pilot whose prefix is a server id with its own key here or one seen on
+  shared-secret calls.
+- **Claim caps**: `MaxPilotClaimsPerKey` (500) for untrusted keys without a server id (`403 pilot-limit`);
+  `MaxPilotClaims` (200000) overall, idle claims dropped first (`503 pilot-store-full`).
+- **Key caps**: `MaxKeysPerSource` (20 live keys per source address; only a salted hash of the address is kept;
+  `429 source-full`). When `MaxKeys` is reached, keys without a server id that never acted after registering and are
+  older than `PruneUnusedKeysDays` (14) are forgotten to make room.
+
+All of these are `OnlineTag` settings in server.json; 0 turns a cap off.
+
 ## Operator tools
 
 Command line (run in the matchmaker's folder; edits `tag_keys.json`, a running server picks it up within ~2 s):

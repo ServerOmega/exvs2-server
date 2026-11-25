@@ -60,6 +60,17 @@ public sealed class TagKeyRecord
     public bool Trusted { get; set; }
     /// <summary>Masked source address at registration (a.b.x.x).</summary>
     public string? RegisteredFrom { get; set; }
+    /// <summary>[2026-11-24 security audit M3] Salted SHA-256 of the full source address at registration (for the
+    /// per-address key cap; the address itself is never stored).</summary>
+    public string? SourceHash { get; set; }
+}
+
+/// <summary>[2026-11-24 security audit H1] A pilot whose requests carry a card proof (X-Pilot-Proof): only that card
+/// (its key's pass id) may act for it from now on, whichever card server key it comes through.</summary>
+public sealed class TagPilotBinding
+{
+    public string PassId { get; set; } = "";
+    public DateTime BoundUtc { get; set; }
 }
 
 /// <summary>One operator-made invite code. Only the SHA-256 of the code is kept; the code is shown once.</summary>
@@ -93,6 +104,8 @@ public enum TagRegisterStatus
     ServerIdTaken,
     Revoked,
     Full,
+    /// <summary>[2026-11-24 security audit M3] Too many live keys from this address.</summary>
+    SourceFull,
 }
 
 public sealed record TagRegisterResult(TagRegisterStatus Status, string? Key = null, TagKeyRecord? Record = null, bool Rotated = false)
@@ -108,6 +121,7 @@ public sealed record TagRegisterResult(TagRegisterStatus Status, string? Key = n
         TagRegisterStatus.ServerIdTaken => "server-id-taken",
         TagRegisterStatus.Revoked => "revoked",
         TagRegisterStatus.Full => "full",
+        TagRegisterStatus.SourceFull => "source-full",
         _ => "error",
     };
 
@@ -117,6 +131,7 @@ public sealed record TagRegisterResult(TagRegisterStatus Status, string? Key = n
         TagRegisterStatus.BadRequest => 400,
         TagRegisterStatus.ServerIdTaken => 409,
         TagRegisterStatus.Full => 507,
+        TagRegisterStatus.SourceFull => 429,
         _ => 403,
     };
 
@@ -130,6 +145,7 @@ public sealed record TagRegisterResult(TagRegisterStatus Status, string? Key = n
         TagRegisterStatus.ServerIdTaken => "Another card server already registered this server id here. Ask the operator to reset it.",
         TagRegisterStatus.Revoked => "The operator blocked this card server's key.",
         TagRegisterStatus.Full => "This matchmaker has no room for more keys.",
+        TagRegisterStatus.SourceFull => "Too many card server keys were registered from this address. Ask the operator.",
         _ => "Registration failed.",
     };
 }
@@ -153,6 +169,11 @@ public enum TagPilotCheck
 {
     Allowed,
     ClaimedByOther,
+    /// <summary>[2026-11-24 security audit M3] The key already holds <see cref="TagKeyStore.MaxClaimsPerKey"/> pilots.</summary>
+    KeyFull,
+    /// <summary>[2026-11-24 security audit M3] The store holds <see cref="TagKeyStore.MaxPilotClaims"/> claims (after
+    /// dropping idle ones).</summary>
+    StoreFull,
 }
 
 /// <summary>
@@ -184,6 +205,10 @@ public sealed class TagKeyStore
         public Dictionary<string, TagPilotClaim> PilotClaims { get; set; } = new();
         /// <summary>Wire server ids seen on shared-secret calls (open registration can't take them).</summary>
         public List<int> LegacyServerIds { get; set; } = new();
+        /// <summary>[2026-11-24 security audit H1] Pilot -> card that proved it (X-Pilot-Proof).</summary>
+        public Dictionary<string, TagPilotBinding> PilotBindings { get; set; } = new();
+        /// <summary>[2026-11-24 security audit M3] Random salt for <see cref="TagKeyRecord.SourceHash"/>.</summary>
+        public string? Salt { get; set; }
     }
 
     private readonly object _gate = new();
@@ -209,6 +234,20 @@ public sealed class TagKeyStore
     public int MaxKeys { get; set; } = 2000;
     /// <summary>A pilot claimed by a key that has not acted for it in this long may be taken by another key. Null = never.</summary>
     public TimeSpan? PilotClaimIdle { get; set; } = TimeSpan.FromDays(30);
+    /// <summary>[2026-11-24 security audit M3] Most pilots one untrusted key without a server id (exvs2-client) may hold.
+    /// Keys with a server id are already limited to their own prefix block. 0 = no limit.</summary>
+    public int MaxClaimsPerKey { get; set; } = 500;
+    /// <summary>[2026-11-24 security audit M3] Most pilot claims overall; idle ones are dropped first. 0 = no limit.</summary>
+    public int MaxPilotClaims { get; set; } = 200_000;
+    /// <summary>[2026-11-24 security audit M3] Most live (not revoked) keys registered from one address. 0 = no limit.
+    /// Rotating a key never counts.</summary>
+    public int MaxKeysPerSource { get; set; } = 20;
+    /// <summary>[2026-11-24 security audit M3] When the store is full, keys without a server id that never acted after
+    /// registering (no pilot claims, not trusted) and are older than this are forgotten to make room. Null = never.</summary>
+    public TimeSpan? PruneUnusedKeysAfter { get; set; } = TimeSpan.FromDays(14);
+    /// <summary>[2026-11-24 security audit H1] Most pilots one card (pass id) may be bound to. A card has one pilot id
+    /// per card server range; a few spare for collisions. 0 = no limit.</summary>
+    public int MaxPilotsPerCard { get; set; } = 4;
     /// <summary>Last-seen / claim timestamps are written to disk at most this often (they are not worth an fsync per call).</summary>
     public TimeSpan TouchSaveInterval { get; set; } = TimeSpan.FromMinutes(5);
 
@@ -318,7 +357,7 @@ public sealed class TagKeyStore
     /// a server id seen on shared-secret calls).
     /// </summary>
     public TagRegisterResult Register(TagAccessMode mode, int serverId, string? label, string? inviteCode,
-        string? presentedKey = null, bool presentedLegacy = false, string? source = null)
+        string? presentedKey = null, bool presentedLegacy = false, string? source = null, string? sourceKey = null)
     {
         if (serverId < 0 || serverId > PilotId.MaxServerId) return new(TagRegisterStatus.BadRequest);
         var cleanLabel = CleanLabel(label);
@@ -355,6 +394,18 @@ public sealed class TagKeyStore
                 if (invite is null) return new(TagRegisterStatus.InviteInvalid);
             }
 
+            // [2026-11-24 security audit M3] per-address cap on live keys (the shared secret is not limited)
+            string? srcHash = null;
+            if (!string.IsNullOrEmpty(sourceKey))
+            {
+                _s.Salt ??= Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+                srcHash = Sha256Hex(_s.Salt + "|" + sourceKey);
+                if (current is null && !presentedLegacy && MaxKeysPerSource > 0 &&
+                    _s.Keys.Count(k => !k.Revoked && k.SourceHash == srcHash) >= MaxKeysPerSource)
+                    return new(TagRegisterStatus.SourceFull);
+            }
+
+            if (current is null && MaxKeys > 0 && _s.Keys.Count >= MaxKeys) PruneUnusedKeys(now);
             if (current is null && MaxKeys > 0 && _s.Keys.Count >= MaxKeys) return new(TagRegisterStatus.Full);
 
             var key = NewKey(out var id);
@@ -377,13 +428,25 @@ public sealed class TagKeyStore
             var rec = new TagKeyRecord
             {
                 Id = id, Hash = Sha256Hex(key), ServerId = serverId, Label = cleanLabel, CreatedUtc = now, LastSeenUtc = now,
-                InviteId = invite?.Id, Trusted = presentedLegacy, RegisteredFrom = source,
+                InviteId = invite?.Id, Trusted = presentedLegacy, RegisteredFrom = source, SourceHash = srcHash,
             };
             if (invite is not null) invite.Uses++;
             _s.Keys.Add(rec);
             SaveNow();
             return new(TagRegisterStatus.Ok, key, Clone(rec));
         }
+    }
+
+    /// <summary>[2026-11-24 security audit M3] Forget keys nobody used: no server id, not trusted, never revoked, holding no
+    /// pilot and not seen since a minute after they registered, older than <see cref="PruneUnusedKeysAfter"/>.</summary>
+    private int PruneUnusedKeys(DateTime now)
+    {
+        if (PruneUnusedKeysAfter is not { } age) return 0;
+        var holders = _s.PilotClaims.Values.Select(c => c.KeyId).ToHashSet();
+        var gone = _s.Keys.Where(k => k.ServerId == 0 && !k.Trusted && !k.Revoked && !holders.Contains(k.Id)
+            && now - k.CreatedUtc > age && (k.LastSeenUtc is null || k.LastSeenUtc.Value - k.CreatedUtc <= TimeSpan.FromMinutes(1))).ToList();
+        foreach (var k in gone) _s.Keys.Remove(k);
+        return gone.Count;
     }
 
     public IReadOnlyList<TagKeyRecord> Keys()
@@ -458,6 +521,7 @@ public sealed class TagKeyStore
             }
             if (c is null || c.KeyId != keyId)
             {
+                if (ClaimCapRefusal(keyId, now, isNew: c is null) is { } full) return full;
                 _s.PilotClaims[k] = new TagPilotClaim { KeyId = keyId, LastUsedUtc = now };
                 _pendingClaims.Add(k);
                 Touch();
@@ -469,6 +533,77 @@ public sealed class TagKeyStore
                 Touch();
             }
             return TagPilotCheck.Allowed;
+        }
+    }
+
+    /// <summary>[2026-11-24 security audit M3] Null when <paramref name="keyId"/> may take one more pilot.</summary>
+    private TagPilotCheck? ClaimCapRefusal(string keyId, DateTime now, bool isNew)
+    {
+        if (MaxClaimsPerKey > 0 && keyId != LegacyHolder &&
+            _s.Keys.FirstOrDefault(x => x.Id == keyId) is { ServerId: 0, Trusted: false } &&
+            _s.PilotClaims.Values.Count(x => x.KeyId == keyId) >= MaxClaimsPerKey)
+            return TagPilotCheck.KeyFull;
+        if (isNew && MaxPilotClaims > 0 && _s.PilotClaims.Count >= MaxPilotClaims)
+        {
+            if (PilotClaimIdle is { } idle)
+                foreach (var old in _s.PilotClaims.Where(kv => now - kv.Value.LastUsedUtc > idle && !_s.PilotBindings.ContainsKey(kv.Key)).Select(kv => kv.Key).ToList())
+                    _s.PilotClaims.Remove(old);
+            if (_s.PilotClaims.Count >= MaxPilotClaims) return TagPilotCheck.StoreFull;
+            Touch();
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------ [2026-11-24 security audit H1] card-bound pilots
+
+    /// <summary>The card (pass id) this pilot is bound to, or null.</summary>
+    public string? BindingOf(uint pilotId)
+    {
+        if (pilotId == 0) return null;
+        lock (_gate)
+        {
+            MaybeReload();
+            return _s.PilotBindings.TryGetValue(pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture), out var b) ? b.PassId : null;
+        }
+    }
+
+    public int BindingCount { get { lock (_gate) { MaybeReload(); return _s.PilotBindings.Count; } } }
+
+    /// <summary>Bind a pilot to the card that proved it (first proof wins; the caller checked the old rules first).
+    /// False when the card already has <see cref="MaxPilotsPerCard"/> pilots or the pilot is bound to another card.</summary>
+    public bool Bind(uint pilotId, string passId)
+    {
+        if (pilotId == 0 || string.IsNullOrEmpty(passId)) return false;
+        var k = pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        lock (_gate)
+        {
+            MaybeReload(force: true);
+            if (_s.PilotBindings.TryGetValue(k, out var b)) return b.PassId == passId;
+            if (MaxPilotsPerCard > 0 && _s.PilotBindings.Values.Count(x => x.PassId == passId) >= MaxPilotsPerCard) return false;
+            _s.PilotBindings[k] = new TagPilotBinding { PassId = passId, BoundUtc = UtcNow() };
+            SaveNow();
+            return true;
+        }
+    }
+
+    /// <summary>A bound pilot's card proved itself through <paramref name="keyId"/>: the claim follows the card (a player
+    /// who moved to another Client keeps playing; a key that squatted the pilot loses it).</summary>
+    public void TakeClaim(string keyId, uint pilotId)
+    {
+        if (pilotId == 0) return;
+        var k = pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        lock (_gate)
+        {
+            MaybeReload();
+            var now = UtcNow();
+            if (_s.PilotClaims.TryGetValue(k, out var c) && c.KeyId == keyId)
+            {
+                if (now - c.LastUsedUtc > TimeSpan.FromHours(1)) { c.LastUsedUtc = now; _pendingClaims.Add(k); Touch(); }
+                return;
+            }
+            _s.PilotClaims[k] = new TagPilotClaim { KeyId = keyId, LastUsedUtc = now };
+            _pendingClaims.Add(k);
+            Touch();
         }
     }
 
@@ -499,6 +634,18 @@ public sealed class TagKeyStore
                 && (PilotClaimIdle is not { } idle || UtcNow() - c.LastUsedUtc <= idle))
                 return false;
             return true;
+        }
+    }
+
+    /// <summary>[2026-11-24 security audit H1] A wire server id that a card server uses here: its own key, or seen on
+    /// shared-secret calls. A key without a server id (exvs2-client) never acts for those prefixes.</summary>
+    public bool ServerIdInUse(int serverId)
+    {
+        if (serverId <= 0) return false;
+        lock (_gate)
+        {
+            MaybeReload();
+            return _s.LegacyServerIds.Contains(serverId) || _s.Keys.Any(k => k.ServerId == serverId && !k.Revoked);
         }
     }
 
@@ -541,7 +688,9 @@ public sealed class TagKeyStore
         lock (_gate)
         {
             MaybeReload(force: true);
-            var ok = _s.PilotClaims.Remove(pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var pk = pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var ok = _s.PilotClaims.Remove(pk);
+            ok |= _s.PilotBindings.Remove(pk);   // [2026-11-24 security audit H1] the operator can unbind a card too
             if (ok) SaveNow();
             return ok;
         }
@@ -627,6 +776,7 @@ public sealed class TagKeyStore
     {
         Id = r.Id, Hash = "", ServerId = r.ServerId, Label = r.Label, CreatedUtc = r.CreatedUtc, LastSeenUtc = r.LastSeenUtc,
         Revoked = r.Revoked, RevokedUtc = r.RevokedUtc, InviteId = r.InviteId, Trusted = r.Trusted, RegisteredFrom = r.RegisteredFrom,
+        SourceHash = r.SourceHash,
     };
 
     private static TagInviteCodeRecord Clone(TagInviteCodeRecord r) => new()
@@ -694,6 +844,7 @@ public sealed class TagKeyStore
                 s.Invites ??= new();
                 s.PilotClaims ??= new();
                 s.LegacyServerIds ??= new();
+                s.PilotBindings ??= new();
                 var merged = MergePending(s);
                 _s = s;
                 _syncedClaims = SyncedClaims(s);

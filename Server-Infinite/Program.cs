@@ -140,8 +140,15 @@ try
         {
             MaxKeys = t.MaxKeys,
             PilotClaimIdle = t.PilotClaimIdleDays > 0 ? TimeSpan.FromDays(t.PilotClaimIdleDays) : null,
+            // [2026-11-24 security audit H1/M3]
+            MaxClaimsPerKey = Math.Max(0, t.MaxPilotClaimsPerKey),
+            MaxPilotClaims = Math.Max(0, t.MaxPilotClaims),
+            MaxKeysPerSource = Math.Max(0, t.MaxKeysPerSource),
+            PruneUnusedKeysAfter = t.PruneUnusedKeysDays > 0 ? TimeSpan.FromDays(t.PruneUnusedKeysDays) : null,
+            MaxPilotsPerCard = Math.Max(0, t.MaxPilotsPerCard),
         };
     });
+    builder.Services.AddSingleton<ServerInfinite.Matchmaking.NonceCache>();   // [2026-11-24 security audit H1] card proofs
     builder.Services.AddHttpClient("tag-invites");
     builder.Services.AddSingleton<ServerInfinite.Common.TagInvites.ITagInviteClient>(sp =>
     {

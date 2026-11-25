@@ -65,9 +65,10 @@ public class TagKeysController : ControllerBase
         if (body is null) return BadRequest(new { ok = false, error = "bad-request", message = "Body required." });
         var presented = Request.Headers[NetworkAccess.TagSecretHeader].ToString();
         var legacy = !string.IsNullOrEmpty(_cfg.TagSecret) && NetworkAccess.SecretEquals(_cfg.TagSecret, presented);
-        var source = NetworkAccess.MaskIp(NetworkAccess.Normalize(HttpContext.Connection.RemoteIpAddress)?.ToString());
+        var fullSource = NetworkAccess.Normalize(HttpContext.Connection.RemoteIpAddress)?.ToString();
+        var source = NetworkAccess.MaskIp(fullSource);
         var r = _keys.Register(Mode, body.ServerId, body.Label, body.Invite,
-            TagKeyStore.LooksLikeKey(presented) ? presented : null, legacy, source);
+            TagKeyStore.LooksLikeKey(presented) ? presented : null, legacy, source, fullSource);
         if (r.Status != TagRegisterStatus.Ok)
         {
             _log.LogInformation("TAG-KEY register refused ({Error}) server id {ServerId} from {Source}", r.Error, body.ServerId, source);
