@@ -402,6 +402,7 @@ try
             PairNeverCpu = mm.PairNeverCpu,
             PairCpuFallbackSeconds = mm.PairCpuFallbackSeconds,
             PairPracticeSearch = mm.PairPracticeSearch,
+            SamePublicIpUseLan = mm.SamePublicIpUseLan,
             ShuffleHoldForMerge = mm.ShuffleHoldForMerge,
             ClassMergeWhenThin = mm.ClassMergeWhenThin,
             ClassMergeAfterSeconds = mm.ClassMergeAfterSeconds,
@@ -676,6 +677,7 @@ try
         config.OnlineMatching.PairSearchLog || config.OnlineMatching.PairNeverCpu || config.OnlineMatching.PairCpuFallbackSeconds == 0 || config.OnlineMatching.PairPracticeSearch,
         config.OnlineMatching.PairCancelQuarantineSeconds, config.OnlineMatching.RematchCooldownSeconds,
         config.OnlineMatching.LogRoomEnd, config.OnlineMatching.RoomEndTimeoutSeconds);
+    Log.Information("Matchmaker SamePublicIpUseLan={SamePublicIpUseLan}", config.OnlineMatching.SamePublicIpUseLan);
     var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
     ServerInfinite.Matchmaking.PilotId.Initialize(config.OnlineTag.ServerId, serverIdFile, s => Log.Information("{Message}", s));
     if (config.Federation.Enabled)

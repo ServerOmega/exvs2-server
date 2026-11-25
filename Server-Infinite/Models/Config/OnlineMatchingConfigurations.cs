@@ -151,6 +151,13 @@ public class OnlineMatchingConfigurations
     /// </summary>
     public bool PairPracticeSearch { get; set; } = false;
     /// <summary>
+    /// Off by default. In the room list sent to a cabinet, every other player behind the same public IP gets their LAN
+    /// ip:port in the public-address fields. Players behind other public IPs are unchanged, and normal matches dial the
+    /// same address as before. Lets a results-screen Team Up pair behind one router (no NAT loopback) reach each other
+    /// in the waiting practice.
+    /// </summary>
+    public bool SamePublicIpUseLan { get; set; } = false;
+    /// <summary>
     /// Mix / free-mixed shuffle (worlds 23 / 25): never form a short 2-human room, even if NoCpuPartner is off.
     /// Waiting 1v1 groups stay queued and merge into one 4-human 2v2 when another group arrives. Once a 2-human
     /// room has been answered the game starts 1+CPU vs 1+CPU, which cannot be merged and hangs on results

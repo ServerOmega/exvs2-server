@@ -111,6 +111,42 @@ public static class NetDiag
             : ("global", $"{Or(peer.GlobalIpaddress)}:{peer.GlobalPort}");
     }
 
+    /// <summary>
+    /// [SamePublicIpUseLan] The client list one cabinet (<paramref name="me"/>) receives. Every OTHER human whose STUN
+    /// global IP equals <paramref name="me"/>'s gets a copy with its LAN ip:port in the global fields. Everyone else
+    /// (the cabinet itself, members behind other public IPs, CPU stand-ins, members without a usable LAN address) is
+    /// passed through as the same object. The originals are never modified.
+    /// For normal match dialling (<see cref="DialAddr"/>) nothing changes: before, equal global IPs picked the local
+    /// address; after, the global IPs differ and the (rewritten) global address is that same LAN ip:port. Paths that
+    /// always use the global address (the results-screen Team Up waiting practice, 2026-11-25) reach the LAN address
+    /// instead of the shared public one, which needs NAT loopback on the router.
+    /// </summary>
+    public static IReadOnlyList<(uint Group, Client Client)> SamePublicIpUseLan(Client? me,
+        IReadOnlyList<(uint Group, Client Client)> clients, out int rewritten)
+    {
+        rewritten = 0;
+        var g = me == null ? "" : Norm(me.GlobalIpaddress);
+        if (g == "" || g == "0.0.0.0") return clients;
+        var list = new List<(uint Group, Client Client)>(clients.Count);
+        foreach (var (grp, c) in clients)
+        {
+            var l = Norm(c.LocalIpaddress);
+            if (ReferenceEquals(c, me) || (c.NodeId == me!.NodeId && c.PcbSerial == me.PcbSerial) ||
+                !Matchmaker.Unit.IsHuman(c) || Norm(c.GlobalIpaddress) != g ||
+                l == "" || l == "0.0.0.0" || l == g || c.LocalPort == 0)
+            {
+                list.Add((grp, c));
+                continue;
+            }
+            var copy = ProtoBuf.Serializer.DeepClone(c);
+            copy.GlobalIpaddress = c.LocalIpaddress;
+            copy.GlobalPort = c.LocalPort;
+            list.Add((grp, copy));
+            rewritten++;
+        }
+        return rewritten == 0 ? clients : list;
+    }
+
     /// <summary>One line per room: every human's addresses and, for each human pair, which path is used.</summary>
     public static string MatchLine(uint roomId, IEnumerable<(uint Group, Client Client)> clients,
         IReadOnlyDictionary<uint, string> sourceByNode, IReadOnlyList<(string Name, string Cidr)>? realms = null)

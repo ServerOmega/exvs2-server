@@ -495,6 +495,39 @@ public sealed partial class Matchmaker
     public bool PairPracticeSearch { get; set; } = false;
 
     /// <summary>
+    /// [SamePublicIpUseLan] Off by default. In the CheckMatching room list sent to a cabinet, every other human behind
+    /// the same public (STUN global) IP gets its LAN ip:port in the global fields (see
+    /// <see cref="NetDiag.SamePublicIpUseLan"/>). Members behind other IPs are unchanged. 2026-11-25 test: the
+    /// results-screen Team Up waiting practice dials the partner's global address; two cabs behind one router without
+    /// NAT loopback never reach each other and the practice stalls at ~23 s.
+    /// </summary>
+    public bool SamePublicIpUseLan { get; set; } = false;
+    private readonly HashSet<(uint Room, uint Node)> _lanLogged = new();
+
+    /// <summary>The room's client list as cabinet <paramref name="nodeId"/> should receive it.</summary>
+    public IReadOnlyList<(uint Group, Client Client)> ClientsFor(Room room, uint nodeId)
+    {
+        var all = room.Clients.Select(rc => (rc.GroupId, rc.Client)).ToList();
+        if (!SamePublicIpUseLan) return all;
+        var me = room.Clients.Select(rc => rc.Client).FirstOrDefault(c => c.NodeId == nodeId && Unit.IsHuman(c));
+        var r = NetDiag.SamePublicIpUseLan(me, all, out var n);
+        if (n > 0)
+        {
+            bool first;
+            lock (_lanLogged)
+            {
+                if (_lanLogged.Count > 4096) _lanLogged.Clear();
+                first = _lanLogged.Add((room.RoomId, nodeId));
+            }
+            if (first)
+                Log?.Invoke($"SAME-IP room={room.RoomId} node={nodeId}: {n} member(s) behind the same public IP sent with their LAN address as global (" +
+                            string.Join(", ", r.Zip(all).Where(x => !ReferenceEquals(x.First.Client, x.Second.Client))
+                                               .Select(x => $"node {x.First.Client.NodeId} -> {x.First.Client.GlobalIpaddress}:{x.First.Client.GlobalPort}")) + ")");
+        }
+        return r;
+    }
+
+    /// <summary>
     /// Mix / free-mixed shuffle (worlds 23 / 25): never form a short 2-human room, even when
     /// <see cref="NoCpuPartner"/> is off. Two or three solos stay queued so a later 1v1 group can merge
     /// into one 4-human 2v2 before CheckMatching answers. Once a 2-human room has been answered the game

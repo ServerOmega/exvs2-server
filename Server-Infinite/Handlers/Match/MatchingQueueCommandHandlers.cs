@@ -86,9 +86,10 @@ public class CheckMatchingCommandHandler : IRequestHandler<CheckMatchingCommand,
             // room_id + ALL clients incl. the requester and CPU stand-ins; group_id = team (0/1)
             body.RoomId = room.RoomId;
             body.ApplyId = applyId;
-            body.Clients.AddRange(room.Clients.Select(c => new Response.CheckMatching.MatchedClient
+            // SamePublicIpUseLan (default off): same-public-IP members get their LAN address as global
+            body.Clients.AddRange(_mm.ClientsFor(room, req.check_matching?.NodeId ?? 0).Select(c => new Response.CheckMatching.MatchedClient
             {
-                GroupId = c.GroupId,
+                GroupId = c.Group,
                 Client = c.Client
             }));
         }
