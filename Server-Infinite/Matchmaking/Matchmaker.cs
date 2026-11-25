@@ -220,6 +220,13 @@ public sealed partial class Matchmaker
 
     private readonly object _gate = new();
     private readonly Dictionary<uint, Unit> _byNode = new();
+    /// <summary>
+    /// Node ids this process has issued, or that entered here as EntryMatching.Myclient.
+    /// Used to spot a split-home team when cab cards are not in any peer's FedRoomBlock
+    /// (shared public card server). A Group partner who never entered here is not local.
+    /// </summary>
+    private readonly HashSet<uint> _localCabinets = new();
+    private const int LocalCabinetsMax = 8192;
     private readonly List<Unit> _queue = new();
     private readonly Dictionary<uint, string[]> _tagByAm = new();
     /// <summary>Optional persisted invite / am_id→code store (the shared matchmaker). When null, <see cref="RegisterTagSearch"/> uses an in-memory map.</summary>
@@ -1028,6 +1035,7 @@ public sealed partial class Matchmaker
                          u.Humans.Any(c2 => t.Humans.Any(c => NetDiag.SameCabinet(c, c2)))).ToList())
                 Drop(old, now, reason: "same cabinet entered again");
             foreach (var n in t.NodeIds) _byNode[n] = t;
+            RememberLocalCabinet(e.Myclient.NodeId);
             _queue.Add(t);
             EvQueueStart(t, sourceIp);
             ReleaseQuarantineIfNewNode(t, now);
@@ -1074,7 +1082,17 @@ public sealed partial class Matchmaker
             _siblings[ids[0]] = ids.Skip(1).ToArray();
             _siblingOrder.Enqueue(ids[0]);
             while (_siblingOrder.Count > SiblingsMax) _siblings.Remove(_siblingOrder.Dequeue());
+            foreach (var id in ids) RememberLocalCabinet(id);
         }
+    }
+
+    /// <summary>Call under _gate. Records a cabinet this matchmaker actually serves.</summary>
+    private void RememberLocalCabinet(uint node)
+    {
+        if (node == 0) return;
+        _localCabinets.Add(node);
+        if (_localCabinets.Count > LocalCabinetsMax)
+            _localCabinets.Clear();
     }
 
     public (ErrorCode Code, Room? Room, uint ApplyId) Check(uint nodeId, double now, string? sourceIp = null)

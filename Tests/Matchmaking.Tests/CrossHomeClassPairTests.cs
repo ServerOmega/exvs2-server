@@ -196,4 +196,68 @@ public class CrossHomeClassPairTests
         Assert.DoesNotContain(got.Clients, c => !Matchmaker.Unit.IsHuman(c.Client));
         Assert.Contains(tw.Log.Concat(fr.Log).Concat(la.Log), l => l.Contains("XMATCH"));
     }
+    // Live cab cards are issued by the shared PC card server, so Banapassport AMs are not in
+    // any VPS FedRoomBlock (wire 2383/3055/3677 vs AMs 2078/2131/2133/2146 million-blocks).
+    private const uint PubAm1 = 2_133_000_001, PubAm2 = 2_131_000_002, PubAm3 = 2_146_000_003, PubAm4 = 2_078_000_004;
+
+    private static Request.EntryMatching SoloOf(uint apply, uint world, Client c, uint am)
+    {
+        var e = new Request.EntryMatching
+        {
+            ApplyId = apply, Myclient = c, MatchingTimeout = 150,
+            Myplayer = new Player { BanapassportAmId = am },
+            World = new World { MuchaGameId = "GIB1", Version = 1, WorldId = world },
+        };
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 1, parameter = 0 });
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 2, parameter = 0 });
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 4, parameter = 0 });
+        return e;
+    }
+
+    /// <summary>
+    /// 2026-11-25 12:35 PT: after a 4-human class-solo XMATCH, cab 1 (LA) and cab 4 (Paris)
+    /// teamed up from the results screen (continue EntryMatching, same node ids, public AMs).
+    /// Cab 2 reentered the leftover XMATCH room as a solo first. The pair ticket must still
+    /// be exported immediately (not after CrossAfterSeconds) and LA must ROOM-END cab 1.
+    /// </summary>
+    [Fact]
+    public async Task ResultsScreenTeamUp_PublicCardAms_EndsLeftoverHostRoom_Immediately()
+    {
+        var (w, la, tw, fr) = Three(crossAfter: 30);
+        var c1 = FedWorld.Cl(3262);
+        var c2 = FedWorld.Cl(3264);
+        var c3 = FedWorld.Cl(1244);
+        var c4 = FedWorld.Cl(1575);
+        la.Conns[PubAm1] = Wired();
+        la.Conns[PubAm2] = Wired();
+        tw.Conns[PubAm3] = Wired();
+        fr.Conns[PubAm4] = Wired();
+        Assert.Equal(ErrorCode.Success, la.Mm.Entry(SoloOf(7, ClassSolo, c1, PubAm1), w.Now() - 40));
+        Assert.Equal(ErrorCode.Success, la.Mm.Entry(SoloOf(11, ClassSolo, c2, PubAm2), w.Now() - 40));
+        Assert.Equal(ErrorCode.Success, tw.Mm.Entry(SoloOf(10, ClassSolo, c3, PubAm3), w.Now() - 40));
+        Assert.Equal(ErrorCode.Success, fr.Mm.Entry(SoloOf(6, ClassSolo, c4, PubAm4), w.Now() - 40));
+        await w.Pump(6);
+        var oldRoom = w.Room(la, c1.NodeId)!.RoomId;
+        Assert.Equal(4, w.Room(la, c1.NodeId)!.Humans);
+        Assert.Equal(oldRoom, w.Room(fr, c4.NodeId)!.RoomId);
+        w.Offset += 30;   // results screen
+
+        // cab 2 and cab 3 come back solo on the same nodes, like the 12:35 reentries
+        Assert.Equal(ErrorCode.Success, la.Mm.Entry(SoloOf(12, ClassSolo, c2, PubAm2), w.Now()));
+        Assert.Equal(ErrorCode.Success, tw.Mm.Entry(SoloOf(11, ClassSolo, c3, PubAm3), w.Now()));
+
+        // cab 4 (Paris) is the results-screen team leader; cab 1 (LA) is only in Groups
+        Assert.Equal(ErrorCode.Success, fr.Mm.Entry(TeamOf(7, ClassTeam, c4, PubAm4, c1, PubAm1), w.Now()));
+        await w.Pump(4);   // CrossAfter is 30s; must federate immediately
+
+        Assert.Contains(la.Log, l => l.Contains("ROOM-END") && l.Contains($"node={c1.NodeId}") && l.Contains($"room={oldRoom}"));
+        Assert.Contains(la.Log, l => l.Contains("PAIR-SEARCH federated") && l.Contains($"local={c1.NodeId}"));
+        Assert.Equal(ErrorCode.Success, la.Mm.Check(c1.NodeId, w.Now()).Code);
+        Assert.Null(la.Mm.Check(c1.NodeId, w.Now()).Room);
+        Assert.Null(fr.Mm.Check(c4.NodeId, w.Now()).Room);
+        Assert.True(la.Mm.RemoteTicketCount() >= 1);
+        // cab 2's solo reentry must not be pulled into the pair
+        var cab2Room = w.Room(la, c2.NodeId);
+        Assert.True(cab2Room == null || !cab2Room.Clients.Any(c => c.Client.NodeId == c1.NodeId || c.Client.NodeId == c4.NodeId));
+    }
 }

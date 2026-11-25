@@ -243,6 +243,15 @@ public sealed partial class Matchmaker
             var b = (int)(am / (uint)PilotId.Block);
             if (b > 0 && b != ours && peers?.Contains(b) == true) return true;
         }
+        // Shared/public card-server ids are not in any peer FedRoomBlock (live 2026-11-25:
+        // wire blocks 2383/3055/3677, cab AMs in 2078/2131/2133/2146). A Group partner
+        // who never IssueNodeId'd or entered here as Myclient lives on another home —
+        // export immediately so that home can close leftover rooms (results-screen team-up).
+        foreach (var c in u.Clients)
+        {
+            if (!Unit.IsHuman(c) || c.NodeId == 0) continue;
+            if (!_localCabinets.Contains(c.NodeId)) return true;
+        }
         return false;
     }
 
@@ -772,10 +781,11 @@ public sealed partial class Matchmaker
     /// </summary>
     private bool FedOurPartnerAllowed(Unit u, double now)
     {
-        foreach (var am in u.AmIds)
+        foreach (var (c, p) in u.Clients.Zip(u.Players))
         {
-            if (FedRoomBlock == 0 || am / (uint)PilotId.Block != FedRoomBlock) continue;
-            var local = _queue.FirstOrDefault(l => l.Remote == null && l.Room == null && l.AmIds.Contains(am));
+            if (!IsOurPartner(c, p)) continue;
+            var local = _queue.FirstOrDefault(l => l.Remote == null && l.Room == null
+                && (l.AmIds.Contains(p.BanapassportAmId) || l.NodeIds.Contains(c.NodeId)));
             if (local == null) continue;
             if (local.NodeIds.SetEquals(u.NodeIds) || local.NodeIds.Overlaps(u.NodeIds)) continue;
             return false;
@@ -783,8 +793,17 @@ public sealed partial class Matchmaker
         return true;
     }
 
+    private bool IsOurPartner(Client c, Player p)
+    {
+        if (p.BanapassportAmId != 0 && FedRoomBlock != 0 && p.BanapassportAmId / (uint)PilotId.Block == FedRoomBlock)
+            return true;
+        if (c.NodeId != 0 && _localCabinets.Contains(c.NodeId)) return true;
+        if (c.NodeId != 0 && _byNode.TryGetValue(c.NodeId, out var have) && have.Remote == null) return true;
+        return c.NodeId != 0 && _lastSideByNode.ContainsKey(c.NodeId);
+    }
+
     private bool FedTeamReplacesLocal(Unit u, double now) =>
-        IsLoneDuo(u) && u.AmIds.Any(am => FedRoomBlock != 0 && am / (uint)PilotId.Block == FedRoomBlock)
+        IsLoneDuo(u) && u.Clients.Zip(u.Players).Any(x => IsOurPartner(x.First, x.Second))
         && FedOurPartnerAllowed(u, now);
 
     /// <summary>
@@ -798,7 +817,7 @@ public sealed partial class Matchmaker
         foreach (var (c, p) in u.Clients.Zip(u.Players))
         {
             if (!Unit.IsHuman(c) || p.BanapassportAmId == 0) continue;
-            if (p.BanapassportAmId / (uint)PilotId.Block != FedRoomBlock) continue;
+            if (!IsOurPartner(c, p)) continue;
             var node = c.NodeId;
             var reason = $"reentry {u.WorldName} fed-team from {Short(home)} apply={u.ApplyId} team=[{string.Join(",", u.NodeIds)}]";
             uint? roomId = null;
