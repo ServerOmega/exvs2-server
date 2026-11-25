@@ -621,6 +621,11 @@ try
                         {
                             RequireCross = lbc.RequireAllCabsConfirm, RequireLocal = lbc.RequireAllCabsConfirmLocal,
                             PendingSeconds = (long)Math.Clamp(hours * 3600, 600, 31 * 86400),
+                            // [2026-11-24 security audit M2] class / grade / rate move only with confirmed matches
+                            RankFromConfirmed = lbc.RankFromConfirmed,
+                            MaxLevelStepPerMatch = Math.Max(0, lbc.RankMaxClassStepsPerMatch),
+                            MaxRateStepPerMatch = Math.Max(0, lbc.RankMaxRatePerMatch),
+                            StartRate = lbc.RankStartRate,
                         },
                         say: m => lblog.LogInformation("{Message}", m));
                     var store = sp.GetRequiredService<ServerInfinite.Matchmaking.LeaderboardStore>();

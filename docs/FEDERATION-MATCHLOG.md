@@ -204,6 +204,19 @@ same claim retried is a duplicate. Verdicts stay once per match id, so a replay 
 are never touched. Old peers verify the signed claim as a whole and ignore `partner`; Paris and Taipei must run this
 version before their cabs' partners reach the host.
 
+### Class / grade / rate from confirmed matches (2026-11-24 security audit M2)
+
+Before, wins and losses were capped to baseline + confirmed, but class, grade and rate came straight from the card
+server's snapshot, so an edited card could show any rank. With `Leaderboard.RankFromConfirmed` (default true) the
+ledger keeps the last accepted class / grade / rate per card board and the confirmed match count at that time. A
+card's own numbers are shown when they are no higher than the accepted ones plus, for each confirmed match since,
+`RankMaxClassStepsPerMatch` grades (5; class 1 grade 10 = step 1 ... class 4 grade 1 = step 40) and
+`RankMaxRatePerMatch` rate (100). Drops show at once. A card that doesn't report a class keeps its accepted rank.
+Cards already on the boards keep what they show today (grandfathered); a card new to the boards starts at class 1,
+lowest grade, `RankStartRate` (1500) and climbs with confirmed matches. The ledger is per (card server id, card key,
+board), the same on every card server, so switching servers never changes it or makes a second row.
+`"RankFromConfirmed": false` in the `Leaderboard` block restores the card's own numbers.
+
 ## Tests
 
 `Tests/Matchmaking.Tests/FedMatchLogTests.cs` (chain, restart, tamper, torn tail, rotation, verdicts),
