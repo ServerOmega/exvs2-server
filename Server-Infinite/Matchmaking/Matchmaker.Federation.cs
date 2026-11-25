@@ -228,11 +228,29 @@ public sealed partial class Matchmaker
 
     private static string Short(string id) => id.Length > 10 ? id[..10] : id;
 
+    /// <summary>
+    /// A 2-human team whose cards are not all this server's: the partner lives on a peer, so the ticket
+    /// must be exported at once (no <see cref="CrossAfterSeconds"/> wait). Otherwise the partner's home
+    /// never sees the search (11:30 PT 2026-11-25: class-team on Taipei, leftover XMATCH room on LA).
+    /// </summary>
+    private bool IsSplitHomeTeam(Unit u)
+    {
+        if (!IsLoneDuo(u) || FedRoomBlock == 0) return false;
+        var peers = FedPeerBlocks?.Invoke();
+        var ours = (int)FedRoomBlock;
+        foreach (var am in u.AmIds)
+        {
+            var b = (int)(am / (uint)PilotId.Block);
+            if (b > 0 && b != ours && peers?.Contains(b) == true) return true;
+        }
+        return false;
+    }
+
     private bool FedEligibleLocal(Unit u, double now) =>
         u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
         !IsQuarantinedUnit(u, now) && !Lagging(u, now) && u.Clients.All(Unit.IsHuman) &&
         (FedRoomUnit(u, now) ||
-         (now - u.Created >= CrossAfterSeconds &&
+         ((IsSplitHomeTeam(u) || now - u.Created >= CrossAfterSeconds) &&
           !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&
           !(u.Pair && u.World == OnlineTagWorld && u.Attr2 == 0 && u.TagCodes.Length == 0) &&
           !(u.Pair && u.Slots > 1) && !(u.OneOnOne && u.Slots > 1)));
@@ -332,19 +350,22 @@ public sealed partial class Matchmaker
                 else if (InStoreWorlds.Contains(u.World) || u.World == 17 || !u.Clients.All(Unit.IsHuman)) continue;
                 if (u.Clients.Count != u.Players.Count) continue;
                 // Who may a peer speak for? Its own cards, and cards from card servers that are nobody's peer (a public
-                // matchmaker serves cabs whose cards live on their own AIO server). Never our cards or another peer's:
-                // that would be impersonation (rematch cooldowns, blocklists, records under someone else's id).
+                // matchmaker serves cabs whose cards live on their own AIO server). A solo (or a team it leads) still
+                // cannot carry our cards or another peer's — that would be impersonation. A 2-human class/free team
+                // the sender leads may include partners from other federated servers, including ours (a cross-server
+                // pair). In that case we end any leftover local room membership for our partner.
                 if (u.Players.Any(p => p.BanapassportAmId == 0)) continue;
                 var others = FedPeerBlocks?.Invoke();
-                var bad = u.Players.Select(p => (int)(p.BanapassportAmId / (uint)PilotId.Block))
-                    .FirstOrDefault(b => b > 0 && b != wireBlock && (b == (int)FedRoomBlock || others?.Contains(b) == true), -1);
-                if (bad >= 0)
+                if (!FedTicketAmIdsOk(u, wireBlock, others, now, out var amWhy))
                 {
-                    Warn?.Invoke($"federation: ticket from {Short(home)} refused: am_id of block {bad} ({(bad == (int)FedRoomBlock ? "ours" : "another peer's")})");
+                    Warn?.Invoke($"federation: ticket from {Short(home)} refused: {amWhy}");
                     continue;
                 }
-                // the same card searching here too (two cabs, one card, or a stale search): keep it local only
-                if (_queue.Any(l => l.Remote == null && l.AmIds.Overlaps(u.AmIds))) continue;
+                // the same card searching here too (two cabs, one card, or a stale search): keep it local only,
+                // unless this federated team is replacing our leftover room / stale wait for that partner.
+                if (_queue.Any(l => l.Remote == null && l.Room == null && l.AmIds.Overlaps(u.AmIds))
+                    && !FedTeamReplacesLocal(u, now)) continue;
+                ReleaseLocalMembersOfFedTeam(u, home, now);
                 u.Created = now - Math.Clamp(t.Waited, 0, 900);
                 u.Timeout = Math.Max(u.Timeout, now - u.Created + FedTicketTtl);
                 if (Realms != null)
@@ -710,6 +731,96 @@ public sealed partial class Matchmaker
             _homeCommits.Remove(k);
         foreach (var k in _exported.Where(kv => kv.Value.Room != null && now - kv.Value.Room!.At > MatchedKeep * 2).Select(kv => kv.Key).ToList())
             _exported.Remove(k);
+    }
+
+    /// <summary>
+    /// Solo tickets: sender's block or a card server that is nobody's peer. Team tickets the sender leads may also
+    /// name partners from our block or another peer's (split-home class pair). The sender may not lead with our card.
+    /// </summary>
+    private bool FedTicketAmIdsOk(Unit u, int wireBlock, IReadOnlyCollection<int>? others, double now, out string why)
+    {
+        why = "";
+        var ours = (int)FedRoomBlock;
+        var leaderAm = u.Players.Count > 0 ? u.Players[0].BanapassportAmId : 0;
+        var leaderBlock = leaderAm == 0 ? 0 : (int)(leaderAm / (uint)PilotId.Block);
+        var splitTeam = IsLoneDuo(u) && leaderBlock == wireBlock;
+        for (var i = 0; i < u.Players.Count; i++)
+        {
+            var am = u.Players[i].BanapassportAmId;
+            var b = am == 0 ? 0 : (int)(am / (uint)PilotId.Block);
+            if (b <= 0 || b == wireBlock) continue;
+            var isPeer = b == ours || others?.Contains(b) == true;
+            if (!isPeer) continue;   // unknown public card-server block: same as a solo foreign card
+            if (!splitTeam || i == 0)
+            {
+                why = $"am_id of block {b} ({(b == ours ? "ours" : "another peer's")})";
+                return false;
+            }
+            if (b == ours && !FedOurPartnerAllowed(u, now))
+            {
+                why = $"am_id of block {b} (ours)";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Our card may appear as the partner on a peer's team ticket when we are not in the middle of a different
+    /// search. A leftover XMATCH / local room, a just-ended membership, or no local search at all is fine.
+    /// An active wait as a different team or a solo that does not share this ticket's nodes is not.
+    /// </summary>
+    private bool FedOurPartnerAllowed(Unit u, double now)
+    {
+        foreach (var am in u.AmIds)
+        {
+            if (FedRoomBlock == 0 || am / (uint)PilotId.Block != FedRoomBlock) continue;
+            var local = _queue.FirstOrDefault(l => l.Remote == null && l.Room == null && l.AmIds.Contains(am));
+            if (local == null) continue;
+            if (local.NodeIds.SetEquals(u.NodeIds) || local.NodeIds.Overlaps(u.NodeIds)) continue;
+            return false;
+        }
+        return true;
+    }
+
+    private bool FedTeamReplacesLocal(Unit u, double now) =>
+        IsLoneDuo(u) && u.AmIds.Any(am => FedRoomBlock != 0 && am / (uint)PilotId.Block == FedRoomBlock)
+        && FedOurPartnerAllowed(u, now);
+
+    /// <summary>
+    /// Call under _gate. When a peer's class-team ticket includes our player, end that player's leftover room
+    /// on this server (including a hosted XMATCH room) and clear current-room so both homes agree they are searching.
+    /// Does not tombstone the node (CheckMatching must not become MATCH_CANCELED).
+    /// </summary>
+    private void ReleaseLocalMembersOfFedTeam(Unit u, string home, double now)
+    {
+        if (!IsLoneDuo(u) || FedRoomBlock == 0) return;
+        foreach (var (c, p) in u.Clients.Zip(u.Players))
+        {
+            if (!Unit.IsHuman(c) || p.BanapassportAmId == 0) continue;
+            if (p.BanapassportAmId / (uint)PilotId.Block != FedRoomBlock) continue;
+            var node = c.NodeId;
+            var reason = $"reentry {u.WorldName} fed-team from {Short(home)} apply={u.ApplyId} team=[{string.Join(",", u.NodeIds)}]";
+            uint? roomId = null;
+            if (_byNode.TryGetValue(node, out var old) && old.Remote == null && old.Room != null)
+                roomId = old.Room.RoomId;
+            else if (_lastSideByNode.TryGetValue(node, out var last))
+                roomId = last.Room;
+            if (roomId is uint rid) RoomEnd(rid, node, now, reason);
+            CurEndForSearch(new Unit { Clients = new List<Client> { c }, Players = new List<Player> { p } });
+            if (_byNode.TryGetValue(node, out var have) && have.Remote == null &&
+                (have.Room != null || have.NodeIds.Overlaps(u.NodeIds) || have.AmIds.Contains(p.BanapassportAmId)))
+            {
+                // unhook this node without Drop()'s tombstone (which would make the next Check MATCH_CANCELED)
+                _byNode.Remove(node);
+                _ended.Remove(node);
+                if (!_byNode.Values.Contains(have)) _queue.Remove(have);
+            }
+            _ended.Remove(node);
+            Log?.Invoke($"PAIR-SEARCH federated {u.WorldName} nodes=[{string.Join(",", u.NodeIds)}] " +
+                        $"home={Short(home)} local={node} leftover-room={(roomId?.ToString() ?? "-")} " +
+                        $"PairPracticeSearch={PairPracticeSearch}: partner's home now agrees this pair is searching");
+        }
     }
 
     /// <summary>Counters for /status and the operator page.</summary>

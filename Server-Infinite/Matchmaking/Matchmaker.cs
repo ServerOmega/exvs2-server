@@ -1099,10 +1099,19 @@ public sealed partial class Matchmaker
             }
             Sweep(now);
             if (!_byNode.TryGetValue(nodeId, out var t))
+            {
+                // partner of a split-home class-team: the ticket lives on the leader's server and is ingested here
+                var remote = FedEnabled
+                    ? _remote.Values.FirstOrDefault(u => u.NodeIds.Contains(nodeId) && u.Reserved == null
+                                                         && u.Remote is { } r && r.ExpiresAt > now)
+                    : null;
+                if (remote != null)
+                    return (ErrorCode.Success, remote.Room, remote.ApplyId);
                 // the unit was ended by its timeout / partner's cancel / staleness / a server restart: tell the
                 // cabinet, not "no entry"
                 return (_ended.Remove(nodeId) || (nodeId != 0 && nodeId < FirstNodeThisRun)
                     ? ErrorCode.MatchCanceled : ErrorCode.ErrMatchNoentry, null, 0);
+            }
             t.LastSeen = now;
             if (t.Room == null) TryMatch(now);           // bands widen / fill timer runs with time
             if (t.Room != null)

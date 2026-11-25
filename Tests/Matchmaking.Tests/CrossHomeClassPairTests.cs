@@ -1,0 +1,199 @@
+using nue.protocol.mms;
+using ServerInfinite.Matchmaking;
+using Xunit;
+
+namespace Matchmaking.Tests;
+
+/// <summary>
+/// 2026-11-25 11:30 PT: a class-team pair whose cabs live on two matchmaking homes (cab 1 on LA, cab 3 on
+/// Taipei) was only visible on the leader's server. LA still had cab 1 in the previous XMATCH room, and the
+/// pair could not wait in practice or meet another team. These tests cover the matchmaker side: federate the
+/// team ticket, ROOM-END leftover membership on every home, hold with PairPracticeSearch / NOCPU, never mix
+/// the pair with solos (CrossWorldTeamRooms stays off). The practice-party "partner lost" prompt itself is
+/// game-side and is not exercised here.
+/// </summary>
+public class CrossHomeClassPairTests
+{
+    private const uint ClassSolo = 13, ClassTeam = 14;
+
+    private static PlayerConn Wired() =>
+        new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, RttMs = 20, MinBars = 0 };
+
+    private static void LivePairSettings(Matchmaker mm)
+    {
+        mm.NoCpuPartner = true;
+        mm.PairPracticeSearch = true;
+        mm.PairNeverCpu = true;
+        mm.PlaceCpuPartnerTeams = true;
+        mm.CrossWorldTeamRooms = false;
+        mm.RoomEndLog = true;
+        mm.PairSearchLog = true;
+        mm.StaleAfter = 1e6;
+    }
+
+    private static (FedWorld W, FedServer La, FedServer Tw, FedServer Fr) Three(double crossAfter = 2)
+    {
+        var w = new FedWorld();
+        var la = w.Add("la", 101, crossAfter: crossAfter, mmTweak: LivePairSettings);
+        var tw = w.Add("tw", 202, crossAfter: crossAfter, mmTweak: LivePairSettings);
+        var fr = w.Add("fr", 303, crossAfter: crossAfter, mmTweak: LivePairSettings);
+        w.Start();
+        return (w, la, tw, fr);
+    }
+
+    private static Request.EntryMatching TeamOf(uint apply, uint world, Client leader, uint leaderAm, Client partner, uint partnerAm)
+    {
+        var e = new Request.EntryMatching
+        {
+            ApplyId = apply, Myclient = leader, MatchingTimeout = 150,
+            Myplayer = new Player { BanapassportAmId = leaderAm },
+            World = new World { MuchaGameId = "GIB1", Version = 1, WorldId = world },
+        };
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 1, parameter = 0 });
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 2, parameter = 0 });
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 4, parameter = 0 });
+        e.Groups.Add(new Request.EntryMatching.Group
+        {
+            Client = partner, Player = new Player { BanapassportAmId = partnerAm },
+        });
+        return e;
+    }
+
+    /// <summary>Four class-solo humans make one XMATCH room; CheckMatching marks it fetched (like a real match).</summary>
+    private static async Task<(uint N1, uint Am1, Client C1, uint N2, uint N3, uint Am3, Client C3, uint N4, uint Room)>
+        FourSoloMatch(FedWorld w, FedServer la, FedServer tw, FedServer fr)
+    {
+        var c1 = w.Enter(la, ClassSolo, Wired());
+        var c2 = w.Enter(la, ClassSolo, Wired());
+        var c3 = w.Enter(tw, ClassSolo, Wired());
+        var c4 = w.Enter(fr, ClassSolo, Wired());
+        await w.Pump(6);
+        var room = w.Room(la, c1.Node);
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        Assert.Equal(room.RoomId, w.Room(la, c2.Node)!.RoomId);
+        Assert.Equal(room.RoomId, w.Room(tw, c3.Node)!.RoomId);
+        Assert.Equal(room.RoomId, w.Room(fr, c4.Node)!.RoomId);
+        // fetch on every home (CheckMatching)
+        Assert.NotNull(w.Room(la, c1.Node));
+        Assert.NotNull(w.Room(la, c2.Node));
+        Assert.NotNull(w.Room(tw, c3.Node));
+        Assert.NotNull(w.Room(fr, c4.Node));
+        return (c1.Node, c1.Am, c1.E.Myclient, c2.Node, c3.Node, c3.Am, c3.E.Myclient, c4.Node, room.RoomId);
+    }
+
+    [Fact]
+    public async Task SoloTicketWithOurCardIsStillRefused()
+    {
+        var (w, la, tw, _) = Three();
+        await w.Pump(1);
+        var e = new Request.EntryMatching
+        {
+            ApplyId = 1, Myclient = FedWorld.Cl(77777), MatchingTimeout = 600,
+            Myplayer = new Player { BanapassportAmId = 101_000_555 },
+            World = new World { MuchaGameId = "GIB1", Version = 1, WorldId = 20 },
+        };
+        var n = la.Mm.IngestTickets(tw.Key.ServerId, new[]
+        {
+            new FedTicketIn("t1spoofspoofspoof", e, 30, Array.Empty<PlayerConn>(), Array.Empty<string>()),
+        }, w.Now(), tw.Block);
+        Assert.Equal(0, n);
+        Assert.Equal(0, la.Mm.RemoteTicketCount());
+        Assert.Contains(la.Log, l => l.Contains("refused") && l.Contains("ours"));
+    }
+
+    [Fact]
+    public async Task TeamTicketLedByOurCardIsRefused()
+    {
+        var (w, la, tw, _) = Three();
+        await w.Pump(1);
+        var e = TeamOf(1, ClassTeam, FedWorld.Cl(1), 101_000_555, FedWorld.Cl(2), 202_000_001);
+        var n = la.Mm.IngestTickets(tw.Key.ServerId, new[]
+        {
+            new FedTicketIn("t1leadwithourcardx", e, 5, Array.Empty<PlayerConn>(), Array.Empty<string>()),
+        }, w.Now(), tw.Block);
+        Assert.Equal(0, n);
+        Assert.Contains(la.Log, l => l.Contains("refused") && l.Contains("ours"));
+    }
+
+    [Fact]
+    public async Task SplitHomeClassTeam_EndsLeftoverXmatch_AndBothHomesSeeTheSearch()
+    {
+        var (w, la, tw, fr) = Three();
+        var (n1, am1, c1, _, n3, am3, c3, _, oldRoom) = await FourSoloMatch(w, la, tw, fr);
+        w.Offset += 30;   // results screen
+
+        // cab 2 and cab 4 come back solo (like after the 11:28 match); cab 1 does not re-enter on LA
+        var cab2again = w.Enter(la, ClassSolo, Wired());
+        w.Enter(fr, ClassSolo, Wired());
+
+        // cab 3 (Taipei) enters class-team with cab 1 (LA node + card) as partner — only the leader's home sees EntryMatching
+        var team = TeamOf(2, ClassTeam, c3, am3, c1, am1);
+        Assert.Equal(ErrorCode.Success, tw.Mm.Entry(team, w.Now()));
+
+        await w.Pump(4);
+
+        // LA closed cab 1's leftover XMATCH membership
+        Assert.Contains(la.Log, l => l.Contains("ROOM-END") && l.Contains($"node={n1}") && l.Contains($"room={oldRoom}"));
+        Assert.Contains(la.Log, l => l.Contains("PAIR-SEARCH federated") && l.Contains($"local={n1}"));
+
+        // both homes (and the third server) agree the pair is searching: no room, Check is WAIT (Success, no room)
+        var laCheck = la.Mm.Check(n1, w.Now());
+        Assert.Equal(ErrorCode.Success, laCheck.Code);
+        Assert.Null(laCheck.Room);
+        var twCheck = tw.Mm.Check(n3, w.Now());
+        Assert.Equal(ErrorCode.Success, twCheck.Code);
+        Assert.Null(twCheck.Room);
+        Assert.True(la.Mm.RemoteTicketCount() >= 1);
+        Assert.True(fr.Mm.RemoteTicketCount() >= 1);
+
+        // cab 2's new solo search must not have been yoked into the pair
+        Assert.Null(w.Room(la, cab2again.Node));
+    }
+
+    [Fact]
+    public async Task SplitHomeClassTeam_HoldsPast28s_IgnoresSolos_ThenMatchesAnotherTeam()
+    {
+        var (w, la, tw, fr) = Three();
+        var (n1, am1, c1, _, n3, am3, c3, _, _) = await FourSoloMatch(w, la, tw, fr);
+        w.Offset += 30;
+        w.Enter(la, ClassSolo, Wired());
+        w.Enter(fr, ClassSolo, Wired());
+        Assert.Equal(ErrorCode.Success, tw.Mm.Entry(TeamOf(2, ClassTeam, c3, am3, c1, am1), w.Now()));
+        await w.Pump(4);
+
+        // wait past the in-game ~28s pair timer; server must keep the pair queued with no CPU room
+        w.Offset += 35;
+        await w.Pump(4);
+        Assert.Null(tw.Mm.Check(n3, w.Now()).Room);
+        Assert.Null(la.Mm.Check(n1, w.Now()).Room);
+        Assert.Contains(tw.Log, l => l.Contains("practice-search") && l.Contains("no CPU fill"));
+        // real CPU-room construction (the practice-search line mentions "no CPU fill" on purpose)
+        Assert.DoesNotContain(tw.Log, l =>
+            l.Contains("LoneTeam") || l.Contains("teammates vs") || l.Contains("humans-vs-CPU") ||
+            l.Contains("vs 2 CPU") || l.Contains("CPU stand-ins") || l.Contains("CPU room "));
+        Assert.DoesNotContain(tw.Log, l => l.Contains("cross-world"));
+        Assert.DoesNotContain(la.Log, l => l.Contains("cross-world"));
+
+        // two more solos in class-solo still must not merge with the pair (CrossWorldTeamRooms is off)
+        w.Enter(la, ClassSolo, Wired());
+        w.Enter(fr, ClassSolo, Wired());
+        await w.Pump(4);
+        Assert.Null(tw.Mm.Check(n3, w.Now()).Room);
+        Assert.DoesNotContain(tw.Log, l => l.Contains("cross-world"));
+
+        // a second class-team (both humans on France) arrives: 4-human XMATCH, no CPU, no solo mix
+        var other = w.Enter(fr, ClassTeam, Wired(), team: true, partnerConn: Wired(), waited: 20);
+        await w.Pump(6);
+        var got = tw.Mm.Check(n3, w.Now()).Room ?? fr.Mm.Check(other.Node, w.Now()).Room;
+        Assert.NotNull(got);
+        Assert.Equal(4, got!.Humans);
+        var nodes = got.Clients.Select(c => c.Client.NodeId).ToHashSet();
+        Assert.Contains(n1, nodes);
+        Assert.Contains(n3, nodes);
+        Assert.Contains(other.Node, nodes);
+        Assert.Contains(other.E.Groups[0].Client.NodeId, nodes);
+        Assert.DoesNotContain(got.Clients, c => !Matchmaker.Unit.IsHuman(c.Client));
+        Assert.Contains(tw.Log.Concat(fr.Log).Concat(la.Log), l => l.Contains("XMATCH"));
+    }
+}
