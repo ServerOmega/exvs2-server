@@ -154,6 +154,10 @@ public sealed partial class Matchmaker
         public bool RoomGone;
         /// <summary>[room federation] "home not reachable, searching here" was logged (cleared when it is back).</summary>
         public bool RoomHomeDownLogged;
+        /// <summary>[in-store federation] Hash of the shop this in-store search belongs to (null = not shared with peers).</summary>
+        public string? ShopTag;
+        /// <summary>[in-store federation] The "waiting for the shop's cabinets on peers" line was logged.</summary>
+        public bool InStoreHoldLogged;
 
         public static Unit From(Request.EntryMatching e, double now)
         {
@@ -1000,7 +1004,11 @@ public sealed partial class Matchmaker
             t.Realms = t.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
         if (InStoreWorlds.Contains(t.World) && !string.Equals(InStoreScope, "ShopCode", StringComparison.OrdinalIgnoreCase))
         {
-            var site = "|" + NetDiag.ShopSite(e.Myclient, sourceIp, Realms, ShopKeys);   // different stores never meet
+            var shopSite = NetDiag.ShopSite(e.Myclient, sourceIp, Realms, ShopKeys);
+            // [in-store federation] a shop known by its public IP or a configured shop key can meet its own cabinets
+            // that search on a peer; the key then carries the shop's tag (a hash, the same on every server) instead.
+            if (FedInStore && NetDiag.ShopSiteFederable(shopSite)) t.ShopTag = NetDiag.ShopTag(shopSite);
+            var site = t.ShopTag != null ? "|fs:" + t.ShopTag : "|" + shopSite;   // different stores never meet
             t.Key += site;
             t.MergeKey += site;
         }
@@ -1614,6 +1622,9 @@ public sealed partial class Matchmaker
                 if (!made && bucket[0].CustomRoomId > 0 && FedEnabled && IsOwnFedRoom(bucket[0].CustomRoomId) &&
                     _remote.Values.Any(r => r.Key == bucket[0].Key && r.Remote!.ExpiresAt > now))
                     continue;
+                // [in-store federation] the same shop's cabinets on peers make 4 humans with ours: no short-handed / CPU
+                // room here, the cross pass makes the full room (fewer than 4 in the whole shop: local rules as before)
+                if (!made && InStoreCrossHold(bucket, now)) continue;
                 for (var i = 0; i < bucket.Count && !made; i++)
                 {
                     var a = bucket[i];

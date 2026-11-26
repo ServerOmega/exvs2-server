@@ -686,11 +686,17 @@ try
         var fedNode = app.Services.GetRequiredService<ServerInfinite.Federation.FederationNode>();
         var pub = app.Services.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>();
         pub.FedDescriptorSource = () => fedNode.Descriptor;
-        pub.FedExtraCaps = () => fedNode.SharedQueues ? new[] { Exvs2.Master.Protocol.FedCaps2.Sign, Exvs2.Master.Protocol.FedCaps2.Queues }
-                                                      : new[] { Exvs2.Master.Protocol.FedCaps2.Sign };
+        pub.FedExtraCaps = () => !fedNode.SharedQueues ? new[] { Exvs2.Master.Protocol.FedCaps2.Sign }
+            : config.Federation.SharedInStore ? new[] { Exvs2.Master.Protocol.FedCaps2.Sign, Exvs2.Master.Protocol.FedCaps2.Queues, Exvs2.Master.Protocol.FedCaps2.InStore }
+            : new[] { Exvs2.Master.Protocol.FedCaps2.Sign, Exvs2.Master.Protocol.FedCaps2.Queues };
         Log.Information("Federation: ServerId={Id} SharedQueues={Queues} CrossAfter={After}s Peers={Peers} PublicUrl={Url}",
             fedNode.SelfId, fedNode.SharedQueues, config.Federation.CrossServerAfterSeconds, config.Federation.Peers.Count,
             string.IsNullOrEmpty(config.Federation.PublicUrl) ? "-" : "set");
+        Log.Information("Federation: SharedInStore={InStore} (in-store match across peers for one shop; InStoreScope={Scope})",
+            fedNode.SharedQueues && config.Federation.SharedInStore, config.OnlineMatching.InStoreScope);
+        if (fedNode.SharedQueues && config.Federation.SharedInStore &&
+            string.Equals(config.OnlineMatching.InStoreScope, "ShopCode", StringComparison.OrdinalIgnoreCase))
+            Log.Warning("Federation: SharedInStore needs OnlineMatching.InStoreScope = \"Site\"; in-store searches stay on this server");
         // [2026-11-23 room federation] built now so peers' POST /fed/v1/rooms is answered from the first request
         var fedRooms = app.Services.GetRequiredService<ServerInfinite.Federation.FedRooms>();
         Log.Information("Federation: SharedRooms={Rooms} (custom rooms across peers; room ids carry wire block {Block})",

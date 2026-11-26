@@ -22,10 +22,16 @@ public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, 
 {
     /// <summary>[2026-11-23 room federation] A search in another server's custom room: sent to that home only.</summary>
     public string? OnlyTo { get; init; }
+    /// <summary>[in-store federation] An in-store search: the shop's tag (sent only to peers that share in-store queues).</summary>
+    public string? ShopTag { get; init; }
 }
 
 /// <summary>[federation] A ticket as received from a peer (already parsed).</summary>
-public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null);
+public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null)
+{
+    /// <summary>[in-store federation] The home's shop tag for an in-store search (null from older peers).</summary>
+    public string? ShopTag { get; init; }
+}
 
 /// <summary>[federation] A cross-server room this server is hosting (two-phase: offer, commit / abort).</summary>
 public sealed class CrossProposal
@@ -95,6 +101,38 @@ public sealed partial class Matchmaker
     public int FedRoomTicketsIn, FedRoomTicketsOut, FedRoomRooms, FedRoomGone, FedRoomFallbacks;
 
     public int FedProposed, FedCommitted, FedAborted, FedHomeCommits, FedYields;
+
+    // ---- [2026-11-25 in-store federation] one shop's cabinets on different matchmakers ----
+    /// <summary>
+    /// Off by default (Federation.SharedInStore). In-store searches (worlds 15 / 16) of a shop known by its public IP or a
+    /// configured shop key go to peers that also share in-store queues, at once (no local-first wait), with the shop's
+    /// tag. The normal cross-server offer / commit (lower server id hosts) then puts one shop's cabinets in one room
+    /// whichever matchmaker each cab uses. Only the same shop meets (the tag is in the key); full 4-human rooms only.
+    /// </summary>
+    public bool FedInStore { get; set; }
+    public int FedInStoreTicketsIn, FedInStoreRooms;
+
+    /// <summary>[in-store federation] Local pass (under _gate): this in-store bucket has peers' searches of the same shop
+    /// and together they are at least 4 humans, so the cross pass (not a short-handed local room) should place them.</summary>
+    private bool InStoreCrossHold(List<Unit> bucket, double now)
+    {
+        if (!FedInStore || bucket.Count == 0 || bucket[0].ShopTag == null || !InStoreWorlds.Contains(bucket[0].World)) return false;
+        var key = BucketKey(bucket[0]);
+        var remote = _remote.Values.Where(r => r.Remote!.ExpiresAt > now && r.Reserved == null && BucketKey(r) == key).ToList();
+        if (remote.Count == 0) return false;
+        var humans = bucket.Where(u => u.Reserved == null).Sum(u => u.Humans.Count()) + remote.Sum(u => u.Humans.Count());
+        if (humans < 4) return false;
+        foreach (var u in bucket.Where(u => !u.InStoreHoldLogged))
+        {
+            u.InStoreHoldLogged = true;
+            Log?.Invoke($"INSTORE-FED hold {u.WorldName} nodes=[{string.Join(",", u.NodeIds)}] shop={u.ShopTag![..8]}: {humans} humans of this shop " +
+                        $"searching here and on {remote.Select(r => r.Remote!.Home).Distinct().Count()} peer(s); no short-handed room, waiting for the cross-server room");
+        }
+        return true;
+    }
+
+    private bool FedInStoreUnit(Unit u) =>
+        FedInStore && InStoreWorlds.Contains(u.World) && u.ShopTag != null && u.CustomRoomId == 0 && !u.Pair && !u.OneOnOne;
 
     private readonly Dictionary<(string Home, string Ticket), Unit> _remote = new();
     private readonly Dictionary<string, Unit> _exported = new();
@@ -195,6 +233,8 @@ public sealed partial class Matchmaker
     /// </summary>
     private bool CrossConnAllowed(Unit a, Unit b, double now)
     {
+        // [in-store federation] one shop's cabinets share one LAN: the server hop says nothing about their link
+        if (a.ShopTag != null && a.ShopTag == b.ShopTag && InStoreWorlds.Contains(a.World)) return true;
         if (a.Pair && b.Pair && a.World == OnlineTagWorld && b.World == OnlineTagWorld) return true;
         var waited = now - Math.Min(a.Created, b.Created);
         if (ConnFilterEnabled && ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return true;
@@ -258,7 +298,7 @@ public sealed partial class Matchmaker
     private bool FedEligibleLocal(Unit u, double now) =>
         u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
         !IsQuarantinedUnit(u, now) && !Lagging(u, now) && u.Clients.All(Unit.IsHuman) &&
-        (FedRoomUnit(u, now) ||
+        (FedRoomUnit(u, now) || FedInStoreUnit(u) ||
          ((IsSplitHomeTeam(u) || now - u.Created >= CrossAfterSeconds) &&
           !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&
           !(u.Pair && u.World == OnlineTagWorld && u.Attr2 == 0 && u.TagCodes.Length == 0) &&
@@ -301,7 +341,7 @@ public sealed partial class Matchmaker
                 using var ms = new MemoryStream();
                 ProtoBuf.Serializer.Serialize(ms, u.Entry!);
                 list.Add(new FedTicketOut(u.FedTicketId, ms.ToArray(), Math.Round(now - u.Created, 1), conns,
-                    u.TagCodes.Select(FedTagHash).ToArray(), UnitProfiles(u, now)) { OnlyTo = onlyTo });
+                    u.TagCodes.Select(FedTagHash).ToArray(), UnitProfiles(u, now)) { OnlyTo = onlyTo, ShopTag = FedInStoreUnit(u) ? u.ShopTag : null });
             }
             foreach (var k in _exported.Where(kv => !_queue.Contains(kv.Value) && kv.Value.Room == null).Select(kv => kv.Key).ToList())
                 _exported.Remove(k);
@@ -356,7 +396,27 @@ public sealed partial class Matchmaker
                     if (u.OneOnOne && u.Slots > 1) continue;
                     if (!_remote.ContainsKey((home, t.TicketId))) FedRoomTicketsIn++;
                 }
-                else if (InStoreWorlds.Contains(u.World) || u.World == 17 || !u.Clients.All(Unit.IsHuman)) continue;
+                else if (InStoreWorlds.Contains(u.World))
+                {
+                    // [in-store federation] a peer's in-store search: only with the shop's tag, only when we share
+                    // in-store queues and pool in-store searches per shop ourselves; same shop = same tag in the key
+                    if (!FedInStore || !NetDiag.IsShopTag(t.ShopTag) || string.Equals(InStoreScope, "ShopCode", StringComparison.OrdinalIgnoreCase) ||
+                        u.Pair || u.OneOnOne || !u.Clients.All(Unit.IsHuman)) continue;
+                    u.ShopTag = t.ShopTag;
+                    u.Key += "|fs:" + t.ShopTag;
+                    u.MergeKey += "|fs:" + t.ShopTag;
+                    if (!_remote.ContainsKey((home, t.TicketId)))
+                    {
+                        FedInStoreTicketsIn++;
+                        // two servers gave cabinets of one shop the same node id: they can never share a room
+                        var clash = _queue.Concat(_remote.Values).FirstOrDefault(o => o.ShopTag == t.ShopTag && o.World == u.World &&
+                            HomeOf(o, FedSelfId) != home && o.NodeIds.Overlaps(u.NodeIds));
+                        if (clash != null)
+                            Warn?.Invoke($"INSTORE-FED shop={t.ShopTag![..8]}: node id(s) [{string.Join(",", clash.NodeIds.Intersect(u.NodeIds))}] issued by " +
+                                         $"both {Short(home)} and {Short(HomeOf(clash, FedSelfId))}; those cabinets cannot meet (turn on Federation.NodeIdRanges)");
+                    }
+                }
+                else if (u.World == 17 || !u.Clients.All(Unit.IsHuman)) continue;
                 if (u.Clients.Count != u.Players.Count) continue;
                 // Who may a peer speak for? Its own cards, and cards from card servers that are nobody's peer (a public
                 // matchmaker serves cabs whose cards live on their own AIO server). A solo (or a team it leads) still
@@ -576,6 +636,12 @@ public sealed partial class Matchmaker
             p.State = "committed";
             p.DecidedAt = now;
             FedCommitted++;
+            if (InStoreWorlds.Contains(p.World) && p.Local.Concat(p.Remote).FirstOrDefault()?.ShopTag is { } shop)
+            {
+                FedInStoreRooms++;
+                Log?.Invoke($"INSTORE-FED room={p.RoomId} {p.WorldName} shop={shop[..8]}: one shop's cabinets from " +
+                            $"{p.Homes.Count + (p.Local.Count > 0 ? 1 : 0)} server(s) in one room (hosted here)");
+            }
             Log?.Invoke($"XMATCH room={p.RoomId} {p.WorldName} committed (host) offer={offerId[..8]} humans={room.Humans} " +
                         $"homes={string.Join(",", p.Homes.Keys.Select(Short))} +{now - p.At:0.###}s");
             return room;

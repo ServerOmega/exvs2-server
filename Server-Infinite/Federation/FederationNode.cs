@@ -162,6 +162,7 @@ public sealed class FederationNode
         _descriptor = BuildDescriptor();
         _descriptorAt = _utc();
         mm.FedEnabled = SharedQueues;
+        mm.FedInStore = SharedQueues && cfg.SharedInStore;   // [2026-11-25 in-store federation]
         mm.FedSelfId = SelfId;
         mm.CrossAfterSeconds = cfg.CrossServerAfterSeconds;
         mm.FedRoomBlock = (uint)Math.Max(0, wireBlock);
@@ -188,6 +189,7 @@ public sealed class FederationNode
     {
         var caps = new List<string> { FedCaps2.Sign };
         if (SharedQueues) caps.Add(FedCaps2.Queues);
+        if (SharedQueues && _cfg.SharedInStore) caps.Add(FedCaps2.InStore);
         return FedDescriptor.Build(_key, _utc().ToUnixTimeSeconds(), _utc(), _cfg.PublicUrl.TrimEnd('/'), _cfg.Name, Version, GameVersion,
             WireBlock, caps, SharedQueues);
     }
@@ -510,7 +512,9 @@ public sealed class FederationNode
             var tags = (t["tags"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(8).ToArray();
             // [2026-11-20 current room] optional; older peers don't send it
             var pubs = t["pub"] is JsonArray pa ? pa.Take(4).Select(PubFrom).ToArray() : null;
-            list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs));
+            // [in-store federation] optional; older peers never send in-store searches
+            var shop = t["shop"] is JsonValue sv && sv.TryGetValue<string>(out var ss) && NetDiag.IsShopTag(ss) ? ss : null;
+            list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs) { ShopTag = shop });
         }
         p.TicketsIn += list.Count;
         _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0, gone);
@@ -524,13 +528,17 @@ public sealed class FederationNode
         {
             if (t.OnlyTo != null && t.OnlyTo != p.ServerId) continue;   // [room federation] room searches go to the room's home only
             if (t.OnlyTo != null) Interlocked.Increment(ref _mm.FedRoomTicketsOut);
-            arr.Add(new JsonObject
+            // [in-store federation] in-store searches only to peers that share in-store queues
+            if (t.ShopTag != null && p.Descriptor?.Caps.Contains(FedCaps2.InStore) != true) continue;
+            var o = new JsonObject
             {
                 ["id"] = t.TicketId, ["entry"] = FedB64.Url(t.Entry), ["waited"] = t.Waited,
                 ["conns"] = new JsonArray(t.Conns.Select(c => (JsonNode)ConnTo(c)).ToArray()),
                 ["tags"] = new JsonArray(t.TagHashes.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray()),
                 ["pub"] = new JsonArray((t.Pubs ?? Array.Empty<SeatProfile?>()).Select(x => (JsonNode?)PubTo(x)).ToArray()),
-            });
+            };
+            if (t.ShopTag != null) o["shop"] = t.ShopTag;
+            arr.Add(o);
         }
         p.TicketsOut += arr.Count;
         return new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr };
@@ -1184,6 +1192,11 @@ public sealed class FederationNode
             {
                 ["enabled"] = SharedQueues && _cfg.SharedRooms, ["ticketsIn"] = _mm.FedRoomTicketsIn, ["ticketsOut"] = _mm.FedRoomTicketsOut,
                 ["matches"] = _mm.FedRoomRooms, ["closedOnHome"] = _mm.FedRoomGone, ["homeDownFallbacks"] = _mm.FedRoomFallbacks,
+            },
+            ["inStore"] = new JsonObject   // [2026-11-25 in-store federation]
+            {
+                ["enabled"] = _mm.FedInStore, ["ticketsIn"] = _mm.FedInStoreTicketsIn, ["matches"] = _mm.FedInStoreRooms,
+                ["peers"] = Peers.Count(p => p.Descriptor?.Caps.Contains(FedCaps2.InStore) == true),
             },
             ["matchLog"] = _watch?.StatusJson() ?? new JsonObject { ["enabled"] = false },   // [T0]
         };

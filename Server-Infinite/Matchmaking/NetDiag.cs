@@ -64,6 +64,16 @@ public static class NetDiag
         return list;
     }
 
+    /// <summary>[in-store federation] Only a shop known by its public IP or by a configured shop key is the same shop on
+    /// every server. A realm (LAN / overlay STUN), an HTTP source or "unknown" is local to one server's view.</summary>
+    public static bool ShopSiteFederable(string site) => site.StartsWith("ip:", StringComparison.Ordinal) || site.StartsWith("shop:", StringComparison.Ordinal);
+
+    /// <summary>[in-store federation] The shop's tag sent to peers: a hash of the site (no IP or shop name in the ticket field).</summary>
+    public static string ShopTag(string site) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("exvs2-shop-v1|" + site)))[..32].ToLowerInvariant();
+
+    public static bool IsShopTag(string? tag) => tag is { Length: 32 } && tag.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');
+
     /// <summary>Which shop a cabinet is in, for in-store match. The shop code it sends (from loc_id) is the same on
     /// every POC install (place_id JPN1), but a store's cabinets share one public IP. Order: configured shop key >
     /// STUN public IP (internet realm) > realm name (LAN / overlay STUN = one virtual store) > HTTP source > unknown.</summary>

@@ -13,6 +13,13 @@ public sealed class FederationConfigurations
     /// (join, leave, pick) forwards to the home. Needs <see cref="Enabled"/> and <see cref="SharedQueues"/>.</summary>
     public bool SharedRooms { get; set; } = true;
 
+    /// <summary>[2026-11-25 in-store federation] Off by default. In-store match (worlds 15 / 16) across peers: the cabinets
+    /// of one shop (same public IP, or the same OnlineMatching.ShopKeys name on every server) that search on different
+    /// matchmakers meet in one room, hosted by the normal cross-server rule (lower server id). Only peers that turned this
+    /// on too get in-store searches. Needs <see cref="Enabled"/>, <see cref="SharedQueues"/> and
+    /// OnlineMatching.InStoreScope = "Site". Results still go to each card's own server.</summary>
+    public bool SharedInStore { get; set; }
+
     public bool Enabled { get; set; }
     /// <summary>Opt-in: offer this server's long-waiting searches to peers and host cross-server rooms.</summary>
     public bool SharedQueues { get; set; }

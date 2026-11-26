@@ -541,3 +541,10 @@ Custom Match rooms have a home server. Other servers forward room API calls to i
 rooms and always hosts the room match. Closed rooms come back as `roomGone` in the `/tickets` reply. When the home
 is down, the search falls back to local matching. Config: `Federation.SharedRooms` (default true). Details,
 id layout and failure handling: `docs/ROOM-FEDERATION.md`.
+
+
+## In-store match across peers (2026-11-25)
+
+Opt-in `Federation.SharedInStore` (default off): one shop's cabinets that search in-store on different matchmakers meet in
+one room (shop tag = hash of the public IP / shop key, exported at once, only to peers with `fed-instore-v1`, lowest
+server id hosts, needs `NodeIdRanges`). Details: [INSTORE-FEDERATION.md](INSTORE-FEDERATION.md).
