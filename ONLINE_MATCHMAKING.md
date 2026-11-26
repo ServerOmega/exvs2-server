@@ -64,6 +64,7 @@
   "CrossWorldTeamRooms": false,// experimental: class/free pair vs two solos in the linked world; untested in-game
   "PairNeverCpu": false,       // test only: never send a waiting pair a CPU room (game still cancels at ~30 s)
   "PairCpuFallbackSeconds": -1,
+  "TeamUpCancelGraceSeconds": 30, // early CancelMatching from a results-screen Team Up pair is ignored; the same pair can resume that search
   "PairCancelQuarantineSeconds": 180, // after a pair cancel, hold those cabs out of human rooms until a clean restart or this many seconds
   "StaleAfterSeconds": 20,     // drop a waiting cabinet that stopped polling (min 3 x poll interval)
   "ClassMatchScheduleMode": "Both",  // Both | Hours | UnixTime
@@ -488,6 +489,15 @@ There is research into a small game-side change that would raise the in-game pai
 toward the general matching timeout (about 150 s), so a pair could stay in search longer and closer to official
 waiting Practice. That work is a last resort, is not part of this release, and this document does not include
 patch bytes or offsets.
+
+### Team Up cancel grace
+A results-screen Team Up pair (an all-human 2-slot team entry) still sends `CancelMatching` about 25 seconds
+into a search if waiting practice never starts. `TeamUpCancelGraceSeconds` (default 30, 0 = off) keeps that
+pair queued when the cancel arrives in the first 30 seconds, and a re-entry of the same two nodes during the
+following grace (also 30 seconds after the swallowed cancel) resumes the same search — same wait clock, no
+new queue slot, no match record. A cancel after the window, a stale or timeout drop after the grace, or a
+solo re-entry still ends the search. The pair is never filled with CPU and is never placed with solos
+(`CrossWorldTeamRooms` stays false).
 
 ### Pair-cancel quarantine
 After a pair cancels (or is dropped stale / on timeout), `PairCancelQuarantineSeconds` (default 180) holds those

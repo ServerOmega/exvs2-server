@@ -133,6 +133,11 @@ public sealed partial class Matchmaker
         public bool PairHoldLogged;
         /// <summary>QUARANTINE hold line already logged for this unit.</summary>
         public bool QuarantineHoldLogged;
+        /// <summary>
+        /// TeamUpCancelGrace: an early CancelMatching was ignored; keep this unit queued (and accept a
+        /// same-pair re-entry as a resume) until this time. 0 = not in grace.
+        /// </summary>
+        public double CancelGraceUntil;
         /// <summary>PAIR-SEARCH: CheckMatching polls from this duo (any of its cabinets).</summary>
         public int PairChecks;
         public double LastPairCheck;
@@ -631,6 +636,18 @@ public sealed partial class Matchmaker
     /// </summary>
     public double PairCancelQuarantineSeconds { get; set; } = 180;
 
+    /// <summary>
+    /// When a results-screen Team Up pair (an all-human 2-slot team entry, not a pair-world or 1on1
+    /// search) sends CancelMatching within this many seconds of the start of its search, keep the pair
+    /// queued instead of dropping it. A re-entry of the same two nodes during the grace that follows
+    /// (also this many seconds after the swallowed cancel) resumes that search: same wait clock, no
+    /// new queue slot. Covers the cabinet's ~25-28 s team-leave / partner-lost cancel. Default 30.
+    /// 0 = off. A cancel after the window, a stale or timeout drop after the grace, or a solo
+    /// re-entry still ends the search. Never fills the pair with CPU and never places it with solos.
+    /// Does not write match results.
+    /// </summary>
+    public double TeamUpCancelGraceSeconds { get; set; } = 30;
+
     /// <summary>In-game pair search / partner-lost timer (~30 s) used only in PAIR-SEARCH log wording.</summary>
     public const double PairTimerHintSeconds = 30;
 
@@ -1054,6 +1071,23 @@ public sealed partial class Matchmaker
                 // disconnect test 2026-11-13: the same leader re-entering with a NEW apply_id (e.g. it lost the
                 // connection, came back and picked another mode) was merged into its old entry -> old mode kept.
                 // Merge only the partner's own entry or a retry of the same entry.
+                if (old.NodeIds.SetEquals(t.NodeIds) && old.Room == null &&
+                    IsLoneDuo(old) && IsLoneDuo(t) && InTeamUpCancelGrace(old, now))
+                {
+                    // same Team Up pair re-entered during cancel grace: resume this search (keep Created)
+                    var prevApply = old.ApplyId;
+                    old.ApplyId = e.ApplyId;
+                    old.LastSeen = now;
+                    old.SeenByNode[e.Myclient.NodeId] = now;
+                    if (!string.IsNullOrEmpty(sourceIp)) old.SourceByNode[e.Myclient.NodeId] = NetDiag.Norm(sourceIp);
+                    old.CancelGraceUntil = 0;
+                    if (WantPairSearchLog(old))
+                        Log?.Invoke(PairSearchLine("resume", old, now, "WAIT",
+                            extra: $"by={e.Myclient.NodeId} apply={e.ApplyId} was-apply={prevApply} " +
+                                   $"waited={now - old.Created:0.#}s"));
+                    NetEntry(e.Myclient, sourceIp, "resume");
+                    return ErrorCode.Success;
+                }
                 if (old.NodeIds.SetEquals(t.NodeIds) &&
                     (e.Myclient.NodeId != old.LeaderNode || e.ApplyId == old.ApplyId))
                 {
@@ -1239,6 +1273,17 @@ public sealed partial class Matchmaker
             // re-entered with a new apply_id) cancelled the current entry. The partner's cancel carries its own
             // counter, so only the leader's apply_id is checked.
             if (applyId != 0 && nodeId == t.LeaderNode && applyId != t.ApplyId) return;
+            if (ShouldSwallowTeamUpCancel(t, now))
+            {
+                if (t.CancelGraceUntil <= 0)
+                    t.CancelGraceUntil = now + TeamUpCancelGraceSeconds;
+                t.LastSeen = now;
+                if (WantPairSearchLog(t))
+                    Log?.Invoke(PairSearchLine("cancel-grace", t, now, "WAIT",
+                        extra: $"by={nodeId} apply={applyId} waited={now - t.Created:0.#}s " +
+                               $"grace={t.CancelGraceUntil - now:0.#}s"));
+                return;
+            }
             if (WantPairSearchLog(t))
                 Log?.Invoke(PairSearchLine("cancel", t, now, "CANCEL",
                     extra: $"by={nodeId} apply={applyId} waited={now - t.Created:0.#}s"));
@@ -2282,6 +2327,18 @@ public sealed partial class Matchmaker
     private bool IsLoneDuo(Unit t) => !t.Pair && !t.OneOnOne && t.Slots == TeamSlots && t.Clients.Count == 2 &&
                                      t.Clients.All(Unit.IsHuman);
 
+    /// <summary>True while a swallowed early Team Up cancel is holding this unit in the queue.</summary>
+    private bool InTeamUpCancelGrace(Unit t, double now) =>
+        TeamUpCancelGraceSeconds > 0 && t.CancelGraceUntil > 0 && now < t.CancelGraceUntil;
+
+    /// <summary>
+    /// Swallow CancelMatching for a waiting all-human team entry when it arrives in the first
+    /// TeamUpCancelGraceSeconds of the search, or during the grace started by an earlier swallowed cancel.
+    /// </summary>
+    private bool ShouldSwallowTeamUpCancel(Unit t, double now) =>
+        TeamUpCancelGraceSeconds > 0 && t.Room == null && IsLoneDuo(t) &&
+        (now - t.Created < TeamUpCancelGraceSeconds || InTeamUpCancelGrace(t, now));
+
     /// <summary>continue-pair fix: both humans of a 2-slot all-human team were on the same side of one recent room.</summary>
     private bool IsContinuePair(Unit t, double now)
     {
@@ -2781,7 +2838,8 @@ public sealed partial class Matchmaker
             // matchable for ~170 s and was put into rooms as a ghost.
             // disconnect test 2026-11-13: staleness per cabinet. With one LastSeen per unit, the partner's polls
             // kept a pair whose leader had vanished (or vice versa) matchable -> ghost in the room.
-            if (t.Room == null && (now - t.LastSeen > StaleAfter || t.SeenByNode.Values.Any(s => now - s > StaleAfter)))
+            if (t.Room == null && !InTeamUpCancelGrace(t, now) &&
+                (now - t.LastSeen > StaleAfter || t.SeenByNode.Values.Any(s => now - s > StaleAfter)))
                 Drop(t, now, reason: "stopped polling (stale)");
             else if (t.Room != null && now - t.Room.At > MatchedKeep) Drop(t);
         }

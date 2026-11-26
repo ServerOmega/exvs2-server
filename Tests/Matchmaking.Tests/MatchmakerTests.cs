@@ -308,6 +308,7 @@ public class MatchmakerTests
     public void PartnerOfCancelledPairGetsMatchCanceled()
     {
         var mm = New();
+        mm.TeamUpCancelGraceSeconds = 0;   // this test is the cancel tombstone, not the early-cancel grace
         var pair = Entry(23, "T");
         mm.Entry(pair, 0);
         mm.Cancel(pair.Myclient.NodeId, 5);

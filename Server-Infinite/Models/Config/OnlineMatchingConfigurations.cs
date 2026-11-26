@@ -195,6 +195,15 @@ public class OnlineMatchingConfigurations
     /// with others; its own matching timeout still ends the search with MATCH_CANCELED.
     /// </summary>
     public double PairCancelQuarantineSeconds { get; set; } = 180;
+    /// <summary>
+    /// When a results-screen Team Up pair (an all-human 2-slot team entry) sends CancelMatching within
+    /// this many seconds of the start of its search, keep the pair queued and treat a re-entry of the
+    /// same pair during the following grace (also this many seconds) as a resume of that search.
+    /// Default 30. 0 = off. A cancel after the window, a stale or timeout drop after the grace, or a
+    /// real disconnect still ends the search. Never fills the pair with CPU and never places it with
+    /// solos. Does not write match results.
+    /// </summary>
+    public double TeamUpCancelGraceSeconds { get; set; } = 30;
     /// <summary>rematch cooldown 2026-11-16 (21-01 on LA, rooms 13 and 19 were exact rematches of rooms 12 and 18, same four
     /// node ids, 46 s / 27 s after the results): two cabinet nodes that were in the same room (their last room) are not put
     /// in a room together again until this many seconds after that room's first re-entry (the first EntryMatching of any of

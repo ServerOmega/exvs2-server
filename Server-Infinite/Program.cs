@@ -411,6 +411,7 @@ try
             PairHoldMaxSeconds = mm.PairHoldMaxSeconds,
             PairSearchLog = mm.PairSearchLog || mm.PairNeverCpu || mm.PairCpuFallbackSeconds == 0 || mm.PairPracticeSearch,
             PairCancelQuarantineSeconds = mm.PairCancelQuarantineSeconds,
+            TeamUpCancelGraceSeconds = mm.TeamUpCancelGraceSeconds,
             RematchCooldownSeconds = mm.RematchCooldownSeconds,
             RoomEndLog = mm.LogRoomEnd,
             RoomEndTimeoutSeconds = mm.RoomEndTimeoutSeconds,
@@ -667,7 +668,7 @@ try
     }
     Log.Information("Card server config: {@Config}", config.ToString());
     Log.Information("Matchmaker policy: NoCpuPartner={NoCpuPartner} AllowPartialRooms={AllowPartial} OneOnOneWorlds={OneOnOne} " +
-                    "LoneTeamVsCpu={LoneTeam} HumansTeamVsCpu={HumansVsCpu} CpuStandInSeats={StandIns} ContinuePair={ContinuePair}/{ContinuePairSeconds}s/{ContinuePairScope}/after-cpu {ContinuePairAfterCpu}s CpuPartnerCancel={CpuPartnerCancel}s PlaceCpuPartnerTeams={PlaceCpuTeams} SoloPairVsCpu={SoloPair}s/wait-return {SoloPairReturn}s/regroup {SoloPairRegroup}s CrossWorldTeamRooms={CrossWorld} PairNeverCpu={PairNeverCpu} PairCpuFallback={PairCpuFallback}s PairPracticeSearch={PairPracticeSearch} ShuffleHoldForMerge={ShuffleHoldForMerge} ClassMerge={ClassMerge}/{ClassMergeAfter}s/+{ClassMergeWiden}s/max{ClassMergeMax} PairHoldMax={PairHoldMax}s PairSearchLog={PairSearchLog} PairCancelQuarantine={PairCancelQuarantine}s RematchCooldown={RematchCooldown}s RoomEndLog={RoomEndLog}/{RoomEndTimeout}s",
+                    "LoneTeamVsCpu={LoneTeam} HumansTeamVsCpu={HumansVsCpu} CpuStandInSeats={StandIns} ContinuePair={ContinuePair}/{ContinuePairSeconds}s/{ContinuePairScope}/after-cpu {ContinuePairAfterCpu}s CpuPartnerCancel={CpuPartnerCancel}s PlaceCpuPartnerTeams={PlaceCpuTeams} SoloPairVsCpu={SoloPair}s/wait-return {SoloPairReturn}s/regroup {SoloPairRegroup}s CrossWorldTeamRooms={CrossWorld} PairNeverCpu={PairNeverCpu} PairCpuFallback={PairCpuFallback}s PairPracticeSearch={PairPracticeSearch} ShuffleHoldForMerge={ShuffleHoldForMerge} ClassMerge={ClassMerge}/{ClassMergeAfter}s/+{ClassMergeWiden}s/max{ClassMergeMax} PairHoldMax={PairHoldMax}s PairSearchLog={PairSearchLog} PairCancelQuarantine={PairCancelQuarantine}s TeamUpCancelGrace={TeamUpCancelGrace}s RematchCooldown={RematchCooldown}s RoomEndLog={RoomEndLog}/{RoomEndTimeout}s",
         config.OnlineMatching.NoCpuPartner, config.OnlineMatching.AllowPartialRooms, config.OnlineMatching.OneOnOneWorlds,
         config.OnlineMatching.LoneTeamVsCpu, config.OnlineMatching.HumansTeamVsCpu, config.OnlineMatching.CpuStandInSeats,
         config.OnlineMatching.ContinuePairMode, config.OnlineMatching.ContinuePairSeconds, config.OnlineMatching.ContinuePairScope, config.OnlineMatching.ContinuePairAfterCpuSeconds, config.OnlineMatching.CpuPartnerCancelSeconds, config.OnlineMatching.PlaceCpuPartnerTeams, config.OnlineMatching.SoloPairVsCpuSeconds, config.OnlineMatching.SoloPairReturnWaitSeconds, config.OnlineMatching.SoloPairRegroupSeconds, config.OnlineMatching.CrossWorldTeamRooms,
@@ -675,7 +676,7 @@ try
         config.OnlineMatching.ClassMergeWhenThin, config.OnlineMatching.ClassMergeAfterSeconds, config.OnlineMatching.ClassMergeWidenSeconds, config.OnlineMatching.ClassMergeMaxDistance,
         config.OnlineMatching.PairHoldMaxSeconds,
         config.OnlineMatching.PairSearchLog || config.OnlineMatching.PairNeverCpu || config.OnlineMatching.PairCpuFallbackSeconds == 0 || config.OnlineMatching.PairPracticeSearch,
-        config.OnlineMatching.PairCancelQuarantineSeconds, config.OnlineMatching.RematchCooldownSeconds,
+        config.OnlineMatching.PairCancelQuarantineSeconds, config.OnlineMatching.TeamUpCancelGraceSeconds, config.OnlineMatching.RematchCooldownSeconds,
         config.OnlineMatching.LogRoomEnd, config.OnlineMatching.RoomEndTimeoutSeconds);
     Log.Information("Matchmaker SamePublicIpUseLan={SamePublicIpUseLan}", config.OnlineMatching.SamePublicIpUseLan);
     var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
