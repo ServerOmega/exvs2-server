@@ -59,7 +59,8 @@ public class FederationController : ControllerBase
         // normalize header names to the canonical spelling the node looks up
         var canon = new Dictionary<string, string>();
         foreach (var name in new[] { Exvs2.Master.Protocol.FedSigning.HeaderServer, Exvs2.Master.Protocol.FedSigning.HeaderAudience,
-                     Exvs2.Master.Protocol.FedSigning.HeaderTimestamp, Exvs2.Master.Protocol.FedSigning.HeaderNonce, Exvs2.Master.Protocol.FedSigning.HeaderSignature })
+                     Exvs2.Master.Protocol.FedSigning.HeaderTimestamp, Exvs2.Master.Protocol.FedSigning.HeaderNonce, Exvs2.Master.Protocol.FedSigning.HeaderSignature,
+                     FederationNode.HeaderDescSeq })
             if (headers.TryGetValue(name, out var v)) canon[name] = v;
         var r = await _node.HandleAsync(method, FederationNode.Prefix + "/" + op, canon, body, HttpContext.RequestAborted);
         foreach (var kv in r.Headers) Response.Headers[kv.Key] = kv.Value;

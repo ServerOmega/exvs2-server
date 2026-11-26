@@ -24,6 +24,8 @@ public sealed class FedSwitchboard
     public readonly Dictionary<string, int> LoseReplies = new();
     /// <summary>Replace reply bodies (forgery test).</summary>
     public Func<string, byte[], byte[]>? TamperReply;
+    /// <summary>[2026-11-26 peer refresh] Rewrite request and reply headers (unsigned hint tests).</summary>
+    public Func<IReadOnlyDictionary<string, string>, IReadOnlyDictionary<string, string>>? TamperHeaders;
     public int Requests;
 
     public IFedTransport For(string fromUrl) => new Link(this, fromUrl);
@@ -43,7 +45,9 @@ public sealed class FedSwitchboard
             }
             if (lat * 2 > timeoutMs) { await Task.Delay(timeoutMs, ct); throw new TaskCanceledException("timeout"); }
             if (lat > 0) await Task.Delay(lat, ct);
+            if (_b.TamperHeaders != null) headers = _b.TamperHeaders(headers);
             var r = await target.HandleAsync(method, path, headers, body, ct);
+            if (_b.TamperHeaders != null) r = r with { Headers = new Dictionary<string, string>(_b.TamperHeaders(r.Headers)) };
             lock (_b.LoseReplies)
                 if (_b.LoseReplies.TryGetValue(path, out var n) && n > 0) { _b.LoseReplies[path] = n - 1; throw new HttpRequestException("reply lost"); }
             if (_b.Down.Contains(baseUrl)) throw new HttpRequestException("died while answering");

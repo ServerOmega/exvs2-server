@@ -250,6 +250,50 @@ if (onlyS1) goto done;
     await Cancel(cabs);
 }
 
+// ---- S8 [2026-11-26 peer refresh]: tonight's live rollout. All three off, then SharedInStore on with one restart each in
+// the live order (B=Paris, C=Taipei, A=LA). Before the fix, B and C kept stale peer descriptors for up to 30 min. ----
+{
+    async Task Restart(Srv x, bool inStore)
+    {
+        Process.Start("kill", $"-TERM {x.Proc.Id}")!.WaitForExit();
+        if (!x.Proc.WaitForExit(20000)) x.Proc.Kill(true);
+        WriteConfig(x, inStore);
+        Start(x);
+        await WaitHttp(x.Url + "/status");
+    }
+    async Task<string> PeerCounts() { var l = new List<string>(); foreach (var x in servers) l.Add($"{x.Name}={(await GetJson(x.Url + "/fed/v1/status"))?["inStore"]?["peers"]?.GetValue<int>()}"); return string.Join(" ", l); }
+    foreach (var x in servers) await Restart(x, false);
+    await Task.Delay(3000);
+    var order = new[] { servers[1], servers[2], servers[0] };
+    foreach (var x in order) { await Restart(x, true); await Task.Delay(2500); }
+    var t0 = clock.Elapsed.TotalSeconds;
+    var ok = await WaitFor(async () => { foreach (var x in servers) if ((await GetJson(x.Url + "/fed/v1/status"))?["inStore"]?["peers"]?.GetValue<int>() != 2) return false; return true; }, 15);
+    var took = clock.Elapsed.TotalSeconds - t0;
+    Check("S8 off -> on with one restart each (B, C, A): every server sees 2 in-store peers within 15 s of the last restart",
+        ok, $"{(ok ? $"after {took:0.0}s" : "timeout")}: {await PeerCounts()}");
+    var reread = servers.Sum(x => File.ReadAllLines(Path.Combine(x.Dir, "stdout.log")).Count(l => l.Contains("re-reading") && l.Contains("descriptor")));
+    Check("S8 peers re-read a restarted peer's descriptor (log)", reread > 0, reread + " lines");
+    var shop = ShopIp(); shopLan++;
+    var cabs = new List<Cab> { await NewCab(servers[0], shop), await NewCab(servers[0], shop), await NewCab(servers[2], shop), await NewCab(servers[1], shop) };
+    foreach (var x in cabs) await Enter(x);
+    await Poll(cabs, 12);
+    Check("S8 then one shop on A,A,C,B: one cross-server room", OneRoom(cabs, out var why8), why8);
+    await Cancel(cabs);
+    // a plain restart of the host (no setting change): the others notice within one round
+    await Restart(servers[0], true);
+    var t1 = clock.Elapsed.TotalSeconds;
+    var ok2 = await WaitFor(async () => { foreach (var x in servers) if ((await GetJson(x.Url + "/fed/v1/status"))?["inStore"]?["peers"]?.GetValue<int>() != 2) return false; return true; }, 15);
+    Check("S8 plain restart of A: all still see 2 in-store peers", ok2, $"{clock.Elapsed.TotalSeconds - t1:0.0}s: {await PeerCounts()}");
+    var cabs2 = new List<Cab> { await NewCab(servers[1], shop), await NewCab(servers[2], shop), await NewCab(servers[0], shop), await NewCab(servers[1], shop) };
+    foreach (var x in cabs2) await Enter(x);
+    await Poll(cabs2, 12);
+    Check("S8 after A's restart, one shop on B,C,A,B: one cross-server room", OneRoom(cabs2, out var why9), why9);
+    await Cancel(cabs2);
+    var logs = servers.SelectMany(x => File.ReadAllLines(Path.Combine(x.Dir, "stdout.log"))).ToList();
+    var errs = logs.Count(l => l.Contains("[ERR]") || l.Contains(" ERR ") || l.Contains("[FTL]") || l.StartsWith("ERR "));
+    Check("S8 no ERR/FTL lines in any server log", errs == 0, errs + " lines");
+}
+
 done:
 if (onlyS1)
 {

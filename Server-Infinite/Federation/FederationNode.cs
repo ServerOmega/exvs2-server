@@ -44,6 +44,9 @@ public sealed class FedPeer
     public string? Incompatible;
     /// <summary>Descriptor fetch backoff (a peer that is down or still on the old build is asked rarely, not every tick).</summary>
     public double NextDescriptorAt;
+    /// <summary>[2026-11-26 peer refresh] re-read this peer's descriptor on the next round (it restarted or changed settings).</summary>
+    public bool RefetchDescriptor;
+    public double NextSeqHintAt;
     public int DescriptorFails;
     public double TokenBucket = 0, TokenAt;
     public int TicketsIn, TicketsOut, Offers, OffersAcked, Commits, Aborts, AuthFailures;
@@ -161,6 +164,7 @@ public sealed class FederationNode
             _peers[p.ServerId] = new FedPeer { ServerId = p.ServerId, Name = p.Name, ConfiguredUrl = p.Url.TrimEnd('/'), Enabled = p.Enabled };
         _descriptor = BuildDescriptor();
         _descriptorAt = _utc();
+        _descSeq = (long?)_descriptor["seq"] ?? 0;
         mm.FedEnabled = SharedQueues;
         mm.FedInStore = SharedQueues && cfg.SharedInStore;   // [2026-11-25 in-store federation]
         mm.FedSelfId = SelfId;
@@ -194,13 +198,40 @@ public sealed class FederationNode
             WireBlock, caps, SharedQueues);
     }
 
+    /// <summary>[2026-11-26 peer refresh] Unsigned hint on every request and reply: the seq of the sender's current descriptor.
+    /// A peer that holds an older one re-reads it (rate limited), so a restart or a settings change is seen in one round, not 30 min.</summary>
+    public const string HeaderDescSeq = "X-Fed-Desc-Seq";
+    private long _descSeq;
+    private string DescSeqText { get { lock (_gate) return _descSeq.ToString(System.Globalization.CultureInfo.InvariantCulture); } }
+
+    /// <summary>[2026-11-26 peer refresh] The peer says its descriptor is newer than ours, or acts in a way ours says it can't: re-read it.</summary>
+    private void HintRefetch(FedPeer p, string why)
+    {
+        var now = _clock();
+        lock (_gate)
+        {
+            if (p.RefetchDescriptor || now < p.NextSeqHintAt) return;
+            p.RefetchDescriptor = true;
+            p.NextDescriptorAt = 0;
+            p.NextSeqHintAt = now + 10;
+        }
+        _log?.Invoke($"federation: re-reading {(p.Name.Length > 0 ? p.Name : p.ServerId)}'s descriptor ({why})");
+    }
+
+    private void NoteDescSeq(FedPeer p, IReadOnlyDictionary<string, string> headers, string where)
+    {
+        if (p.Descriptor is null || !headers.TryGetValue(HeaderDescSeq, out var v)) return;
+        if (!long.TryParse(v, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seq)) return;
+        if (seq > p.Descriptor.Seq) HintRefetch(p, $"newer descriptor in a {where}: seq {p.Descriptor.Seq} -> {seq}");
+    }
+
     public JsonObject Descriptor
     {
         get
         {
             lock (_gate)
             {
-                if (_utc() - _descriptorAt > TimeSpan.FromHours(1)) { _descriptor = BuildDescriptor(); _descriptorAt = _utc(); }
+                if (_utc() - _descriptorAt > TimeSpan.FromHours(1)) { _descriptor = BuildDescriptor(); _descriptorAt = _utc(); _descSeq = (long?)_descriptor["seq"] ?? 0; }
                 return _descriptor;
             }
         }
@@ -281,7 +312,7 @@ public sealed class FederationNode
         var now = _clock();
         foreach (var p in Peers.Where(p => p.Enabled))
         {
-            if (p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromMinutes(30) && now - p.LastOutOk < 60) continue;
+            if (!p.RefetchDescriptor && p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromMinutes(30) && now - p.LastOutOk < 60) continue;
             if (now < p.NextDescriptorAt) continue;
             if (p.Url.Length == 0) continue;
             string? fail = null;
@@ -293,7 +324,7 @@ public sealed class FederationNode
                 {
                     JsonNode? node = null;
                     try { node = JsonNode.Parse(r.Body); } catch (JsonException) { }
-                    if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null) { p.DescriptorFails = 0; continue; }
+                    if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null) { p.DescriptorFails = 0; p.RefetchDescriptor = false; continue; }
                     // 200 but no descriptor of THIS peer: an old build's web app answering any path, or another server
                     fail = "no federation descriptor at that URL (old version, federation off, or another server)";
                     oldBuild = node is not JsonObject;
@@ -336,6 +367,9 @@ public sealed class FederationNode
     public void LoadPeerCache(JsonNode? cache)
     {
         if (cache?["descriptors"] is JsonArray a) foreach (var d in a) OfferDescriptor(d?.DeepClone(), "cache");
+        // [2026-11-26 peer refresh] the cache is a fallback for start-up: a peer may have restarted or changed settings
+        // while we were down, so read every cached peer's descriptor again on the first round
+        foreach (var p in Peers.Where(p => p.Descriptor != null)) p.RefetchDescriptor = true;
     }
 
     // ===================== outgoing signed requests =====================
@@ -352,6 +386,7 @@ public sealed class FederationNode
             [FedSigning.HeaderServer] = SelfId, [FedSigning.HeaderAudience] = p.ServerId,
             [FedSigning.HeaderTimestamp] = ts.ToString(System.Globalization.CultureInfo.InvariantCulture), [FedSigning.HeaderNonce] = nonce,
             [FedSigning.HeaderSignature] = _key.Sign(FedSigning.RequestString("POST", p.ServerId, Prefix + path, ts, nonce, bytes)),
+            [HeaderDescSeq] = DescSeqText,
         };
         var t0 = _clock();
         FedHttpResult r;
@@ -370,6 +405,7 @@ public sealed class FederationNode
             return (false, null, p.LastError);
         }
         p.LastOutOk = _clock();
+        NoteDescSeq(p, r.Headers, "reply");
         if (path == "/tickets")
             lock (p.RttSamples) { p.RttSamples.Enqueue(rtt); while (p.RttSamples.Count > 10) p.RttSamples.Dequeue(); }
         JsonNode? node;
@@ -410,6 +446,7 @@ public sealed class FederationNode
         }
         if (!UseNonce(from, nonce, now)) return Fail(p, 401, "replay");
         p.LastInOk = _clock();
+        NoteDescSeq(p, headers, "request");
         JsonNode? req;
         try { req = JsonNode.Parse(body); } catch (JsonException) { return Signed(p, nonce, 400, new JsonObject { ["error"] = "bad json" }); }
         if (req is not JsonObject o) return Signed(p, nonce, 400, new JsonObject { ["error"] = "bad json" });
@@ -455,6 +492,7 @@ public sealed class FederationNode
         {
             [FedSigning.HeaderServer] = SelfId,
             [FedSigning.HeaderSignature] = _key.Sign(FedSigning.ReplyString(p.ServerId, nonce, status, bytes)),
+            [HeaderDescSeq] = DescSeqText,
         });
     }
 
@@ -514,6 +552,7 @@ public sealed class FederationNode
             var pubs = t["pub"] is JsonArray pa ? pa.Take(4).Select(PubFrom).ToArray() : null;
             // [in-store federation] optional; older peers never send in-store searches
             var shop = t["shop"] is JsonValue sv && sv.TryGetValue<string>(out var ss) && NetDiag.IsShopTag(ss) ? ss : null;
+            if (shop != null && p.Descriptor?.Caps.Contains(FedCaps2.InStore) != true) HintRefetch(p, "in-store search from a peer we had as not in-store");
             list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs) { ShopTag = shop });
         }
         p.TicketsIn += list.Count;
