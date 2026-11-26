@@ -412,6 +412,7 @@ try
             PairSearchLog = mm.PairSearchLog || mm.PairNeverCpu || mm.PairCpuFallbackSeconds == 0 || mm.PairPracticeSearch,
             PairCancelQuarantineSeconds = mm.PairCancelQuarantineSeconds,
             TeamUpCancelGraceSeconds = mm.TeamUpCancelGraceSeconds,
+            TeamUpWaitPracticeRoster = mm.TeamUpWaitPracticeRoster,
             RematchCooldownSeconds = mm.RematchCooldownSeconds,
             RoomEndLog = mm.LogRoomEnd,
             RoomEndTimeoutSeconds = mm.RoomEndTimeoutSeconds,
@@ -678,7 +679,8 @@ try
         config.OnlineMatching.PairSearchLog || config.OnlineMatching.PairNeverCpu || config.OnlineMatching.PairCpuFallbackSeconds == 0 || config.OnlineMatching.PairPracticeSearch,
         config.OnlineMatching.PairCancelQuarantineSeconds, config.OnlineMatching.TeamUpCancelGraceSeconds, config.OnlineMatching.RematchCooldownSeconds,
         config.OnlineMatching.LogRoomEnd, config.OnlineMatching.RoomEndTimeoutSeconds);
-    Log.Information("Matchmaker SamePublicIpUseLan={SamePublicIpUseLan}", config.OnlineMatching.SamePublicIpUseLan);
+    Log.Information("Matchmaker SamePublicIpUseLan={SamePublicIpUseLan} TeamUpWaitPracticeRoster={TeamUpWaitPracticeRoster}",
+        config.OnlineMatching.SamePublicIpUseLan, config.OnlineMatching.TeamUpWaitPracticeRoster);
     var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
     ServerInfinite.Matchmaking.PilotId.Initialize(config.OnlineTag.ServerId, serverIdFile, s => Log.Information("{Message}", s));
     if (config.Federation.Enabled)

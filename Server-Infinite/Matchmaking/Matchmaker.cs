@@ -537,6 +537,50 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>
+    /// The 2-client practice list a waiting Team Up pair should receive on CheckMatching WAIT, or
+    /// null when the feature is off, the node is not in a waiting all-human 2-slot team, or a real
+    /// room has already been committed. Does not create a room. Same-shop members are rewritten to
+    /// LAN (the SamePublicIpUseLan algorithm), even when that flag is off, because the practice list
+    /// is the path that has to reach a same-router partner.
+    /// </summary>
+    public IReadOnlyList<(uint Group, Client Client)>? PracticeRosterFor(uint nodeId, double now)
+    {
+        if (!TeamUpWaitPracticeRoster || nodeId == 0) return null;
+        Unit? t;
+        lock (_gate)
+        {
+            if (_byNode.TryGetValue(nodeId, out var local) && local.Room == null && local.Reserved == null)
+                t = local;
+            else
+                t = FedEnabled
+                    ? _remote.Values.FirstOrDefault(u =>
+                        u.NodeIds.Contains(nodeId) && u.Room == null && u.Reserved == null &&
+                        u.Remote is { } r && r.ExpiresAt > now)
+                    : null;
+            if (t == null || t.Room != null || t.Reserved != null || !IsLoneDuo(t)) return null;
+            var me = t.Clients.FirstOrDefault(c => c.NodeId == nodeId && Unit.IsHuman(c));
+            if (me == null) return null;
+            var all = t.Clients.Select(c => (Group: 0u, Client: c)).ToList();
+            var list = NetDiag.SamePublicIpUseLan(me, all, out var n);
+            bool first;
+            lock (_practiceLogged)
+            {
+                if (_practiceLogged.Count > 4096) _practiceLogged.Clear();
+                first = _practiceLogged.Add((t.LeaderNode, nodeId));
+            }
+            if (first)
+            {
+                var lan = n > 0
+                    ? " lan=" + string.Join(",", list.Zip(all).Where(x => !ReferenceEquals(x.First.Client, x.Second.Client))
+                        .Select(x => $"node {x.First.Client.NodeId}"))
+                    : "";
+                Log?.Invoke($"PRACTICE-ROSTER nodes=[{string.Join(",", t.NodeIds.OrderBy(x => x))}] for={nodeId} clients={list.Count} rewritten={n}{lan}");
+            }
+            return list;
+        }
+    }
+
+    /// <summary>
     /// Mix / free-mixed shuffle (worlds 23 / 25): never form a short 2-human room, even when
     /// <see cref="NoCpuPartner"/> is off. Two or three solos stay queued so a later 1v1 group can merge
     /// into one 4-human 2v2 before CheckMatching answers. Once a 2-human room has been answered the game
@@ -647,6 +691,17 @@ public sealed partial class Matchmaker
     /// Does not write match results.
     /// </summary>
     public double TeamUpCancelGraceSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// [TeamUpWaitPracticeRoster] Default true. On CheckMatching WAIT for a waiting all-human 2-slot team
+    /// (results-screen Team Up), return that pair as a 2-client list and do not commit a room. Same-shop
+    /// members get their LAN address in the public-address fields. Solo WAIT is unchanged. Does not write
+    /// match results or leaderboard entries, never places the pair with solos or CPU, and does not change
+    /// CrossWorldTeamRooms. false = empty WAIT list (pre-this-flag behaviour).
+    /// </summary>
+    public bool TeamUpWaitPracticeRoster { get; set; } = true;
+
+    private readonly HashSet<(uint Leader, uint Node)> _practiceLogged = new();
 
     /// <summary>In-game pair search / partner-lost timer (~30 s) used only in PAIR-SEARCH log wording.</summary>
     public const double PairTimerHintSeconds = 30;

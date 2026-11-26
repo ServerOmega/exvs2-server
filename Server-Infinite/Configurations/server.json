@@ -79,6 +79,7 @@
       "PairNeverCpu": false,
       "PairCpuFallbackSeconds": -1,
       "PairPracticeSearch": false,
+      "TeamUpWaitPracticeRoster": true,
       "ShuffleHoldForMerge": true,
       "ClassMergeWhenThin": false,
       "ClassMergeAfterSeconds": 20,

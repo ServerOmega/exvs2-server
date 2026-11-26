@@ -93,7 +93,22 @@ public class CheckMatchingCommandHandler : IRequestHandler<CheckMatchingCommand,
                 Client = c.Client
             }));
         }
-        // code 0 + empty client list = "keep polling"
+        else if (code == ErrorCode.Success)
+        {
+            // TeamUpWaitPracticeRoster: a waiting Team Up pair gets a 2-client list and no room_id,
+            // so waiting practice can start while CheckMatching stays on "keep polling".
+            var nodeId = req.check_matching?.NodeId ?? 0;
+            var practice = _mm.PracticeRosterFor(nodeId, MmsClock.Now);
+            if (practice != null)
+            {
+                body.Clients.AddRange(practice.Select(c => new Response.CheckMatching.MatchedClient
+                {
+                    GroupId = c.Group,
+                    Client = c.Client
+                }));
+            }
+        }
+        // code 0 + empty client list = "keep polling"; a practice list also has no room_id
         return Task.FromResult(new Response
         {
             Type = req.Type,

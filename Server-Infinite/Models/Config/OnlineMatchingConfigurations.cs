@@ -204,6 +204,16 @@ public class OnlineMatchingConfigurations
     /// solos. Does not write match results.
     /// </summary>
     public double TeamUpCancelGraceSeconds { get; set; } = 30;
+    /// <summary>
+    /// When a results-screen Team Up pair (an all-human 2-slot team entry) is still waiting (CheckMatching
+    /// Success, no room), include that pair as a 2-client list so the cabinets can start waiting practice
+    /// while the search continues. No room is committed, no match is recorded, and stats / leaderboard
+    /// entries are not written. Same-shop members get their LAN address in the public-address fields
+    /// (same rewrite as SamePublicIpUseLan). Solo WAIT replies stay an empty client list. Federated
+    /// split-home pairs are included on both homes. Default true. false = off (empty WAIT list, as before).
+    /// Never places the pair with solos or CPU. CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public bool TeamUpWaitPracticeRoster { get; set; } = true;
     /// <summary>rematch cooldown 2026-11-16 (21-01 on LA, rooms 13 and 19 were exact rematches of rooms 12 and 18, same four
     /// node ids, 46 s / 27 s after the results): two cabinet nodes that were in the same room (their last room) are not put
     /// in a room together again until this many seconds after that room's first re-entry (the first EntryMatching of any of

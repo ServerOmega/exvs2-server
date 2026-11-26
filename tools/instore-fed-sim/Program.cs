@@ -96,7 +96,38 @@ async Task Enter(Cab c)
     c.EnterT = clock.Elapsed.TotalSeconds;
 }
 
-async Task Poll(IEnumerable<Cab> cabs, double seconds)
+async Task EnterTeam(Cab leader, Cab partner, uint world = 14)
+{
+    leader.World = world; partner.World = world;
+    Client ClOf(Cab c) {
+        var cl = new Client
+        {
+            NodeId = c.Node, PcbSerial = "SIMIS" + c.Pilot, LocId = "JPN1", PrefCode = 13,
+            LocalIpaddress = c.Lan, LocalPort = 50000, GlobalIpaddress = c.Shop, GlobalPort = 40000 + c.Pilot % 20000,
+            NatMappingType = NatMappingType.NmEndpointIndependent, NatFilteringType = NatFilteringType.NfEndpointIndependent,
+        };
+        cl.Properties.Add(new Client.Property { PropertyId = 0, PropertyValue = "Y" });
+        return cl;
+    }
+    Player PlOf(Cab c) {
+        var pl = new Player { BanapassportAmId = c.Pilot };
+        pl.Parameters.Add(new Player.Parameter { AttributeId = 1, parameter = 0 });
+        pl.Parameters.Add(new Player.Parameter { AttributeId = 2, parameter = 0 });
+        pl.Parameters.Add(new Player.Parameter { AttributeId = 4, parameter = 0 });
+        return pl;
+    }
+    var e = new Request.EntryMatching
+    {
+        ApplyId = 1, Myclient = ClOf(leader), Myplayer = PlOf(leader), MatchingTimeout = 150, EntryAt = Now(),
+        World = new World { MuchaGameId = "GIB1", Version = 1, WorldId = world },
+    };
+    e.Groups.Add(new Request.EntryMatching.Group { Client = ClOf(partner), Player = PlOf(partner) });
+    var r = await Call(leader.S, new Request { Type = MethodType.EntryMatching, RequestId = "e" + leader.Node, entry_matching = e });
+    leader.EnterCode = r?.Code; partner.EnterCode = r?.Code;
+    leader.EnterT = clock.Elapsed.TotalSeconds; partner.EnterT = leader.EnterT;
+}
+
+async Task Poll(IEnumerable<Cab> cabs, double seconds, bool endOnError = true)
 {
     var list = cabs.ToList();
     var until = clock.Elapsed.TotalSeconds + seconds;
@@ -115,7 +146,16 @@ async Task Poll(IEnumerable<Cab> cabs, double seconds)
                 c.Room = r.check_matching.RoomId; c.MatchT = clock.Elapsed.TotalSeconds;
                 c.Roster = r.check_matching.Clients.Select(x => (x.GroupId, x.Client.NodeId, x.Client.GlobalIpaddress)).ToList();
             }
-            else if (r.Code != ErrorCode.Success) { c.Ended = true; c.EndCode = r.Code; }
+            else if (r.Code == ErrorCode.Success && (r.check_matching?.Clients.Count ?? 0) > 0 &&
+                     (c.Practice.Count == 0 || !r.check_matching!.ShouldSerializeRoomId()))
+            {
+                c.Practice = r.check_matching!.Clients.Select(x => (x.GroupId, x.Client.NodeId, x.Client.GlobalIpaddress)).ToList();
+            }
+            else if (r.Code != ErrorCode.Success)
+            {
+                if (endOnError) c.Ended = true;
+                c.EndCode = r.Code;
+            }
         }
         await Task.Delay(1000);
     }
@@ -213,11 +253,42 @@ if (onlyS1) goto done;
     await Cancel(cabs);
 }
 
+// ---- S-pair: same-shop Team Up pair split across A and B, still waiting: practice roster, no room ----
+{
+    var shop = ShopIp(); shopLan++;
+    var lead = await NewCab(servers[0], shop, 14);
+    var partner = await NewCab(servers[1], shop, 14);
+    await EnterTeam(lead, partner, 14);
+    await Poll(new[] { lead, partner }, 16, endOnError: false);
+    var both = new[] { lead, partner };
+    var noRoom = both.All(c => c.Room == 0 && !c.Ended);
+    var rosterOk = both.All(c => c.Practice.Count == 2 && c.Practice.All(x => x.Group == 0) &&
+        c.Practice.Select(x => x.Node).OrderBy(x => x).SequenceEqual(both.Select(x => x.Node).OrderBy(x => x)));
+    var lanOk = both.All(c => c.Practice.Where(x => x.Node != c.Node).All(x => x.Ip.StartsWith("10.")));
+    Check("S-pair split-home same-shop Team Up: WAIT practice roster of 2, no room committed",
+        noRoom && rosterOk && lanOk,
+        $"lead practice={string.Join(",", lead.Practice.Select(x => $"{x.Node}={x.Ip} g{x.Group}"))} room={lead.Room} ended={lead.Ended} | partner practice={string.Join(",", partner.Practice.Select(x => $"{x.Node}={x.Ip}"))} room={partner.Room}");
+    // a second pair of the same shop still forms a 4-human room; the first pair's wait was not a committed match
+    var lead2 = await NewCab(servers[2], shop, 14);
+    var partner2 = await NewCab(servers[2], shop, 14); // both on C, so Entry and Check share a home
+    await EnterTeam(lead2, partner2, 14);
+    // Leaders (who sent EntryMatching) must receive the committed 4-human room. The first pair's
+    // partner home seeing that room is the existing fed-team reserve path, not this roster change.
+    var leaders = new[] { lead, lead2 };
+    await Poll(leaders, 16, endOnError: false);
+    var sameRoom = lead.Room != 0 && lead.Room == lead2.Room;
+    var fourHumans = lead.Roster.Count == 4 && lead.Roster.Count(x => x.Group == 0) == 2 && lead.Roster.Count(x => x.Group == 1) == 2;
+    Check("S-pair a second same-shop team commits one 4-human room (not a leftover practice list)",
+        sameRoom && fourHumans && IsFed(lead.Room),
+        D(new[] { lead, partner, lead2, partner2 }) + " roster=" + string.Join(",", lead.Roster.Select(x => $"{x.Node}/g{x.Group}")));
+    await Cancel(new[] { lead, partner, lead2, partner2 });
+}
+
 // ---- status counters + log lines on the hosts ----
 {
     var total = 0;
     foreach (var s in servers) total += (await GetJson(s.Url + "/fed/v1/status"))?["inStore"]?["matches"]?.GetValue<int>() ?? 0;
-    Check("status: in-store cross rooms counted once per room (S1, S3 x2, S4)", total == 4, "sum of inStore.matches = " + total);
+    Check("status: in-store cross rooms counted once per room (S1, S3 x2, S4; S-pair is class-team and must not add an in-store match from the wait)", total == 4, "sum of inStore.matches = " + total);
     var logs = servers.SelectMany(s => File.ReadAllLines(Path.Combine(s.Dir, "stdout.log"))).ToList();
     var fedLines = logs.Where(l => l.Contains("INSTORE-FED room=")).ToList();
     Check("INSTORE-FED log lines carry no shop IP", fedLines.Count > 0 && !fedLines.Any(l => l.Contains("198.51.100.")), $"{fedLines.Count} lines");
@@ -331,6 +402,8 @@ void WriteConfig(Srv s, bool inStore)
     var om = c["OnlineMatching"]!.AsObject();
     om["Enabled"] = true; om["MatchUrl"] = s.Url + "/match"; om["VerboseLog"] = true; om["RematchCooldownSeconds"] = 0;
     om["StaleAfterSeconds"] = 30; om["SamePublicIpUseLan"] = true; om["InStoreScope"] = "Site";
+    om["TeamUpWaitPracticeRoster"] = true; om["TeamUpCancelGraceSeconds"] = 30;
+    om["PairPracticeSearch"] = true; om["PairNeverCpu"] = true;
     // live trio values (2026-11-25): NoCpuPartner on, in-store fill 3 s, CrossWorldTeamRooms off
     om["NoCpuPartner"] = true; om["InStoreFillAfterSeconds"] = 3; om["InStoreMaxFillWaitSeconds"] = 3; om["CrossWorldTeamRooms"] = false;
     c["OnlineTag"]!["ServerId"] = s.Block; c["OnlineTag"]!["TagSecret"] = s.Secret;
@@ -429,4 +502,5 @@ sealed class Cab
     public bool Ended;
     public ErrorCode? EnterCode, EndCode;
     public List<(uint Group, uint Node, string Ip)> Roster = new();
+    public List<(uint Group, uint Node, string Ip)> Practice = new();
 }

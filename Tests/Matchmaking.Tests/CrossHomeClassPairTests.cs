@@ -29,6 +29,8 @@ public class CrossHomeClassPairTests
         mm.RoomEndLog = true;
         mm.PairSearchLog = true;
         mm.StaleAfter = 1e6;
+        mm.TeamUpWaitPracticeRoster = true;
+        mm.TeamUpCancelGraceSeconds = 30;
     }
 
     private static (FedWorld W, FedServer La, FedServer Tw, FedServer Fr) Three(double crossAfter = 2)
@@ -259,5 +261,35 @@ public class CrossHomeClassPairTests
         // cab 2's solo reentry must not be pulled into the pair
         var cab2Room = w.Room(la, c2.NodeId);
         Assert.True(cab2Room == null || !cab2Room.Clients.Any(c => c.Client.NodeId == c1.NodeId || c.Client.NodeId == c4.NodeId));
+    }
+
+    [Fact]
+    public async Task Split_home_waiting_pair_gets_the_practice_roster_on_both_homes()
+    {
+        var (w, la, tw, _) = Three(crossAfter: 2);
+        var c1 = FedWorld.Cl(88001);
+        c1.GlobalIpaddress = "203.0.113.9"; c1.GlobalPort = 48001;
+        c1.LocalIpaddress = "192.168.1.10"; c1.LocalPort = 48001;
+        var c3 = FedWorld.Cl(88003);
+        c3.GlobalIpaddress = "203.0.113.9"; c3.GlobalPort = 48003;
+        c3.LocalIpaddress = "192.168.1.12"; c3.LocalPort = 48003;
+        var am1 = w.Am(la); var am3 = w.Am(tw);
+        Assert.Equal(ErrorCode.Success, la.Mm.Entry(TeamOf(2, ClassTeam, c1, am1, c3, am3), w.Now()));
+        await w.Pump(6);
+        Assert.Equal(ErrorCode.Success, la.Mm.Check(c1.NodeId, w.Now()).Code);
+        Assert.Null(la.Mm.Check(c1.NodeId, w.Now()).Room);
+        var fromLa = la.Mm.PracticeRosterFor(c1.NodeId, w.Now());
+        Assert.NotNull(fromLa);
+        Assert.Equal(2, fromLa!.Count);
+        Assert.Equal("192.168.1.12", fromLa.First(x => x.Client.NodeId == c3.NodeId).Client.GlobalIpaddress);
+        Assert.Equal(ErrorCode.Success, tw.Mm.Check(c3.NodeId, w.Now()).Code);
+        Assert.Null(tw.Mm.Check(c3.NodeId, w.Now()).Room);
+        var fromTw = tw.Mm.PracticeRosterFor(c3.NodeId, w.Now());
+        Assert.NotNull(fromTw);
+        Assert.Equal(2, fromTw!.Count);
+        Assert.Equal("192.168.1.10", fromTw.First(x => x.Client.NodeId == c1.NodeId).Client.GlobalIpaddress);
+        Assert.True(tw.Mm.RemoteTicketCount() >= 1);
+        Assert.DoesNotContain(la.Log, l => l.Contains("XMATCH"));
+        Assert.DoesNotContain(tw.Log, l => l.Contains("XMATCH"));
     }
 }

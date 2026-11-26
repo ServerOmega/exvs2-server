@@ -482,13 +482,31 @@ keep them in the queue, in the hope they could practice and still be matched. Ca
 the server kept the pair waiting, but at about 30 s the **game** cancelled the search and showed the
 partner-lost prompt. Because the two cabinets answered differently, both went to a black screen. The unpatched
 game does **not** practice-and-keep-search. The flag is off in this build. Official cabinets avoid a long idle
-search by starting waiting Practice while the search continues; this server cannot do that by itself.
+search by starting waiting Practice while the search continues. `TeamUpWaitPracticeRoster` (default true) is
+this server's approach: a waiting Team Up pair gets a 2-client practice list on CheckMatching with no room
+committed, so the game can start that practice while the search continues. See below.
 
 ### Optional game change (last resort, not in this build)
 There is research into a small game-side change that would raise the in-game pair-search timeout (about 30 s)
 toward the general matching timeout (about 150 s), so a pair could stay in search longer and closer to official
 waiting Practice. That work is a last resort, is not part of this release, and this document does not include
 patch bytes or offsets.
+
+### Team Up waiting-practice roster
+`TeamUpWaitPracticeRoster` (default true, `false` = off) is for a results-screen Team Up pair (an all-human
+2-slot team entry) that is still waiting. CheckMatching stays Success with **no `room_id`** (the search is
+not a committed room, no match is recorded, and stats / leaderboard entries are not written) and includes
+the two cabinets as the client list, both on group 0. Same-shop members get their LAN address in the
+public-address fields (the SamePublicIpUseLan rewrite, even when that flag is off). Solo WAIT replies are
+unchanged: Success and an empty client list. A federated split-home pair is answered the same way on both
+homes. `TeamUpCancelGraceSeconds` still swallows an early CancelMatching and resumes the same search; WAIT
+polls during that grace still carry the practice list. When a 4-human room is ready, CheckMatching returns
+that room as before (room id + four clients). Pairs are never placed with solos or filled with CPU.
+CrossWorldTeamRooms stays false.
+
+Cabinet test 2026-11-26 6:16 PT (hook 1.3.0-dev28): delaying the hook hold was not enough. The pair stayed
+in phase 0 with no start-up handshake until the game's ~25 s cancel, because CheckMatching WAIT had no
+client list. This flag is the matchmaker side of that gap.
 
 ### Team Up cancel grace
 A results-screen Team Up pair (an all-human 2-slot team entry) still sends `CancelMatching` about 25 seconds
