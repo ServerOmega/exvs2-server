@@ -394,4 +394,24 @@ public sealed class OnlineResultSaveTests : IDisposable
         Assert.Equal(1520f, check.SoloClassMatchRecordDbSet.Single(x => x.CardId == card.Id).Rate);
         Assert.Equal(1u, check.SoloClassMatchRecordDbSet.Single(x => x.CardId == card.Id).WeeklyTotalBattleCount);
     }
+
+    [Fact]
+    public void WaitingPracticeRoomResultIsIgnoredWithNoStats()
+    {
+        var card = NewCard();
+        Send(SaveRequest(card, OnlineMatchingMode.OmmClass, shuffle: false, win: true,
+            roomId: 0x7F000001u), Config());
+        Assert.Equal((0, 0u, 0u), Totals(card));
+        using var db = NewContext();
+        Assert.Equal(0, db.BattleHistoryDbSet.Count(x => x.CardId == card.Id));
+        Assert.False(db.SoloClassMatchRecordDbSet.Any(x => x.CardId == card.Id) &&
+            db.SoloClassMatchRecordDbSet.Single(x => x.CardId == card.Id).WeeklyTotalBattleCount > 0);
+        // class record may exist as an empty seed row from card create; win/rate must be unchanged
+        if (db.TeamClassMatchRecordDbSet.Any(x => x.CardId == card.Id))
+        {
+            var team = db.TeamClassMatchRecordDbSet.Single(x => x.CardId == card.Id);
+            Assert.Equal(0u, team.WeeklyTotalBattleCount);
+        }
+    }
+
 }

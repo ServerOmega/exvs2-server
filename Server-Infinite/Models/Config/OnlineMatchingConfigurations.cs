@@ -205,15 +205,21 @@ public class OnlineMatchingConfigurations
     /// </summary>
     public double TeamUpCancelGraceSeconds { get; set; } = 30;
     /// <summary>
-    /// When a results-screen Team Up pair (an all-human 2-slot team entry) is still waiting (CheckMatching
-    /// Success, no room), include that pair as a 2-client list so the cabinets can start waiting practice
-    /// while the search continues. No room is committed, no match is recorded, and stats / leaderboard
-    /// entries are not written. Same-shop members get their LAN address in the public-address fields
-    /// (same rewrite as SamePublicIpUseLan). Solo WAIT replies stay an empty client list. Federated
-    /// split-home pairs are included on both homes. Default true. false = off (empty WAIT list, as before).
-    /// Never places the pair with solos or CPU. CrossWorldTeamRooms is unchanged (keep false).
+    /// Deprecated 2-client WAIT list (no room_id). Default false. The 2026-11-26 7:00 PT test showed
+    /// this is treated as "match found" (the leader stops polling) but is not played, so the pair goes
+    /// stale. Leave this off. See <see cref="TeamUpWaitPracticeCpuBattle"/>.
     /// </summary>
-    public bool TeamUpWaitPracticeRoster { get; set; } = true;
+    public bool TeamUpWaitPracticeRoster { get; set; } = false;
+    /// <summary>
+    /// Default false. On CheckMatching WAIT for a results-screen Team Up pair (an all-human 2-slot
+    /// team), send the humans-vs-CPU practice shape: practice room_id + apply_id, two humans in
+    /// group 0, two CPU stand-ins in group 1. The pair stays queued; practice room ids never write
+    /// match, stats, or leaderboard entries. Same-shop humans get LAN addresses. Federated
+    /// split-home pairs get the same room id and list on both homes. Solo WAIT is unchanged.
+    /// Never places the pair with solos. Does not use the ranked ContinuePair VsCpu path.
+    /// CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public bool TeamUpWaitPracticeCpuBattle { get; set; } = false;
     /// <summary>rematch cooldown 2026-11-16 (21-01 on LA, rooms 13 and 19 were exact rematches of rooms 12 and 18, same four
     /// node ids, 46 s / 27 s after the results): two cabinet nodes that were in the same room (their last room) are not put
     /// in a room together again until this many seconds after that room's first re-entry (the first EntryMatching of any of

@@ -78,10 +78,11 @@ public class TeamUpWaitPracticeRosterTests
         => (Cl(a, pub, 48001, "192.168.1.10", 48001), Cl(b, pub, 48003, "192.168.1.12", 48003));
 
     [Fact]
-    public void Default_is_on_and_false_disables_it()
+    public void Default_is_off_and_true_enables_it()
     {
-        Assert.True(new Matchmaker(3, true, 15, 1).TeamUpWaitPracticeRoster);
-        Assert.False(new Matchmaker(3, true, 15, 1) { TeamUpWaitPracticeRoster = false }.TeamUpWaitPracticeRoster);
+        // Default false after the 2026-11-26 7:00 PT test showed the 2-client list is harmful.
+        Assert.False(new Matchmaker(3, true, 15, 1).TeamUpWaitPracticeRoster);
+        Assert.True(new Matchmaker(3, true, 15, 1) { TeamUpWaitPracticeRoster = true }.TeamUpWaitPracticeRoster);
     }
 
     [Fact]

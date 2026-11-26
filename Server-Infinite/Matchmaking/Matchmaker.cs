@@ -138,6 +138,12 @@ public sealed partial class Matchmaker
         /// same-pair re-entry as a resume) until this time. 0 = not in grace.
         /// </summary>
         public double CancelGraceUntil;
+        /// <summary>
+        /// TeamUpWaitPracticeCpuBattle: stable practice room id in the 0x7F000000..0x7FFFFFFF
+        /// range, assigned on the first WAIT CheckMatching. Not a committed Room (the pair stays
+        /// queued). 0 = none.
+        /// </summary>
+        public uint PracticeRoomId;
         /// <summary>PAIR-SEARCH: CheckMatching polls from this duo (any of its cabinets).</summary>
         public int PairChecks;
         public double LastPairCheck;
@@ -580,6 +586,118 @@ public sealed partial class Matchmaker
         }
     }
 
+    /// <summary>Practice-only room ids: 0x7F000000..0x7FFFFFFF. Ordinary rooms stay below 0x7F000000;
+    /// federated custom rooms have the 0x80000000 bit set.</summary>
+    public const uint WaitingPracticeRoomBase = 0x7F000000u;
+
+    public static bool IsWaitingPracticeRoomId(uint roomId) =>
+        roomId >= WaitingPracticeRoomBase && (roomId & 0x80000000u) == 0;
+
+    public bool IsWaitingPracticeRoom(uint roomId) => IsWaitingPracticeRoomId(roomId);
+
+    /// <summary>Stable across homes: same human nodes + apply id always produce the same practice room id.</summary>
+    public static uint WaitingPracticeRoomIdFor(IEnumerable<uint> humanNodes, uint applyId)
+    {
+        uint h = 2166136261u ^ applyId;
+        foreach (var n in humanNodes.OrderBy(x => x))
+        {
+            h ^= n;
+            h *= 16777619u;
+        }
+        var id = WaitingPracticeRoomBase | (h & 0x00FFFFFFu);
+        return IsWaitingPracticeRoomId(id) ? id : WaitingPracticeRoomBase + 1;
+    }
+
+    public readonly record struct PracticeCpuBattle(
+        uint RoomId, uint ApplyId, IReadOnlyList<(uint Group, Client Client)> Clients);
+
+    /// <summary>
+    /// The 4-client humans-vs-CPU practice list (plus a practice room id and apply id) a waiting
+    /// Team Up pair should receive on CheckMatching WAIT, or null when the feature is off or the
+    /// node is not in a waiting all-human 2-slot team. Does not create or assign a Room, so the
+    /// pair stays queued. CPU stand-in node ids are deterministic (human node + 1, or the next
+    /// unused id) so both homes of a split-home pair build the same list.
+    /// </summary>
+    public PracticeCpuBattle? PracticeCpuBattleFor(uint nodeId, double now)
+    {
+        if (!TeamUpWaitPracticeCpuBattle || nodeId == 0) return null;
+        Unit? t;
+        lock (_gate)
+        {
+            if (_byNode.TryGetValue(nodeId, out var local) && local.Room == null && local.Reserved == null)
+                t = local;
+            else
+                t = FedEnabled
+                    ? _remote.Values.FirstOrDefault(u =>
+                        u.NodeIds.Contains(nodeId) && u.Room == null && u.Reserved == null &&
+                        u.Remote is { } r && r.ExpiresAt > now)
+                    : null;
+            if (t == null || t.Room != null || t.Reserved != null || !IsLoneDuo(t)) return null;
+            var me = t.Clients.FirstOrDefault(c => c.NodeId == nodeId && Unit.IsHuman(c));
+            if (me == null) return null;
+            var humans = t.Clients.Where(Unit.IsHuman).OrderBy(c => c.NodeId).ToList();
+            if (humans.Count != 2) return null;
+            var humanIds = humans.Select(c => c.NodeId).ToList();
+            var npcs = new List<Client>();
+            foreach (var h in humans)
+            {
+                var n = PracticeStandInNode(h.NodeId, humanIds);
+                if (n == 0) return null;
+                npcs.Add(StandIn(h, n));
+            }
+            var all = humans.Select(c => (Group: 0u, Client: c))
+                .Concat(npcs.Select(c => (Group: 1u, Client: c)))
+                .ToList();
+            var list = NetDiag.SamePublicIpUseLan(me, all, out var rewritten);
+            var roomId = t.PracticeRoomId != 0 ? t.PracticeRoomId : WaitingPracticeRoomIdFor(humanIds, t.ApplyId);
+            t.PracticeRoomId = roomId;
+            bool first;
+            lock (_practiceLogged)
+            {
+                if (_practiceLogged.Count > 4096) _practiceLogged.Clear();
+                first = _practiceLogged.Add((t.LeaderNode, 0xC0000000u)); // once per team, not per poller
+            }
+            if (first)
+            {
+                Log?.Invoke($"PRACTICE-CPU-BATTLE nodes=[{string.Join(",", humanIds)}] room={roomId} apply={t.ApplyId} " +
+                            $"for={nodeId} humans=2 cpu=2 rewritten={rewritten}");
+            }
+            return new PracticeCpuBattle(roomId, t.ApplyId, list);
+        }
+    }
+
+    /// <summary>Deterministic stand-in id so every home agrees: prefer human+1 if that is not a human in this pair.</summary>
+    private static uint PracticeStandInNode(uint humanNode, IReadOnlyCollection<uint> humanNodes)
+    {
+        if (humanNode == uint.MaxValue) return 0;
+        for (uint d = 1; d <= 8; d++)
+        {
+            var n = humanNode + d;
+            if (n != 0 && !humanNodes.Contains(n)) return n;
+        }
+        return 0;
+    }
+
+    /// <summary>Called when a practice-room result arrives: log only; the pair stays queued until a
+    /// real room forms or the cabinet leaves. Guess: the next CheckMatching after the practice result
+    /// (or a re-entry) is how a later 4-human room is picked up, because CheckMatching has no
+    /// "keep searching" flag and the game likely stops polling during the fight.</summary>
+    public void NotePracticeResult(uint roomId, double now = 0)
+    {
+        if (!IsWaitingPracticeRoomId(roomId)) return;
+        lock (_gate)
+        {
+            foreach (var t in _byNode.Values.Concat(_remote.Values).Distinct())
+            {
+                if (t.PracticeRoomId != roomId) continue;
+                Log?.Invoke($"PRACTICE-RESULT-IGNORED room={roomId} nodes=[{string.Join(",", t.NodeIds.OrderBy(x => x))}] " +
+                            $"(no stats; pair still queued, now={now:0.###})");
+            }
+        }
+    }
+
+    private static bool InPracticeBattle(Unit t) => t.PracticeRoomId != 0 && t.Room == null;
+
     /// <summary>
     /// Mix / free-mixed shuffle (worlds 23 / 25): never form a short 2-human room, even when
     /// <see cref="NoCpuPartner"/> is off. Two or three solos stay queued so a later 1v1 group can merge
@@ -693,13 +811,25 @@ public sealed partial class Matchmaker
     public double TeamUpCancelGraceSeconds { get; set; } = 30;
 
     /// <summary>
-    /// [TeamUpWaitPracticeRoster] Default true. On CheckMatching WAIT for a waiting all-human 2-slot team
-    /// (results-screen Team Up), return that pair as a 2-client list and do not commit a room. Same-shop
-    /// members get their LAN address in the public-address fields. Solo WAIT is unchanged. Does not write
-    /// match results or leaderboard entries, never places the pair with solos or CPU, and does not change
-    /// CrossWorldTeamRooms. false = empty WAIT list (pre-this-flag behaviour).
+    /// [TeamUpWaitPracticeRoster] Default false. The 2026-11-26 7:00 PT test showed that a 2-client
+    /// WAIT list with no room_id is treated as "match found" (the leader stops polling) but is not
+    /// played, so the pair goes stale. Leave this off. See <see cref="TeamUpWaitPracticeCpuBattle"/>.
     /// </summary>
-    public bool TeamUpWaitPracticeRoster { get; set; } = true;
+    public bool TeamUpWaitPracticeRoster { get; set; } = false;
+
+    /// <summary>
+    /// [TeamUpWaitPracticeCpuBattle] Default false. On CheckMatching WAIT for a waiting all-human
+    /// 2-slot team, return the humans-vs-CPU practice shape the game has actually played: a practice
+    /// room_id and apply_id, two humans in group 0, two CPU stand-ins in group 1 (dummy PCB serial,
+    /// property 0 = "N", no address, deterministic second node id). The pair stays queued (no Room
+    /// is committed). Practice room ids are in 0x7F000000..0x7FFFFFFF so they never collide with
+    /// ordinary rooms or federated room ids, and result / stats / leaderboard writes for those ids
+    /// are ignored. Same-shop humans get LAN addresses. Both homes of a split-home pair answer with
+    /// the same room id and client list. Solo WAIT is unchanged. Never places the pair with solos.
+    /// Does not use the ranked ContinuePair VsCpu path (that path ends the search and saves a result).
+    /// CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public bool TeamUpWaitPracticeCpuBattle { get; set; } = false;
 
     private readonly HashSet<(uint Leader, uint Node)> _practiceLogged = new();
 
@@ -1291,7 +1421,7 @@ public sealed partial class Matchmaker
                                      $"{CpuPartnerCancelSeconds:0}s so the cabinet can re-enter solo");
                 return (ErrorCode.MatchCanceled, null, 0);
             }
-            if (now - t.Created > t.Timeout)
+            if (now - t.Created > t.Timeout && !InPracticeBattle(t))
             {
                 // disconnect test 2026-11-13: tombstone the polling node too, so a retried poll (response lost)
                 // gets MATCH_CANCELED again instead of ERR_MATCH_NOENTRY
@@ -2893,7 +3023,7 @@ public sealed partial class Matchmaker
             // matchable for ~170 s and was put into rooms as a ghost.
             // disconnect test 2026-11-13: staleness per cabinet. With one LastSeen per unit, the partner's polls
             // kept a pair whose leader had vanished (or vice versa) matchable -> ghost in the room.
-            if (t.Room == null && !InTeamUpCancelGrace(t, now) &&
+            if (t.Room == null && !InTeamUpCancelGrace(t, now) && !InPracticeBattle(t) &&
                 (now - t.LastSeen > StaleAfter || t.SeenByNode.Values.Any(s => now - s > StaleAfter)))
                 Drop(t, now, reason: "stopped polling (stale)");
             else if (t.Room != null && now - t.Room.At > MatchedKeep) Drop(t);

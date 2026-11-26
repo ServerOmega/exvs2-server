@@ -413,6 +413,7 @@ try
             PairCancelQuarantineSeconds = mm.PairCancelQuarantineSeconds,
             TeamUpCancelGraceSeconds = mm.TeamUpCancelGraceSeconds,
             TeamUpWaitPracticeRoster = mm.TeamUpWaitPracticeRoster,
+            TeamUpWaitPracticeCpuBattle = mm.TeamUpWaitPracticeCpuBattle,
             RematchCooldownSeconds = mm.RematchCooldownSeconds,
             RoomEndLog = mm.LogRoomEnd,
             RoomEndTimeoutSeconds = mm.RoomEndTimeoutSeconds,
@@ -679,8 +680,8 @@ try
         config.OnlineMatching.PairSearchLog || config.OnlineMatching.PairNeverCpu || config.OnlineMatching.PairCpuFallbackSeconds == 0 || config.OnlineMatching.PairPracticeSearch,
         config.OnlineMatching.PairCancelQuarantineSeconds, config.OnlineMatching.TeamUpCancelGraceSeconds, config.OnlineMatching.RematchCooldownSeconds,
         config.OnlineMatching.LogRoomEnd, config.OnlineMatching.RoomEndTimeoutSeconds);
-    Log.Information("Matchmaker SamePublicIpUseLan={SamePublicIpUseLan} TeamUpWaitPracticeRoster={TeamUpWaitPracticeRoster}",
-        config.OnlineMatching.SamePublicIpUseLan, config.OnlineMatching.TeamUpWaitPracticeRoster);
+    Log.Information("Matchmaker SamePublicIpUseLan={SamePublicIpUseLan} TeamUpWaitPracticeRoster={TeamUpWaitPracticeRoster} TeamUpWaitPracticeCpuBattle={TeamUpWaitPracticeCpuBattle}",
+        config.OnlineMatching.SamePublicIpUseLan, config.OnlineMatching.TeamUpWaitPracticeRoster, config.OnlineMatching.TeamUpWaitPracticeCpuBattle);
     var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
     ServerInfinite.Matchmaking.PilotId.Initialize(config.OnlineTag.ServerId, serverIdFile, s => Log.Information("{Message}", s));
     if (config.Federation.Enabled)

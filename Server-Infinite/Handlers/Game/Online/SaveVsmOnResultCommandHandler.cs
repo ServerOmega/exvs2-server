@@ -8,6 +8,7 @@ using ServerInfinite.Models.Config;
 using ServerInfinite.Commands.SaveBattle;
 using ServerInfinite.Commands.SaveBattle.Common;
 using ServerInfinite.Commands.SaveBattle.PvP;
+using ServerInfinite.Matchmaking;
 
 namespace ServerInfinite.Handlers.Game.Online;
 
@@ -38,9 +39,12 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
     /// a confirmed match belongs to (stays on this server: never in the signed log, never sent to a peer).</summary>
     private readonly ServerInfinite.Leaderboards.LeaderboardIdentity? _identity;
 
+    private readonly Matchmaker? _mm;
+
     public SaveVsmOnResultCommandHandler(ILogger<SaveVsmOnResultCommandHandler> logger, ServerDbContext context, IOptions<CardServerConfig> options,
         ServerInfinite.Lobbies.FriendPlayedReporter? played = null, ServerInfinite.Leaderboards.LeaderboardSubmitter? leaderboard = null,
-        ServerInfinite.Federation.FederationNode? fed = null, ServerInfinite.Leaderboards.LeaderboardIdentity? identity = null)
+        ServerInfinite.Federation.FederationNode? fed = null, ServerInfinite.Leaderboards.LeaderboardIdentity? identity = null,
+        Matchmaker? mm = null)
     {
         _fed = fed;
         _identity = identity;
@@ -49,6 +53,7 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
         _config = options.Value;
         _played = played;
         _leaderboard = leaderboard;
+        _mm = mm;
     }
 
     public Task<Response> Handle(SaveVsmOnResultCommand request, CancellationToken cancellationToken)
@@ -56,6 +61,19 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
         Request.SaveVsmOnResult save = request.Request.save_vsm_on_result;
         if (_config.LogNetworkReport && save?.NetworkReport != null)
             _logger.LogInformation("{Line}", NetworkReportLine(save.PilotId, save.NetworkReport));
+        // Waiting-practice CPU fights use a reserved room id; never write match/result/stats/leaderboard.
+        if (save?.Result != null && Matchmaker.IsWaitingPracticeRoomId(save.Result.RoomId))
+        {
+            _logger.LogInformation("SaveVsmOnResult ignored practice room={RoomId} (no stats or leaderboard)", save.Result.RoomId);
+            _mm?.NotePracticeResult(save.Result.RoomId);
+            return Task.FromResult(new Response
+            {
+                Type = request.Request.Type,
+                RequestId = request.Request.RequestId,
+                Error = Error.Success,
+                save_vsm_on_result = new Response.SaveVsmOnResult()
+            });
+        }
         if (save != null && save.Result != null && !string.IsNullOrEmpty(save.SessionId))
         {
             string sessionId = save.SessionId;

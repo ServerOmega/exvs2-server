@@ -141,7 +141,12 @@ async Task Poll(IEnumerable<Cab> cabs, double seconds, bool endOnError = true)
                 check_matching = new Request.CheckMatching { NodeId = c.Node, CheckAt = Now() },
             });
             if (r == null) continue;
-            if (r.Code == ErrorCode.Success && r.check_matching?.RoomId > 0)
+            if (r.Code == ErrorCode.Success && r.check_matching?.RoomId > 0 && IsWaitingPractice(r.check_matching.RoomId))
+            {
+                c.PracticeRoom = r.check_matching.RoomId;
+                c.Practice = r.check_matching.Clients.Select(x => (x.GroupId, x.Client.NodeId, x.Client.GlobalIpaddress)).ToList();
+            }
+            else if (r.Code == ErrorCode.Success && r.check_matching?.RoomId > 0)
             {
                 c.Room = r.check_matching.RoomId; c.MatchT = clock.Elapsed.TotalSeconds;
                 c.Roster = r.check_matching.Clients.Select(x => (x.GroupId, x.Client.NodeId, x.Client.GlobalIpaddress)).ToList();
@@ -169,6 +174,7 @@ async Task Cancel(IEnumerable<Cab> cabs)
 }
 
 static bool IsFed(uint room) => (room & 0x80000000u) != 0;
+static bool IsWaitingPractice(uint room) => room >= 0x7F000000u && (room & 0x80000000u) == 0;
 string D(IEnumerable<Cab> cabs) => string.Join(" ", cabs.Select(c => $"{c.S.Name}:{c.Node}->{(c.Room == 0 ? "-" : (IsFed(c.Room) ? "fed" : "local") + c.Room)}{(c.MatchT > 0 ? $"@{c.MatchT - c.EnterT:0.0}s" : "")}"));
 
 bool OneRoom(List<Cab> cabs, out string why)
@@ -262,12 +268,15 @@ if (onlyS1) goto done;
     await Poll(new[] { lead, partner }, 16, endOnError: false);
     var both = new[] { lead, partner };
     var noRoom = both.All(c => c.Room == 0 && !c.Ended);
-    var rosterOk = both.All(c => c.Practice.Count == 2 && c.Practice.All(x => x.Group == 0) &&
-        c.Practice.Select(x => x.Node).OrderBy(x => x).SequenceEqual(both.Select(x => x.Node).OrderBy(x => x)));
-    var lanOk = both.All(c => c.Practice.Where(x => x.Node != c.Node).All(x => x.Ip.StartsWith("10.")));
-    Check("S-pair split-home same-shop Team Up: WAIT practice roster of 2, no room committed",
-        noRoom && rosterOk && lanOk,
-        $"lead practice={string.Join(",", lead.Practice.Select(x => $"{x.Node}={x.Ip} g{x.Group}"))} room={lead.Room} ended={lead.Ended} | partner practice={string.Join(",", partner.Practice.Select(x => $"{x.Node}={x.Ip}"))} room={partner.Room}");
+    var practiceOk = both.All(c => c.Practice.Count == 4
+        && c.Practice.Count(x => x.Group == 0) == 2 && c.Practice.Count(x => x.Group == 1) == 2
+        && c.Practice.Where(x => x.Group == 0).Select(x => x.Node).OrderBy(x => x).SequenceEqual(both.Select(x => x.Node).OrderBy(x => x))
+        && c.PracticeRoom != 0 && IsWaitingPractice(c.PracticeRoom));
+    var samePracticeRoom = lead.PracticeRoom != 0 && lead.PracticeRoom == partner.PracticeRoom;
+    var lanOk = both.All(c => c.Practice.Where(x => x.Group == 0 && x.Node != c.Node).All(x => x.Ip.StartsWith("10.")));
+    Check("S-pair split-home same-shop Team Up: WAIT 4-client CPU practice, no room committed",
+        noRoom && practiceOk && samePracticeRoom && lanOk,
+        $"lead practice={string.Join(",", lead.Practice.Select(x => $"{x.Node}={x.Ip} g{x.Group}"))} pracRoom={lead.PracticeRoom} room={lead.Room} ended={lead.Ended} | partner practice={string.Join(",", partner.Practice.Select(x => $"{x.Node}={x.Ip}"))} pracRoom={partner.PracticeRoom}");
     // a second pair of the same shop still forms a 4-human room; the first pair's wait was not a committed match
     var lead2 = await NewCab(servers[2], shop, 14);
     var partner2 = await NewCab(servers[2], shop, 14); // both on C, so Entry and Check share a home
@@ -279,9 +288,39 @@ if (onlyS1) goto done;
     var sameRoom = lead.Room != 0 && lead.Room == lead2.Room;
     var fourHumans = lead.Roster.Count == 4 && lead.Roster.Count(x => x.Group == 0) == 2 && lead.Roster.Count(x => x.Group == 1) == 2;
     Check("S-pair a second same-shop team commits one 4-human room (not a leftover practice list)",
-        sameRoom && fourHumans && IsFed(lead.Room),
+        sameRoom && fourHumans && IsFed(lead.Room) && !IsWaitingPractice(lead.Room),
         D(new[] { lead, partner, lead2, partner2 }) + " roster=" + string.Join(",", lead.Roster.Select(x => $"{x.Node}/g{x.Group}")));
     await Cancel(new[] { lead, partner, lead2, partner2 });
+}
+
+// ---- S-pair-same-home: both cabs on A (same-home Team Up) get the same 4-client practice, then a second team on A commits a local 4-human room ----
+{
+    var shop = ShopIp(); shopLan++;
+    var lead = await NewCab(servers[0], shop, 14);
+    var partner = await NewCab(servers[0], shop, 14);
+    await EnterTeam(lead, partner, 14);
+    await Poll(new[] { lead, partner }, 16, endOnError: false);
+    var both = new[] { lead, partner };
+    var noRoom = both.All(c => c.Room == 0 && !c.Ended);
+    var practiceOk = both.All(c => c.Practice.Count == 4
+        && c.Practice.Count(x => x.Group == 0) == 2 && c.Practice.Count(x => x.Group == 1) == 2
+        && c.PracticeRoom != 0 && IsWaitingPractice(c.PracticeRoom));
+    var samePracticeRoom = lead.PracticeRoom != 0 && lead.PracticeRoom == partner.PracticeRoom;
+    Check("S-pair-same-home Team Up: WAIT 4-client CPU practice, no room committed",
+        noRoom && practiceOk && samePracticeRoom,
+        $"pracRoom={lead.PracticeRoom} practice={string.Join(",", lead.Practice.Select(x => $"{x.Node}/g{x.Group}"))} room={lead.Room}");
+    var lead2 = await NewCab(servers[0], shop, 14);
+    var partner2 = await NewCab(servers[0], shop, 14);
+    await EnterTeam(lead2, partner2, 14);
+    var all = new[] { lead, partner, lead2, partner2 };
+    await Poll(all, 16, endOnError: false);
+    var sameRoom = all.All(c => c.Room != 0 && c.Room == lead.Room);
+    var fourHumans = lead.Roster.Count == 4 && lead.Roster.Count(x => x.Group == 0) == 2 && lead.Roster.Count(x => x.Group == 1) == 2
+        && lead.Roster.All(x => all.Select(c => c.Node).Contains(x.Node));
+    Check("S-pair-same-home a second team commits one local 4-human room (not a practice id)",
+        sameRoom && fourHumans && !IsFed(lead.Room) && !IsWaitingPractice(lead.Room),
+        D(all) + " roster=" + string.Join(",", lead.Roster.Select(x => $"{x.Node}/g{x.Group}")));
+    await Cancel(all);
 }
 
 // ---- status counters + log lines on the hosts ----
@@ -402,7 +441,9 @@ void WriteConfig(Srv s, bool inStore)
     var om = c["OnlineMatching"]!.AsObject();
     om["Enabled"] = true; om["MatchUrl"] = s.Url + "/match"; om["VerboseLog"] = true; om["RematchCooldownSeconds"] = 0;
     om["StaleAfterSeconds"] = 30; om["SamePublicIpUseLan"] = true; om["InStoreScope"] = "Site";
-    om["TeamUpWaitPracticeRoster"] = true; om["TeamUpCancelGraceSeconds"] = 30;
+    om["TeamUpWaitPracticeRoster"] = false;
+    om["TeamUpWaitPracticeCpuBattle"] = true;
+    om["TeamUpCancelGraceSeconds"] = 30;
     om["PairPracticeSearch"] = true; om["PairNeverCpu"] = true;
     // live trio values (2026-11-25): NoCpuPartner on, in-store fill 3 s, CrossWorldTeamRooms off
     om["NoCpuPartner"] = true; om["InStoreFillAfterSeconds"] = 3; om["InStoreMaxFillWaitSeconds"] = 3; om["CrossWorldTeamRooms"] = false;
@@ -503,4 +544,5 @@ sealed class Cab
     public ErrorCode? EnterCode, EndCode;
     public List<(uint Group, uint Node, string Ip)> Roster = new();
     public List<(uint Group, uint Node, string Ip)> Practice = new();
+    public uint PracticeRoom;
 }
