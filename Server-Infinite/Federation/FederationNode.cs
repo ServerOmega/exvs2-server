@@ -427,7 +427,6 @@ public sealed class FederationNode
         var p = Peer(from);
         if (p is null || !p.Enabled) { Interlocked.Increment(ref AuthFailures); return FedHttpResult.Of(403, new JsonObject { ["error"] = "not a peer" }); }
         if (body.Length > FedSigning.MaxBodyBytes) return FedHttpResult.Of(413, new JsonObject { ["error"] = "too large" });
-        if (!TakeToken(p)) return FedHttpResult.Of(429, new JsonObject { ["error"] = "slow down" });
         if (p.Descriptor is null)
         {
             await RefreshDescriptorsAsync(ct);
@@ -445,6 +444,9 @@ public sealed class FederationNode
             return Fail(p, 401, "bad signature");
         }
         if (!UseNonce(from, nonce, now)) return Fail(p, 401, "replay");
+        // [2026-11-27 security] the per-peer budget is charged only for requests the peer really signed, so anyone
+        // naming a peer's public id can't keep it at 429 (unsigned traffic is limited per source IP by SecurityGuard)
+        if (!TakeToken(p)) return FedHttpResult.Of(429, new JsonObject { ["error"] = "slow down" });
         p.LastInOk = _clock();
         NoteDescSeq(p, headers, "request");
         JsonNode? req;
@@ -563,6 +565,7 @@ public sealed class FederationNode
     private JsonObject BuildBatch(FedPeer p)
     {
         var arr = new JsonArray();
+        HashSet<string>? peerIps = null;
         foreach (var t in _mm.ExportTickets(_clock()))
         {
             if (t.OnlyTo != null && t.OnlyTo != p.ServerId) continue;   // [room federation] room searches go to the room's home only
@@ -571,7 +574,7 @@ public sealed class FederationNode
             if (t.ShopTag != null && p.Descriptor?.Caps.Contains(FedCaps2.InStore) != true) continue;
             var o = new JsonObject
             {
-                ["id"] = t.TicketId, ["entry"] = FedB64.Url(t.Entry), ["waited"] = t.Waited,
+                ["id"] = t.TicketId, ["entry"] = FedB64.Url(EntryForPeer(t, peerIps ??= _mm.RemoteGlobalIps(p.ServerId))), ["waited"] = t.Waited,
                 ["conns"] = new JsonArray(t.Conns.Select(c => (JsonNode)ConnTo(c)).ToArray()),
                 ["tags"] = new JsonArray(t.TagHashes.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray()),
                 ["pub"] = new JsonArray((t.Pubs ?? Array.Empty<SeatProfile?>()).Select(x => (JsonNode?)PubTo(x)).ToArray()),
@@ -581,6 +584,56 @@ public sealed class FederationNode
         }
         p.TicketsOut += arr.Count;
         return new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr };
+    }
+
+    /// <summary>
+    /// [2026-11-27 security] A peer learns a queued player's LAN address only when it can need it: in-store searches
+    /// (one shop, different matchmakers), a ticket whose own players share a public IP (split-home pair from one
+    /// house), or when the peer has sent us a search from that same public IP. Otherwise LAN address/port go out as
+    /// 0.0.0.0:0, so a peer cannot map every searching player's home network. Public addresses are unchanged.
+    /// </summary>
+    internal static byte[] EntryForPeer(FedTicketOut t, IReadOnlySet<string> peerPublicIps)
+    {
+        if (t.ShopTag != null) return t.Entry;
+        Request.EntryMatching e;
+        try { e = ProtoBuf.Serializer.Deserialize<Request.EntryMatching>(new MemoryStream(t.Entry)); }
+        catch (Exception) { return t.Entry; }
+        var clients = new List<Client>();
+        if (e.Myclient != null) clients.Add(e.Myclient);
+        clients.AddRange(e.Groups.Where(g => g.Client != null).Select(g => g.Client!));
+        var globals = clients.Select(c => NetDiag.Norm(c.GlobalIpaddress)).Where(g => g.Length > 0 && g != "0.0.0.0").ToList();
+        if (globals.Count != globals.Distinct(StringComparer.OrdinalIgnoreCase).Count()) return t.Entry;   // same house inside the ticket
+        if (globals.Any(peerPublicIps.Contains)) return t.Entry;
+        var changed = false;
+        foreach (var c in clients)
+        {
+            if (Matchmaker.IsNoLan(c)) continue;
+            c.LocalIpaddress = "0.0.0.0"; c.LocalPort = 0; changed = true;
+        }
+        if (!changed) return t.Entry;
+        using var ms = new MemoryStream();
+        ProtoBuf.Serializer.Serialize(ms, e);
+        return ms.ToArray();
+    }
+
+    /// <summary>[2026-11-27 security] The "lan" part of an offer answer, for the offered tickets only (bounded).</summary>
+    internal static List<(uint Node, string Ip, uint Port)> ParseLan(JsonObject lan, IEnumerable<string> tickets)
+    {
+        var list = new List<(uint, string, uint)>();
+        foreach (var t in tickets.Take(4))
+        {
+            if (lan[t] is not JsonArray a) continue;
+            foreach (var x in a.Take(4))
+            {
+                try
+                {
+                    var n = (uint?)x?["n"] ?? 0; var ip = (string?)x?["ip"] ?? ""; var port = (uint?)x?["p"] ?? 0;
+                    if (n != 0 && ip.Length is > 0 and <= 45 && port is > 0 and <= 65535) list.Add((n, ip, port));
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or FormatException) { }
+            }
+        }
+        return list;
     }
 
     internal static JsonObject ConnTo(PlayerConn c) => new()
@@ -657,9 +710,18 @@ public sealed class FederationNode
         var offer = (string?)o["offerId"] ?? "";
         if (offer.Length is < 16 or > 64 || (string?)o["host"] != p.ServerId) return new JsonObject { ["error"] = "bad offer" };
         var answers = new JsonObject();
+        var lan = new JsonObject();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
-            answers[t] = _mm.ReserveTicket(t, offer, p.ServerId, _clock()).ToString().ToLowerInvariant();
-        return new JsonObject { ["answers"] = answers };
+        {
+            var a = _mm.ReserveTicket(t, offer, p.ServerId, _clock());
+            answers[t] = a.ToString().ToLowerInvariant();
+            // [2026-11-27 security] LAN addresses travel only with a real room (older hosts ignore "lan")
+            if (a == ReserveAnswer.Ack && _mm.LanOfExported(t) is { Count: > 0 } l)
+                lan[t] = new JsonArray(l.Select(x => (JsonNode)new JsonObject { ["n"] = x.Node, ["ip"] = x.Ip, ["p"] = x.Port }).ToArray());
+        }
+        var r = new JsonObject { ["answers"] = answers };
+        if (lan.Count > 0) r["lan"] = lan;
+        return r;
     }
 
     private JsonObject OnCommit(FedPeer p, JsonObject o)
@@ -1092,7 +1154,7 @@ public sealed class FederationNode
             var all = ok && pr.Homes[h.ServerId].All(t => (string?)reply?["answers"]?[t] == "ack");
             if (all) h.OffersAcked++;
             var stale = ok ? pr.Homes[h.ServerId].Where(t => (string?)reply?["answers"]?[t] is "gone" or "matched").ToList() : new List<string>();
-            return (h, all, why: ok ? string.Join(",", pr.Homes[h.ServerId].Select(t => (string?)reply?["answers"]?[t] ?? "?")) : err, stale);
+            return (h, all, why: ok ? string.Join(",", pr.Homes[h.ServerId].Select(t => (string?)reply?["answers"]?[t] ?? "?")) : err, stale, lan: ok ? reply?["lan"] as JsonObject : null);
         }).ToList();
         var res = await Task.WhenAll(offers);
         if (res.Any(r => !r.all))
@@ -1102,6 +1164,9 @@ public sealed class FederationNode
             await AbortAsync(pr, "offer refused: " + string.Join("; ", res.Where(r => !r.all).Select(r => $"{Short(r.h!.ServerId)} {r.why}")), ct);
             return;
         }
+        foreach (var r in res)
+            if (r.lan is { } lan)
+                _mm.HostFillLan(pr.OfferId, r.h!.ServerId, ParseLan(lan, pr.Homes[r.h.ServerId]));
         if (!_mm.HostPrepareCommit(pr.OfferId, _clock()))
         {
             await AbortAsync(pr, "a local search left during the offer", ct);
