@@ -164,4 +164,32 @@ public sealed class ResponseSigningTests
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void Identity_cli_shows_and_rotates_without_printing_the_private_key()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "mm-idcli-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var o = new StringWriter();
+            Assert.Equal(66, IdentityCli.Run(new[] { "show" }, dir, o));
+            Assert.False(File.Exists(Path.Combine(dir, IdentityCli.DefaultKey)));   // show never creates a key
+            var keyPath = Path.Combine(dir, IdentityCli.DefaultKey);
+            var first = ResponseSigner.Load(keyPath).ServerId;
+            var priv = File.ReadAllText(keyPath).Trim();
+            o = new StringWriter();
+            Assert.Equal(0, IdentityCli.Run(new[] { "show" }, dir, o));
+            Assert.Contains(first, o.ToString());
+            Assert.DoesNotContain(priv, o.ToString());
+            o = new StringWriter();
+            Assert.Equal(0, IdentityCli.Run(new[] { "rotate" }, dir, o));
+            var second = ResponseSigner.Load(keyPath).ServerId;
+            Assert.NotEqual(first, second);
+            Assert.Contains(second, o.ToString());
+            Assert.True(File.Exists(Path.ChangeExtension(keyPath, ".prev")));
+            Assert.Equal(64, IdentityCli.Run(new[] { "bogus" }, dir, new StringWriter()));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

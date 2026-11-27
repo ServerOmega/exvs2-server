@@ -13,6 +13,12 @@ if (args.Length > 0 && args[0] == "tag-keys")
 {
     Environment.Exit(ServerInfinite.Operator.TagKeysCli.Run(args[1..]));
 }
+// [2026-11-27 plan §6] `Server-Infinite identity show|rotate [--key PATH]`: the reply-signing / federation identity key.
+// rotate keeps the old key as identity.prev so Clients that pinned it accept the new one (rotation proof); restart after.
+if (args.Length > 0 && args[0] == "identity")
+{
+    Environment.Exit(ServerInfinite.Middlewares.IdentityCli.Run(args[1..], Directory.GetCurrentDirectory(), Console.Out));
+}
 
 Log.Logger = new LoggerConfiguration()
     .WriteTo.Console()

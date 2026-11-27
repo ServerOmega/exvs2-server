@@ -148,3 +148,40 @@ public static class ResponseSigningExtensions
 {
     public static IApplicationBuilder UseResponseSigning(this IApplicationBuilder app) => app.UseMiddleware<ResponseSigningMiddleware>();
 }
+
+/// <summary>[2026-11-27 plan §6] Operator CLI for the identity key (never prints the private key).</summary>
+public static class IdentityCli
+{
+    public const string DefaultKey = "Data/federation/identity.key";
+
+    public static int Run(string[] args, string contentRoot, TextWriter o)
+    {
+        var verb = args.Length > 0 ? args[0] : "";
+        var key = DefaultKey;
+        for (var i = 1; i < args.Length; i++)
+            if (args[i] == "--key" && i + 1 < args.Length) key = args[++i];
+            else { o.WriteLine($"Unknown option {args[i]}"); return 64; }
+        var path = Path.IsPathRooted(key) ? key : Path.Combine(contentRoot, key);
+        try
+        {
+            switch (verb)
+            {
+                case "show":
+                    if (!File.Exists(path)) throw new FileNotFoundException("no key", path);   // never creates one
+                    var s = ResponseSigner.Load(path);
+                    o.WriteLine($"serverId {s.ServerId}");
+                    o.WriteLine($"spki     {s.PublicB64}");
+                    o.WriteLine(File.Exists(Path.ChangeExtension(path, ".prev")) ? "previous key kept (rotation proof is served)" : "no previous key");
+                    return 0;
+                case "rotate":
+                    var id = ResponseSigner.Rotate(path);
+                    o.WriteLine($"New identity {id}. The old key is kept as {Path.GetFileName(Path.ChangeExtension(path, ".prev"))}. Restart the server to use it.");
+                    return 0;
+                default:
+                    o.WriteLine("usage: Server-Infinite identity show|rotate [--key PATH]   (default " + DefaultKey + ")");
+                    return 64;
+            }
+        }
+        catch (FileNotFoundException) { o.WriteLine($"No identity key at {path}."); return 66; }
+    }
+}
