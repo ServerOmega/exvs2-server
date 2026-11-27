@@ -30,6 +30,16 @@ public class OnlineMatchingConfigurations
     public uint BuiltinStunAltPort { get; set; } = 0;
     /// <summary>Optional second local IP for full RFC 5780 change-IP tests ("" = single-IP mode).</summary>
     public string BuiltinStunAltIp { get; set; } = "";
+    /// <summary>[2026-11-27 security] Built-in STUN answers at most this many requests per minute per source IP
+    /// (0 = no limit). A cabinet's NAT test sends a handful; the limit stops the server being used as a reflector.</summary>
+    public int BuiltinStunPerIpPerMinute { get; set; } = 600;
+    /// <summary>[2026-11-27 security] Requests a source IP may send at once before the per-minute rate applies.</summary>
+    public int BuiltinStunBurst { get; set; } = 40;
+    /// <summary>[2026-11-27 security] Replies per second for all sources together (0 = no limit).</summary>
+    public int BuiltinStunGlobalPerSecond { get; set; } = 3000;
+    /// <summary>[2026-11-27 security] Ignore requests from source ports below this (0 = answer every port). Well-known
+    /// ports are where reflection attacks aim; cabinets behind NAT use high ports.</summary>
+    public int BuiltinStunMinSourcePort { get; set; } = 1024;
     /// <summary>Only used if the STUN server answers 401/438 (long-term credentials).</summary>
     public string StunUser { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore] // keep it out of the startup config log
