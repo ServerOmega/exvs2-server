@@ -18,6 +18,14 @@ public sealed class BuiltinStunServer : BackgroundService
     readonly OnlineMatchingConfigurations _mm;
     readonly ILogger<BuiltinStunServer> _log;
     readonly ConcurrentDictionary<string, DateTime> _seen = new();
+    // [2026-11-27 security] spoofed sources must not grow memory or turn this into a reflector
+    internal const int MaxSeen = 4096;
+    readonly ServerInfinite.Lobbies.IpRateLimiter _perIp;
+    readonly ServerInfinite.Lobbies.IpRateLimiter _global;
+    readonly Func<double> _clock;
+    long _dropped;
+    /// <summary>Requests refused by the per-source / global limit or the source-port rule (counter only).</summary>
+    public long Dropped => Interlocked.Read(ref _dropped);
     // [ipIndex, portIndex] -> socket ; ipIndex 1 / portIndex 1 = alternate
     readonly UdpClient?[,] _socks = new UdpClient?[2, 2];
     IPAddress _ip0 = IPAddress.Any, _ip1 = IPAddress.Any;
@@ -29,11 +37,42 @@ public sealed class BuiltinStunServer : BackgroundService
     readonly ConcurrentDictionary<string, DateTime> _postSeen = new();
 
     public BuiltinStunServer(IOptions<CardServerConfig> cfg, ILogger<BuiltinStunServer> log, Matchmaker? matcher = null)
+        : this(cfg, log, matcher, null) { }
+
+    internal BuiltinStunServer(IOptions<CardServerConfig> cfg, ILogger<BuiltinStunServer> log, Matchmaker? matcher, Func<double>? clock)
     {
         _mm = cfg.Value.OnlineMatching;
         _log = log;
         _matcher = matcher;
+        _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+        _perIp = new ServerInfinite.Lobbies.IpRateLimiter(Math.Max(0, _mm.BuiltinStunPerIpPerMinute), Math.Max(1, _mm.BuiltinStunBurst)) { MaxKeys = 65_536 };
+        var g = Math.Max(0, _mm.BuiltinStunGlobalPerSecond);
+        _global = new ServerInfinite.Lobbies.IpRateLimiter(g * 60, Math.Max(1, g * 2));
     }
+
+    /// <summary>[2026-11-27 security] May this source get a reply now? Source port rule, then per-IP and global buckets.</summary>
+    internal bool Admit(IPAddress fromIp, int fromPort)
+    {
+        if (fromPort <= 0 || fromPort < _mm.BuiltinStunMinSourcePort) { Interlocked.Increment(ref _dropped); return false; }
+        var now = _clock();
+        if (!_perIp.TryAcquire(fromIp.ToString(), now) || !_global.TryAcquire("*", now)) { Interlocked.Increment(ref _dropped); return false; }
+        return true;
+    }
+
+    /// <summary>[2026-11-27 security] Remember a sender for the once-a-minute log line; the map stays bounded.</summary>
+    internal bool NoteSeen(string key, DateTime now)
+    {
+        if (_seen.TryGetValue(key, out var last) && (now - last).TotalSeconds <= 60) return false;
+        if (_seen.Count >= MaxSeen)
+        {
+            foreach (var kv in _seen) if ((now - kv.Value).TotalSeconds > 60) _seen.TryRemove(kv.Key, out _);
+            if (_seen.Count >= MaxSeen) _seen.Clear();
+        }
+        _seen[key] = now;
+        return true;
+    }
+
+    internal int SeenCount => _seen.Count;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -124,18 +163,23 @@ public sealed class BuiltinStunServer : BackgroundService
         var len = (d[2] << 8) | d[3];
         var cookie = (uint)((d[4] << 24) | (d[5] << 16) | (d[6] << 8) | d[7]);
         var rfc5389 = cookie == MagicCookie;
+        // [2026-11-27 security] the attribute walk must stay inside the packet the sender declared
+        if (20 + len > d.Length) return;
         bool changeIp = false, changePort = false;
         for (var i = 20; i + 4 <= Math.Min(d.Length, 20 + len);)
         {
             var at = (d[i] << 8) | d[i + 1];
             var al = (d[i + 2] << 8) | d[i + 3];
-            if (at == 0x0003 && al >= 4)
+            if (at == 0x0003 && al >= 4 && i + 8 <= d.Length)
             {
                 changeIp = (d[i + 7] & 0x04) != 0;
                 changePort = (d[i + 7] & 0x02) != 0;
             }
             i += 4 + al + ((4 - al % 4) % 4);
         }
+
+        var fromIp0 = from.Address.IsIPv4MappedToIPv6 ? from.Address.MapToIPv4() : from.Address;
+        if (!Admit(fromIp0, from.Port)) return;
 
         var outIp = ipIdx; var outPort = portIdx;
         if (changeIp)
@@ -176,9 +220,8 @@ public sealed class BuiltinStunServer : BackgroundService
             _log.LogInformation("STUN-POST from={From} change={Change} {Context}", key,
                 (changeIp ? "ip" : "") + (changePort ? "port" : "") is var pc && pc.Length > 0 ? pc : "none", ctx);
         }
-        if (_mm.VerboseLog || !_seen.TryGetValue(key, out var last) || (now - last).TotalSeconds > 60)
+        if (NoteSeen(key, now) || _mm.VerboseLog)
         {
-            _seen[key] = now;
             _log.LogInformation("NET stun from={From} via={Via} change={Change} -> reply from {OIp}:{OPort}",
                 key, $"{(ipIdx == 1 ? _advertised1 : _advertised0)}:{(portIdx == 1 ? _port1 : _port0)}",
                 (changeIp ? "ip" : "") + (changePort ? "port" : "") is var c && c.Length > 0 ? c : "none",

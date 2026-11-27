@@ -135,6 +135,9 @@ public sealed class SecurityGuardMiddleware
             {
                 context.Items[ServerInfinite.Matchmaking.TagCaller.ItemKey] = new ServerInfinite.Matchmaking.TagCaller(null);
             }
+            // [2026-11-24 security audit H1] a card proof signs the body: hash it here (small bodies only) and rewind
+            if (context.Request.Headers.ContainsKey(ServerInfinite.Matchmaking.PilotProof.Header))
+                await HashBodyForProof(context);
         }
 
         var limiter = isTag ? _tagLimiter : NetworkAccess.IsMatchPath(path) ? _matchLimiter
@@ -156,6 +159,23 @@ public sealed class SecurityGuardMiddleware
         }
 
         await _next(context);
+    }
+
+    internal static async Task HashBodyForProof(HttpContext context)
+    {
+        var req = context.Request;
+        if (req.ContentLength is { } cl && cl > ServerInfinite.Matchmaking.PilotProof.MaxBodyBytes) return;
+        req.EnableBuffering(ServerInfinite.Matchmaking.PilotProof.MaxBodyBytes);
+        using var ms = new MemoryStream();
+        var buf = new byte[16 * 1024];
+        int n;
+        while ((n = await req.Body.ReadAsync(buf, context.RequestAborted)) > 0)
+        {
+            if (ms.Length + n > ServerInfinite.Matchmaking.PilotProof.MaxBodyBytes) { req.Body.Position = 0; return; }
+            ms.Write(buf, 0, n);
+        }
+        req.Body.Position = 0;
+        context.Items[ServerInfinite.Matchmaking.PilotProof.BodyHashItem] = ServerInfinite.Matchmaking.PilotProof.BodyHash(ms.GetBuffer().AsSpan(0, (int)ms.Length));
     }
 
     private void Refuse(HttpContext context, int status, IPAddress? ip, string why, double now)

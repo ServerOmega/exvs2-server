@@ -54,6 +54,15 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
         public long PendingSeconds { get; set; } = 25 * 3600;
         /// <summary>Decided (match, player) keys are remembered this long, so a retried claim or verdict is a no-op.</summary>
         public long DecidedKeepSeconds { get; set; } = 14 * 86400;
+        /// <summary>[2026-11-24 security audit M2] Class / grade / rate on the boards move only with confirmed matches:
+        /// up by at most <see cref="MaxLevelStepPerMatch"/> class steps and <see cref="MaxRateStepPerMatch"/> rate per
+        /// confirmed match since the last accepted value (down at any time). false = the card's own numbers, as before.</summary>
+        public bool RankFromConfirmed { get; set; } = true;
+        /// <summary>One class step = one grade inside a class (10 grades per class, 4 classes).</summary>
+        public int MaxLevelStepPerMatch { get; set; } = 5;
+        public float MaxRateStepPerMatch { get; set; } = 100;
+        /// <summary>Where a card that first shows up after this change starts (a new card's class rate).</summary>
+        public float StartRate { get; set; } = 1500;
     }
 
     private sealed class Account
@@ -72,6 +81,13 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
         public uint Wl { get; set; }
         /// <summary>Class / grade / rate / top suit as last shown with no match pending.</summary>
         public LeaderboardStats? Clean { get; set; }
+        /// <summary>[2026-11-24 security audit M2] Class / grade / rate accepted from confirmed matches, and the confirmed
+        /// match count (Cw + Cl) when it was accepted.</summary>
+        public LeaderboardStats? R { get; set; }
+        public uint Rn { get; set; }
+        /// <summary>[2026-11-24 security audit M2] Made after the rank rule existed: starts from a new card's rank
+        /// instead of being grandfathered.</summary>
+        public bool T { get; set; }
         [JsonIgnore] public int Pending;
     }
 
@@ -179,6 +195,7 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
                 var a = Get(s, k, b, create: true);
                 if (a is null) break;
                 a.Bw = st.Wins; a.Bl = st.Losses; a.Clean = CleanOf(st);
+                a.R = CleanOf(st); a.Rn = 0;   // baseline rank too: nothing moves at switch-on
                 n++;
             }
             _st.ActivatedAt = Now();
@@ -263,7 +280,7 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
                 n++;
             }
             var pruned = Prune(now, force: false);
-            if (n > 0 || pruned) { Recount(); Save(); }
+            if (n > 0 || pruned || _rankDirty) { Recount(); Save(); }
         }
         return n;
     }
@@ -312,6 +329,7 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
             if (a is null || a.Pending == 0)
             {
                 shown = CleanOf(raw);
+                if (a != null && _opt.RankFromConfirmed) shown = RankOf(a, raw);
                 if (a != null) a.Clean = shown;
             }
             else shown = a.Clean;
@@ -323,13 +341,69 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
         }
     }
 
+    /// <summary>Linear class step: class 1 grade 10 = 1 ... class 4 grade 1 = 40 (grade 0 = bottom of its class).</summary>
+    internal static int LevelOf(uint classId, uint grade)
+    {
+        if (classId == 0) return 0;
+        var g = grade is >= 1 and <= 10 ? (int)grade : 10;
+        return ((int)Math.Min(classId, 4u) - 1) * 10 + (11 - g);
+    }
+
+    private static (uint ClassId, uint Grade) FromLevel(int level, uint rawGrade)
+    {
+        if (level <= 0) return (0, 0);
+        var c = (uint)((level - 1) / 10 + 1);
+        var g = (uint)(11 - ((level - 1) % 10 + 1));
+        return (c, rawGrade == 0 && g == 10 ? 0u : g);
+    }
+
+    /// <summary>[2026-11-24 security audit M2] The class / grade / rate the boards may show: the card's own numbers when
+    /// they are no higher than the last accepted ones plus what the confirmed matches since then allow.</summary>
+    private LeaderboardStats RankOf(Account a, LeaderboardStats raw)
+    {
+        var n = a.Cw + a.Cl;
+        if (a.R is null)
+        {
+            if (!a.T)
+            {
+                // grandfathered (on the boards before this rule): what the boards show today
+                a.R = a.Clean is { } c0 ? CleanOf(c0) : CleanOf(raw);
+                a.Rn = n;
+            }
+            else
+            {
+                a.R = new LeaderboardStats { ClassId = raw.ClassId == 0 ? 0u : 1u, Grade = raw.Grade == 0 ? 0u : 10u, Rate = Math.Min(raw.Rate, _opt.StartRate) };
+                a.Rn = 0;
+            }
+        }
+        var r = a.R;
+        if (raw.ClassId == 0 && r.ClassId != 0)   // the card didn't report a class: keep the accepted one, never reset it
+            return new LeaderboardStats { ClassId = r.ClassId, Grade = r.Grade, Rate = r.Rate, TopSuitId = raw.TopSuitId };
+        var steps = (int)Math.Min(n > a.Rn ? n - a.Rn : 0, 1000);
+        var lastLevel = LevelOf(r.ClassId, r.Grade);
+        var rawLevel = LevelOf(raw.ClassId, raw.Grade);
+        var level = Math.Min(rawLevel, lastLevel + steps * Math.Max(0, _opt.MaxLevelStepPerMatch));
+        var rate = Math.Min(raw.Rate, r.Rate + steps * Math.Max(0, _opt.MaxRateStepPerMatch));
+        var (cls, grade) = level == rawLevel ? (raw.ClassId, raw.Grade) : FromLevel(level, raw.Grade);
+        var shown = new LeaderboardStats { ClassId = cls, Grade = grade, Rate = rate, TopSuitId = raw.TopSuitId };
+        if (steps > 0 || level < lastLevel || rate < r.Rate)
+        {
+            a.R = new LeaderboardStats { ClassId = shown.ClassId, Grade = shown.Grade, Rate = shown.Rate };
+            a.Rn = n;
+            _rankDirty = true;
+        }
+        return shown;
+    }
+
+    private bool _rankDirty;
+
     private static LeaderboardStats CleanOf(LeaderboardStats s) => new() { ClassId = s.ClassId, Grade = s.Grade, Rate = s.Rate, TopSuitId = s.TopSuitId };
 
     private Account? Get(uint s, string k, string b, bool create)
     {
         if (_acct.TryGetValue((s, k, b), out var a)) return a;
         if (!create || _acct.Count >= MaxAccounts) return null;
-        a = new Account { S = s, K = k, B = b };
+        a = new Account { S = s, K = k, B = b, T = true };
         _acct[(s, k, b)] = a;
         _st.Accounts.Add(a);
         return a;
@@ -406,6 +480,7 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
 
     private void Save()
     {
+        _rankDirty = false;
         if (_path == null) return;
         try
         {

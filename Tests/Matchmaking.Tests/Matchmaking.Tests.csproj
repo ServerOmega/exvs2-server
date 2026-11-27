@@ -9,6 +9,8 @@
   <ItemGroup>
     <Compile Include="..\..\Server-Infinite\Matchmaking\*.cs" Exclude="..\..\Server-Infinite\Matchmaking\BuiltinStunServer.cs" Link="Matchmaking\%(Filename)%(Extension)" />
     <Compile Include="..\..\MasterServer\Protocol\RegionCodes.cs" Link="Matchmaking\RegionCodes.cs" />
+    <!-- [2026-11-24 security audit H1] Matchmaking/PilotProof.cs uses the card key helpers -->
+    <Compile Include="..\..\Server-Infinite\HubPass\HubPassCrypto.cs" Link="HubPass\HubPassCrypto.cs" />
     <Compile Include="..\..\Server-Infinite\PlayerList\GeoRegionLookup.cs" Link="PlayerList\GeoRegionLookup.cs" />
     <!-- exvs2-lobbies 2026-11-20 federation F2/F3: node logic, shared signing code, config (no ASP.NET hosting) -->
     <Compile Include="..\..\MasterServer\Protocol\FedIdentity.cs" Link="Federation\FedIdentity.cs" />

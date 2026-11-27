@@ -62,6 +62,16 @@ public class LeaderboardConfigurations
     /// player's own card server's word (the old behaviour for local matches).</summary>
     public bool RequireAllCabsConfirmLocal { get; set; } = true;
 
+    /// <summary>[2026-11-24 security audit M2] Matchmaker, with the confirm gate on: a card's class / grade / rate on the
+    /// boards move only with confirmed matches: up by at most <see cref="RankMaxClassStepsPerMatch"/> grades and
+    /// <see cref="RankMaxRatePerMatch"/> rate per confirmed match since the last accepted value (down at any time). Cards
+    /// already on the boards keep what they show today. false = the card's own numbers (the behaviour before).</summary>
+    public bool RankFromConfirmed { get; set; } = true;
+    public int RankMaxClassStepsPerMatch { get; set; } = 5;
+    public float RankMaxRatePerMatch { get; set; } = 100;
+    /// <summary>A card new to the boards starts at the lowest grade of class 1 and this rate (a new card's class rate).</summary>
+    public float RankStartRate { get; set; } = 1500;
+
     /// <summary>Matchmaker: hours a claimed match may wait for every cab (and, for a peer's room, for the host's verdict)
     /// before it is withheld as missing. 0 = Federation.MatchLog.ClaimWindowHours + 1.</summary>
     public double ConfirmPendingHours { get; set; } = 0;
