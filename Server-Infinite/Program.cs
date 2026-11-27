@@ -756,6 +756,11 @@ try
         config.Security.BindMatchNodesToSourceIp, config.Security.MaskNetworkInLog,
         config.OnlineTag.OpenCodeExpiryDays, config.OnlineTag.JoinedCodeExpiryDays);
     
+    // [2026-11-27 security] real source address behind the local HTTPS proxy (before logging and the guard)
+    app.UseTrustedProxy();
+    if (ServerInfinite.Middlewares.TrustedProxyMiddleware.Parse(config.Security.TrustedProxies).Count > 0)
+        Log.Information("Security: trusting X-Forwarded-For from {Count} local proxy address(es)", ServerInfinite.Middlewares.TrustedProxyMiddleware.Parse(config.Security.TrustedProxies).Count);
+
     app.UseSerilogRequestLogging(options =>
     {
         options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms, " +
