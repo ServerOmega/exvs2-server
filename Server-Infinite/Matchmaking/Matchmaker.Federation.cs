@@ -366,6 +366,7 @@ public sealed partial class Matchmaker
                 if (string.IsNullOrEmpty(t.TicketId) || t.TicketId.Length > 64 || !seen.Add(t.TicketId)) continue;
                 if (_remote.TryGetValue((home, t.TicketId), out var have))
                 {
+                    FillLanAddresses(have, t.Entry);   // [2026-11-27 security] LAN address sent once both sides share a public IP
                     have.Remote!.ExpiresAt = now + FedTicketTtl;
                     have.Remote.Conns = t.Conns;
                     if (t.Pubs is { } pubs) have.Remote.Pubs = pubs;
@@ -451,6 +452,74 @@ public sealed partial class Matchmaker
         }
         return accepted;
     }
+
+    /// <summary>[2026-11-27 security] Public addresses of the tickets <paramref name="home"/> sent us (normalized).</summary>
+    public HashSet<string> RemoteGlobalIps(string home)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (_gate)
+            foreach (var kv in _remote)
+                if (kv.Key.Home == home)
+                    foreach (var c in kv.Value.Clients)
+                        if (NetDiag.Norm(c.GlobalIpaddress) is { Length: > 0 } g && g != "0.0.0.0") set.Add(g);
+        return set;
+    }
+
+    /// <summary>[2026-11-27 security] A peer that first sent a ticket without LAN addresses sends them once a player of
+    /// ours shares the public IP: copy them into the ticket we hold (same node id; never overwrite a real address).</summary>
+    internal static void FillLanAddresses(Unit have, Request.EntryMatching? fresh)
+    {
+        if (fresh is null) return;
+        var incoming = new List<Client>();
+        if (fresh.Myclient != null) incoming.Add(fresh.Myclient);
+        incoming.AddRange(fresh.Groups.Where(g => g.Client != null).Select(g => g.Client!));
+        foreach (var c in have.Clients)
+        {
+            if (c is null || !IsNoLan(c)) continue;
+            var n = incoming.FirstOrDefault(x => x.NodeId == c.NodeId && x.NodeId != 0);
+            if (n is null || IsNoLan(n)) continue;
+            c.LocalIpaddress = n.LocalIpaddress;
+            c.LocalPort = n.LocalPort;
+        }
+    }
+
+    /// <summary>[2026-11-27 security] Home side of an offer: the LAN address of each of this ticket's players, so the host
+    /// can put it in the room roster (only for an actual room; ticket batches carry no LAN address unless needed).</summary>
+    public List<(uint Node, string Ip, uint Port)> LanOfExported(string ticketId)
+    {
+        lock (_gate)
+            return _exported.TryGetValue(ticketId, out var u)
+                ? u.Clients.Where(c => c != null && c.NodeId != 0 && !IsNoLan(c)).Select(c => (c.NodeId, c.LocalIpaddress, c.LocalPort)).ToList()
+                : new();
+    }
+
+    /// <summary>[2026-11-27 security] Host side: a home's offer answer gave its players' LAN addresses. Only that home's
+    /// own players (by node id) are filled, only where the ticket had none, only with an IP literal and a real port.</summary>
+    public int HostFillLan(string offerId, string home, IEnumerable<(uint Node, string Ip, uint Port)> lan)
+    {
+        var filled = 0;
+        lock (_gate)
+        {
+            if (!_proposals.TryGetValue(offerId, out var p)) return 0;
+            var mine = p.Remote.Where(u => u.Remote?.Home == home).SelectMany(u => u.Clients).Where(c => c != null).ToList();
+            foreach (var (node, ip, port) in lan.Take(4))
+            {
+                if (node == 0 || port is 0 or > 65535 || ip.Length > 45 || !System.Net.IPAddress.TryParse(ip, out var addr)
+                    || System.Net.IPAddress.Any.Equals(addr)) continue;
+                var targets = mine.Where(c => c.NodeId == node)
+                    .Concat(p.Clients.Select(rc => rc.Client).Where(c => c != null && c.NodeId == node && mine.Any(m => m.NodeId == node)))
+                    .Distinct(ReferenceEqualityComparer.Instance).Cast<Client>();
+                foreach (var c in targets)
+                {
+                    if (!IsNoLan(c)) continue;
+                    c.LocalIpaddress = addr.ToString(); c.LocalPort = port; filled++;
+                }
+            }
+        }
+        return filled;
+    }
+
+    internal static bool IsNoLan(Client c) => string.IsNullOrEmpty(c.LocalIpaddress) || c.LocalIpaddress == "0.0.0.0" || c.LocalPort == 0;
 
     /// <summary>A home said this ticket is gone or already matched: stop offering it (its next batch would drop it anyway).</summary>
     public void ForgetRemote(string home, string ticketId, string? offerId = null)
