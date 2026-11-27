@@ -587,6 +587,16 @@ try
         Enabled = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching.LogPostMatchTraffic
     });
     builder.Services.AddHostedService<ServerInfinite.Matchmaking.BuiltinStunServer>();
+    // [2026-11-27 plan §6] identity for signed replies (same file as the federation identity)
+    builder.Services.AddSingleton(sp =>
+    {
+        var c = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var f = c.Federation;
+        var keyPath = Path.IsPathRooted(f.IdentityKeyFile) ? f.IdentityKeyFile : Path.Combine(builder.Environment.ContentRootPath, f.IdentityKeyFile);
+        var ilog = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Identity");
+        return c.Security.SignResponses ? ServerInfinite.Middlewares.ResponseSigner.Load(keyPath, m => ilog.LogInformation("{Message}", m))
+            : new ServerInfinite.Middlewares.ResponseSigner(Exvs2.Master.Protocol.FedKey.Create());
+    });
     // exvs2-lobbies 2026-11-20 federation F2/F3 (docs/FEDERATION.md 13): signed peering + cross-server shared queues, off by default
     builder.Services.AddHttpClient("federation").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
     builder.Services.AddSingleton(sp =>
@@ -596,7 +606,8 @@ try
         var flog = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Federation");
         var keyPath = Path.IsPathRooted(f.IdentityKeyFile) ? f.IdentityKeyFile : Path.Combine(builder.Environment.ContentRootPath, f.IdentityKeyFile);
         // federation off: a throw-away key (nothing is signed or published, the API answers 404)
-        var key = f.Enabled ? ServerInfinite.Federation.FedIdentityFile.LoadOrCreate(keyPath, m => flog.LogInformation("{Message}", m)) : Exvs2.Master.Protocol.FedKey.Create();
+        // [2026-11-27 plan §6] signed replies use the same identity, so the file is kept even with federation off
+        var key = f.Enabled || c.Security.SignResponses ? ServerInfinite.Federation.FedIdentityFile.LoadOrCreate(keyPath, m => flog.LogInformation("{Message}", m)) : Exvs2.Master.Protocol.FedKey.Create();
         var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("federation");
         var mm = sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>();
         var bars = c.ConnectionFilter.Bars;
@@ -771,6 +782,8 @@ try
     
     // [2026-11-27 security] real source address behind the local HTTPS proxy (before logging and the guard)
     app.UseTrustedProxy();
+    // [2026-11-27 plan §6] signed replies (outermost after the proxy step, so refusals are signed too)
+    app.UseResponseSigning();
     if (ServerInfinite.Middlewares.TrustedProxyMiddleware.Parse(config.Security.TrustedProxies).Count > 0)
         Log.Information("Security: trusting X-Forwarded-For from {Count} local proxy address(es)", ServerInfinite.Middlewares.TrustedProxyMiddleware.Parse(config.Security.TrustedProxies).Count);
 
@@ -813,6 +826,12 @@ try
     app.UseMiddleware<ServerInfinite.Operator.SetupRedirectMiddleware>();
     app.UseBlazorFrameworkFiles();
 	app.MapControllers();
+    // [2026-11-27 plan §6] the key Clients pin: a self-signed descriptor (plus the rotation proof after a rotation)
+    app.MapGet("/match/identity", (ServerInfinite.Middlewares.ResponseSigner signer, HttpContext h) =>
+    {
+        h.Response.Headers.CacheControl = "no-store";
+        return Results.Text(signer.Descriptor(DateTimeOffset.UtcNow).ToJsonString(), "application/json; charset=utf-8");
+    });
     app.UseStaticFiles();
     app.MapFallbackToFile("index.html");
     app.UseWhen(
