@@ -21,6 +21,9 @@ public class UploadReplayCommandHandler : IRequestHandler<UploadReplayCommand, s
     
     public async Task<string> Handle(UploadReplayCommand request, CancellationToken cancellationToken)
     {
+        // [2026-11-24 security audit M6] route values become a file name: safe characters only
+        if (!UploadSafety.IsId(request.PlayerId) || !UploadSafety.IsToken(request.ReplayTime))
+            throw new BadHttpRequestException("invalid replay upload name", StatusCodes.Status400BadRequest);
         var fileName = "0_" + request.ReplayTime + ".json";
         
         if (request.PlayerId == "0")
@@ -54,13 +57,11 @@ public class UploadReplayCommandHandler : IRequestHandler<UploadReplayCommand, s
 
     private async Task SaveUploadedReplay(UploadReplayCommand request, string fileName)
     {
-        using var ms = new MemoryStream(2048);
-        await request.HttpRequest.Body.CopyToAsync(ms);
-        var byteArray = ms.ToArray();
+        var byteArray = await UploadSafety.ReadBodyAsync(request.HttpRequest, UploadSafety.MaxReplayBytes, request.HttpRequest.HttpContext.RequestAborted);
 
-        var targetPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot/replay/" + fileName);
-        var folderPath = Path.GetDirectoryName(targetPath) ??
-                         throw new InvalidOperationException("Destination Folder is invalid");
+        var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "replay");
+        var targetPath = UploadSafety.PathInside(folderPath, fileName) ??
+                         throw new BadHttpRequestException("invalid replay upload name", StatusCodes.Status400BadRequest);
         Directory.CreateDirectory(folderPath);
 
         await using StreamWriter outputFile = new StreamWriter(targetPath);

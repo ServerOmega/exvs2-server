@@ -104,6 +104,41 @@ public class OnlineTagConfigurations
     /// </summary>
     public bool SharedSecretActsForKeyedCardServers { get; set; }
 
+    /// <summary>
+    /// [2026-11-24 security audit H1] Card proof on /tag calls (header X-Pilot-Proof, docs/TAG-KEYS.md "Card proof"):
+    /// <c>bind</c> (default): a Client that signs its requests with the card binds that pilot to the card; from then on
+    /// only that card may act for it (through any key). Pilots that never sent a proof keep the old rules, so older
+    /// Clients and other card servers see no change. <c>require</c>: also refuse untrusted keys without a server id
+    /// (exvs2-client) that act for a pilot without a proof; set it only after every Client on this matchmaker is
+    /// updated. <c>off</c>: ignore proofs and bindings (the behaviour before 2026-11-24).
+    /// </summary>
+    public string PilotProof { get; set; } = "bind";
+
+    /// <summary>[2026-11-24 security audit H1] Clock difference allowed on a card proof, in seconds.</summary>
+    public int PilotProofMaxSkewSeconds { get; set; } = 300;
+
+    /// <summary>[2026-11-24 security audit H1] Most pilots one card may be bound to (0 = no limit).</summary>
+    public int MaxPilotsPerCard { get; set; } = 4;
+
+    /// <summary>[2026-11-24 security audit H1] true (default): an untrusted key without a server id (exvs2-client) may
+    /// not act for a pilot whose wire prefix is a server id another card server uses here (its own key, or seen on
+    /// shared-secret calls). false = the old rule (first use only).</summary>
+    public bool ZeroIdKeysStayOutOfServerPrefixes { get; set; } = true;
+
+    /// <summary>[2026-11-24 security audit M3] Most pilots one untrusted key without a server id may hold (0 = no
+    /// limit). Keys with a server id are limited to their own prefix block already.</summary>
+    public int MaxPilotClaimsPerKey { get; set; } = 500;
+
+    /// <summary>[2026-11-24 security audit M3] Most pilot claims overall; idle ones (PilotClaimIdleDays) go first (0 = no limit).</summary>
+    public int MaxPilotClaims { get; set; } = 200_000;
+
+    /// <summary>[2026-11-24 security audit M3] Most live keys registered from one source address (0 = no limit).</summary>
+    public int MaxKeysPerSource { get; set; } = 20;
+
+    /// <summary>[2026-11-24 security audit M3] When MaxKeys is reached, keys without a server id that never acted after
+    /// registering and are older than this many days are forgotten to make room (0 = never).</summary>
+    public double PruneUnusedKeysDays { get; set; } = 14;
+
     /// <summary>[2026-11-22 tag keys] Defaults for a new invite code: uses (0 = unlimited) and days valid (0 = never expires).</summary>
     public int InviteDefaultUses { get; set; } = 1;
     public double InviteDefaultDays { get; set; } = 7;
