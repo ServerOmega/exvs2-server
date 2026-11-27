@@ -73,6 +73,7 @@
             "CrossWorldTeamRooms": false,
             "PairNeverCpu": true,
             "PairCpuFallbackSeconds": 0,
+            "PairPracticeDwellSeconds": 30,
             "PairSearchLog": true
         },
         "OnlineTag": {

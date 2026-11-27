@@ -5,8 +5,9 @@ using Xunit;
 namespace Matchmaking.Tests;
 
 // PairPracticeSearch (default off): after a pair forms, never fill a CPU stand-in room. The duo stays queued
-// (cabinets can sit in waiting practice with only the teammate) until a human team arrives. 4-human rooms still
-// form immediately. Solos are never placed with the pair. CrossWorldTeamRooms stays false.
+// (cabinets can sit in waiting practice with only the teammate) until a human team arrives. 4-human rooms from
+// leftover Find-a-Partner pairs wait PairPracticeDwellSeconds (default 30). Direct Team Up searches still
+// form a 4-human room immediately. Solos are never placed with the pair. CrossWorldTeamRooms stays false.
 public class PairPracticeSearchTests
 {
     private uint _node = 31000;
@@ -59,9 +60,13 @@ public class PairPracticeSearchTests
     [Fact]
     public void Default_is_off()
     {
-        Assert.False(new Matchmaker(3, true, 15, 1).PairPracticeSearch);
-        Assert.False(new ServerInfinite.Models.Config.OnlineMatchingConfigurations().PairPracticeSearch);
-        Assert.False(new ServerInfinite.Models.Config.OnlineMatchingConfigurations().CrossWorldTeamRooms);
+        var mm = new Matchmaker(3, true, 15, 1);
+        Assert.False(mm.PairPracticeSearch);
+        Assert.Equal(30, mm.PairPracticeDwellSeconds);
+        var cfg = new ServerInfinite.Models.Config.OnlineMatchingConfigurations();
+        Assert.False(cfg.PairPracticeSearch);
+        Assert.Equal(30, cfg.PairPracticeDwellSeconds);
+        Assert.False(cfg.CrossWorldTeamRooms);
     }
 
     [Fact]

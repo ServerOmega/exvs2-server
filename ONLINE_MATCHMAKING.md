@@ -64,6 +64,8 @@
   "CrossWorldTeamRooms": false,// experimental: class/free pair vs two solos in the linked world; untested in-game
   "PairNeverCpu": false,       // test only: never send a waiting pair a CPU room (game still cancels at ~30 s)
   "PairCpuFallbackSeconds": -1,
+  "PairPracticeSearch": false, // leftover Find-a-Partner pair: no CPU fill, wait for a human team
+  "PairPracticeDwellSeconds": 30, // with the above: hold the 4-human room until both leftover pairs have had this many seconds of practice (0 = no hold)
   "TeamUpCancelGraceSeconds": 30, // early CancelMatching from a results-screen Team Up pair is ignored; the same pair can resume that search
   "PairCancelQuarantineSeconds": 180, // after a pair cancel, hold those cabs out of human rooms until a clean restart or this many seconds
   "StaleAfterSeconds": 20,     // drop a waiting cabinet that stopped polling (min 3 x poll interval)
@@ -475,6 +477,31 @@ free-team 19) for some regroup waiting, but a class pair and two class solos sti
 unless `CrossWorldTeamRooms` is on. That option is **experimental, off, and untested with the game**.
 Workaround: use **Mix Match** for a night of pairs and solos together, or have the two solos also pair up so
 both teams are in the team queue.
+
+### PairPracticeSearch leftover practice (off) and PairPracticeDwellSeconds
+
+`PairPracticeSearch` (default **false**) keeps a leftover Find-a-Partner pair queued after the 2-player room,
+with no CPU fill, until another human team arrives (solos are never placed with the pair;
+`CrossWorldTeamRooms` stays false). `PairPracticeDwellSeconds` (default **30**, 0 = off) holds the 4-human
+class-team room until **both** leftover pairs have had that many seconds of leftover practice, measured from
+the 2-player room fetch (or the 2-player room start if nobody has fetched it). CheckMatching answers WAIT
+until then.
+
+Cabinet test 2026-11-26 10:37 PT (all four cabs on one home, no hook): both leftover pairs re-entered
+class-team together 14 s after the 2-player rooms, before practice had loaded. The matchmaker committed the
+4-human room immediately; only the two pair leaders were still polling, so the partners never received it.
+18 s later both pairs re-entered out of that still-loading room and a second 4-human room was created. The
+game's ~25–28 s partner timer then showed partner-lost and every cab went to a black screen. The 2026-11-25
+12:17 PT session worked because only one leftover pair was in the queue, so it waited in practice (~90 s)
+until a 4-player class match was offered.
+
+With the dwell on, two leftover pairs that re-enter together at 14 s stay in WAIT until 30 s of leftover
+practice have elapsed, and a class-team re-entry out of a 4-human room that is still loading (younger than
+the dwell, or a local leader has not fetched it) is rejected: the pair stays in that room and no replacement
+is created. EntryMatching and CheckMatching never return a torn-down or already-ended room. When the same
+cabinets IssueNodeId or enter again, leftover rooms with no live unit are closed. Direct results-screen
+Team Up searches that never had a 2-player pair room still form a 4-human room immediately. Stats and
+leaderboards are unchanged.
 
 ### PairNeverCpu test (off)
 `PairNeverCpu` (and `PairCpuFallbackSeconds=0`) was a test: never answer a waiting pair with a CPU room, and

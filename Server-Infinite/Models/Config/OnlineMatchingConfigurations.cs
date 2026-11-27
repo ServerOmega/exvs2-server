@@ -145,11 +145,25 @@ public class OnlineMatchingConfigurations
     /// <summary>
     /// After a pair forms: never fill a CPU stand-in room; keep the duo queued (cabinets can sit in waiting practice
     /// with only the teammate) until a human team arrives. Off by default. When on, overrides ContinuePairMode=VsCpu /
-    /// Cancel and ignores PairHoldMaxSeconds. 4-human rooms still form immediately. Solos are never placed with the
-    /// pair. CrossWorldTeamRooms is unchanged (keep false). The game's ~28 s pair timer can still end in partner-lost
-    /// and a black screen until a hook keeps waiting practice alive.
+    /// Cancel and ignores PairHoldMaxSeconds. 4-human rooms from leftover Find-a-Partner pairs wait
+    /// PairPracticeDwellSeconds before they form (default 30). Direct Team Up searches with no prior 2-player
+    /// room still form a 4-human room immediately. Solos are never placed with the pair. CrossWorldTeamRooms is
+    /// unchanged (keep false). The game's ~28 s pair timer can still end in partner-lost and a black screen
+    /// until a hook keeps waiting practice alive.
     /// </summary>
     public bool PairPracticeSearch { get; set; } = false;
+    /// <summary>
+    /// With PairPracticeSearch: hold a 4-human class-team room for leftover Find-a-Partner pairs until each
+    /// pair has had this many seconds of leftover practice, measured from the 2-player room fetch (else the
+    /// 2-player room start). CheckMatching answers WAIT until then. Default 30. 0 = form the 4-human room
+    /// as soon as two leftover pairs are queued (2026-11-26 10:37 PT: both pairs re-entered at 14 s while
+    /// practice was still loading, only the leaders received the match, then a replacement room was created
+    /// and every cab hit partner-lost / a black screen). The same window rejects a class-team re-entry out
+    /// of a 4-human room that is still loading (the pair stays in that room; no replacement is created).
+    /// Ended rooms are never returned from EntryMatching or CheckMatching. Direct Team Up searches are
+    /// unchanged. Pairs never face solos and never get CPU fill. CrossWorldTeamRooms stays false.
+    /// </summary>
+    public double PairPracticeDwellSeconds { get; set; } = 30;
     /// <summary>
     /// Off by default. In the room list sent to a cabinet, every other player behind the same public IP gets their LAN
     /// ip:port in the public-address fields. Players behind other public IPs are unchanged, and normal matches dial the

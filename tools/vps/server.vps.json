@@ -64,6 +64,7 @@
             "CrossWorldTeamRooms":  false,
             "PairNeverCpu":  false,
             "PairCpuFallbackSeconds":  -1,
+            "PairPracticeDwellSeconds": 30,
             "PairSearchLog":  false,
             "RematchCooldownSeconds":  30,
             "LogRoomEnd":  true,
