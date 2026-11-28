@@ -249,7 +249,8 @@ public sealed record PlayerListReply(
     [property: JsonPropertyName("cacheSeconds")] int CacheSeconds,
     [property: JsonPropertyName("players")] IReadOnlyList<PlayerListRow> Players,
     [property: JsonPropertyName("truncated"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Truncated = false,
-    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null)
+    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null,
+    [property: JsonPropertyName("searchingClassPartner")] int SearchingClassPartner = 0)
 {
     /// <summary>[2026-12-08 presence] Today's public custom rooms kept by this server (no codes), so a Client can list and join
     /// them. Null when the server has none or rooms are off. Older Clients ignore it.</summary>
@@ -658,7 +659,7 @@ public sealed class PlayerPresenceStore
         IReadOnlyList<PlayerRoomRow>? pub = null;
         try { pub = PublicRooms?.Invoke(); } catch (Exception) { pub = null; }
         return new PlayerListReply(MatchmakerStatus.ServiceName, version, counts.Online, counts.Searching,
-            counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated, region)
+            counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated, region, counts.SearchingClassPartner)
         { PublicRooms = pub is { Count: > 0 } ? pub : null, InCustom = inCustom, AtMenu = atMenu };
     }
 

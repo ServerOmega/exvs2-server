@@ -3120,7 +3120,7 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>[exvs2-lobbies 2026-11-16] Totals for the public GET /status (no ids of any kind).</summary>
-    public readonly record struct StatusCounts(int Online, int Searching, int InMatch, int Matches);
+    public readonly record struct StatusCounts(int Online, int Searching, int InMatch, int Matches, int SearchingClassPartner = 0);
 
     private static string StatusKey(Client c) =>
         (string.IsNullOrEmpty(c.PcbSerial) ? "node:" + c.NodeId : c.PcbSerial) + "|" + NetDiag.Norm(c.GlobalIpaddress);
@@ -3308,8 +3308,10 @@ public sealed partial class Matchmaker
     /// [exvs2-lobbies 2026-11-16] Cabinet totals for GET /status. Searching = human cabinets in the queue right now;
     /// in match = cabinets placed in a room within <paramref name="inMatchWindow"/> seconds that have not searched
     /// again; online = cabinets that searched, polled or were matched within <paramref name="onlineWindow"/> seconds
-    /// (plus the two above). Matches = rooms with at least one cabinet still counted in match. Estimates: a cabinet
-    /// in menus or practice does not talk to the matchmaker.
+    /// (plus the two above). Matches = rooms with at least one cabinet still counted in match.
+    /// SearchingClassPartner = human cabinets in the Class (ranked) partner-recruit queue (world 22, in-game Find a
+    /// partner in Class match); they are also in Searching. Estimates: a cabinet in menus or practice does not talk
+    /// to the matchmaker.
     /// </summary>
     public StatusCounts GetStatusCounts(double now, double onlineWindow = 600, double inMatchWindow = 480)
     {
@@ -3317,9 +3319,14 @@ public sealed partial class Matchmaker
         {
             Sweep(now);
             var searching = new HashSet<string>();
+            var classPartner = 0;
             foreach (var u in _queue)
                 if (u.Room == null)
-                    foreach (var c in u.Humans) searching.Add(StatusKey(c));
+                    foreach (var c in u.Humans)
+                    {
+                        searching.Add(StatusKey(c));
+                        if (u.World == RankedRecruitWorld) classPartner++;
+                    }
             StatusPrune(now, searching);
             foreach (var k in _statusInMatch.Where(kv => now - kv.Value.At > inMatchWindow).Select(kv => kv.Key).ToList())
                 _statusInMatch.Remove(k);
@@ -3332,7 +3339,7 @@ public sealed partial class Matchmaker
             foreach (var kv in _statusSeen)
                 if (now - kv.Value <= onlineWindow) online.Add(kv.Key);
             foreach (var kv in inMatch) online.Add(kv.Key);
-            return new StatusCounts(online.Count, searching.Count, inMatch.Count, inMatch.Select(kv => kv.Value.Room).Distinct().Count());
+            return new StatusCounts(online.Count, searching.Count, inMatch.Count, inMatch.Select(kv => kv.Value.Room).Distinct().Count(), classPartner);
         }
     }
 

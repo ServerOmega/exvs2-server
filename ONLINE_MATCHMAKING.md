@@ -1150,11 +1150,13 @@ who have a card in (reported by their card server) or who are searching / in a m
 `GET /status` on the matchmaker returns totals only, for launchers and status pages:
 
 ```json
-{"service":"exvs2-matchmaking","version":"0.6.0-dev","online":16,"searching":14,"inMatch":2,"matches":1,
- "updatedAt":"2026-11-17T00:06:39Z","cacheSeconds":5}
+{"service":"exvs2-matchmaking","version":"0.6.0-dev","online":16,"searching":14,"searchingClassPartner":2,
+ "inMatch":2,"matches":1,"updatedAt":"2026-11-17T00:06:39Z","cacheSeconds":5}
 ```
 
-* `searching`: human cabinets in the queue now. `inMatch`: cabinets placed in a room in the last
+* `searching`: human cabinets in the queue now. `searchingClassPartner`: of those, human cabinets in the Class
+  (ranked) partner-recruit queue (world 22, in-game Find a partner in Class match). Older matchmakers omit the field.
+  `inMatch`: cabinets placed in a room in the last
   `InMatchWindowSeconds` (480) that have not searched again. `matches`: rooms with at least one of those cabinets.
   `online`: cabinets that searched, polled or were matched in the last `OnlineWindowSeconds` (600), plus the two
   above. A cabinet is counted by pcb serial + public IP, so a restart on a new node id is not counted twice.
