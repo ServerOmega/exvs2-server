@@ -97,6 +97,10 @@ public static class NetworkAccess
     /// must carry a valid peer signature; the source address plays no part in authentication.</summary>
     public static bool IsFederationPath(string? path) => Under(path, "/fed/v1");
 
+    /// <summary>[2026-12-06 combined board] Exactly /fed/v1/board (signed by a master; Leaderboard.ShareWithMasters).</summary>
+    public static bool IsBoardFeedPath(string? path) =>
+        string.Equals(path, "/fed/v1/board", StringComparison.OrdinalIgnoreCase) || string.Equals(path, "/fed/v1/board/", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>[2026-11-20 card sign-in] Exactly /hub/pass and /hub/pass-key (HubPass.Enabled).</summary>
     public static bool IsHubPassPath(string? path) =>
         string.Equals(path, "/hub/pass", StringComparison.OrdinalIgnoreCase) || string.Equals(path, "/hub/pass-key", StringComparison.OrdinalIgnoreCase);
@@ -110,14 +114,15 @@ public static class NetworkAccess
 
     /// <summary>Whether a request from <paramref name="ip"/> to <paramref name="path"/> may be served at all.</summary>
     public static bool IsAllowed(AccessMode mode, string? path, IPAddress? ip, IReadOnlyList<IPNetwork>? extra = null,
-        bool publicLeaderboard = false, bool publicStatus = false, bool publicPlayerList = false, bool publicFederation = false, bool publicHubPass = false)
+        bool publicLeaderboard = false, bool publicStatus = false, bool publicPlayerList = false, bool publicFederation = false, bool publicHubPass = false, bool publicBoardFeed = false)
     {
         if (mode == AccessMode.Open) return true;
         if (IsLan(ip, extra)) return true;
         return mode == AccessMode.PublicMatchmaker &&
                (IsMatchPath(path) || IsTagPath(path) || (publicLeaderboard && IsLeaderboardPath(path)) ||
                 (publicStatus && IsStatusPath(path)) || (publicPlayerList && IsPlayersPath(path)) ||
-                (publicFederation && IsFederationPath(path)) || (publicHubPass && IsHubPassPath(path)));
+                (publicFederation && IsFederationPath(path)) || (publicHubPass && IsHubPassPath(path)) ||
+                (publicBoardFeed && IsBoardFeedPath(path)));
     }
 
     /// <summary>

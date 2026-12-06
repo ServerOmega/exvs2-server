@@ -1,7 +1,7 @@
-# Combined community board (design and first pieces)
+# Combined community board
 
-One board for every server on a master list, one row per player. Status: **design, with the merge rule and the matchmaker
-feed rows built and tested; the signed feed endpoint, the master's pull loop and the public master endpoint are not wired yet.**
+One board for every server on a master list, one row per player. Status: **built and tested** (unit tests on both sides and a
+local end-to-end run with one master and three real matchmakers; see "As built"). Not deployed yet.
 
 ## What players see
 
@@ -82,12 +82,27 @@ Built here:
   and `Reported`, hidden players with no name, never the key. Tests: `CombinedBoardFeedTests`.
 - `MasterServer/Boards/CombinedBoard.cs`: the merge, pure and tested (`CombinedBoardTests`).
 
-To wire (not done):
+As built (2026-12-06):
 
-- Matchmaker `GET /fed/v1/board?board=` answering a request signed by a master it trusts (`FedSigning`, audience = the matchmaker's
-  server id), body `{ "board": "...", "rows": [ { "pid", "name", "hidden", "confirmed": {...}, "reported": {...} } ] }`, only when
-  `Leaderboard.Enabled` and a new `Leaderboard.ShareWithMasters` (default on) are set.
-- Master: pull every verified server's feed each 60 s (stagger, 3 s timeout, keep the last good feed up to 15 min), merge, cache.
-- Master `GET /api/v1/leaderboard/{board}?limit=` (public, rate limited like `/api/v1/servers`): the merged page
-  (`CombinedBoard.Page`) plus `servers: { listed, answered, skipped: [names] }` and `service: "exvs2-master"`.
-- Client: ask the master's endpoint first for the All servers board, fall back to the per-server public boards.
+- Matchmaker `GET /fed/v1/board?board=class-solo|class-team|mix` (`Matchmaking/MasterBoardFeed.cs`, `MasterBoardFeedController`).
+  The request is signed by the master with the per-server key it issued for heartbeats (`MasterSigning`: `X-Master-Server`,
+  `-Timestamp`, `-Nonce`, `-Signature` over `GET` + path and query + empty body). The matchmaker accepts any key in its
+  `master_server*.key` files, within 60 s of its clock, each nonce once; every refusal is the same `401 {"error":"unauthorized"}`.
+  A heartbeat signature can't be replayed here (other method and path). Body: `{ service:"exvs2-matchmaking", v:1, board,
+  generatedAt, rows:[{ pid, name (null when hidden), hidden, confirmed:{wins,losses,classId,grade,rate,topSuitId}, reported:{...} }] }`.
+  On only with `Leaderboard.Enabled`, `Leaderboard.ShareWithMasters` (new, default on) and `MasterServer.Enabled`; otherwise 404.
+  In PublicMatchmaker mode the exact path `/fed/v1/board` is opened to the internet by the same condition
+  (`NetworkAccess.IsBoardFeedPath`), independent of `Federation.Enabled`, and uses the federation per-IP bucket.
+- Master `Boards/BoardAggregator.cs`: every `Master:BoardPullSeconds` (60) pulls each listed, verified server with an enabled key
+  (8 s timeout, 8 MB cap, 4 at a time), keeps each server's last good answer for `BoardKeepSeconds` (900), merges with
+  `CombinedBoard.Merge` and caches the three boards.
+- Master `GET /api/v1/leaderboard/{board}?limit=` (public; the list's per-IP limit; `Cache-Control: max-age=30`): the merged page
+  plus `servers:{listed, answered, skipped:[names]}` and `service:"exvs2-master"`. 503 until the first answer, 404 when
+  `Master:CombinedBoard` is off. Details: docs/MASTER-SERVER.md "2026-12-06".
+- Client (exvs2-client `feature/combined-community-board`): asks the master's endpoint first, falls back to the servers'
+  own public boards (one row per server).
+
+Limits worth knowing: only servers that heartbeat to the master are pulled (servers relayed from a peer master are not; that
+master merges its own). The master needs `VerifyEndpoints` on (the default) for a server to count as verified. A server that lies
+about its own players can still inflate those players' rows (capped at 10M and by its own rows); it can't touch another
+server's players because a player id is only known to servers that hold that card's board key.

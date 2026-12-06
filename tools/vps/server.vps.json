@@ -94,6 +94,7 @@
             "PublicPage":  true,
             "PublicRequestsPerMinute":  60,
             "PublicBurst":  20,
+            "ShareWithMasters":  true,
             "MinSubmitIntervalSeconds":  20,
             "MaxSubmitBytes":  524288,
             "EntryExpiryDays":  60

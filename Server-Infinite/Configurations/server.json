@@ -152,7 +152,8 @@
       "RegionName": "",
       "MinMatches": 5,
       "MaxRows": 100,
-      "PublicPage": true
+      "PublicPage": true,
+      "ShareWithMasters": true
     },
     "Status": {
       "PublicStatus": true,

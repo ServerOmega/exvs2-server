@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Exvs2.Master.Auth;
+using Exvs2.Master.Boards;
 using Exvs2.Master.Protocol;
 using Exvs2.Master.Registry;
 using Microsoft.Extensions.Options;
@@ -109,6 +110,29 @@ public static class MasterApi
             if (e is null && reg.FindRelayed(id) is { } relayed && (!o.RequireVerified || relayed.Verified)) return Results.Json(ServerRegistry.ToPublic(relayed), Json);   // [fed-release]
             if (e is null || !e.Data.Listed || reg.IsStale(e) || keys.Find(id)?.Enabled != true || (o.RequireVerified && !e.Verified)) return Results.NotFound();
             return Results.Json(ServerRegistry.ToPublic(e), Json);
+        });
+
+        // ---------- [2026-12-06 combined board] the merged "All servers" board: one row per player, no ids ----------
+        app.MapGet("/api/v1/leaderboard/{board}", (HttpContext h, string board, BoardAggregator agg, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
+        {
+            var o = opt.CurrentValue;
+            h.Response.Headers.AccessControlAllowOrigin = "*";
+            if (!o.CombinedBoard) return Results.NotFound();
+            if (!lim.List.TryTake(ClientAddress(h, o))) { h.Response.Headers.RetryAfter = "10"; return Results.StatusCode(429); }
+            if (Array.IndexOf(BoardAggregator.Boards, board) < 0) return Results.NotFound();
+            var snap = agg.Current;
+            if (snap is null || !snap.Pages.TryGetValue(board, out var page))
+                return Results.Json(new { error = "The combined board isn't ready yet." }, Json, statusCode: 503);
+            var limit = int.TryParse(h.Request.Query["limit"], out var li) ? Math.Clamp(li, 1, 1000) : 100;
+            h.Response.Headers.CacheControl = "public, max-age=30";
+            return Results.Json(new
+            {
+                service = MasterSigning.ServiceName, board = page.Board, minMatches = page.MinMatches, ranked = page.Ranked, updatedUtc = snap.UpdatedUtc,
+                rows = page.Rows.Take(limit),
+                showProvisional = o.BoardShowProvisional, provisionalCount = page.ProvisionalCount,
+                provisional = o.BoardShowProvisional ? page.Provisional.Take(limit) : Array.Empty<CombinedBoard.Row>(),
+                servers = new { listed = snap.Servers.Listed, answered = snap.Servers.Answered, skipped = snap.Servers.Skipped },
+            }, Json);
         });
 
         // ---------- [2026-11-20 F3] self-signed server descriptors (own heartbeats + gossip) ----------

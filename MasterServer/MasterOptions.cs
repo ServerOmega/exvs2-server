@@ -49,6 +49,20 @@ public sealed class MasterOptions
     /// while the peer saw it recently or this master's own /status check of it succeeds (VerifyEndpoints).</summary>
     public bool RelayPeerLists { get; set; } = true;
 
+    /// <summary>[2026-12-06 combined board] Pull each verified, listed server's signed board (GET /fed/v1/board) and serve the
+    /// merged "All servers" board at GET /api/v1/leaderboard/{board} (docs/COMBINED-BOARD.md). Off: that path answers 404.</summary>
+    public bool CombinedBoard { get; set; } = true;
+    public int BoardPullSeconds { get; set; } = 60;
+    /// <summary>A server that stops answering keeps its last good board in the merge this long, then it is skipped.</summary>
+    public int BoardKeepSeconds { get; set; } = 900;
+    public int BoardTimeoutMs { get; set; } = 8000;
+    public int BoardMaxBytes { get; set; } = 8_000_000;
+    /// <summary>Ranked from this many merged matches (the same rule a single matchmaker uses).</summary>
+    public int BoardMinMatches { get; set; } = 5;
+    public int BoardMaxRows { get; set; } = 200;
+    /// <summary>Also publish the players under the minimum (named "provisional" in the reply).</summary>
+    public bool BoardShowProvisional { get; set; }
+
     public string KeysPath => Path.Combine(Path.GetFullPath(DataDir), "keys.json");
     public string OperatorPath => Path.Combine(Path.GetFullPath(DataDir), "operator.json");
 }

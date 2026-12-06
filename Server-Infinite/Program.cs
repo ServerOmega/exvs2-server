@@ -581,6 +581,23 @@ try
         sp.GetRequiredService<IHttpClientFactory>().CreateClient("master"), builder.Environment.ContentRootPath,
         sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterPublisher>>()));
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>());
+    // exvs2-lobbies 2026-12-06 combined board: signed GET /fed/v1/board for a master this server publishes to
+    // (Leaderboard.ShareWithMasters). The master signs with the key it issued for heartbeats; every master key file is accepted.
+    builder.Services.AddSingleton(sp =>
+    {
+        var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var baseDir = builder.Environment.ContentRootPath;
+        return new ServerInfinite.Matchmaking.MasterBoardFeed(
+            sp.GetRequiredService<ServerInfinite.Matchmaking.LeaderboardStore>(),
+            () =>
+            {
+                var list = new List<(string Id, byte[] Key)>();
+                foreach (var t in ServerInfinite.MasterList.MasterPublisher.Targets(cfg.MasterServer))
+                    if (ServerInfinite.MasterList.MasterPublisher.ReadCredential(baseDir, t.KeyFile, out var cred) is null && cred is { } c) list.Add(c);
+                return list;
+            },
+            () => cfg.Leaderboard.Enabled && cfg.Leaderboard.ShareWithMasters && cfg.MasterServer.Enabled);
+    });
     builder.Services.AddSingleton(sp => new ServerInfinite.MasterList.MasterServerService(
         sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<ServerInfinite.MasterList.IMasterHeartbeatSource>(),
         sp.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>(), builder.Environment.ContentRootPath,

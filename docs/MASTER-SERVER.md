@@ -206,3 +206,28 @@ heartbeats to is down.
 - A server registered here wins over a relayed copy (same endpoint). `RequireVerified` applies to relayed rows by
   this master's own check.
 - For a full mesh give each master the others in `GossipPeers` (rows also travel one master further).
+
+## 2026-12-06: the combined "All servers" board (`Master:CombinedBoard`, default on)
+
+Design and merge rules: docs/COMBINED-BOARD.md. In short, every `BoardPullSeconds` (60) the master asks each server it lists
+and has verified for its signed board and merges them: one row per player however many servers they played on.
+
+- **Pull.** `GET {endpoint}/fed/v1/board?board=class-solo|class-team|mix`, signed like a heartbeat (same per-server key,
+  `GET` + path and query + empty body), so only a master the server publishes to can read it. The server answers 404 when
+  its `Leaderboard.ShareWithMasters` is off (it is then skipped), 401 for anything unsigned, stale, replayed or signed
+  for another path. One server being down or slow never blocks the rest (8 s timeout, 8 MB cap, 4 at a time).
+- **Which servers.** Only servers that heartbeat to this master, are listed, have an enabled key and passed the endpoint
+  check (`Verified`). Servers relayed from a peer master are not pulled (this master has no key for them); each master
+  merges its own servers.
+- **Stale feeds.** A server that stops answering keeps its last good board in the merge for `BoardKeepSeconds` (900), then
+  it is skipped until it answers again.
+- **Serve.** `GET /api/v1/leaderboard/{class-solo|class-team|mix}?limit=` (public, same per-IP limit as the list, CORS `*`,
+  `Cache-Control: max-age=30`): `{service:"exvs2-master", board, minMatches, ranked, updatedUtc, rows[], showProvisional,
+  provisionalCount, provisional[], servers:{listed, answered, skipped[names]}}`. A row is `{rank, name (null when hidden),
+  hidden, classId, grade, rate, wins, losses, matches, winRate, topSuitId}`: no player id, card key or pilot id of any kind.
+  503 until the first pass has an answer (the Client then falls back to the servers' own public boards); 404 when off.
+- **Settings** (`Master:` section): `CombinedBoard` (true), `BoardPullSeconds` (60), `BoardKeepSeconds` (900),
+  `BoardTimeoutMs` (8000), `BoardMaxBytes` (8000000), `BoardMinMatches` (5, applied to the merged totals), `BoardMaxRows`
+  (200), `BoardShowProvisional` (false).
+- The pull uses the same address rules as the endpoint check: no redirects, and no private addresses unless
+  `AllowPrivateEndpoints`.

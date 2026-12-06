@@ -116,6 +116,12 @@ public class LeaderboardConfigurations
     public double MaxClockSkewMinutes { get; set; } = 10;
     public double MaxSnapshotAgeHours { get; set; } = 24;
 
+    /// <summary>[2026-12-06 combined board] Matchmaker: answer the signed GET /fed/v1/board from a master this server publishes
+    /// to, so the master can merge this board with the other servers' into one "All servers" board with one row per player
+    /// (docs/COMBINED-BOARD.md). Rows carry a one-way player id and the board's numbers, never a card key or id. Off: that
+    /// path answers 404 and the server stays out of the combined board. Needs <c>MasterServer</c> publishing.</summary>
+    public bool ShareWithMasters { get; set; } = true;
+
     /// <summary>Matchmaker: serve the read-only page /leaderboard and its JSON /leaderboard/data to anyone (also from
     /// the internet when Security.AccessMode is PublicMatchmaker). false = boards only via /tag (card servers).</summary>
     public bool PublicPage { get; set; } = true;

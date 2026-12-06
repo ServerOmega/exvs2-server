@@ -721,6 +721,7 @@ snapshots and shows the boards.
 | matchmaker | `MinMatches` / `MaxRows` | 5 / 100 | ranking threshold / rows per board |
 | matchmaker | `PublicPage` | true | serve `/leaderboard` (internet in PublicMatchmaker mode) |
 | matchmaker | `PublicRequestsPerMinute` / `PublicBurst` | 60 / 20 | per-IP limit for `/leaderboard` |
+| matchmaker | `ShareWithMasters` | true | answer the signed `GET /fed/v1/board` of a master this server publishes to (one-way player ids and the board's numbers, never a card key or id), so the master can build the combined "All servers" board (`docs/COMBINED-BOARD.md`). Off: 404 and this server stays out of it |
 | matchmaker | `MinSubmitIntervalSeconds`, `MaxSubmitBytes`, `MaxEntriesPerSubmit`, `MaxEntriesPerServer`, `MaxTotalEntries`, `MaxServers`, `EntryExpiryDays`, `MaxClockSkewMinutes`, `MaxSnapshotAgeHours`, `StateFile` | 20, 512 KiB, 2000, 5000, 100000, 1000, 60, 10, 24, `leaderboard.json` | abuse limits / storage |
 
 **Class rate stuck at 1500 (+0)**
