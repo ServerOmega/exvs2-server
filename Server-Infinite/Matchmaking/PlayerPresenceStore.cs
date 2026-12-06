@@ -62,6 +62,9 @@ public sealed class PresenceReport
     public bool? ShareProfile { get; set; }
     /// <summary>[2026-11-22 profiles] Optional profile summary (see <see cref="ProfileSummaryIn"/>), only with ShareProfile.</summary>
     public ProfileSummaryIn? Profile { get; set; }
+    /// <summary>[2026-12-06] Optional netcode settings fingerprint of the cab this card is in (<see cref="NetcodeFingerprint"/>).
+    /// Omitted or malformed = missing: compatible with everyone.</summary>
+    public string? NetcodeProfile { get; set; }
 }
 
 /// <summary>
@@ -187,6 +190,8 @@ public sealed class PlayerPresenceStore
         public bool SameRegion;
         public int MatchesDone;
         public double MatchEndedAt = double.NegativeInfinity;
+        /// <summary>[2026-12-06] Last netcode settings fingerprint reported (null = none).</summary>
+        public string? Netcode;
         public double At;
     }
 
@@ -237,6 +242,8 @@ public sealed class PlayerPresenceStore
             h.SameRegion = ParseRegionFilter(report.RegionFilter);
             // [2026-11-20 status] the counter rising (or restarting lower after a Client restart, when >0) = a match ended now
             if (report.MatchesDone is int md && md > 0 && md != h.MatchesDone) { h.MatchesDone = md; h.MatchEndedAt = now; }
+            // [2026-12-06] the Client sends it on every report while known, so an omitted value clears it
+            h.Netcode = NetcodeFingerprint.Clean(report.NetcodeProfile);
             h.At = now;
         }
     }
@@ -253,6 +260,21 @@ public sealed class PlayerPresenceStore
             _byPilot.Remove(pilotId);
             _gone[pilotId] = now;
         }
+    }
+
+    /// <summary>[2026-12-06] Netcode settings fingerprint of a pilot with fresh presence (null = none reported, or no fresh presence).</summary>
+    public string? NetcodeOf(uint pilotId, double now, double ttl = DefaultTtl)
+    {
+        if (pilotId == 0) return null;
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+            return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? h.Netcode : null;
+    }
+
+    /// <summary>[2026-12-06] The last stored fingerprint, ignoring freshness (for "changed" logging only).</summary>
+    public string? LastNetcodeOf(uint pilotId)
+    {
+        lock (_gate) return _byPilot.TryGetValue(pilotId, out var h) ? h.Netcode : null;
     }
 
     /// <summary>[2026-11-20] Bind a pilot's presence to a probe session (null clears it).</summary>

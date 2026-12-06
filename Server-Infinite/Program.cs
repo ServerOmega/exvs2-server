@@ -460,6 +460,10 @@ try
             PingTiebreakBucketMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingTiebreakBucketMs,
             PingTiebreakMaxWaitSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingTiebreakMaxWaitSeconds,
             ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),
+            // [2026-12-06] netcode settings fingerprint from fresh presence: different values never share a match
+            NetcodeProfileOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().NetcodeOf(pilot,
+                System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
+                sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*

@@ -17,12 +17,15 @@ public class PresenceController : ControllerBase
     private readonly ConnectionFilterService? _conn;
     private readonly Matchmaker? _mm;
     private readonly PlayerProfileStore? _profiles;
+    private readonly ILogger<PresenceController>? _log;
 
     /// <summary>[2026-11-22 profiles] Presence bodies are small; the optional profile summary keeps them well under this.</summary>
     public const int MaxBodyBytes = 32 * 1024;
 
-    public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null, Matchmaker? mm = null, PlayerProfileStore? profiles = null)
+    public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null, Matchmaker? mm = null, PlayerProfileStore? profiles = null,
+        ILogger<PresenceController>? log = null)
     {
+        _log = log;
         _store = store;
         _profiles = profiles;
         _conn = conn;
@@ -47,8 +50,15 @@ public class PresenceController : ControllerBase
             _store.Leave(report.PilotId, now);
             return Ok(new { ok = true, left = true });
         }
+        // [2026-12-06] netcode settings fingerprint: the body value, else the Client-wide header; malformed = missing
+        report.NetcodeProfile = NetcodeFingerprint.Clean(report.NetcodeProfile)
+            ?? NetcodeFingerprint.Clean(HttpContext?.Request.Headers[NetcodeFingerprint.Header].ToString());
+        var netBefore = _store.LastNetcodeOf(report.PilotId);
         // Use the TCP peer only (never X-Forwarded-For): a spoofed header must not change Auto region.
         _store.Upsert(report, now, HttpContext?.Connection?.RemoteIpAddress);
+        if (!string.Equals(netBefore, report.NetcodeProfile, StringComparison.Ordinal))
+            _log?.LogInformation("netcode-profile: a player's Client reported {Profile} (was {Before}; client {Client})",
+                report.NetcodeProfile ?? "none", netBefore ?? "none", BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
         // [2026-11-22 profiles] share on = store the (validated) summary; off or hidden = drop it now
         _profiles?.Apply(report.PilotId, report.Hidden, report.ShareProfile, report.Profile, now);
         var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);

@@ -1194,3 +1194,15 @@ The card server and the matchmaker also write one JSON line per match step to `L
 ## Hosting the matchmaker on a VPS
 See [tools/vps/README.md](tools/vps/README.md): `tools/vps/deploy.sh` builds a committed ref for linux-x64 and runs it
 as the systemd service `exvs2-mm`; local card servers point `MatchUrl`/`StunHost` at the VPS.
+
+## Netcode settings fingerprint (2026-12-06)
+
+Clients report the delay settings their cab runs as `netcodeProfile` on `POST /tag/presence` (or, when the body has
+none, the `X-Exvs2-Netcode-Profile` header): `n1-` plus 16 lower-case hex digits. Anything else counts as missing.
+The matchmaker keeps the value with the player's presence (fresh presence only) and never puts two different non-empty
+values in one match, in every world (Class, Mix Match, 1on1, pair worlds, team rooms); both members of a team count.
+A player without a value (older Clients) is compatible with everyone, so nobody is locked out. No config key.
+
+Log lines (info): `netcode-profile: a player's Client reported n1-… (was none; client …)` once per new value per
+session, and `netcode-profile: node=… (n1-…) and node=… (n1-…) kept apart: different delay settings` once per
+cabinet pair. No addresses or player ids.

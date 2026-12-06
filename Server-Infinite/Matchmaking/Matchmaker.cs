@@ -1618,6 +1618,46 @@ public sealed partial class Matchmaker
         }
     }
 
+    /// <summary>[2026-12-06] Netcode settings fingerprint of a player with fresh presence (null = none). Set by Program.cs.</summary>
+    public Func<uint, string?>? NetcodeProfileOf { get; set; }
+
+    /// <summary>[2026-12-06] Candidate pairings kept apart because their netcode settings fingerprints differ.</summary>
+    public int NetcodeBlocks { get; private set; }
+
+    private readonly HashSet<(uint, uint)> _netcodeLogged = new();
+
+    /// <summary>[2026-12-06] Distinct fingerprints of a unit's human players (both members of a paired team count).</summary>
+    private IReadOnlyCollection<string> UnitNetcode(Unit u)
+    {
+        if (NetcodeProfileOf is null) return Array.Empty<string>();
+        var set = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var am in u.AmIds)
+        {
+            string? v;
+            try { v = NetcodeFingerprint.Clean(NetcodeProfileOf(am)); } catch (Exception) { v = null; }
+            if (v is not null) set.Add(v);
+        }
+        return set;
+    }
+
+    /// <summary>
+    /// [2026-12-06] Never put two players whose cabs run different netcode settings in one match: they would stall or drift.
+    /// A player without a fingerprint (older Clients) is compatible with everyone, so nobody is locked out.
+    /// </summary>
+    private bool NetcodeAllowed(Unit a, Unit b)
+    {
+        var pa = UnitNetcode(a);
+        if (pa.Count == 0) return true;
+        var pb = UnitNetcode(b);
+        if (NetcodeFingerprint.Allowed(pa, pb)) return true;
+        NetcodeBlocks++;
+        var key = (Math.Min(a.LeaderNode, b.LeaderNode), Math.Max(a.LeaderNode, b.LeaderNode));
+        if (_netcodeLogged.Count > 4096) _netcodeLogged.Clear();
+        if (_netcodeLogged.Add(key))
+            Log?.Invoke($"netcode-profile: node={a.LeaderNode} ({string.Join("/", pa)}) and node={b.LeaderNode} ({string.Join("/", pb)}) kept apart: different delay settings");
+        return false;
+    }
+
     private bool ConnAllowed(Unit a, Unit b, double now)
     {
         if (!ConnFilterEnabled || ConnectionOf is null) return true;
@@ -1674,6 +1714,7 @@ public sealed partial class Matchmaker
         if (a.AmIds.Overlaps(b.AmIds)) return false;                     // same card twice
         if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) return false;
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
+        if (!NetcodeAllowed(a, b)) return false;                         // [2026-12-06] different delay settings
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
         if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) return false;   // connection filter (both sides must allow)
         var waited = now - Math.Min(a.Created, b.Created);              // the longer waiter widens the search
@@ -2294,6 +2335,12 @@ public sealed partial class Matchmaker
             if (solos.Count != 2 || !solos.All(u => !u.IsTeam && AllHuman(u))) continue;
             var all = new List<Unit> { d };
             all.AddRange(solos);
+            // [2026-12-06] different delay settings never share a room, on this path too
+            var netOk = true;
+            for (var i = 0; i < all.Count && netOk; i++)
+                for (var j = i + 1; j < all.Count && netOk; j++)
+                    netOk = NetcodeAllowed(all[i], all[j]);
+            if (!netOk) continue;
             var anyRemote = all.Any(u => u.Remote != null);
             if (anyRemote && (!FedEnabled || all.All(u => u.Remote != null))) continue;
             if (anyRemote)
