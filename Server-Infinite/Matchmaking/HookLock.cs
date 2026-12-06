@@ -1,6 +1,29 @@
 namespace ServerInfinite.Matchmaking;
 
 /// <summary>
+/// [2026-12-05 hook lock] The hook, card-reader (bngrw.dll) and LM library (lmgrw.dll) hashes a Client reported for one
+/// cab. Empty strings are unknown (not reported or not a 64-hex SHA-256).
+/// </summary>
+public readonly record struct DllSet(string Hook, string CardDll, string LmDll)
+{
+    public static readonly DllSet Empty = new("", "", "");
+
+    /// <summary>The lock key: just the hook, or hook/bngrw/lmgrw when game DLLs are included ("-" for a missing slot).
+    /// All three empty is <see cref="HookLock.Unknown"/>.</summary>
+    public string ForLock(bool includeGameDlls)
+    {
+        if (!includeGameDlls) return Hook;
+        if (Hook.Length == 0 && CardDll.Length == 0 && LmDll.Length == 0) return HookLock.Unknown;
+        return Slot(Hook) + "/" + Slot(CardDll) + "/" + Slot(LmDll);
+    }
+
+    static string Slot(string s) => s.Length == 0 ? "-" : s;
+
+    /// <summary>Log label for one seat: 8-character prefixes only, never a path or a player id.</summary>
+    public string Seat() => $"hook={HookLock.Short(Hook)} bngrw={HookLock.Short(CardDll)} lmgrw={HookLock.Short(LmDll)}";
+}
+
+/// <summary>
 /// [2026-12-05 hook lock] Turns a Client's reported hook fingerprints into one comparable key. A key is one or more lowercase
 /// 64-character SHA-256 values, sorted and joined with "+". Empty = unknown (the Client reported nothing usable).
 /// </summary>
@@ -33,7 +56,33 @@ public static class HookLock
         return string.Join("+", set);
     }
 
+    public static DllSet SetOf(string? hookKey, string? hookSha256, string? cardDllKey, string? lmDllKey) =>
+        new(KeyOf(hookKey, hookSha256), Normalize(cardDllKey), Normalize(lmDllKey));
+
     /// <summary>Short label for logs: the first 8 hex digits of each hash ("unknown" when empty). Never the full value.</summary>
-    public static string Short(string key) =>
-        key.Length == 0 ? "unknown" : string.Join("+", key.Split('+').Select(h => h.Length > 8 ? h[..8] : h));
+    public static string Short(string key)
+    {
+        if (key.Length == 0) return "unknown";
+        // a composite lock key (hook/bngrw/lmgrw) keeps each slot's prefix
+        if (key.Contains('/')) return string.Join("/", key.Split('/').Select(Part));
+        return string.Join("+", key.Split('+').Select(Part));
+    }
+
+    static string Part(string h) => h == "-" || h.Length == 0 ? "unknown" : h.Length > 8 ? h[..8] : h;
+
+    /// <summary>The wire pilot id in a match gid (<c>home/amId</c>), or null when it isn't a number.</summary>
+    public static uint? PilotOfGid(string gid)
+    {
+        var am = gid.LastIndexOf('/') is var i and >= 0 && i < gid.Length - 1 ? gid[(i + 1)..] : gid;
+        return uint.TryParse(am, out var id) && id != 0 ? id : null;
+    }
+
+    /// <summary>One log line for a disputed or failed match: 8-character prefixes only, no player ids, paths or full hashes.</summary>
+    public static string DisputeLine(uint roomId, string verdict, IEnumerable<string> reasons, IEnumerable<DllSet> seats)
+    {
+        var why = reasons.Any() ? " (" + string.Join(",", reasons) + ")" : "";
+        var body = string.Join("; ", seats.Select(s => s.Seat()));
+        if (body.Length == 0) body = "none";
+        return $"hook-dlls: room={roomId} {verdict}{why} seats: {body}";
+    }
 }

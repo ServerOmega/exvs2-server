@@ -2,56 +2,78 @@ namespace ServerInfinite.Matchmaking;
 
 /// <summary>
 /// [2026-12-05 hook lock] With <see cref="HookLockEnabled"/>, units are only put together when every human in them reported the same
-/// hook key (<see cref="HookLock"/>): cabs running different hook DLL builds never share a room in any mode. A human with no key counts
-/// as the "unknown" key, so players on older Clients (or with no fresh presence) meet each other only. Hard rule, never relaxed by
-/// waiting, and it only removes pairings, so the other rules (four humans for Mix Match, no CPU fill for paired teams, no cross-world
-/// team rooms unless switched on) are untouched. Federated units carry their home server's keys; a ticket from a peer that sends none
-/// counts as unknown. Off by default: nothing changes.
+/// lock key: the hook DLL by default, or hook + bngrw.dll + lmgrw.dll when <see cref="HookLockIncludeGameDlls"/> is on. A human with
+/// no key counts as the "unknown" key, so players on older Clients (or with no fresh presence) meet each other only. Hard rule, never
+/// relaxed by waiting, and it only removes pairings, so the other rules (four humans for Mix Match, no CPU fill for paired teams, no
+/// cross-world team rooms unless switched on) are untouched. Federated units carry their home server's keys; a ticket from a peer that
+/// sends none counts as unknown. Off by default: nothing changes. bngrw and lmgrw hashes are still stored and written (8-character
+/// prefixes) when a match is disputed, even when they are not part of the lock key.
 /// </summary>
 public sealed partial class Matchmaker
 {
     /// <summary>HookLock.Enabled.</summary>
     public bool HookLockEnabled { get; set; }
 
+    /// <summary>HookLock.IncludeGameDlls: the lock key also includes bngrw.dll and lmgrw.dll.</summary>
+    public bool HookLockIncludeGameDlls { get; set; }
+
     /// <summary>The hook key a wire pilot id reported in presence (<see cref="HookLock.Unknown"/> when none or stale). Called under the queue lock.</summary>
     public Func<uint, string>? HookKeyOf { get; set; }
+
+    /// <summary>Hook, bngrw.dll and lmgrw.dll for a wire pilot id. When set, this is preferred over <see cref="HookKeyOf"/>.</summary>
+    public Func<uint, DllSet>? HookDllsOf { get; set; }
 
     /// <summary>Pairs kept apart by the hook lock (diagnostics / tests).</summary>
     public int HookLockBlocks { get; private set; }
 
     private readonly HashSet<(uint, uint)> _hookLockLogged = new();
 
-    /// <summary>One key per human of the unit (CPU stand-ins have none). Remote units use the keys their home sent.</summary>
-    internal List<string> UnitHookKeys(Unit u)
+    DllSet LookupLocal(uint am)
     {
-        var list = new List<string>();
+        if (am == 0) return DllSet.Empty;
+        try
+        {
+            if (HookDllsOf is { } f) return f(am);
+            if (HookKeyOf is { } k) return new DllSet(HookLock.Normalize(k(am)), "", "");
+        }
+        catch (Exception) { }
+        return DllSet.Empty;
+    }
+
+    DllSet RemoteSet(RemoteTicket t, int idx)
+    {
+        string At(string[]? a) => a is not null && idx < a.Length ? HookLock.Normalize(a[idx]) : HookLock.Unknown;
+        return new(At(t.HookKeys), At(t.CardDllKeys), At(t.LmDllKeys));
+    }
+
+    /// <summary>One lock key per human of the unit (CPU stand-ins have none). Remote units use the keys their home sent.</summary>
+    internal List<string> UnitHookKeys(Unit u) => UnitDlls(u).Select(d => d.ForLock(HookLockIncludeGameDlls)).ToList();
+
+    internal List<DllSet> UnitDlls(Unit u)
+    {
+        var list = new List<DllSet>();
         var i = 0;
         foreach (var (c, p) in u.Clients.Zip(u.Players))
         {
             var idx = i++;
             if (!Unit.IsHuman(c)) continue;
-            if (u.Remote != null)
-            {
-                var keys = u.Remote.HookKeys;
-                list.Add(keys is not null && idx < keys.Length ? HookLock.Normalize(keys[idx]) : HookLock.Unknown);
-                continue;
-            }
-            string k;
-            try { k = p.BanapassportAmId == 0 || HookKeyOf is null ? HookLock.Unknown : HookLock.Normalize(HookKeyOf(p.BanapassportAmId)); }
-            catch (Exception) { k = HookLock.Unknown; }
-            list.Add(k);
+            list.Add(u.Remote != null ? RemoteSet(u.Remote, idx) : LookupLocal(p.BanapassportAmId));
         }
         return list;
     }
 
     /// <summary>Keys for the federation export (one per client of the unit, "" for CPU stand-ins and unknown).</summary>
-    internal string[] ExportHookKeys(Unit u)
+    internal string[] ExportHookKeys(Unit u) => ExportDlls(u).Select(d => d.Hook).ToArray();
+    internal string[] ExportCardDllKeys(Unit u) => ExportDlls(u).Select(d => d.CardDll).ToArray();
+    internal string[] ExportLmDllKeys(Unit u) => ExportDlls(u).Select(d => d.LmDll).ToArray();
+
+    internal DllSet[] ExportDlls(Unit u)
     {
-        var list = new List<string>();
+        var list = new List<DllSet>();
         foreach (var (c, p) in u.Clients.Zip(u.Players))
         {
-            if (!Unit.IsHuman(c) || p.BanapassportAmId == 0 || HookKeyOf is null) { list.Add(HookLock.Unknown); continue; }
-            try { list.Add(HookLock.Normalize(HookKeyOf(p.BanapassportAmId))); } catch (Exception) { list.Add(HookLock.Unknown); }
+            if (!Unit.IsHuman(c) || p.BanapassportAmId == 0) { list.Add(DllSet.Empty); continue; }
+            list.Add(LookupLocal(p.BanapassportAmId));
         }
         return list.ToArray();
     }

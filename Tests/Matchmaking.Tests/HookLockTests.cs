@@ -1,5 +1,8 @@
 using nue.protocol.mms;
+using Exvs2.Master.Protocol;
+using ServerInfinite.Federation;
 using ServerInfinite.Matchmaking;
+using ServerInfinite.Models.Config;
 using Xunit;
 
 namespace Matchmaking.Tests;
@@ -79,9 +82,13 @@ public class HookLockTests
         Assert.Equal(HookLock.Unknown, p.HookKeyOf(7, 1000));                            // stale (TTL 90 s)
         p.Upsert(new PresenceReport { PilotId = 7 }, 4);                                 // stopped saying it
         Assert.Equal(HookLock.Unknown, p.HookKeyOf(7, 5));
-        p.Upsert(new PresenceReport { PilotId = 7, HookKey = A }, 6);
+        p.Upsert(new PresenceReport { PilotId = 7, HookKey = A, CardDllKey = B, LmDllKey = C }, 6);
+        Assert.Equal(new DllSet(A, B, C.ToLowerInvariant()), p.DllsOf(7, 6.5));
         p.Leave(7, 7);
         Assert.Equal(HookLock.Unknown, p.HookKeyOf(7, 8));
+        Assert.Equal(DllSet.Empty, p.DllsOf(7, 8));
+        p.Upsert(new PresenceReport { PilotId = 8, HookKey = A, CardDllKey = "not-a-hash", LmDllKey = B }, 0);
+        Assert.Equal(new DllSet(A, "", B), p.DllsOf(8, 1));          // a bad card hash is unknown, the others stay
     }
 
     // ---------------- pairing ----------------
@@ -171,6 +178,73 @@ public class HookLockTests
         Assert.NotNull(room);
         Assert.Equal(4, room!.Clients.Count);
     }
+
+    [Fact]
+    public void Game_dlls_are_ignored_until_IncludeGameDlls_is_on_and_a_missing_slot_is_unknown()
+    {
+        var sets = new Dictionary<uint, DllSet>
+        {
+            [1] = new(A, B, C.ToLowerInvariant()),
+            [2] = new(A, B, C.ToLowerInvariant()),
+            [3] = new(A, A, C.ToLowerInvariant()),     // same hook, different bngrw
+            [4] = new(A, B, C.ToLowerInvariant()),
+        };
+        Matchmaker Mm(bool include) => new(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1)
+        {
+            StaleAfter = 1e6, HookLockEnabled = true, HookLockIncludeGameDlls = include,
+            HookDllsOf = am => sets.TryGetValue(am, out var d) ? d : DllSet.Empty,
+        };
+
+        // off: same hook is enough (today's default, so we can compare hashes first)
+        var off = Mm(false);
+        var a = Entry(OneOnOne, 1); var b = Entry(OneOnOne, 3);
+        off.Entry(a, 0); off.Entry(b, 1);
+        Assert.NotNull(off.Check(a.Myclient.NodeId, 2).Room);
+
+        // on: different bngrw never pair, even after a long wait
+        var on = Mm(true);
+        var c = Entry(OneOnOne, 1); var d = Entry(OneOnOne, 3);
+        on.Entry(c, 0); on.Entry(d, 1);
+        Assert.Null(on.Check(c.Myclient.NodeId, 2).Room);
+        Assert.Null(on.Check(c.Myclient.NodeId, 5000).Room);
+        Assert.True(on.HookLockBlocks > 0);
+
+        var same = Mm(true);
+        var e = Entry(OneOnOne, 1); var f = Entry(OneOnOne, 2);
+        same.Entry(e, 0); same.Entry(f, 1);
+        Assert.NotNull(same.Check(e.Myclient.NodeId, 2).Room);
+
+        // both missing bngrw (and lmgrw) still meet; a known bngrw does not meet a missing one
+        sets[5] = new(A, "", "");
+        sets[6] = new(A, "", "");
+        sets[7] = new(A, B, "");
+        var miss = Mm(true);
+        var g = Entry(OneOnOne, 5); var h = Entry(OneOnOne, 6);
+        miss.Entry(g, 0); miss.Entry(h, 1);
+        Assert.NotNull(miss.Check(g.Myclient.NodeId, 2).Room);
+        var mixed = Mm(true);
+        var i = Entry(OneOnOne, 5); var j = Entry(OneOnOne, 7);
+        mixed.Entry(i, 0); mixed.Entry(j, 1);
+        Assert.Null(mixed.Check(i.Myclient.NodeId, 2).Room);
+    }
+
+    [Fact]
+    public void Dispute_line_uses_eight_character_prefixes_and_no_player_ids()
+    {
+        var a = new DllSet(A, B, new string('c', 64));
+        var b = DllSet.Empty;
+        var line = HookLock.DisputeLine(42, "disputed", new[] { "team-disagrees" }, new[] { a, b });
+        Assert.Equal("hook-dlls: room=42 disputed (team-disagrees) seats: hook=aaaaaaaa bngrw=bbbbbbbb lmgrw=cccccccc; hook=unknown bngrw=unknown lmgrw=unknown", line);
+        Assert.DoesNotContain(A, line);            // never the full hash
+        Assert.DoesNotContain("pilot", line, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(7u, HookLock.PilotOfGid("srv1-abc/7"));
+        Assert.Null(HookLock.PilotOfGid("nope"));
+        var set = HookLock.SetOf(A, null, B, null);
+        Assert.Equal($"{A}/{B}/-", set.ForLock(true));
+        Assert.Equal(A, set.ForLock(false));
+        Assert.Equal(HookLock.Unknown, DllSet.Empty.ForLock(true));
+        Assert.Equal("aaaaaaaa/bbbbbbbb/unknown", HookLock.Short(set.ForLock(true)));
+    }
 }
 
 // [2026-12-05 hook lock] Federated tickets carry their home's keys; the lock applies across servers too.
@@ -228,5 +302,79 @@ public class HookLockFederationTests
         la.Mm.HookLockEnabled = true;
         var t = Assert.Single(la.Mm.ExportTickets(w.Now()));
         Assert.Equal(new[] { A }, t.HookKeys);
+        Assert.Equal(new[] { "" }, t.CardDllKeys);          // hook-only lookup: game DLLs are unknown
+        Assert.Equal(new[] { "" }, t.LmDllKeys);
+    }
+
+    [Fact]
+    public async Task IncludeGameDlls_keeps_different_bngrw_apart_across_servers()
+    {
+        var sets = new Dictionary<uint, DllSet>();
+        var w = new FedWorld();
+        void Tweak(Matchmaker m)
+        {
+            m.HookLockEnabled = true; m.HookLockIncludeGameDlls = true;
+            m.HookDllsOf = am => sets.TryGetValue(am, out var d) ? d : DllSet.Empty;
+        }
+        var la = w.Add("la", 101, mmTweak: Tweak);
+        var fr = w.Add("fr", 202, mmTweak: Tweak);
+        w.Start();
+        sets[(uint)(101 * 1_000_000 + 1)] = new(A, B, "");
+        sets[(uint)(202 * 1_000_000 + 1)] = new(A, new string('d', 64), "");
+        var a = w.Enter(la, OneOnOne, Wired());
+        var b = w.Enter(fr, OneOnOne, Wired());
+        await w.Pump(4);
+        Assert.Null(w.Room(la, a.Node));
+        Assert.Null(w.Room(fr, b.Node));
+        var t = Assert.Single(la.Mm.ExportTickets(w.Now()));
+        Assert.Equal(new[] { A }, t.HookKeys);
+        Assert.Equal(new[] { B }, t.CardDllKeys);
+    }
+}
+
+// [2026-12-05 hook lock] A disputed verdict logs 8-character hook / bngrw / lmgrw prefixes, never player ids.
+public class HookLockDisputeLogTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "hook-dlls-log-" + Guid.NewGuid().ToString("n")[..10]);
+    private readonly FedKey _key = FedKey.Create();
+    private readonly DateTimeOffset _t0 = DateTimeOffset.UtcNow;
+    private static readonly string A = new string('a', 64), B = new string('b', 64);
+
+    public void Dispose() { try { Directory.Delete(_root, true); } catch (IOException) { } }
+
+    [Fact]
+    public void A_team_disagrees_verdict_logs_each_seats_dll_prefixes()
+    {
+        var say = new List<string>();
+        var cfg = new FedMatchLogConfigurations { Enabled = true, ClaimWindowHours = 1 };
+        var w = new FedResultWatch(new FedMatchLog(Path.Combine(_root, "log"), _key, cfg, () => _t0), _key, cfg, () => _t0, say.Add)
+        {
+            HostOfRoom = r => Matchmaker.IsFedRoomId(r) ? _key.ServerId : null,
+            WatchLocalRooms = true,
+            DllsOf = am => am == 1 ? new DllSet(A, B, "") : am == 2 ? new DllSet(A, A, "") : DllSet.Empty,
+        };
+        const uint Room = 11;
+        static System.Text.Json.Nodes.JsonNode Gid(FedKey key, uint am) =>
+            System.Text.Json.Nodes.JsonValue.Create($"{key.ServerId}/{am}")!;
+        w.OnRecord(new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "exvs2.match-record", ["v"] = 1, ["matchId"] = $"{_key.ServerId}/Lboot/{Room}", ["host"] = _key.ServerId,
+            ["scope"] = "local", ["roomId"] = Room, ["world"] = 13, ["mode"] = "class-solo", ["committedAt"] = _t0.ToUnixTimeSeconds(),
+            ["sides"] = new System.Text.Json.Nodes.JsonArray(
+                new System.Text.Json.Nodes.JsonObject { ["team"] = 0, ["gids"] = new System.Text.Json.Nodes.JsonArray(Gid(_key, 1)) },
+                new System.Text.Json.Nodes.JsonObject { ["team"] = 1, ["gids"] = new System.Text.Json.Nodes.JsonArray(Gid(_key, 2)) }),
+        });
+        w.OnLocalResult(1, Room, FedOutcome.Win, "", "card-server");
+        w.OnLocalResult(2, Room, FedOutcome.Win, "", "card-server");   // both-win / disputed
+        w.Pump();
+        Assert.True(w.DisputedCount >= 1);
+        var line = Assert.Single(say, x => x.StartsWith("hook-dlls:", StringComparison.Ordinal));
+        Assert.Contains("room=11", line);
+        Assert.Contains("hook=aaaaaaaa bngrw=bbbbbbbb lmgrw=unknown", line);
+        Assert.Contains("hook=aaaaaaaa bngrw=aaaaaaaa lmgrw=unknown", line);
+        Assert.DoesNotContain(A, line);
+        Assert.DoesNotContain(_key.ServerId, line);
+        Assert.DoesNotContain("/1", line);
+        Assert.DoesNotContain("pilot", line, StringComparison.OrdinalIgnoreCase);
     }
 }

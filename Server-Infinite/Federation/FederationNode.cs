@@ -558,9 +558,12 @@ public sealed class FederationNode
             // [in-store federation] optional; older peers never send in-store searches
             var shop = t["shop"] is JsonValue sv && sv.TryGetValue<string>(out var ss) && NetDiag.IsShopTag(ss) ? ss : null;
             if (shop != null && p.Descriptor?.Caps.Contains(FedCaps2.InStore) != true) HintRefetch(p, "in-store search from a peer we had as not in-store");
-            // [2026-12-05 hook lock] optional; older peers (and peers with the lock off) don't send it
-            var hooks = t["hooks"] is JsonArray ha ? ha.Take(4).Select(x => x is JsonValue hv && hv.TryGetValue<string>(out var hs) ? HookLock.Normalize(hs) : HookLock.Unknown).ToArray() : null;
-            list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs) { ShopTag = shop, HookKeys = hooks });
+            // [2026-12-05 hook lock] optional; older peers (and peers with the lock off) don't send them
+            static string[]? Keys(JsonNode? n) => n is JsonArray a
+                ? a.Take(4).Select(x => x is JsonValue hv && hv.TryGetValue<string>(out var hs) ? HookLock.Normalize(hs) : HookLock.Unknown).ToArray()
+                : null;
+            list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs)
+            { ShopTag = shop, HookKeys = Keys(t["hooks"]), CardDllKeys = Keys(t["cardDlls"]), LmDllKeys = Keys(t["lmDlls"]) });
         }
         p.TicketsIn += list.Count;
         _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0, gone);
@@ -586,6 +589,8 @@ public sealed class FederationNode
             };
             if (t.ShopTag != null) o["shop"] = t.ShopTag;
             if (t.HookKeys != null) o["hooks"] = new JsonArray(t.HookKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
+            if (t.CardDllKeys != null) o["cardDlls"] = new JsonArray(t.CardDllKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
+            if (t.LmDllKeys != null) o["lmDlls"] = new JsonArray(t.LmDllKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
             arr.Add(o);
         }
         p.TicketsOut += arr.Count;

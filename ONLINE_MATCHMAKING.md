@@ -1213,7 +1213,7 @@ Cabs running different hook DLL builds are never put in the same room, in any mo
 and federated rooms). Off by default:
 
 ```json
-"HookLock": { "Enabled": true }
+"HookLock": { "Enabled": true, "IncludeGameDlls": false }
 ```
 
 (under `CardServerConfig`, next to `ConnectionFilter`).
@@ -1223,13 +1223,21 @@ and federated rooms). Off by default:
   (2026-12-02 and later, which includes 0.1.0-pre.3 and pre.4) only send `hookSha256`: every official hook in that Client's
   game folders, comma-separated. That list, sorted, is used as the key when `hookKey` is missing. A DLL hash is exact:
   identical builds always match, and any rebuild or test build is its own key.
+- **bngrw.dll and lmgrw.dll.** Newer Clients also send `cardDllKey` (SHA-256 of `bngrw.dll`) and `lmDllKey` (SHA-256 of
+  `lmgrw.dll`) for the same cab. Hashes only, never the file or a path. These are always stored. They become part of the
+  lock key only when `IncludeGameDlls` is true (default false): the key is then `hook/bngrw/lmgrw`, with `-` for a missing
+  hash. Two players who both omitted a file can still meet; a custom `bngrw.dll` (some add a dev menu) will not meet the
+  stock one. Leave this off until those hashes have been compared on a few disputed matches.
 - **No key = "unknown".** Players whose Client sent no usable key (very old Clients, no fresh presence, a malformed value)
   share one "unknown" pool: they meet each other, never a player with a key. Nobody is locked out, and an unknown build can
-  never land in a room with a known one.
+  never land in a room with a known one. A missing bngrw or lmgrw hash is the same kind of unknown slot.
 - **Hard rule.** Never relaxed by waiting, and it only removes pairings: Mix Match still needs 4 humans (no 1v1s),
   CrossWorldTeamRooms stays as configured (off), and paired teams still never get CPU fill. A paired team whose two cabs
   run different builds finds no opponents (the Client tells each player when their hook is out of date).
-- **Federation.** With the lock on, exported tickets carry `hooks` (one key per client, "" = unknown). Tickets from a peer
-  without the lock (or an older build) count as unknown, so turn the lock on on every federated server together.
+- **Federation.** With the lock on, exported tickets carry `hooks`, `cardDlls` and `lmDlls` (one key per client, "" =
+  unknown). Tickets from a peer without the lock (or an older build) count as unknown, so turn the lock on on every
+  federated server together.
 - **Logs.** `hook-lock: node=… (hook 1a2b3c4d) and node=… (hook 5e6f7a8b) kept apart (different hook builds)`, once per
-  pair, with an 8-digit prefix only.
+  pair, with an 8-digit prefix only. When a match is disputed or incomplete (for example `team-disagrees`), a second line:
+  `hook-dlls: room=… disputed (team-disagrees) seats: hook=aaaaaaaa bngrw=bbbbbbbb lmgrw=cccccccc; hook=…`. Prefixes only;
+  no player ids, paths or full hashes. A missing file is `unknown`.

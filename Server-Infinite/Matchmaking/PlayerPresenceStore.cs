@@ -70,6 +70,10 @@ public sealed class PresenceReport
     /// <summary>[2026-12-05 hook lock] Optional: SHA-256 of every official hook in the Client's game folders, comma-separated
     /// (sent by Clients since 2026-12-02). Used as the hook key when <see cref="HookKey"/> is missing.</summary>
     public string? HookSha256 { get; set; }
+    /// <summary>[2026-12-05 hook lock] Optional: SHA-256 of bngrw.dll (card reader) at the cab this card is in.</summary>
+    public string? CardDllKey { get; set; }
+    /// <summary>[2026-12-05 hook lock] Optional: SHA-256 of lmgrw.dll (LM library) at the cab this card is in.</summary>
+    public string? LmDllKey { get; set; }
 }
 
 /// <summary>
@@ -194,8 +198,10 @@ public sealed class PlayerPresenceStore
         public string DetectedRegion = "";
         public bool SameRegion;
         public int MatchesDone;
-        /// <summary>[2026-12-05 hook lock] <see cref="HookLock"/> key ("" = unknown); every report replaces it.</summary>
+        /// <summary>[2026-12-05 hook lock] Hook, bngrw.dll and lmgrw.dll keys ("" = unknown); every report replaces them.</summary>
         public string HookKey = "";
+        public string CardDllKey = "";
+        public string LmDllKey = "";
         public double MatchEndedAt = double.NegativeInfinity;
         /// <summary>[2026-12-06] Last netcode settings fingerprint reported (null = none).</summary>
         public string? Netcode;
@@ -249,6 +255,8 @@ public sealed class PlayerPresenceStore
             h.SameRegion = ParseRegionFilter(report.RegionFilter);
             // [2026-12-05 hook lock] a Client that stops reporting a key goes back to unknown
             h.HookKey = HookLock.KeyOf(report.HookKey, report.HookSha256);
+            h.CardDllKey = HookLock.Normalize(report.CardDllKey);
+            h.LmDllKey = HookLock.Normalize(report.LmDllKey);
             // [2026-11-20 status] the counter rising (or restarting lower after a Client restart, when >0) = a match ended now
             if (report.MatchesDone is int md && md > 0 && md != h.MatchesDone) { h.MatchesDone = md; h.MatchEndedAt = now; }
             // [2026-12-06] the Client sends it on every report while known, so an omitted value clears it
@@ -287,12 +295,17 @@ public sealed class PlayerPresenceStore
     }
 
     /// <summary>[2026-12-05 hook lock] The hook key a pilot with fresh presence reported (<see cref="HookLock.Unknown"/> when none or stale).</summary>
-    public string HookKeyOf(uint pilotId, double now, double ttl = DefaultTtl)
+    public string HookKeyOf(uint pilotId, double now, double ttl = DefaultTtl) => DllsOf(pilotId, now, ttl).Hook;
+
+    /// <summary>[2026-12-05 hook lock] Hook, bngrw.dll and lmgrw.dll keys for a pilot with fresh presence (all unknown when none or stale).</summary>
+    public DllSet DllsOf(uint pilotId, double now, double ttl = DefaultTtl)
     {
-        if (pilotId == 0) return HookLock.Unknown;
+        if (pilotId == 0) return DllSet.Empty;
         if (ttl <= 0) ttl = DefaultTtl;
         lock (_gate)
-            return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? h.HookKey : HookLock.Unknown;
+            return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl
+                ? new DllSet(h.HookKey, h.CardDllKey, h.LmDllKey)
+                : DllSet.Empty;
     }
 
     /// <summary>[2026-11-20] Bind a pilot's presence to a probe session (null clears it).</summary>

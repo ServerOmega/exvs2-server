@@ -13,6 +13,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Exvs2.Master.Protocol;
+using ServerInfinite.Matchmaking;
 using ServerInfinite.Models.Config;
 
 namespace ServerInfinite.Federation;
@@ -97,6 +98,9 @@ public sealed class FedResultWatch
 
     /// <summary>Which server hosts a cross-server room (by the wire block in its id); null = unknown. Set by the node.</summary>
     public Func<uint, string?>? HostOfRoom { get; set; }
+
+    /// <summary>[2026-12-05 hook lock] Hook / bngrw.dll / lmgrw.dll a wire pilot reported (for the disputed-match log line).</summary>
+    public Func<uint, DllSet>? DllsOf { get; set; }
 
     /// <summary>[confirmed leaderboard] The ledger that decides what the boards show (null = watch only, as in T0).</summary>
     public ServerInfinite.Matchmaking.ConfirmedLeaderboard? Ledger { get; set; }
@@ -585,6 +589,15 @@ public sealed class FedResultWatch
         _log.Append(KindVerdict, body, out _);
         Count(body, Now());
         _say?.Invoke($"matchlog: verdict {verdict}{(reasons.Count > 0 ? " (" + string.Join(",", reasons) + ")" : "")} room={roomId} claimed={claimed}/{players}{(gating ? "" : " (watch only)")}");
+        if (verdict != Verified && DllsOf is { } dlls)
+        {
+            var seats = gids.Select(HookLock.PilotOfGid).Where(id => id is > 0).Select(id =>
+            {
+                try { return dlls(id!.Value); }
+                catch (Exception) { return DllSet.Empty; }
+            });
+            _say?.Invoke(HookLock.DisputeLine(roomId, verdict, reasons, seats));
+        }
         if (gating) Publish(body);
     }
 
