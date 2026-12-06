@@ -192,7 +192,11 @@ public sealed partial class Matchmaker
                 hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
                 s.PilotKey, s.SerialKey, s.GamePingMs, s.GamePingMs is null ? null : s.GamePingMaxMs, s.GamePingMs is null ? null : "game",
                 serverRtt, s.Dropped)
-            { FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == r.FirstDropPk });
+            {
+                FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == r.FirstDropPk,
+                // [2026-12-06 room data] what the players' own Clients shared (reports outlive the partner room)
+                Shared = SharedReportOf(r.RoomId, s.PilotKey), Live = SharedLiveOf(r.RoomId, s.SerialKey, now),
+            });
         }
         var age = Math.Max(0, now - pr.FirstSeen);
         return new CurrentRoomView(r.RoomId, r.Mode, r.World, Math.Round(age, 1), true, Name(r.Host), seats,

@@ -52,6 +52,8 @@ public sealed class FedPeer
     public int TicketsIn, TicketsOut, Offers, OffersAcked, Commits, Aborts, AuthFailures;
     /// <summary>[2026-11-22 batch] An older peer without /partners and /drop: don't ask again until then.</summary>
     public double PartnersOffUntil;
+    /// <summary>[2026-12-06 room data] An older peer without /roomdata: don't send again until then.</summary>
+    public double RoomDataOffUntil;
     public double? HopRttMs
     {
         get
@@ -464,6 +466,7 @@ public sealed class FederationNode
                 "/status" => OnStatus(p, o),
                 "/partners" => OnPartners(p, o),   // [2026-11-22 batch] older peers answer "not found"
                 "/drop" => OnDrop(p, o),
+                "/roomdata" => OnRoomData(p, o),   // [2026-12-06 room data] older peers answer "not found"
                 "/profile" => OnProfile(o),   // [2026-11-22 profiles]
                 "/claim" => OnClaim(p, o),   // [2026-11-23 T0] older peers answer "not found"
                 "/verdict" => OnVerdict(p, o),   // [2026-11-23 confirmed leaderboard] older peers answer "not found"
@@ -994,6 +997,7 @@ public sealed class FederationNode
         await ResolveReservationsAsync(ct);
         await PartnersAsync(ct);
         await DropsAsync(ct);
+        await RoomDataAsync(ct);
     }
 
     // ===================== [2026-11-22 batch] team partners from another server, and drops =====================
@@ -1066,6 +1070,41 @@ public sealed class FederationNode
         string? firstPk = null;
         try { firstPk = (string?)o["firstPk"]; } catch (Exception) { firstPk = null; }
         return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerDrop(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, pks, _clock(), firstPk) };
+    }
+
+    /// <summary>[2026-12-06 room data] Shared post-match reports and live numbers to the other servers of each room.</summary>
+    private async Task RoomDataAsync(CancellationToken ct)
+    {
+        var notes = _mm.TakeRoomData(_clock());
+        if (notes.Count == 0) return;
+        await Task.WhenAll(notes.Select(async n =>
+        {
+            var p = Peer(n.To);
+            if (p is null || !p.Enabled || p.RoomDataOffUntil > _clock()) return;
+            var body = new JsonObject
+            {
+                ["roomId"] = n.RoomId,
+                ["pks"] = new JsonArray(n.RoomPks.Take(8).Select(k => (JsonNode)JsonValue.Create(k)!).ToArray()),
+                ["reports"] = new JsonArray(n.Reports.Take(8).Select(r => (JsonNode)r.DeepClone()).ToArray()),
+                ["live"] = new JsonArray(n.Live.Take(16).Select(r => (JsonNode)r.DeepClone()).ToArray()),
+            };
+            for (var i = 0; i < (n.Reports.Count > 0 ? 3 : 1); i++)
+            {
+                var (ok, reply, _) = await CallAsync(p, "/roomdata", body, _cfg.RequestTimeoutMs, ct);
+                if (ok) return;
+                if ((string?)reply?["error"] == "not found") { p.RoomDataOffUntil = _clock() + 600; return; }   // an older peer
+                try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+            }
+        }));
+    }
+
+    private JsonObject OnRoomData(FedPeer p, JsonObject o)
+    {
+        uint roomId; try { roomId = (uint?)o["roomId"] ?? 0; } catch (Exception) { roomId = 0; }
+        var pks = (o["pks"] as JsonArray ?? new JsonArray()).Take(8).Select(x => { try { return (string?)x ?? ""; } catch (Exception) { return ""; } }).ToList();
+        var reports = (o["reports"] as JsonArray ?? new JsonArray()).Take(8).OfType<JsonObject>().ToList();
+        var live = (o["live"] as JsonArray ?? new JsonArray()).Take(16).OfType<JsonObject>().ToList();
+        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerRoomData(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, pks, reports, live, _clock()) };
     }
 
     internal static JsonObject PartnerRoomTo(PartnerRoom r) => new()

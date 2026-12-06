@@ -133,4 +133,31 @@ public class CurrentRoomControllerTests
         Assert.False(you.TryGetProperty("dropped", out _));
         Assert.False(you.TryGetProperty("firstDrop", out _));
     }
+
+    // [2026-12-06 room data] POST /tag/room/report + GET /tag/room/reports/{roomId}: one Client shares, the other reads
+    [Fact]
+    public void Report_then_reports_for_another_seat_with_no_ids()
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1) { StaleAfter = 1e6 };
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(911, 70011), now));
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(912, 70012), now));
+        var c = new CurrentRoomController(mm) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        var room = Json(c.Get("70011")).GetProperty("room");
+        var roomId = room.GetProperty("roomId").GetUInt32();
+        var pkB = Matchmaker.SeatPilotKey(roomId, 70012);
+        var pkA = Matchmaker.SeatPilotKey(roomId, 70011);
+        var report = System.Text.Json.Nodes.JsonNode.Parse($"{{\"pk\":\"{pkB}\",\"suitId\":334,\"battle\":{{\"score\":800}},\"pilotId\":70012}}")!.AsObject();
+        Assert.True(Json(c.Report(new RoomReportBody { RoomId = roomId, Pk = pkB, Report = report })).GetProperty("ok").GetBoolean());
+        var j = Json(c.Reports(roomId.ToString(), pkA));
+        Assert.True(j.GetProperty("known").GetBoolean());
+        var one = Assert.Single(j.GetProperty("reports").EnumerateArray().ToList());
+        Assert.Equal(800, one.GetProperty("battle").GetProperty("score").GetInt32());
+        Assert.DoesNotContain("70012", j.GetRawText());
+        // the room view carries it on B's seat too
+        var seatB = Json(c.Get("70011")).GetProperty("room").GetProperty("seats").EnumerateArray().Single(s => s.GetProperty("pk").GetString() == pkB);
+        Assert.Equal(334, seatB.GetProperty("shared").GetProperty("suitId").GetInt32());
+        Assert.False(Json(c.Reports(roomId.ToString(), "0123456789abcdef")).GetProperty("known").GetBoolean());
+        Assert.IsType<BadRequestResult>(c.Report(new RoomReportBody { RoomId = roomId, Pk = "short" }));
+    }
 }

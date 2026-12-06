@@ -53,6 +53,15 @@ public sealed record CurrentSeatView(
     /// received. Left out when not, so older Clients ignore it.</summary>
     [JsonPropertyName("firstDrop"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FirstDrop { get; init; }
+
+    /// <summary>[2026-12-06 room data] The post-match report this player's own Client shared (whitelisted; left out when
+    /// none). Lets every other Client of the room show the player's full battle and network numbers.</summary>
+    [JsonPropertyName("shared"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.Nodes.JsonObject? Shared { get; init; }
+
+    /// <summary>[2026-12-06 room data] This cab's own live input delay and stalls, from its Client (left out when none).</summary>
+    [JsonPropertyName("live"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.Nodes.JsonObject? Live { get; init; }
 }
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
@@ -302,6 +311,9 @@ public sealed partial class Matchmaker
                 var sk = s.Serial.Length > 0 ? SeatSerialKey(cr.RoomId, s.Serial) : null;
                 int? gamePing = s.GamePingMs is int gp && now - s.GamePingAt <= LivePingTtl ? gp : null;
                 int? gameMax = gamePing is null ? null : s.GamePingMaxMs;
+                // [2026-12-06 room data] a cab-to-cab ping another server's Client measured towards this seat (the worse one wins)
+                if (SharedLiveOf(cr.RoomId, sk, now, ping: true) is { } rp && I(rp["rttMs"], 0, 5000) is int rms && (gamePing is null || rms > gamePing))
+                { gamePing = rms; gameMax = I(rp["maxRttMs"], 0, 5000); }
                 int? serverRtt = hidden ? null : (conn.RttMs is double rr && rr is >= 0 and <= 5000 ? (int)Math.Round(rr) : null);
                 seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
                     hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
@@ -310,7 +322,10 @@ public sealed partial class Matchmaker
                     hidden ? 0 : PresenceFlair.MsId(pub?.FavMsId ?? 0), hidden ? 0 : PresenceFlair.ClassId(pub?.ClassId ?? 0),
                     hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
                     s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt, s.Dropped)
-                { ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == cr.FirstDropPk });
+                {
+                    ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == cr.FirstDropPk,
+                    Shared = SharedReportOf(cr.RoomId, s.PilotKey), Live = SharedLiveOf(cr.RoomId, sk, now),
+                });
             }
             string? hostName = null;
             if (cr.Host is { } host) try { hostName = ServerName?.Invoke(host == "self" ? FedSelfId : host); } catch (Exception) { }
@@ -338,6 +353,14 @@ public sealed partial class Matchmaker
                 {
                     if (s.Serial.Length == 0 || SeatSerialKey(cr.RoomId, s.Serial) != sk) continue;
                     s.GamePingMs = ms; s.GamePingMaxMs = mx; s.GamePingAt = now;
+                }
+                // [2026-12-06 room data] the other servers of the room get it too (once a second, with the live numbers)
+                if (FedEnabled && cr.Cross)
+                {
+                    var sr = SharedFor(roomId, now);
+                    var e = new System.Text.Json.Nodes.JsonObject { ["sk"] = sk, ["kind"] = "ping", ["rttMs"] = ms };
+                    if (mx is int m2) e["maxRttMs"] = m2;
+                    sr.Live[sk + "|p"] = (e, now); sr.LiveDirty = true; sr.At = now;
                 }
             }
         }
