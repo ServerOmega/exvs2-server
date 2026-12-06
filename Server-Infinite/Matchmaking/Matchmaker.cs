@@ -1275,6 +1275,13 @@ public sealed partial class Matchmaker
             // immediately created a replacement. Keep them in the existing match until it is no longer loading.
             if (TryKeepInLoadingFourHumanRoom(e, t, now, sourceIp))
                 return ErrorCode.Success;
+            // [2026-12-06 netcode active] a cab running a modified exe, or whose netcode is off, never queues (ErrMatchCondition, like the
+            // other entry refusals). Checked after the retry shortcuts above so a unit already in a room keeps its room.
+            if (NetcodeGateOf(t) is var gate and not NetcodeRefusal.None)
+            {
+                NoteNetcodeGate(t, gate, $"entry {t.WorldName} refused");
+                return ErrorCode.ErrMatchCondition;
+            }
             foreach (var c in t.Humans) StatusContact(c, now, searching: true, amId: AmOf(t, c), world: t.WorldName, classId: ClassOf(t));
             CurEndForSearch(t);   // [2026-11-20 current room] searching again: the last room is over
             foreach (var n in t.NodeIds)
@@ -1428,6 +1435,14 @@ public sealed partial class Matchmaker
             t.LastSeen = now;
             if (t.Room != null && RoomIsTornDown(t.Room))
                 t.Room = null;
+            // [2026-12-06 netcode active] presence changed while searching (the cab's check failed): stop the search, no CPU fill or room.
+            // The cabinet re-enters and is refused at entry with the same reason.
+            if (t.Room == null && NetcodeGateOf(t) is var gate and not NetcodeRefusal.None)
+            {
+                NoteNetcodeGate(t, gate, "search stopped");
+                Drop(t, now, reason: $"netcode check: {NetcodeGate.Code(gate)}");
+                return (ErrorCode.MatchCanceled, null, 0);
+            }
             if (t.Room == null) TryMatch(now);           // bands widen / fill timer runs with time
             if (t.Room != null && RoomIsTornDown(t.Room))
                 t.Room = null;
@@ -1618,6 +1633,44 @@ public sealed partial class Matchmaker
         }
     }
 
+    /// <summary>[2026-12-06 netcode active] What a player with fresh presence reported about their cab (exe check, netcode on, exe hash).
+    /// Null = no fresh presence. Set by Program.cs.</summary>
+    public Func<uint, NetcodeStatus?>? NetcodeStatusOf { get; set; }
+
+    /// <summary>[2026-12-06 netcode active] CardServerConfig.NetcodeCheck.RequireNetcodeActive: a card must report both checks true.
+    /// Off (default): only a reported false is refused.</summary>
+    public bool RequireNetcodeActive { get; set; }
+
+    /// <summary>[2026-12-06 netcode active] Cards refused (at entry) or dropped (while searching) because of their cab's exe or netcode.</summary>
+    public int NetcodeGateRefusals { get; private set; }
+
+    private readonly HashSet<(uint, string)> _netGateLogged = new();
+
+    /// <summary>[2026-12-06 netcode active] Why a unit can't search, or None. Without <see cref="NetcodeStatusOf"/> nothing is checked.
+    /// A refused card refuses its whole team (a team is never split or filled with CPUs to get around it).</summary>
+    private NetcodeRefusal NetcodeGateOf(Unit u)
+    {
+        if (NetcodeStatusOf is null || u.Remote != null) return NetcodeRefusal.None;   // a federated unit's home server checks its own cards
+        var all = new List<NetcodeRefusal>();
+        foreach (var am in u.AmIds)
+        {
+            NetcodeStatus? st;
+            try { st = NetcodeStatusOf(am); } catch (Exception) { st = null; }
+            all.Add(NetcodeGate.Verdict(st, RequireNetcodeActive));
+        }
+        return NetcodeGate.Worst(all);
+    }
+
+    /// <summary>[2026-12-06 netcode active] Counts and logs a refusal once per cabinet and reason: the cab (node) only, never an address or an id of a player.</summary>
+    private void NoteNetcodeGate(Unit u, NetcodeRefusal why, string what)
+    {
+        NetcodeGateRefusals++;
+        var code = NetcodeGate.Code(why);
+        if (_netGateLogged.Count > 4096) _netGateLogged.Clear();
+        if (_netGateLogged.Add((u.LeaderNode, code)))
+            Log?.Invoke($"netcode-check: node={u.LeaderNode} {what}: {code}");
+    }
+
     /// <summary>[2026-12-06] Netcode settings fingerprint of a player with fresh presence (null = none). Set by Program.cs.</summary>
     public Func<uint, string?>? NetcodeProfileOf { get; set; }
 
@@ -1714,6 +1767,7 @@ public sealed partial class Matchmaker
         if (a.AmIds.Overlaps(b.AmIds)) return false;                     // same card twice
         if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) return false;
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
+        if (NetcodeGateOf(a) != NetcodeRefusal.None || NetcodeGateOf(b) != NetcodeRefusal.None) return false;   // [2026-12-06 netcode active] exe / netcode check
         if (!NetcodeAllowed(a, b)) return false;                         // [2026-12-06] different delay settings
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
         if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) return false;   // connection filter (both sides must allow)

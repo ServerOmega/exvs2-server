@@ -461,6 +461,11 @@ try
             PingTiebreakMaxWaitSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingTiebreakMaxWaitSeconds,
             ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),
             // [2026-12-06] netcode settings fingerprint from fresh presence: different values never share a match
+            // [2026-12-06 netcode active] exe / netcode check reported with each card's presence: a reported false never queues
+            NetcodeStatusOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().NetStatusOf(pilot,
+                System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
+                sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
+            RequireNetcodeActive = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.RequireNetcodeActive,
             NetcodeProfileOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().NetcodeOf(pilot,
                 System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
                 sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
