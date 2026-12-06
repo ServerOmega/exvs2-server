@@ -60,6 +60,9 @@ public class CardServerConfig
     /// <summary>[exvs2-lobbies 2026-11-20] Optional connection filter (wired / Wi-Fi) with server-side link probes.</summary>
     public ConnectionFilterConfigurations ConnectionFilter { get; set; } = new();
 
+    /// <summary>[2026-12-05] Only put cabs running the same hook DLL build in one room (off by default).</summary>
+    public HookLockConfigurations HookLock { get; set; } = new();
+
     // exvs2-lobbies: structured match events (JSON lines, background writer), 2026-11-17
     public StructuredLogConfigurations StructuredLog { get; set; } = new();
 

@@ -65,6 +65,11 @@ public sealed class PresenceReport
     /// <summary>[2026-12-06] Optional netcode settings fingerprint of the cab this card is in (<see cref="NetcodeFingerprint"/>).
     /// Omitted or malformed = missing: compatible with everyone.</summary>
     public string? NetcodeProfile { get; set; }
+    /// <summary>[2026-12-05 hook lock] Optional: SHA-256 of the hook DLL at the cab this card is in (newer Clients).</summary>
+    public string? HookKey { get; set; }
+    /// <summary>[2026-12-05 hook lock] Optional: SHA-256 of every official hook in the Client's game folders, comma-separated
+    /// (sent by Clients since 2026-12-02). Used as the hook key when <see cref="HookKey"/> is missing.</summary>
+    public string? HookSha256 { get; set; }
 }
 
 /// <summary>
@@ -189,6 +194,8 @@ public sealed class PlayerPresenceStore
         public string DetectedRegion = "";
         public bool SameRegion;
         public int MatchesDone;
+        /// <summary>[2026-12-05 hook lock] <see cref="HookLock"/> key ("" = unknown); every report replaces it.</summary>
+        public string HookKey = "";
         public double MatchEndedAt = double.NegativeInfinity;
         /// <summary>[2026-12-06] Last netcode settings fingerprint reported (null = none).</summary>
         public string? Netcode;
@@ -240,6 +247,8 @@ public sealed class PlayerPresenceStore
             }
             else h.DetectedRegion = "";
             h.SameRegion = ParseRegionFilter(report.RegionFilter);
+            // [2026-12-05 hook lock] a Client that stops reporting a key goes back to unknown
+            h.HookKey = HookLock.KeyOf(report.HookKey, report.HookSha256);
             // [2026-11-20 status] the counter rising (or restarting lower after a Client restart, when >0) = a match ended now
             if (report.MatchesDone is int md && md > 0 && md != h.MatchesDone) { h.MatchesDone = md; h.MatchEndedAt = now; }
             // [2026-12-06] the Client sends it on every report while known, so an omitted value clears it
@@ -275,6 +284,15 @@ public sealed class PlayerPresenceStore
     public string? LastNetcodeOf(uint pilotId)
     {
         lock (_gate) return _byPilot.TryGetValue(pilotId, out var h) ? h.Netcode : null;
+    }
+
+    /// <summary>[2026-12-05 hook lock] The hook key a pilot with fresh presence reported (<see cref="HookLock.Unknown"/> when none or stale).</summary>
+    public string HookKeyOf(uint pilotId, double now, double ttl = DefaultTtl)
+    {
+        if (pilotId == 0) return HookLock.Unknown;
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+            return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? h.HookKey : HookLock.Unknown;
     }
 
     /// <summary>[2026-11-20] Bind a pilot's presence to a probe session (null clears it).</summary>

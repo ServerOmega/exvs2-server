@@ -1716,6 +1716,7 @@ public sealed partial class Matchmaker
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
         if (!NetcodeAllowed(a, b)) return false;                         // [2026-12-06] different delay settings
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
+        if (!HookLockAllowed(a, b)) return false;                        // [2026-12-05] different hook builds never share a room (off by default)
         if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) return false;   // connection filter (both sides must allow)
         var waited = now - Math.Min(a.Created, b.Created);              // the longer waiter widens the search
         // SoftWait (default 15s): different mix veteran flags / free-battle win-rate buckets stay apart at first
@@ -2343,6 +2344,7 @@ public sealed partial class Matchmaker
             if (!netOk) continue;
             var anyRemote = all.Any(u => u.Remote != null);
             if (anyRemote && (!FedEnabled || all.All(u => u.Remote != null))) continue;
+            if (!AllHookLockAllowed(all)) continue;                    // [2026-12-05] same hook build only
             if (anyRemote)
             {
                 var ok = true;

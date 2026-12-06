@@ -1207,3 +1207,29 @@ A player without a value (older Clients) is compatible with everyone, so nobody 
 Log lines (info): `netcode-profile: a player's Client reported n1-… (was none; client …)` once per new value per
 session, and `netcode-profile: node=… (n1-…) and node=… (n1-…) kept apart: different delay settings` once per
 cabinet pair. No addresses or player ids.
+## Hook lock (2026-12-05, branch `feature/hook-version-lock`): unit tests; not deployed
+
+Cabs running different hook DLL builds are never put in the same room, in any mode (class, team, Mix Match, 1on1, custom
+and federated rooms). Off by default:
+
+```json
+"HookLock": { "Enabled": true }
+```
+
+(under `CardServerConfig`, next to `ConnectionFilter`).
+
+- **The key.** Each Client's presence report (`POST /tag/presence`) carries its hook fingerprints. `hookKey` is the
+  SHA-256 of the hook DLL at the cab the card is in (Clients from the `feature/hook-version-lock` build on). Older Clients
+  (2026-12-02 and later, which includes 0.1.0-pre.3 and pre.4) only send `hookSha256`: every official hook in that Client's
+  game folders, comma-separated. That list, sorted, is used as the key when `hookKey` is missing. A DLL hash is exact:
+  identical builds always match, and any rebuild or test build is its own key.
+- **No key = "unknown".** Players whose Client sent no usable key (very old Clients, no fresh presence, a malformed value)
+  share one "unknown" pool: they meet each other, never a player with a key. Nobody is locked out, and an unknown build can
+  never land in a room with a known one.
+- **Hard rule.** Never relaxed by waiting, and it only removes pairings: Mix Match still needs 4 humans (no 1v1s),
+  CrossWorldTeamRooms stays as configured (off), and paired teams still never get CPU fill. A paired team whose two cabs
+  run different builds finds no opponents (the Client tells each player when their hook is out of date).
+- **Federation.** With the lock on, exported tickets carry `hooks` (one key per client, "" = unknown). Tickets from a peer
+  without the lock (or an older build) count as unknown, so turn the lock on on every federated server together.
+- **Logs.** `hook-lock: node=… (hook 1a2b3c4d) and node=… (hook 5e6f7a8b) kept apart (different hook builds)`, once per
+  pair, with an 8-digit prefix only.

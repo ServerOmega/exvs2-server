@@ -464,6 +464,9 @@ try
             NetcodeProfileOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().NetcodeOf(pilot,
                 System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
                 sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
+            // [2026-12-05 hook lock] off by default; hook keys come from card-server presence
+            HookLockEnabled = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.HookLock.Enabled,
+            HookKeyOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().HookKeyOf(pilot, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency),
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*
