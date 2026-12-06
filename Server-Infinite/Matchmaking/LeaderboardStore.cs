@@ -368,6 +368,33 @@ public sealed class LeaderboardStore
         }
     }
 
+    /// <summary>[2026-12-06 combined board] One stored card's numbers on a board, for a master that merges boards.
+    /// <see cref="Pid"/> is <see cref="BoardPid.Of"/> of the card key, never the key. <see cref="Confirmed"/> is what this
+    /// matchmaker's own board shows (after the confirmed-match gate), <see cref="Reported"/> is the card's own lifetime total
+    /// from its snapshot. The master caps a summed total by <see cref="Reported"/>, so a card's matches are never counted twice.</summary>
+    public sealed record AggregatorRow(string Pid, string? Name, bool Hidden, LeaderboardStats Confirmed, LeaderboardStats Reported);
+
+    /// <summary>[2026-12-06 combined board] Every card with at least one confirmed match on <paramref name="board"/> (below the
+    /// public minimum too: the master applies its own minimum to the merged totals). Only for the signed master feed.</summary>
+    public List<AggregatorRow> AggregatorRows(string board)
+    {
+        var b = LeaderboardBoards.Normalize(board) ?? LeaderboardBoards.Mix;
+        lock (_gate)
+        {
+            PruneExpired(UtcNow());
+            var gate = Gate is { Active: true } g ? g : null;
+            var list = new List<AggregatorRow>();
+            foreach (var r in _rows.Values)
+            {
+                if (Pick(r, b) is not { } raw) continue;
+                var shown = gate is null ? raw : gate.Publish(r.ServerId, r.Key, b, raw);
+                if (shown is null || shown.Matches == 0) continue;
+                list.Add(new AggregatorRow(BoardPid.Of(r.Key), r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name, r.Hidden, shown, raw));
+            }
+            return list;
+        }
+    }
+
     /// <summary>Lower bound of the 95% Wilson score interval: ranks 9-1 below 45-5 and above 1-0.</summary>
     public static double Wilson(uint wins, uint matches)
     {
