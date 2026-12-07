@@ -229,6 +229,26 @@ public class HookLockTests
     }
 
     [Fact]
+    public void The_kept_apart_log_line_says_hook_only_or_hook_and_game_files_and_never_a_full_hash()
+    {
+        var sets = new Dictionary<uint, DllSet> { [1] = new(A, B, ""), [2] = new(A, A, "") };
+        Matchmaker Mm(bool include, List<string> log) => new(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1)
+        {
+            StaleAfter = 1e6, HookLockEnabled = true, HookLockIncludeGameDlls = include,
+            HookDllsOf = am => sets.TryGetValue(am, out var d) ? d : DllSet.Empty, Log = log.Add,
+        };
+        var withDlls = new List<string>();
+        var m = Mm(true, withDlls);
+        var a = Entry(OneOnOne, 1); var b = Entry(OneOnOne, 2);
+        m.Entry(a, 0); m.Entry(b, 1);
+        Assert.Null(m.Check(a.Myclient.NodeId, 2).Room);
+        var line = Assert.Single(withDlls, l => l.StartsWith("hook-lock:"));
+        Assert.Contains("hook or game file builds", line);
+        Assert.DoesNotContain(A, line);
+        Assert.DoesNotContain(B, line);
+    }
+
+    [Fact]
     public void Dispute_line_uses_eight_character_prefixes_and_no_player_ids()
     {
         var a = new DllSet(A, B, new string('c', 64));

@@ -1241,3 +1241,10 @@ and federated rooms). Off by default:
   pair, with an 8-digit prefix only. When a match is disputed or incomplete (for example `team-disagrees`), a second line:
   `hook-dlls: room=… disputed (team-disagrees) seats: hook=aaaaaaaa bngrw=bbbbbbbb lmgrw=cccccccc; hook=…`. Prefixes only;
   no player ids, paths or full hashes. A missing file is `unknown`.
+- **Presence is the only source (2026-12-07 review).** A key counts only while the pilot's presence is fresh (the same
+  `PlayerList.PresenceTtlSeconds` window as the other presence rules). A Client sends no presence at all when its owner
+  turned the player list off and has no strict connection filter, so that player is "unknown" and meets only other unknown
+  players while the lock is on. Check how many pilots are in the unknown pool before turning the lock on. A reported key is
+  a claim, not proof: it keeps honest, mismatched builds apart and does not stop a modified Client from reporting someone
+  else's hash.
+- **Log wording.** With `IncludeGameDlls` on, the kept-apart line says "hook/bngrw/lmgrw" and "hook or game file builds".

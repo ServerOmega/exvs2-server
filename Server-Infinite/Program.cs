@@ -467,8 +467,10 @@ try
             // [2026-12-05 hook lock] off by default; hook keys come from card-server presence
             HookLockEnabled = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.HookLock.Enabled,
             HookLockIncludeGameDlls = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.HookLock.IncludeGameDlls,
-            HookKeyOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().HookKeyOf(pilot, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency),
-            HookDllsOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().DllsOf(pilot, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency),
+            HookKeyOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().HookKeyOf(pilot, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
+                sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),   // [2026-12-07] the same freshness window as the other presence rules
+            HookDllsOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().DllsOf(pilot, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
+                sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*
@@ -663,7 +665,7 @@ try
                 var mlog = new ServerInfinite.Federation.FedMatchLog(dir, key, f.MatchLog, log: m => flog.LogWarning("{Message}", m));
                 var watch = new ServerInfinite.Federation.FedResultWatch(mlog, key, f.MatchLog, say: m => flog.LogInformation("{Message}", m));
                 // [2026-12-05 hook lock] 8-character hook / bngrw / lmgrw prefixes on a disputed match (no player ids)
-                watch.DllsOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().DllsOf(pilot, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+                watch.DllsOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().DllsOf(pilot, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency, c.PlayerList.PresenceTtlSeconds);
                 // [2026-11-23 confirmed leaderboard] the boards show a match only once every human cab confirmed it
                 // (Leaderboard.RequireAllCabsConfirm / RequireAllCabsConfirmLocal). Only on the process that keeps the boards.
                 var lbc = c.Leaderboard;

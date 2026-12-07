@@ -90,9 +90,11 @@ public sealed partial class Matchmaker
         var key = (Math.Min(a.LeaderNode, b.LeaderNode), Math.Max(a.LeaderNode, b.LeaderNode));
         if (_hookLockLogged.Count > 4096) _hookLockLogged.Clear();
         if (_hookLockLogged.Add(key))
-            Log?.Invoke($"hook-lock: node={a.LeaderNode} (hook {Describe(ka)}) and node={b.LeaderNode} (hook {Describe(kb)}) kept apart (different hook builds)");
+            Log?.Invoke($"hook-lock: node={a.LeaderNode} ({What} {Describe(ka)}) and node={b.LeaderNode} ({What} {Describe(kb)}) kept apart (different {(HookLockIncludeGameDlls ? "hook or game file builds" : "hook builds")})");
         return false;
     }
+
+    private string What => HookLockIncludeGameDlls ? "hook/bngrw/lmgrw" : "hook";
 
     private static string Describe(List<string> keys) =>
         keys.Count == 0 ? "none" : string.Join("/", keys.Distinct(StringComparer.Ordinal).Select(HookLock.Short));
