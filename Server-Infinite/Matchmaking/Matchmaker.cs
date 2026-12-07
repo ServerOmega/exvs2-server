@@ -1362,8 +1362,9 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>Remember an IssueNodeId batch so a CPU stand-in can use the cabinet's own 2nd id.
-    /// When <paramref name="sourceIp"/> is set, leftover rooms for that cabinet (same public IP, no
-    /// live unit still in the room) are closed so they are never handed out again.</summary>
+    /// When <paramref name="sourceIp"/> is set, leftover room seats for cabinets on that public IP
+    /// (no live unit still in the room) are closed so they are never handed out again. Other cabinets
+    /// in the same room are left until they re-enter or time out.</summary>
     public void RegisterIssued(IReadOnlyList<uint> ids, string? sourceIp = null, double now = 0)
     {
         if (ids.Count < 2 && string.IsNullOrEmpty(sourceIp)) return;
@@ -1933,7 +1934,6 @@ public sealed partial class Matchmaker
                 {
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
-                    var fullPool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
                     // [2026-11-23 release] never consume a custom-room member, and prefer a cross-server human
                     // team (TryCrossMatch runs at the end of this pass) over CPU if one is already available.
                     if (HoldPairsWithoutCpu && IsLoneDuo(a) && PairHoldMaxSeconds > 0 && !PairPracticeSearch
@@ -1992,8 +1992,12 @@ public sealed partial class Matchmaker
                         if (!a.NoCpuHoldLogged && ReadyForPartial(a, pool, now))
                         {
                             a.NoCpuHoldLogged = true;
-                            // count everyone who could join a full room, including different soft flags
-                            var humans = a.Humans.Count() + fullPool.Sum(u => u.Humans.Count());
+                            // everyone in this bucket who could join a full room, including earlier
+                            // searchers and different soft flags (Skip(i+1) is only for room construction)
+                            var humans = a.Humans.Count() +
+                                         bucket.Where(u => !ReferenceEquals(u, a) &&
+                                                           Compatible(a, u, now, ignoreSoft: true))
+                                               .Sum(u => u.Humans.Count());
                             var tag = NoCpuPartner ? "NOCPU hold" : "SHUFFLE hold";
                             Log?.Invoke($"{tag} {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] slots={a.Slots} " +
                                         $"compatible-humans={humans}/4: no short-handed room (a solo would get a CPU partner); " +
@@ -2694,8 +2698,9 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>
-    /// Close leftover rooms for cabinets behind this public IP that are no longer in a live unit
-    /// (IssueNodeId after a credit / restart). Call under <c>_gate</c>.
+    /// Close leftover room seats for cabinets behind this public IP that are no longer in a live unit
+    /// (IssueNodeId after a credit / restart). Other cabinets in the same room are left until they
+    /// re-enter or time out, so they are not logged as having abandoned the room. Call under <c>_gate</c>.
     /// </summary>
     private void CloseAbandonedRoomsForSource(string sourceIp, double now)
     {
@@ -2709,7 +2714,7 @@ public sealed partial class Matchmaker
             if (_byNode.Values.Any(u => u.Room?.RoomId == tr.Room.RoomId)) continue;
             var leftover = tr.Humans.Where(h => !tr.Ended.ContainsKey(h.NodeId)).ToList();
             if (leftover.Count == 0) continue;
-            foreach (var h in leftover)
+            foreach (var h in leftover.Where(h => NetDiag.Norm(h.GlobalIpaddress) == ip))
                 RoomEnd(tr.Room.RoomId, h.NodeId, now, "abandoned-reregister");
         }
     }
