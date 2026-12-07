@@ -77,6 +77,12 @@ public sealed class PresenceReport
     /// <summary>[2026-12-07] Optional: whether the Client's router port mapping (UPnP / PCP / NAT-PMP) opened the cabs' game ports.
     /// Words and port numbers only, never an address. Used for the room-failure log line only; it never changes matching.</summary>
     public PortMapIn? PortMap { get; set; }
+    /// <summary>[2026-12-06 netcode active] Optional: SHA-256 of the cab's game exe (64 lower-case hex digits, hash only). Anything else = missing.</summary>
+    public string? ExeKey { get; set; }
+    /// <summary>[2026-12-06 netcode active] Optional: the cab's game exe is the original (or a listed test override). false = refused; omitted = not known.</summary>
+    public bool? ExeOk { get; set; }
+    /// <summary>[2026-12-06 netcode active] Optional: the cab's hook turned its netcode on at boot. false = refused; omitted or null = not known.</summary>
+    public bool? NetActive { get; set; }
 }
 
 /// <summary>[2026-12-07] The Client's router port mapping result as sent in presence (see <see cref="PortMapInfo"/> for the cleaned form).</summary>
@@ -246,6 +252,9 @@ public sealed class PlayerPresenceStore
         public string? Netcode;
         /// <summary>[2026-12-07] Last router port mapping reported (null = none).</summary>
         public PortMapInfo? PortMap;
+        /// <summary>[2026-12-06 netcode active] Last exe hash / exe check / netcode-active values reported (null = not known).</summary>
+        public string? ExeKey;
+        public bool? ExeOk, NetActive;
         public double At;
     }
 
@@ -304,6 +313,10 @@ public sealed class PlayerPresenceStore
             h.Netcode = NetcodeFingerprint.Clean(report.NetcodeProfile);
             // [2026-12-07] same: the Client sends it while it is known, so an omitted value clears it
             h.PortMap = PortMapInfo.Clean(report.PortMap);
+            // [2026-12-06 netcode active] same: every report restates them, so an omitted value clears it
+            h.ExeKey = NetcodeGate.CleanKey(report.ExeKey);
+            h.ExeOk = report.ExeOk;
+            h.NetActive = report.NetActive;
             h.At = now;
         }
     }
@@ -338,6 +351,22 @@ public sealed class PlayerPresenceStore
         if (ttl <= 0) ttl = DefaultTtl;
         lock (_gate)
             return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? h.PortMap : null;
+    }
+
+    /// <summary>[2026-12-06 netcode active] What a pilot with fresh presence reported about their cab (null = no fresh presence).
+    /// Individual values inside it are null when not reported.</summary>
+    public NetcodeStatus? NetStatusOf(uint pilotId, double now, double ttl = DefaultTtl)
+    {
+        if (pilotId == 0) return null;
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+            return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? new NetcodeStatus(h.ExeKey, h.ExeOk, h.NetActive) : null;
+    }
+
+    /// <summary>[2026-12-06 netcode active] The last stored values, ignoring freshness (for "changed" logging only).</summary>
+    public NetcodeStatus? LastNetStatusOf(uint pilotId)
+    {
+        lock (_gate) return _byPilot.TryGetValue(pilotId, out var h) ? new NetcodeStatus(h.ExeKey, h.ExeOk, h.NetActive) : null;
     }
 
     /// <summary>[2026-12-06] The last stored fingerprint, ignoring freshness (for "changed" logging only).</summary>

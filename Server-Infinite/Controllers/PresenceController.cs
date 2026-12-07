@@ -32,6 +32,8 @@ public class PresenceController : ControllerBase
         _mm = mm;
     }
 
+    private static string Word(bool? v) => v is null ? "unknown" : v.Value ? "ok" : "off";
+
     private static double Now() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
 
     private double[] Steps() => _conn?.Options.Steps() ?? Array.Empty<double>();
@@ -54,22 +56,37 @@ public class PresenceController : ControllerBase
         report.NetcodeProfile = NetcodeFingerprint.Clean(report.NetcodeProfile)
             ?? NetcodeFingerprint.Clean(HttpContext?.Request.Headers[NetcodeFingerprint.Header].ToString());
         var netBefore = _store.LastNetcodeOf(report.PilotId);
+        var netStatusBefore = _store.LastNetStatusOf(report.PilotId);
         // Use the TCP peer only (never X-Forwarded-For): a spoofed header must not change Auto region.
         _store.Upsert(report, now, HttpContext?.Connection?.RemoteIpAddress);
         if (!string.Equals(netBefore, report.NetcodeProfile, StringComparison.Ordinal))
             _log?.LogInformation("netcode-profile: a player's Client reported {Profile} (was {Before}; client {Client})",
                 report.NetcodeProfile ?? "none", netBefore ?? "none", BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
+        // [2026-12-06 netcode active] log only a change that involves a refusal (no player or card id; the exe hash is cut to 8 characters)
+        var (exeBefore, netActBefore) = (netStatusBefore?.ExeOk, netStatusBefore?.NetActive);
+        if ((exeBefore, netActBefore) != (report.ExeOk, report.NetActive) &&
+            (report.ExeOk == false || report.NetActive == false || exeBefore == false || netActBefore == false))
+            _log?.LogInformation("netcode-check: a player's Client reported exe={Exe} netcode={Net} (exe {Key}; was exe={ExeBefore} netcode={NetBefore}; client {Client})",
+                Word(report.ExeOk), Word(report.NetActive), NetcodeGate.Short(NetcodeGate.CleanKey(report.ExeKey)), Word(exeBefore), Word(netActBefore),
+                BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
         // [2026-11-22 profiles] share on = store the (validated) summary; off or hidden = drop it now
         _profiles?.Apply(report.PilotId, report.Hidden, report.ShareProfile, report.Profile, now);
         var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);
+        // [2026-12-06 netcode active] the verdict on what this report said: { state "ok" | "refused", reason, message }. A refused card is never
+        // queued or matched; the Client can show the message as one plain line. Older Clients ignore the field.
+        var gate = NetcodeGate.Verdict(new NetcodeStatus(NetcodeGate.CleanKey(report.ExeKey), report.ExeOk, report.NetActive), _mm?.RequireNetcodeActive ?? false);
+        var netcodeCheck = gate == NetcodeRefusal.None
+            ? new { state = "ok", reason = (string?)null, message = (string?)null }
+            : new { state = "refused", reason = (string?)NetcodeGate.Code(gate), message = (string?)NetcodeGate.Message(gate) };
         // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
-        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, playerRegion, connFilter = new { enabled = false } });
+        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false } });
         var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
         var o = _conn.Options.Probe;
         return Ok(new
         {
             ok = true,
             playerRegion,
+            netcodeCheck,
             connFilter = new
             {
                 enabled = true,

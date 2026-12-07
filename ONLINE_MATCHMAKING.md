@@ -1265,3 +1265,39 @@ and federated rooms). Off by default:
   a claim, not proof: it keeps honest, mismatched builds apart and does not stop a modified Client from reporting someone
   else's hash.
 - **Log wording.** With `IncludeGameDlls` on, the kept-apart line says "hook/bngrw/lmgrw" and "hook or game file builds".
+
+## Netcode active check (2026-12-06)
+
+Newer Clients report three more values per card with `POST /tag/presence`, next to `netcodeProfile` (body fields, sent on every
+report; an omitted value clears the stored one): `exeKey` (SHA-256 of the cab's game exe, 64 lower-case hex digits, hash only; anything
+else counts as missing), `exeOk` (bool: the exe is the original) and `netActive` (bool, or null/omitted = not known: the cab's hook
+turned its netcode on at boot). The matchmaker keeps them with the player's presence (fresh presence only).
+
+**Rule.** A card reported `exeOk: false` or `netActive: false` is never queued or matched, in every world; both members of a team
+count, so one bad teammate refuses the whole team (it is never split and never filled with CPUs to get around it).
+- At entry (`EntryMatching`) the answer is `ERR_MATCH_CONDITION`, like the other entry refusals; nothing is queued.
+- A unit already searching whose presence turns bad is dropped on its next poll (`MATCH_CANCELED`, drop reason `netcode check: <code>`)
+  and is refused at its next entry. A unit that already has a room keeps it.
+- A value that was not reported (an older Client or hook, or no fresh presence) is allowed, unless the strict option below is on.
+- Federated (remote) units are not checked here; their home server checks its own cards.
+- Nothing else about matching changes: Mix Match still needs 4 humans, `CrossWorldTeamRooms` stays off, and paired teams never get CPU fill.
+
+**Config** (`server.json`, default off; sits beside the hook/netcode settings sections):
+
+```json
+"CardServerConfig": { "NetcodeCheck": {
+  "RequireNetcodeActive": false
+} }
+```
+
+`RequireNetcodeActive: true` = both `exeOk` and `netActive` must be reported true, so older Clients and hooks (and cards with no fresh
+presence) can't queue either. Turn it on only after the players have updated. A reported false is refused with or without it.
+
+**Reply.** The presence reply carries `netcodeCheck` = `{ "state": "ok" | "refused", "reason": null | "exe_not_original" | "netcode_off" |
+"not_reported", "message": null | "<one plain line>" }` (also with the connection filter on or off). `not_reported` only happens in strict
+mode. A Client can show `message` as is. Older Clients ignore the field. The value comes from the Client, so a modified Client can
+still lie; it catches honest setups (a custom exe, a hook that didn't load), not a determined cheat.
+
+Log lines (info): `netcode-check: node=… entry <world> refused: <code>` or `node=… search stopped: <code>`, once per cabinet and reason,
+and `netcode-check: a player's Client reported exe=… netcode=… (exe <8 characters>; was …; client …)` when a value changes and a refusal
+is involved. Cab (node) numbers and the first 8 characters of the exe hash only: no addresses, player ids or card ids.
