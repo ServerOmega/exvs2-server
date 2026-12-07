@@ -48,6 +48,8 @@ public class OperatorSettingsView
     public bool OnlineMatchingEnabled { get; set; }
     public bool TagSecretSet { get; set; }
     public bool TagSecretFromEnvironment { get; set; }
+    /// <summary>True when this server is the matchmaker (built-in) and the secret is not from an environment variable.</summary>
+    public bool CanGenerateTagSecret { get; set; }
     public string ImagesFolder { get; set; } = "";
     public bool PasswordSet { get; set; }
     public bool LoopbackIsOperator { get; set; }
@@ -99,6 +101,17 @@ public class OperatorSaveResponse
     public List<string> RestartNeeded { get; set; } = new();
     public string? Backup { get; set; }
     public OperatorSettingsView? Settings { get; set; }
+}
+
+/// <summary>
+/// [exvs2-lobbies 2026-11-23] Result of generating a new shared online tag secret.
+/// <see cref="TagSecret"/> is filled once on success so the operator can copy or download it;
+/// it is never logged and never included in <see cref="OperatorSaveResponse.Settings"/>.
+/// </summary>
+public class OperatorGenerateTagSecretResponse : OperatorSaveResponse
+{
+    /// <summary>The newly generated secret, returned once. Null on failure or when the caller is not the operator.</summary>
+    public string? TagSecret { get; set; }
 }
 
 public class OperatorImagesResponse

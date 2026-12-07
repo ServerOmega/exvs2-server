@@ -8,6 +8,7 @@ using ServerInfinite.Models.Config;
 using ServerInfinite.Commands.SaveBattle;
 using ServerInfinite.Commands.SaveBattle.Common;
 using ServerInfinite.Commands.SaveBattle.PvP;
+using ServerInfinite.Matchmaking;
 
 namespace ServerInfinite.Handlers.Game.Online;
 
@@ -31,14 +32,28 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
 
     private readonly ServerInfinite.Leaderboards.LeaderboardSubmitter? _leaderboard;
 
+    /// <summary>[2026-11-23 federation trust T0] Watch-only result claim for cross-server rooms (after the save, never changes it).</summary>
+    private readonly ServerInfinite.Federation.FederationNode? _fed;
+
+    /// <summary>[2026-11-23 confirmed leaderboard] The card's opaque board key, so the matchmaker can tell which board row
+    /// a confirmed match belongs to (stays on this server: never in the signed log, never sent to a peer).</summary>
+    private readonly ServerInfinite.Leaderboards.LeaderboardIdentity? _identity;
+
+    private readonly Matchmaker? _mm;
+
     public SaveVsmOnResultCommandHandler(ILogger<SaveVsmOnResultCommandHandler> logger, ServerDbContext context, IOptions<CardServerConfig> options,
-        ServerInfinite.Lobbies.FriendPlayedReporter? played = null, ServerInfinite.Leaderboards.LeaderboardSubmitter? leaderboard = null)
+        ServerInfinite.Lobbies.FriendPlayedReporter? played = null, ServerInfinite.Leaderboards.LeaderboardSubmitter? leaderboard = null,
+        ServerInfinite.Federation.FederationNode? fed = null, ServerInfinite.Leaderboards.LeaderboardIdentity? identity = null,
+        Matchmaker? mm = null)
     {
+        _fed = fed;
+        _identity = identity;
         _logger = logger;
         _context = context;
         _config = options.Value;
         _played = played;
         _leaderboard = leaderboard;
+        _mm = mm;
     }
 
     public Task<Response> Handle(SaveVsmOnResultCommand request, CancellationToken cancellationToken)
@@ -46,6 +61,19 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
         Request.SaveVsmOnResult save = request.Request.save_vsm_on_result;
         if (_config.LogNetworkReport && save?.NetworkReport != null)
             _logger.LogInformation("{Line}", NetworkReportLine(save.PilotId, save.NetworkReport));
+        // Waiting-practice CPU fights use a reserved room id; never write match/result/stats/leaderboard.
+        if (save?.Result != null && Matchmaker.IsWaitingPracticeRoomId(save.Result.RoomId))
+        {
+            _logger.LogInformation("SaveVsmOnResult ignored practice room={RoomId} (no stats or leaderboard)", save.Result.RoomId);
+            _mm?.NotePracticeResult(save.Result.RoomId);
+            return Task.FromResult(new Response
+            {
+                Type = request.Request.Type,
+                RequestId = request.Request.RequestId,
+                Error = Error.Success,
+                save_vsm_on_result = new Response.SaveVsmOnResult()
+            });
+        }
         if (save != null && save.Result != null && !string.IsNullOrEmpty(save.SessionId))
         {
             string sessionId = save.SessionId;
@@ -71,6 +99,7 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
                     _leaderboard?.ResultSaved();
                 // exvs2-lobbies 2026-11-15: friends' last played (partner + foes; background, after this reply)
                 _played?.Report(ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id), save.Result.Partner, save.Result.Foes, "SaveVsmOnResult");
+                ClaimForWatch(cardProfile.Id, save);
             }
         }
         return Task.FromResult(new Response
@@ -80,6 +109,41 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
             Error = Error.Success,
             save_vsm_on_result = new Response.SaveVsmOnResult()
         });
+    }
+
+    /// <summary>[2026-11-23 federation trust T0] Cross-server rooms (and, with the confirmed leaderboard, this matchmaker's own
+    /// rooms): queue a claim (who won, by this card's own save, plus the human pilots its game reported). Runs after the
+    /// save is done, never throws, never touches the database; a retried save is deduped.</summary>
+    private void ClaimForWatch(int cardId, Request.SaveVsmOnResult save)
+    {
+        if (_fed?.Watch is not { } watch || save.Result is null || !watch.Watches(save.Result.RoomId)) return;
+        try
+        {
+            var r = save.Result;
+            var seen = r.Foes.Where(f => f.CpuFlag == 0).Select(f => f.PilotId).ToList();
+            if (r.Partner is { CpuFlag: 0 } p) seen.Add(p.PilotId);
+            _fed.ResultSaved(ServerInfinite.Matchmaking.PilotId.Wire(cardId), r.RoomId, r.WinFlag,
+                ServerInfinite.Federation.FedResultWatch.ResultHash(r.RoomId, r.PlayedAt, r.MstMobileSuitId, r.WinFlag, (int)r.OnlineMatchingMode),
+                RowOf(cardId, r.OnlineMatchingMode, save.ShuffleFlag), seen);
+        }
+        catch (Exception e)
+        {
+            _logger.LogDebug("matchlog: claim not queued ({Error})", e.GetType().Name);
+        }
+    }
+
+    /// <summary>[confirmed leaderboard] Which board row this result moves (Class solo / team, Mix), or null (no board).</summary>
+    private ServerInfinite.Matchmaking.LeaderboardRowRef? RowOf(int cardId, OnlineMatchingMode mode, bool shuffle)
+    {
+        if (_identity is null) return null;
+        var board = mode switch
+        {
+            OnlineMatchingMode.OmmClass => shuffle ? ServerInfinite.Matchmaking.LeaderboardBoards.ClassSolo : ServerInfinite.Matchmaking.LeaderboardBoards.ClassTeam,
+            OnlineMatchingMode.OmmFree => ServerInfinite.Matchmaking.LeaderboardBoards.Mix,
+            _ => null,
+        };
+        return board is null ? null
+            : ServerInfinite.Matchmaking.LeaderboardRowRef.Clean((uint)Math.Max(1, ServerInfinite.Matchmaking.PilotId.ServerId), _identity.KeyFor(cardId), board);
     }
 
     /// <summary>Previous behaviour (and the fallback): badge exp / badge, then the class-match rate / class / grade.
@@ -129,7 +193,7 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
             }
             catch (Exception e)
             {
-                tx.Rollback();
+                tx.Dispose();   // an uncommitted transaction is undone on dispose
                 _context.ChangeTracker.Clear();
                 _logger.LogWarning("SaveVsmOnResult battle save failed for CardId={CardId} mode={Mode} ({Error}); keeping badge + class only",
                     cardId, mode, e.GetType().Name + ": " + e.Message);

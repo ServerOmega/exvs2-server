@@ -44,4 +44,13 @@ public class SecurityConfigurations
 
     /// <summary>Mask public IPv4 addresses (a.b.x.x) and partner codes in every log line. Private / loopback IPs are kept.</summary>
     public bool MaskNetworkInLog { get; set; } = true;
+
+    /// <summary>[2026-11-27 security] Addresses of a reverse proxy on this host (e.g. Caddy adding HTTPS) whose
+    /// X-Forwarded-For is trusted. Space or comma separated; empty = trust nobody. Loopback is ignored on purpose: point
+    /// the proxy at the server's own public address instead (reverse_proxy PUBLIC_IP:28090).</summary>
+    public string TrustedProxies { get; set; } = "";
+
+    /// <summary>[2026-11-27 plan §6] Sign replies to requests that carry X-MM-Nonce (X-MM-Sig / X-MM-Key) with the server's
+    /// identity key, so Clients can pin this server. Requests without the header are untouched.</summary>
+    public bool SignResponses { get; set; } = true;
 }

@@ -44,9 +44,16 @@ public sealed class FedPeer
     public string? Incompatible;
     /// <summary>Descriptor fetch backoff (a peer that is down or still on the old build is asked rarely, not every tick).</summary>
     public double NextDescriptorAt;
+    /// <summary>[2026-11-26 peer refresh] re-read this peer's descriptor on the next round (it restarted or changed settings).</summary>
+    public bool RefetchDescriptor;
+    public double NextSeqHintAt;
     public int DescriptorFails;
     public double TokenBucket = 0, TokenAt;
     public int TicketsIn, TicketsOut, Offers, OffersAcked, Commits, Aborts, AuthFailures;
+    /// <summary>[2026-11-22 batch] An older peer without /partners and /drop: don't ask again until then.</summary>
+    public double PartnersOffUntil;
+    /// <summary>[2026-12-06 room data] An older peer without /roomdata: don't send again until then.</summary>
+    public double RoomDataOffUntil;
     public double? HopRttMs
     {
         get
@@ -89,6 +96,64 @@ public sealed class FederationNode
     public IReadOnlyList<JsonObject> Records { get { lock (_records) return _records.ToList(); } }
     public int AuthFailures;
 
+    private FedResultWatch? _watch;
+    /// <summary>[2026-11-23 federation trust T0] Signed match log + watch-only result check (null = off). Evidence only.</summary>
+    public FedResultWatch? Watch
+    {
+        get => _watch;
+        set
+        {
+            _watch = value;
+            if (value != null) value.HostOfRoom = HostOfRoom;
+            // [confirmed leaderboard] rooms this matchmaker makes get a (self-signed) record too when local rooms are watched
+            _mm.LocalRoomFormed = value is { WatchLocalRooms: true } ? OnLocalRoom : null;
+        }
+    }
+
+    /// <summary>[confirmed leaderboard] Turn the local-room watch on or off after the watch was attached.</summary>
+    public void WatchLocalRooms(bool on)
+    {
+        if (_watch is null) return;
+        _watch.WatchLocalRooms = on;
+        _mm.LocalRoomFormed = on ? OnLocalRoom : null;
+    }
+
+    /// <summary>[confirmed leaderboard] Called by the matchmaker (under its lock: only builds and queues) when it made a room
+    /// of its own: a record like the cross-server one, scope "local", humans only (CPU seats never claim).</summary>
+    private void OnLocalRoom(Matchmaker.LocalRoomInfo r)
+    {
+        var w = _watch;
+        if (w is null || r.Humans.Count == 0) return;
+        var sides = new JsonArray();
+        foreach (var g in r.Humans.GroupBy(h => h.Team).OrderBy(g => g.Key))
+            sides.Add(new JsonObject { ["team"] = g.Key, ["gids"] = new JsonArray(g.Select(x => (JsonNode)JsonValue.Create(x.Am == 0 ? $"{SelfId}/unknown-{x.Node}" : $"{SelfId}/{x.Am}")!).ToArray()) });
+        var rec = new JsonObject
+        {
+            ["type"] = "exvs2.match-record", ["v"] = 1, ["matchId"] = $"{SelfId}/L{r.BootId}/{r.RoomId}", ["host"] = SelfId, ["scope"] = "local",
+            ["roomId"] = r.RoomId, ["world"] = r.World, ["mode"] = r.WorldName, ["committedAt"] = _utc().ToUnixTimeSeconds(), ["sides"] = sides,
+        };
+        rec["sig"] = _key.Sign(FedCanonical.Bytes(rec));
+        w.OnRecord(rec);
+    }
+
+    /// <summary>[T0] Which server hosts a cross-server room: the wire block in its id (see Matchmaker fed room ids).</summary>
+    public string? HostOfRoom(uint roomId)
+    {
+        if (!Matchmaker.IsFedRoomId(roomId)) return null;
+        var block = (roomId >> 19) & 0xFFFu;
+        if (((uint)Math.Max(0, WireBlock) & 0xFFFu) == block) return SelfId;
+        return Peers.FirstOrDefault(p => p.Descriptor is { WireBlock: > 0 } d && ((uint)d.WireBlock & 0xFFFu) == block)?.ServerId;
+    }
+
+    /// <summary>[T0] This server's card server saved an online result for one of its cards (watch only; never blocks).</summary>
+    public void ResultSaved(uint pilotWire, uint roomId, bool win, string resultHash, LeaderboardRowRef? row = null, IEnumerable<uint>? seen = null) =>
+        _watch?.OnLocalResult(pilotWire, roomId, win ? FedOutcome.Win : FedOutcome.Loss, resultHash, "local", row, seen);
+
+    /// <summary>[confirmed leaderboard] This server's card server: the game reported the match as failed for this card
+    /// (SaveFailedBattleLogOn: it dropped, or the match broke); its seat still answers, as "abandon".</summary>
+    public void ResultAbandoned(uint pilotWire, uint roomId, LeaderboardRowRef? row = null) =>
+        _watch?.OnLocalResult(pilotWire, roomId, FedOutcome.Abandon, "", "local", row);
+
     public FederationNode(FederationConfigurations cfg, Matchmaker mm, FedKey key, IFedTransport transport, int wireBlock,
         string version, string gameVersion, Func<double>? clock = null, Func<DateTimeOffset>? utc = null, Action<string>? log = null)
     {
@@ -101,7 +166,9 @@ public sealed class FederationNode
             _peers[p.ServerId] = new FedPeer { ServerId = p.ServerId, Name = p.Name, ConfiguredUrl = p.Url.TrimEnd('/'), Enabled = p.Enabled };
         _descriptor = BuildDescriptor();
         _descriptorAt = _utc();
+        _descSeq = (long?)_descriptor["seq"] ?? 0;
         mm.FedEnabled = SharedQueues;
+        mm.FedInStore = SharedQueues && cfg.SharedInStore;   // [2026-11-25 in-store federation]
         mm.FedSelfId = SelfId;
         mm.CrossAfterSeconds = cfg.CrossServerAfterSeconds;
         mm.FedRoomBlock = (uint)Math.Max(0, wireBlock);
@@ -110,6 +177,10 @@ public sealed class FederationNode
         mm.MaxCrossPairRttMs = cfg.MaxCrossPairRttMs;
         mm.FedProposalTimeout = (cfg.OfferTimeoutMs + cfg.CommitTimeoutMs) / 1000.0 + 6;
         mm.FedMayHostWith = MayHostWith;
+        // [2026-11-23 room federation] a custom room's id carries its home's wire block
+        mm.FedRooms = cfg.SharedRooms;
+        mm.FedRoomHome = RoomHomePeer;
+        mm.FedReach = id => Peer(id) is { } rp && rp.Compatible && _clock() - rp.LastOutOk <= _cfg.PeerDownAfterSeconds;
         mm.FedHopRttMs = h => Peer(h)?.HopRttMs;
         mm.FedPeerBlocks = () => Peers.Where(p => p.Descriptor is { WireBlock: > 0 }).Select(p => p.Descriptor!.WireBlock).ToList();
         // [2026-11-20 current room] server names for the room view ("LA", "France")
@@ -124,8 +195,36 @@ public sealed class FederationNode
     {
         var caps = new List<string> { FedCaps2.Sign };
         if (SharedQueues) caps.Add(FedCaps2.Queues);
+        if (SharedQueues && _cfg.SharedInStore) caps.Add(FedCaps2.InStore);
         return FedDescriptor.Build(_key, _utc().ToUnixTimeSeconds(), _utc(), _cfg.PublicUrl.TrimEnd('/'), _cfg.Name, Version, GameVersion,
             WireBlock, caps, SharedQueues);
+    }
+
+    /// <summary>[2026-11-26 peer refresh] Unsigned hint on every request and reply: the seq of the sender's current descriptor.
+    /// A peer that holds an older one re-reads it (rate limited), so a restart or a settings change is seen in one round, not 30 min.</summary>
+    public const string HeaderDescSeq = "X-Fed-Desc-Seq";
+    private long _descSeq;
+    private string DescSeqText { get { lock (_gate) return _descSeq.ToString(System.Globalization.CultureInfo.InvariantCulture); } }
+
+    /// <summary>[2026-11-26 peer refresh] The peer says its descriptor is newer than ours, or acts in a way ours says it can't: re-read it.</summary>
+    private void HintRefetch(FedPeer p, string why)
+    {
+        var now = _clock();
+        lock (_gate)
+        {
+            if (p.RefetchDescriptor || now < p.NextSeqHintAt) return;
+            p.RefetchDescriptor = true;
+            p.NextDescriptorAt = 0;
+            p.NextSeqHintAt = now + 10;
+        }
+        _log?.Invoke($"federation: re-reading {(p.Name.Length > 0 ? p.Name : p.ServerId)}'s descriptor ({why})");
+    }
+
+    private void NoteDescSeq(FedPeer p, IReadOnlyDictionary<string, string> headers, string where)
+    {
+        if (p.Descriptor is null || !headers.TryGetValue(HeaderDescSeq, out var v)) return;
+        if (!long.TryParse(v, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seq)) return;
+        if (seq > p.Descriptor.Seq) HintRefetch(p, $"newer descriptor in a {where}: seq {p.Descriptor.Seq} -> {seq}");
     }
 
     public JsonObject Descriptor
@@ -134,7 +233,7 @@ public sealed class FederationNode
         {
             lock (_gate)
             {
-                if (_utc() - _descriptorAt > TimeSpan.FromHours(1)) { _descriptor = BuildDescriptor(); _descriptorAt = _utc(); }
+                if (_utc() - _descriptorAt > TimeSpan.FromHours(1)) { _descriptor = BuildDescriptor(); _descriptorAt = _utc(); _descSeq = (long?)_descriptor["seq"] ?? 0; }
                 return _descriptor;
             }
         }
@@ -142,6 +241,33 @@ public sealed class FederationNode
 
     /// <summary>First cabinet node id for a server with this wire block when Federation.NodeIdRanges is on (below 2^31).</summary>
     public static uint NodeIdStart(int wireBlock) => 1000u + (uint)(Math.Max(0, wireBlock) % 2000) * 1_000_000u;
+
+    /// <summary>[room federation] The peer whose wire block is in this custom room id, if it is up and compatible now.</summary>
+    public string? RoomHomePeer(long roomId)
+    {
+        var block = ServerInfinite.Matchmaking.CustomRoomStore.BlockOfRoom(roomId);
+        if (block == 0 || block == ((uint)Math.Max(0, WireBlock) & 0xFFFu)) return null;
+        var p = PeerByBlock(block);
+        if (p is null || !p.Compatible) return null;
+        return _clock() - p.LastOutOk <= _cfg.PeerDownAfterSeconds ? p.ServerId : null;
+    }
+
+    /// <summary>[room federation] The enabled peer with this wire block (low 12 bits), whatever its state.</summary>
+    public FedPeer? PeerByBlock(uint block) =>
+        block == 0 ? null : Peers.FirstOrDefault(p => p.Enabled && p.Descriptor is { WireBlock: > 0 } d && ((uint)d.WireBlock & 0xFFFu) == block);
+
+    /// <summary>[room federation] Is this peer usable for room calls right now (descriptor known, compatible, answered lately)?</summary>
+    public bool PeerUp(string id) => Peer(id) is { } p && p.Enabled && p.Compatible && p.Descriptor != null &&
+                                     _clock() - p.LastOutOk <= _cfg.PeerDownAfterSeconds;
+
+    /// <summary>[room federation] Display name of a peer (descriptor name, else the configured one), or of this server.</summary>
+    public string NameOf(string id) => id == SelfId ? (_cfg.Name.Length > 0 ? _cfg.Name : SelfId[..Math.Min(10, SelfId.Length)])
+        : Peer(id) is { } p ? (p.Descriptor?.Name is { Length: > 0 } dn ? dn : p.Name.Length > 0 ? p.Name : Short(id)) : Short(id);
+
+    public string SelfName => NameOf(SelfId);
+
+    /// <summary>[room federation] Rooms API for peers (POST /fed/v1/rooms); set by <see cref="FedRooms"/>.</summary>
+    public Func<FedPeer, JsonObject, JsonObject>? RoomsHandler { get; set; }
 
     /// <summary>Lower server id hosts; the other side hosts when the lower one can't reach it (no request from it lately).</summary>
     private bool MayHostWith(string home)
@@ -188,7 +314,7 @@ public sealed class FederationNode
         var now = _clock();
         foreach (var p in Peers.Where(p => p.Enabled))
         {
-            if (p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromMinutes(30) && now - p.LastOutOk < 60) continue;
+            if (!p.RefetchDescriptor && p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromMinutes(30) && now - p.LastOutOk < 60) continue;
             if (now < p.NextDescriptorAt) continue;
             if (p.Url.Length == 0) continue;
             string? fail = null;
@@ -200,7 +326,7 @@ public sealed class FederationNode
                 {
                     JsonNode? node = null;
                     try { node = JsonNode.Parse(r.Body); } catch (JsonException) { }
-                    if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null) { p.DescriptorFails = 0; continue; }
+                    if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null) { p.DescriptorFails = 0; p.RefetchDescriptor = false; continue; }
                     // 200 but no descriptor of THIS peer: an old build's web app answering any path, or another server
                     fail = "no federation descriptor at that URL (old version, federation off, or another server)";
                     oldBuild = node is not JsonObject;
@@ -243,6 +369,9 @@ public sealed class FederationNode
     public void LoadPeerCache(JsonNode? cache)
     {
         if (cache?["descriptors"] is JsonArray a) foreach (var d in a) OfferDescriptor(d?.DeepClone(), "cache");
+        // [2026-11-26 peer refresh] the cache is a fallback for start-up: a peer may have restarted or changed settings
+        // while we were down, so read every cached peer's descriptor again on the first round
+        foreach (var p in Peers.Where(p => p.Descriptor != null)) p.RefetchDescriptor = true;
     }
 
     // ===================== outgoing signed requests =====================
@@ -259,6 +388,7 @@ public sealed class FederationNode
             [FedSigning.HeaderServer] = SelfId, [FedSigning.HeaderAudience] = p.ServerId,
             [FedSigning.HeaderTimestamp] = ts.ToString(System.Globalization.CultureInfo.InvariantCulture), [FedSigning.HeaderNonce] = nonce,
             [FedSigning.HeaderSignature] = _key.Sign(FedSigning.RequestString("POST", p.ServerId, Prefix + path, ts, nonce, bytes)),
+            [HeaderDescSeq] = DescSeqText,
         };
         var t0 = _clock();
         FedHttpResult r;
@@ -277,6 +407,7 @@ public sealed class FederationNode
             return (false, null, p.LastError);
         }
         p.LastOutOk = _clock();
+        NoteDescSeq(p, r.Headers, "reply");
         if (path == "/tickets")
             lock (p.RttSamples) { p.RttSamples.Enqueue(rtt); while (p.RttSamples.Count > 10) p.RttSamples.Dequeue(); }
         JsonNode? node;
@@ -298,7 +429,6 @@ public sealed class FederationNode
         var p = Peer(from);
         if (p is null || !p.Enabled) { Interlocked.Increment(ref AuthFailures); return FedHttpResult.Of(403, new JsonObject { ["error"] = "not a peer" }); }
         if (body.Length > FedSigning.MaxBodyBytes) return FedHttpResult.Of(413, new JsonObject { ["error"] = "too large" });
-        if (!TakeToken(p)) return FedHttpResult.Of(429, new JsonObject { ["error"] = "slow down" });
         if (p.Descriptor is null)
         {
             await RefreshDescriptorsAsync(ct);
@@ -316,7 +446,11 @@ public sealed class FederationNode
             return Fail(p, 401, "bad signature");
         }
         if (!UseNonce(from, nonce, now)) return Fail(p, 401, "replay");
+        // [2026-11-27 security] the per-peer budget is charged only for requests the peer really signed, so anyone
+        // naming a peer's public id can't keep it at 429 (unsigned traffic is limited per source IP by SecurityGuard)
+        if (!TakeToken(p)) return FedHttpResult.Of(429, new JsonObject { ["error"] = "slow down" });
         p.LastInOk = _clock();
+        NoteDescSeq(p, headers, "request");
         JsonNode? req;
         try { req = JsonNode.Parse(body); } catch (JsonException) { return Signed(p, nonce, 400, new JsonObject { ["error"] = "bad json" }); }
         if (req is not JsonObject o) return Signed(p, nonce, 400, new JsonObject { ["error"] = "bad json" });
@@ -330,6 +464,15 @@ public sealed class FederationNode
                 "/commit" => OnCommit(p, o),
                 "/abort" => OnAbort(p, o),
                 "/status" => OnStatus(p, o),
+                "/partners" => OnPartners(p, o),   // [2026-11-22 batch] older peers answer "not found"
+                "/drop" => OnDrop(p, o),
+                "/roomdata" => OnRoomData(p, o),   // [2026-12-06 room data] older peers answer "not found"
+                "/profile" => OnProfile(o),   // [2026-11-22 profiles]
+                "/claim" => OnClaim(p, o),   // [2026-11-23 T0] older peers answer "not found"
+                "/verdict" => OnVerdict(p, o),   // [2026-11-23 confirmed leaderboard] older peers answer "not found"
+                "/rooms" => RoomsHandler is { } rh && SharedQueues && _cfg.SharedRooms ? rh(p, o) : new JsonObject { ["error"] = "rooms off" },   // [room federation]
+                "/log/head" => OnLogHead(),
+                "/log/entries" => OnLogEntries(o),
                 _ => new JsonObject { ["error"] = "not found" },
             };
         }
@@ -354,6 +497,7 @@ public sealed class FederationNode
         {
             [FedSigning.HeaderServer] = SelfId,
             [FedSigning.HeaderSignature] = _key.Sign(FedSigning.ReplyString(p.ServerId, nonce, status, bytes)),
+            [HeaderDescSeq] = DescSeqText,
         });
     }
 
@@ -383,17 +527,21 @@ public sealed class FederationNode
 
     private JsonObject OnTickets(FedPeer p, JsonObject o)
     {
-        IngestBatch(p, o);
-        return SharedQueues && p.Compatible ? BuildBatch(p) : new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["tickets"] = new JsonArray(), ["off"] = !SharedQueues };
+        var gone = IngestBatch(p, o);
+        var reply = SharedQueues && p.Compatible ? BuildBatch(p) : new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["tickets"] = new JsonArray(), ["off"] = !SharedQueues };
+        // [room federation] the sender's searches for rooms of ours that are closed now: it stops sending them
+        if (gone.Count > 0) reply["roomGone"] = new JsonArray(gone.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+        return reply;
     }
 
-    private void IngestBatch(FedPeer p, JsonNode? o)
+    private List<string> IngestBatch(FedPeer p, JsonNode? o)
     {
-        if (o is null) return;
+        var gone = new List<string>();
+        if (o is null) return gone;
         var seq = (long?)o["seq"] ?? 0;
         if ((double?)o["rttMs"] is double rr && rr is > 0 and < 5000) p.ReportedRttMs = rr;
-        if (!SharedQueues || !p.Compatible) return;
-        lock (p) { if (seq <= p.LastSeqIn) return; p.LastSeqIn = seq; }
+        if (!SharedQueues || !p.Compatible) return gone;
+        lock (p) { if (seq <= p.LastSeqIn) return gone; p.LastSeqIn = seq; }
         var list = new List<FedTicketIn>();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Take(400))
         {
@@ -407,31 +555,103 @@ public sealed class FederationNode
             var tags = (t["tags"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(8).ToArray();
             // [2026-11-20 current room] optional; older peers don't send it
             var pubs = t["pub"] is JsonArray pa ? pa.Take(4).Select(PubFrom).ToArray() : null;
-            list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs));
+            // [in-store federation] optional; older peers never send in-store searches
+            var shop = t["shop"] is JsonValue sv && sv.TryGetValue<string>(out var ss) && NetDiag.IsShopTag(ss) ? ss : null;
+            if (shop != null && p.Descriptor?.Caps.Contains(FedCaps2.InStore) != true) HintRefetch(p, "in-store search from a peer we had as not in-store");
+            // [2026-12-05 hook lock] optional; older peers (and peers with the lock off) don't send them
+            static string[]? Keys(JsonNode? n) => n is JsonArray a
+                ? a.Take(4).Select(x => x is JsonValue hv && hv.TryGetValue<string>(out var hs) ? HookLock.Normalize(hs) : HookLock.Unknown).ToArray()
+                : null;
+            list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs)
+            { ShopTag = shop, HookKeys = Keys(t["hooks"]), CardDllKeys = Keys(t["cardDlls"]), LmDllKeys = Keys(t["lmDlls"]) });
         }
         p.TicketsIn += list.Count;
-        _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0);
+        _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0, gone);
+        return gone;
     }
 
     private JsonObject BuildBatch(FedPeer p)
     {
         var arr = new JsonArray();
+        HashSet<string>? peerIps = null;
         foreach (var t in _mm.ExportTickets(_clock()))
-            arr.Add(new JsonObject
+        {
+            if (t.OnlyTo != null && t.OnlyTo != p.ServerId) continue;   // [room federation] room searches go to the room's home only
+            if (t.OnlyTo != null) Interlocked.Increment(ref _mm.FedRoomTicketsOut);
+            // [in-store federation] in-store searches only to peers that share in-store queues
+            if (t.ShopTag != null && p.Descriptor?.Caps.Contains(FedCaps2.InStore) != true) continue;
+            var o = new JsonObject
             {
-                ["id"] = t.TicketId, ["entry"] = FedB64.Url(t.Entry), ["waited"] = t.Waited,
+                ["id"] = t.TicketId, ["entry"] = FedB64.Url(EntryForPeer(t, peerIps ??= _mm.RemoteGlobalIps(p.ServerId))), ["waited"] = t.Waited,
                 ["conns"] = new JsonArray(t.Conns.Select(c => (JsonNode)ConnTo(c)).ToArray()),
                 ["tags"] = new JsonArray(t.TagHashes.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray()),
                 ["pub"] = new JsonArray((t.Pubs ?? Array.Empty<SeatProfile?>()).Select(x => (JsonNode?)PubTo(x)).ToArray()),
-            });
+            };
+            if (t.ShopTag != null) o["shop"] = t.ShopTag;
+            if (t.HookKeys != null) o["hooks"] = new JsonArray(t.HookKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
+            if (t.CardDllKeys != null) o["cardDlls"] = new JsonArray(t.CardDllKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
+            if (t.LmDllKeys != null) o["lmDlls"] = new JsonArray(t.LmDllKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
+            arr.Add(o);
+        }
         p.TicketsOut += arr.Count;
         return new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr };
+    }
+
+    /// <summary>
+    /// [2026-11-27 security] A peer learns a queued player's LAN address only when it can need it: in-store searches
+    /// (one shop, different matchmakers), a ticket whose own players share a public IP (split-home pair from one
+    /// house), or when the peer has sent us a search from that same public IP. Otherwise LAN address/port go out as
+    /// 0.0.0.0:0, so a peer cannot map every searching player's home network. Public addresses are unchanged.
+    /// </summary>
+    internal static byte[] EntryForPeer(FedTicketOut t, IReadOnlySet<string> peerPublicIps)
+    {
+        if (t.ShopTag != null) return t.Entry;
+        Request.EntryMatching e;
+        try { e = ProtoBuf.Serializer.Deserialize<Request.EntryMatching>(new MemoryStream(t.Entry)); }
+        catch (Exception) { return t.Entry; }
+        var clients = new List<Client>();
+        if (e.Myclient != null) clients.Add(e.Myclient);
+        clients.AddRange(e.Groups.Where(g => g.Client != null).Select(g => g.Client!));
+        var globals = clients.Select(c => NetDiag.Norm(c.GlobalIpaddress)).Where(g => g.Length > 0 && g != "0.0.0.0").ToList();
+        if (globals.Count != globals.Distinct(StringComparer.OrdinalIgnoreCase).Count()) return t.Entry;   // same house inside the ticket
+        if (globals.Any(peerPublicIps.Contains)) return t.Entry;
+        var changed = false;
+        foreach (var c in clients)
+        {
+            if (Matchmaker.IsNoLan(c)) continue;
+            c.LocalIpaddress = "0.0.0.0"; c.LocalPort = 0; changed = true;
+        }
+        if (!changed) return t.Entry;
+        using var ms = new MemoryStream();
+        ProtoBuf.Serializer.Serialize(ms, e);
+        return ms.ToArray();
+    }
+
+    /// <summary>[2026-11-27 security] The "lan" part of an offer answer, for the offered tickets only (bounded).</summary>
+    internal static List<(uint Node, string Ip, uint Port)> ParseLan(JsonObject lan, IEnumerable<string> tickets)
+    {
+        var list = new List<(uint, string, uint)>();
+        foreach (var t in tickets.Take(4))
+        {
+            if (lan[t] is not JsonArray a) continue;
+            foreach (var x in a.Take(4))
+            {
+                try
+                {
+                    var n = (uint?)x?["n"] ?? 0; var ip = (string?)x?["ip"] ?? ""; var port = (uint?)x?["p"] ?? 0;
+                    if (n != 0 && ip.Length is > 0 and <= 45 && port is > 0 and <= 65535) list.Add((n, ip, port));
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or FormatException) { }
+            }
+        }
+        return list;
     }
 
     internal static JsonObject ConnTo(PlayerConn c) => new()
     {
         ["k"] = ConnectionFilter.Name(c.Kind), ["p"] = ConnectionFilter.Name(c.Pref), ["b"] = c.Bars, ["mb"] = c.MinBars,
-        ["rtt"] = c.RttMs, ["nw"] = c.NoWiden, ["r"] = c.Region, ["sr"] = c.SameRegion,
+        ["rtt"] = c.RttMs, ["nw"] = c.NoWiden, ["sw"] = c.StrictWired, ["r"] = c.Region, ["sr"] = c.SameRegion,
+        ["s"] = ConnectionFilter.Name(c.Shown),   // [2026-11-22] shown word (older peers ignore it)
     };
 
     internal static PlayerConn ConnFrom(JsonNode? n)
@@ -445,8 +665,10 @@ public sealed class FederationNode
             MinBars = ConnectionFilter.CleanMinBars((int?)n["mb"]),
             RttMs = rtt is > 0 and < 5000 ? rtt : null,
             NoWiden = (bool?)n["nw"] ?? false,
+            StrictWired = (bool?)n["sw"] ?? false,
             Region = Exvs2.Master.Protocol.RegionCodes.Clean(region) is { Length: > 0 } rc ? rc : null,
             SameRegion = (bool?)n["sr"] ?? false,
+            ShownKind = n["s"] is null ? null : ConnectionFilter.ParseKind((string?)n["s"]),
         };
     }
 
@@ -454,6 +676,7 @@ public sealed class FederationNode
     internal static JsonObject? PubTo(SeatProfile? s) => s is null ? null : new JsonObject
     {
         ["nm"] = s.Hidden ? null : s.Name, ["hd"] = s.Hidden, ["ms"] = s.FavMsId, ["cl"] = s.ClassId, ["gr"] = s.Grade, ["q"] = s.Quality,
+        ["pk"] = s.Hidden ? null : s.ProfileKey,   // [2026-11-22 profiles] older peers ignore it
     };
 
     internal static SeatProfile? PubFrom(JsonNode? n)
@@ -464,7 +687,8 @@ public sealed class FederationNode
         var name = hidden ? null : TagInviteStore.CleanName((string?)o["nm"]) is { Length: > 0 } nm ? nm : null;
         var cls = PresenceFlair.ClassId(U(o["cl"]));
         return new SeatProfile(name, hidden, hidden ? 0 : PresenceFlair.MsId(U(o["ms"])), hidden ? 0 : cls, hidden || cls == 0 ? 0 : PresenceFlair.Grade(U(o["gr"])),
-            PlayerPresenceStore.NormBadge((string?)o["q"], "stable", "unstable", "unknown"));
+            PlayerPresenceStore.NormBadge((string?)o["q"], "stable", "unstable", "unknown"))
+        { ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(o["pk"] is JsonValue pk && pk.TryGetValue<string>(out var pks) ? pks : null) };
     }
 
     public static JsonArray SeatsTo(IEnumerable<SeatExport> seats)
@@ -497,9 +721,18 @@ public sealed class FederationNode
         var offer = (string?)o["offerId"] ?? "";
         if (offer.Length is < 16 or > 64 || (string?)o["host"] != p.ServerId) return new JsonObject { ["error"] = "bad offer" };
         var answers = new JsonObject();
+        var lan = new JsonObject();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
-            answers[t] = _mm.ReserveTicket(t, offer, p.ServerId, _clock()).ToString().ToLowerInvariant();
-        return new JsonObject { ["answers"] = answers };
+        {
+            var a = _mm.ReserveTicket(t, offer, p.ServerId, _clock());
+            answers[t] = a.ToString().ToLowerInvariant();
+            // [2026-11-27 security] LAN addresses travel only with a real room (older hosts ignore "lan")
+            if (a == ReserveAnswer.Ack && _mm.LanOfExported(t) is { Count: > 0 } l)
+                lan[t] = new JsonArray(l.Select(x => (JsonNode)new JsonObject { ["n"] = x.Node, ["ip"] = x.Ip, ["p"] = x.Port }).ToArray());
+        }
+        var r = new JsonObject { ["answers"] = answers };
+        if (lan.Count > 0) r["lan"] = lan;
+        return r;
     }
 
     private JsonObject OnCommit(FedPeer p, JsonObject o)
@@ -509,10 +742,22 @@ public sealed class FederationNode
         var roomId = (uint?)o["roomId"] ?? 0;
         var clients = ParseRoster(o["clients"] as JsonArray);
         if (clients is null) return new JsonObject { ["error"] = "bad roster" };
-        if (o["record"] is JsonObject rec && VerifyRecord(p, rec, roomId)) lock (_records) { _records.Add((JsonObject)rec.DeepClone()); if (_records.Count > 500) _records.RemoveAt(0); }
+        var verified = o["record"] is JsonObject rec && VerifyRecord(p, rec, roomId) ? rec : null;
+        if (verified != null) lock (_records) { _records.Add((JsonObject)verified.DeepClone()); if (_records.Count > 500) _records.RemoveAt(0); }
         var answers = new JsonObject();
+        var took = true;
+        var seats = 0;
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
-            answers[t] = _mm.CommitTicket(t, offer, p.ServerId, roomId, clients, _clock());
+        {
+            var ok = _mm.CommitTicket(t, offer, p.ServerId, roomId, clients, _clock());
+            answers[t] = ok;
+            took &= ok;
+            seats++;
+        }
+        // [T0] kept on disk (signed by the host, checked above) when this home took the room; a retried commit is deduped.
+        // [2026-11-23 fed-lab] a commit with no tickets took no seat here: a peer could otherwise write any record it
+        // signs (a match that never happened) into this home's log.
+        if (verified != null && took && seats > 0) _watch?.RecordNow(verified);   // [fed-release] on disk before the host hears "taken"
         _mm.CurSetSeats(roomId, p.ServerId, SeatsFrom(o["seats"] as JsonArray));   // [2026-11-20 current room]
         _resolveTries.TryRemove(offer, out _);
         p.Commits++;
@@ -527,6 +772,47 @@ public sealed class FederationNode
         _resolveTries.TryRemove(offer, out _);
         p.Aborts++;
         return new JsonObject { ["ok"] = true };
+    }
+
+    // ---- [2026-11-22 profiles] shared player profiles, fetched on demand by opaque profile key ----
+
+    /// <summary>This server's stored profile for a key (null = none / not sharing). Set by Program.</summary>
+    public Func<string, JsonObject?>? LocalProfile { get; set; }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (double Until, JsonObject? Profile)> _profileCache = new(StringComparer.Ordinal);
+    public const double ProfileCacheSeconds = 60, ProfileMissSeconds = 20;
+
+    private JsonObject OnProfile(JsonObject o)
+    {
+        var key = PlayerProfileStore.CleanKey((string?)o["key"]);
+        if (key is null) return new JsonObject { ["error"] = "bad key" };
+        JsonObject? prof = null;
+        try { prof = LocalProfile?.Invoke(key); } catch (Exception) { }
+        return prof is null ? new JsonObject { ["found"] = false } : new JsonObject { ["found"] = true, ["profile"] = prof };
+    }
+
+    /// <summary>
+    /// A profile shared on a peer (asked one peer at a time; first hit wins). Results are cached briefly (misses too)
+    /// so a busy profile page can't flood peers. Re-validated with the same rules as a card server's report.
+    /// </summary>
+    public async Task<JsonObject?> FetchProfileAsync(string? key, CancellationToken ct)
+    {
+        var k = PlayerProfileStore.CleanKey(key);
+        if (!_cfg.Enabled || k is null) return null;
+        var now = _clock();
+        if (_profileCache.TryGetValue(k, out var c) && c.Until > now) return (JsonObject?)c.Profile?.DeepClone();
+        if (_profileCache.Count > 2048)
+            foreach (var kv in _profileCache.Where(kv => kv.Value.Until <= now).ToList()) _profileCache.TryRemove(kv.Key, out _);
+        JsonObject? found = null;
+        foreach (var p in Peers.Where(p => p.Enabled && p.Compatible && p.Descriptor is not null))
+        {
+            var (ok, body, _) = await CallAsync(p, "/profile", new JsonObject { ["key"] = k }, Math.Min(_cfg.RequestTimeoutMs, 3000), ct);
+            if (!ok || (bool?)body?["found"] != true) continue;
+            found = PlayerProfileStore.FromPeer(body?["profile"], k);
+            if (found is not null) break;
+        }
+        _profileCache[k] = (now + (found is null ? ProfileMissSeconds : ProfileCacheSeconds), found);
+        return (JsonObject?)found?.DeepClone();
     }
 
     private JsonObject OnStatus(FedPeer p, JsonObject o)
@@ -583,6 +869,123 @@ public sealed class FederationNode
         (string?)rec["type"] == "exvs2.match-record" && (string?)rec["host"] == host.ServerId && (uint?)rec["roomId"] == roomId &&
         host.Descriptor != null && FedKey.Verify(host.Descriptor.PublicSpki, FedCanonical.Bytes(rec), (string?)rec["sig"]);
 
+    // ===================== [2026-11-23 federation trust T0] claims and the log, peer side =====================
+
+    /// <summary>Host side: a peer home's signed claim for one of ITS players in a room WE hosted. Watch only.</summary>
+    private JsonObject OnClaim(FedPeer p, JsonObject o)
+    {
+        if (_watch is null) return new JsonObject { ["error"] = "match log off" };
+        if (o["claim"] is not JsonObject c) return new JsonObject { ["error"] = "bad claim" };
+        var gid = (string?)c["gid"] ?? "";
+        var roomId = (uint?)c["roomId"] ?? 0;
+        var at = (long?)c["at"] ?? 0;
+        var now = _utc().ToUnixTimeSeconds();
+        string? why =
+            (string?)c["type"] != "exvs2.result-claim" ? "type"
+            : (string?)c["by"] != p.ServerId ? "not from its sender"
+            : (string?)c["host"] != SelfId ? "not our room"
+            : !gid.StartsWith(p.ServerId + "/", StringComparison.Ordinal) || gid.Length > 120 ? "not its own player"
+            : !Matchmaker.IsFedRoomId(roomId) || HostOfRoom(roomId) != SelfId ? "not our room id"
+            : !FedOutcome.Valid((string?)c["outcome"]) ? "outcome"
+            : at > now + _cfg.MaxClockSkewSeconds || now - at > _watch.WindowSeconds + 3600 ? "too old / future"
+            : FedCanonical.Bytes(c, null).Length > 2048 ? "too large"
+            : p.Descriptor is null || !FedKey.Verify(p.Descriptor.PublicSpki, FedCanonical.Bytes(c), (string?)c["sig"]) ? "signature"
+            // [fed-release] a player who isn't in our record of the room: refused here, never part of the verdict
+            : _watch.CheckClaim(roomId, gid, asHost: true) is not null ? "player not in the match"
+            : null;
+        if (why != null)
+        {
+            Interlocked.Increment(ref _watch.ClaimsRejected);
+            _log?.Invoke($"matchlog: claim from {Short(p.ServerId)} refused ({why})");
+            return new JsonObject { ["error"] = "claim refused: " + why };
+        }
+        _watch.OnPeerClaim(c);
+        return new JsonObject { ["ok"] = true };
+    }
+
+    /// <summary>[confirmed leaderboard] Home side: the host's signed verdict for a room it hosted with our players in it.</summary>
+    private JsonObject OnVerdict(FedPeer p, JsonObject o)
+    {
+        if (_watch is null) return new JsonObject { ["error"] = "match log off" };
+        if (o["verdict"] is not JsonObject v) return new JsonObject { ["error"] = "bad verdict" };
+        var matchId = (string?)v["matchId"] ?? "";
+        var gids = v["gids"] as JsonArray;
+        uint roomId;
+        try { roomId = (uint?)v["roomId"] ?? 0; } catch (Exception ex) when (ex is FormatException or InvalidOperationException or OverflowException) { roomId = 0; }
+        string? why =
+            (string?)v["type"] != "exvs2.verdict" ? "type"
+            : (string?)v["host"] != p.ServerId ? "not from its host"
+            : !matchId.StartsWith(p.ServerId + "/", StringComparison.Ordinal) || matchId.Length > 200 ? "not its match"
+            // [2026-11-23 fed-release] only the room's own host decides it: a cross-server room id names its host (wire block),
+            // and a room this matchmaker made itself (local scope) is never decided by a peer
+            : (string?)v["scope"] == LeaderboardScope.Local ? "local room"
+            : !Matchmaker.IsFedRoomId(roomId) || HostOfRoom(roomId) != p.ServerId ? "not its room"
+            : gids is null || gids.Count is 0 or > 8 ? "players"
+            : !gids.Any(g => ((string?)g ?? "").StartsWith(SelfId + "/", StringComparison.Ordinal)) ? "none of our players"
+            : FedCanonical.Bytes(v, null).Length > 4096 ? "too large"
+            : p.Descriptor is null || !FedKey.Verify(p.Descriptor.PublicSpki, FedCanonical.Bytes(v), (string?)v["sig"]) ? "signature"
+            : null;
+        if (why != null)
+        {
+            Interlocked.Increment(ref _watch.VerdictsRefused);
+            _log?.Invoke($"matchlog: verdict from {Short(p.ServerId)} refused ({why})");
+            return new JsonObject { ["error"] = "verdict refused: " + why };
+        }
+        var result = _watch.OnPeerVerdict(v);
+        if (result == FedResultWatch.PeerVerdictNoRecord)
+        {
+            Interlocked.Increment(ref _watch.VerdictsRefused);
+            _log?.Invoke($"matchlog: verdict from {Short(p.ServerId)} refused (no matching record here)");
+            return new JsonObject { ["error"] = "verdict refused: no matching record" };
+        }
+        return new JsonObject { ["ok"] = true, ["result"] = result };
+    }
+
+    private JsonObject OnLogHead() =>
+        _watch is null || !_watch.Options.ServeToPeers ? new JsonObject { ["error"] = "match log off" } : new JsonObject { ["head"] = _watch.Log.SignedHead() };
+
+    private JsonObject OnLogEntries(JsonObject o)
+    {
+        if (_watch is null || !_watch.Options.ServeToPeers) return new JsonObject { ["error"] = "match log off" };
+        var from = Math.Max(1, (long?)o["from"] ?? 1);
+        var max = Math.Clamp((int?)o["max"] ?? 200, 1, 500);
+        var list = _watch.Log.Read(from, max, 200_000);
+        return new JsonObject
+        {
+            ["entries"] = new JsonArray(list.Select(e => (JsonNode)e).ToArray()), ["head"] = _watch.Log.SignedHead(),
+        };
+    }
+
+    /// <summary>[T0] A signed call to a configured peer (operator tools and tests; the reply must be signed by the peer).</summary>
+    public async Task<(bool Ok, JsonNode? Body, string? Error)> CallPeerAsync(string peerId, string path, JsonObject body, CancellationToken ct = default)
+    {
+        var p = Peer(peerId);
+        if (p is null) return (false, null, "not a peer");
+        return await CallAsync(p, path, body, _cfg.RequestTimeoutMs, ct);
+    }
+
+    /// <summary>[T0] Pull a page of a peer's match log (read-only). T1 will mirror and compare heads with this.</summary>
+    public Task<(bool Ok, JsonNode? Body, string? Error)> FetchPeerLogAsync(string peerId, long from, int max, CancellationToken ct = default) =>
+        CallPeerAsync(peerId, "/log/entries", new JsonObject { ["from"] = from, ["max"] = max }, ct);
+
+    /// <summary>Home side: send our players' claims for rooms a peer hosted (retried with backoff until the claim window ends).</summary>
+    private async Task ForwardClaimsAsync(CancellationToken ct)
+    {
+        var w = _watch;
+        if (w is null) return;
+        foreach (var f in w.DueForwards())
+        {
+            var p = Peer(f.Host);
+            if (p is null || !p.Enabled) { w.ForwardDone(f, ok: false, unsupported: true); continue; }
+            var (ok, body, _) = f.IsVerdict
+                ? await CallAsync(p, "/verdict", new JsonObject { ["verdict"] = f.Claim.DeepClone() }, _cfg.RequestTimeoutMs, ct)
+                : await CallAsync(p, "/claim", new JsonObject { ["claim"] = f.Claim.DeepClone() }, _cfg.RequestTimeoutMs, ct);
+            var err = (string?)body?["error"] ?? "";
+            w.ForwardDone(f, ok, unsupported: !ok && (err == "not found" || err == "match log off"
+                || err.StartsWith("claim refused", StringComparison.Ordinal) || err.StartsWith("verdict refused", StringComparison.Ordinal)));
+        }
+    }
+
     // ===================== the loop =====================
 
     /// <summary>One round: descriptors, ticket exchange with every peer, new proposals, stuck reservations.</summary>
@@ -590,11 +993,171 @@ public sealed class FederationNode
     {
         if (!_cfg.Enabled) return;
         await RefreshDescriptorsAsync(ct);
+        if (_watch != null)
+        {
+            _watch.Pump();
+            await ForwardClaimsAsync(ct);
+        }
         if (!SharedQueues) return;
         var pushes = Peers.Where(p => p.Enabled && p.Compatible).Select(p => PushAsync(p, ct)).ToList();
         await Task.WhenAll(pushes);
         StartProposals(ct);
         await ResolveReservationsAsync(ct);
+        await PartnersAsync(ct);
+        await DropsAsync(ct);
+        await RoomDataAsync(ct);
+    }
+
+    // ===================== [2026-11-22 batch] team partners from another server, and drops =====================
+
+    /// <summary>Ask each card's home about peer cards in teams here (profile + connection) and tell it their room.</summary>
+    private async Task PartnersAsync(CancellationToken ct)
+    {
+        var now = _clock();
+        var byBlock = _mm.PartnerQueries(now).GroupBy(q => q.Block).ToList();
+        if (byBlock.Count == 0) return;
+        await Task.WhenAll(byBlock.Select(async g =>
+        {
+            var p = Peers.FirstOrDefault(x => x.Enabled && x.Compatible && x.Descriptor?.WireBlock == g.Key);
+            if (p is null || p.PartnersOffUntil > now) return;
+            var items = new JsonArray();
+            foreach (var q in g.Take(16))
+                items.Add(new JsonObject { ["pilot"] = q.Pilot, ["room"] = q.Room is null ? null : PartnerRoomTo(q.Room) });
+            var (ok, reply, _) = await CallAsync(p, "/partners", new JsonObject { ["items"] = items }, _cfg.RequestTimeoutMs, ct);
+            if (!ok) { if ((string?)reply?["error"] == "not found") p.PartnersOffUntil = _clock() + 600; return; }
+            foreach (var x in (reply?["cards"] as JsonArray ?? new JsonArray()).Take(16))
+            {
+                if (x is not JsonObject o) continue;
+                uint pilot; try { pilot = (uint?)o["pilot"] ?? 0; } catch (Exception) { continue; }
+                _mm.NotePartnerProfile(g.Key, pilot, PubFrom(o["pub"]), ConnFrom(o["c"]), _clock());
+            }
+        }));
+    }
+
+    /// <summary>Home side: a peer holds teams with our cards. Answer with their profile; remember the room they're in.</summary>
+    private JsonObject OnPartners(FedPeer p, JsonObject o)
+    {
+        var now = _clock();
+        var cards = new JsonArray();
+        foreach (var x in (o["items"] as JsonArray ?? new JsonArray()).Take(16))
+        {
+            if (x is not JsonObject it) continue;
+            uint pilot; try { pilot = (uint?)it["pilot"] ?? 0; } catch (Exception) { continue; }
+            if (!_mm.IsOwnCard(pilot)) continue;
+            _mm.NotePartnerRoom(p.ServerId, pilot, PartnerRoomFrom(it["room"]), now);
+            if (_mm.OwnCardForPeer(pilot, now) is { } c)
+                cards.Add(new JsonObject { ["pilot"] = pilot, ["pub"] = PubTo(c.Pub), ["c"] = ConnTo(c.Conn) });
+        }
+        return new JsonObject { ["cards"] = cards };
+    }
+
+    private async Task DropsAsync(CancellationToken ct)
+    {
+        var notes = _mm.TakeDropNotices();
+        if (notes.Count == 0) return;
+        await Task.WhenAll(notes.Select(async n =>
+        {
+            var p = Peer(n.To);
+            if (p is null || !p.Enabled || p.PartnersOffUntil > _clock()) return;
+            var body = new JsonObject { ["roomId"] = n.RoomId, ["pks"] = new JsonArray(n.PilotKeys.Select(k => (JsonNode)JsonValue.Create(k)!).ToArray()) };
+            if (n.FirstDropPk is { Length: 16 } fp) body["firstPk"] = fp;
+            for (var i = 0; i < 2; i++)
+            {
+                var (ok, reply, _) = await CallAsync(p, "/drop", body, _cfg.RequestTimeoutMs, ct);
+                if (ok) return;
+                if ((string?)reply?["error"] == "not found") return;   // an older peer: its room view just won't say
+                try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+            }
+        }));
+    }
+
+    private JsonObject OnDrop(FedPeer p, JsonObject o)
+    {
+        uint roomId; try { roomId = (uint?)o["roomId"] ?? 0; } catch (Exception) { roomId = 0; }
+        var pks = (o["pks"] as JsonArray ?? new JsonArray()).Take(8).Select(x => { try { return (string?)x ?? ""; } catch (Exception) { return ""; } }).ToList();
+        string? firstPk = null;
+        try { firstPk = (string?)o["firstPk"]; } catch (Exception) { firstPk = null; }
+        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerDrop(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, pks, _clock(), firstPk) };
+    }
+
+    /// <summary>[2026-12-06 room data] Shared post-match reports and live numbers to the other servers of each room.</summary>
+    private async Task RoomDataAsync(CancellationToken ct)
+    {
+        var notes = _mm.TakeRoomData(_clock());
+        if (notes.Count == 0) return;
+        await Task.WhenAll(notes.Select(async n =>
+        {
+            var p = Peer(n.To);
+            if (p is null || !p.Enabled || p.RoomDataOffUntil > _clock()) return;
+            var body = new JsonObject
+            {
+                ["roomId"] = n.RoomId,
+                ["pks"] = new JsonArray(n.RoomPks.Take(8).Select(k => (JsonNode)JsonValue.Create(k)!).ToArray()),
+                ["reports"] = new JsonArray(n.Reports.Take(8).Select(r => (JsonNode)r.DeepClone()).ToArray()),
+                ["live"] = new JsonArray(n.Live.Take(16).Select(r => (JsonNode)r.DeepClone()).ToArray()),
+            };
+            for (var i = 0; i < (n.Reports.Count > 0 ? 3 : 1); i++)
+            {
+                var (ok, reply, _) = await CallAsync(p, "/roomdata", body, _cfg.RequestTimeoutMs, ct);
+                if (ok) return;
+                if ((string?)reply?["error"] == "not found") { p.RoomDataOffUntil = _clock() + 600; return; }   // an older peer
+                try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+            }
+        }));
+    }
+
+    private JsonObject OnRoomData(FedPeer p, JsonObject o)
+    {
+        uint roomId; try { roomId = (uint?)o["roomId"] ?? 0; } catch (Exception) { roomId = 0; }
+        var pks = (o["pks"] as JsonArray ?? new JsonArray()).Take(8).Select(x => { try { return (string?)x ?? ""; } catch (Exception) { return ""; } }).ToList();
+        var reports = (o["reports"] as JsonArray ?? new JsonArray()).Take(8).OfType<JsonObject>().ToList();
+        var live = (o["live"] as JsonArray ?? new JsonArray()).Take(16).OfType<JsonObject>().ToList();
+        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerRoomData(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, pks, reports, live, _clock()) };
+    }
+
+    internal static JsonObject PartnerRoomTo(PartnerRoom r) => new()
+    {
+        ["roomId"] = r.RoomId, ["world"] = r.World, ["mode"] = r.Mode, ["age"] = r.AgeSeconds, ["cross"] = r.Cross, ["host"] = r.Host,
+        ["ended"] = r.Ended, ["endedAgo"] = r.EndedAgoSeconds, ["firstPk"] = r.FirstDropPk,
+        ["seats"] = new JsonArray(r.Seats.Take(8).Select(s => (JsonNode)new JsonObject
+        {
+            ["g"] = s.Group, ["cpu"] = s.Cpu, ["h"] = s.Home, ["pk"] = s.PilotKey, ["sk"] = s.SerialKey, ["pub"] = PubTo(s.Pub),
+            ["c"] = ConnTo(s.Conn), ["dr"] = s.Dropped, ["gp"] = s.GamePingMs, ["gpx"] = s.GamePingMaxMs,
+        }).ToArray()),
+    };
+
+    internal static PartnerRoom? PartnerRoomFrom(JsonNode? n)
+    {
+        if (n is not JsonObject o) return null;
+        try
+        {
+            var roomId = (uint?)o["roomId"] ?? 0;
+            if (roomId == 0) return null;
+            static string? Key(JsonNode? x) => (string?)x is { Length: 16 } k && k.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ? k : null;
+            static string? Srv(JsonNode? x) => (string?)x is { Length: > 0 and <= 80 } h && h.StartsWith("srv1-", StringComparison.Ordinal) ? h : null;
+            static int? Ms(JsonNode? x) => (int?)x is int v && v is >= 0 and <= 5000 ? v : null;
+            var seats = new List<PartnerSeat>();
+            foreach (var x in (o["seats"] as JsonArray ?? new JsonArray()).Take(8))
+            {
+                if (x is not JsonObject s) continue;
+                var cpu = (bool?)s["cpu"] ?? false;
+                seats.Add(new PartnerSeat(Math.Min((uint?)s["g"] ?? 0, 7), cpu, cpu ? null : Srv(s["h"]), cpu ? null : Key(s["pk"]), cpu ? null : Key(s["sk"]),
+                    cpu ? null : PubFrom(s["pub"]), cpu ? PlayerConn.Default : ConnFrom(s["c"]), !cpu && ((bool?)s["dr"] ?? false), Ms(s["gp"]), Ms(s["gpx"])));
+            }
+            var mode = (string?)o["mode"] ?? "";
+            if (mode.Length > 40 || !mode.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) mode = "";
+            var ended = (string?)o["ended"] == "drop" ? "drop" : null;
+            double? endedAgo = (double?)o["endedAgo"] is double ea && ea is >= 0 and < 86400 ? ea : null;
+            var firstPk = Key(o["firstPk"]);
+            if (firstPk is null && ended is not null)
+            {
+                var dropped = seats.Where(s => s.Dropped && s.PilotKey is not null).Select(s => s.PilotKey!).Distinct().ToList();
+                if (dropped.Count == 1) firstPk = dropped[0];
+            }
+            return new PartnerRoom(roomId, Math.Min((uint?)o["world"] ?? 0, 1000), mode, Math.Clamp((double?)o["age"] ?? 0, 0, 86400),
+                (bool?)o["cross"] ?? true, Srv(o["host"]), seats, ended, ended is null ? null : endedAgo, firstPk);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException) { return null; }
     }
 
     /// <summary>Start offers for new proposals and send aborts for yielded / timed-out ones (each runs on its own).</summary>
@@ -615,7 +1178,10 @@ public sealed class FederationNode
     private async Task PushAsync(FedPeer p, CancellationToken ct)
     {
         var (ok, body, _) = await CallAsync(p, "/tickets", BuildBatch(p), _cfg.RequestTimeoutMs, ct);
-        if (ok) IngestBatch(p, body);
+        if (!ok) return;
+        IngestBatch(p, body);
+        if (body?["roomGone"] is JsonArray gone && gone.Count > 0)
+            _mm.FedRoomsGone(p.ServerId, gone.Select(x => (string?)x ?? "").Where(x => x.Length is > 0 and <= 64).Take(400));
     }
 
     private async Task RunProposalAsync(CrossProposal pr, CancellationToken ct)
@@ -635,7 +1201,7 @@ public sealed class FederationNode
             var all = ok && pr.Homes[h.ServerId].All(t => (string?)reply?["answers"]?[t] == "ack");
             if (all) h.OffersAcked++;
             var stale = ok ? pr.Homes[h.ServerId].Where(t => (string?)reply?["answers"]?[t] is "gone" or "matched").ToList() : new List<string>();
-            return (h, all, why: ok ? string.Join(",", pr.Homes[h.ServerId].Select(t => (string?)reply?["answers"]?[t] ?? "?")) : err, stale);
+            return (h, all, why: ok ? string.Join(",", pr.Homes[h.ServerId].Select(t => (string?)reply?["answers"]?[t] ?? "?")) : err, stale, lan: ok ? reply?["lan"] as JsonObject : null);
         }).ToList();
         var res = await Task.WhenAll(offers);
         if (res.Any(r => !r.all))
@@ -645,6 +1211,9 @@ public sealed class FederationNode
             await AbortAsync(pr, "offer refused: " + string.Join("; ", res.Where(r => !r.all).Select(r => $"{Short(r.h!.ServerId)} {r.why}")), ct);
             return;
         }
+        foreach (var r in res)
+            if (r.lan is { } lan)
+                _mm.HostFillLan(pr.OfferId, r.h!.ServerId, ParseLan(lan, pr.Homes[r.h.ServerId]));
         if (!_mm.HostPrepareCommit(pr.OfferId, _clock()))
         {
             await AbortAsync(pr, "a local search left during the offer", ct);
@@ -688,6 +1257,9 @@ public sealed class FederationNode
             await AbortAsync(pr, failed.Count > 0 ? string.Join("; ", failed) : $"no commit answer from {string.Join(",", pending.Select(h => Short(h!.ServerId)))}", ct);
             return;
         }
+        // [T0] only rooms every home took (an aborted offer is not a match). [2026-11-23 fed-release] on disk before the
+        // room starts here (crash safety), not on the next tick.
+        _watch?.RecordNow(record);
         _mm.HostCommit(pr.OfferId, _clock());
     }
 
@@ -767,6 +1339,17 @@ public sealed class FederationNode
             ["serverId"] = SelfId, ["sharedQueues"] = SharedQueues, ["crossAfterSeconds"] = _cfg.CrossServerAfterSeconds,
             ["remoteTickets"] = c.Remote, ["pendingRooms"] = c.Pending, ["proposed"] = c.Proposed, ["committed"] = c.Committed,
             ["aborted"] = c.Aborted, ["homeCommits"] = c.HomeCommits, ["yields"] = c.Yields, ["peers"] = peers,
+            ["rooms"] = new JsonObject   // [room federation]
+            {
+                ["enabled"] = SharedQueues && _cfg.SharedRooms, ["ticketsIn"] = _mm.FedRoomTicketsIn, ["ticketsOut"] = _mm.FedRoomTicketsOut,
+                ["matches"] = _mm.FedRoomRooms, ["closedOnHome"] = _mm.FedRoomGone, ["homeDownFallbacks"] = _mm.FedRoomFallbacks,
+            },
+            ["inStore"] = new JsonObject   // [2026-11-25 in-store federation]
+            {
+                ["enabled"] = _mm.FedInStore, ["ticketsIn"] = _mm.FedInStoreTicketsIn, ["matches"] = _mm.FedInStoreRooms,
+                ["peers"] = Peers.Count(p => p.Descriptor?.Caps.Contains(FedCaps2.InStore) == true),
+            },
+            ["matchLog"] = _watch?.StatusJson() ?? new JsonObject { ["enabled"] = false },   // [T0]
         };
     }
 }

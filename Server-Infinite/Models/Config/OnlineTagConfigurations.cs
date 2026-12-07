@@ -71,6 +71,78 @@ public class OnlineTagConfigurations
     [JsonIgnore]
     public List<OnlineTagSecretEntry> TagSecrets { get; set; } = new();
 
+    /// <summary>
+    /// [2026-11-22 tag keys] Who may get a per-card-server key for /tag (docs/TAG-KEYS.md):
+    /// <c>legacy-only</c> (default when missing: only <see cref="TagSecret"/>, exactly as before), <c>open</c> (any card
+    /// server registers itself and gets its own key; recommended for a new matchmaker) or <c>invite</c> (registration
+    /// needs an invite code the operator made). The shared <see cref="TagSecret"/> keeps working in every mode.
+    /// </summary>
+    public string TagAccess { get; set; } = "legacy-only";
+
+    /// <summary>[2026-11-22 tag keys] JSON file with key hashes, invite-code hashes and pilot claims (never plain keys).</summary>
+    public string TagKeyStateFile { get; set; } = "tag_keys.json";
+
+    /// <summary>[2026-11-22 tag keys] Registrations per source IP per hour (0 = no limit).</summary>
+    public int RegisterPerHour { get; set; } = 10;
+
+    /// <summary>[2026-11-22 tag keys] Registrations a source IP may make at once before the hourly rate applies.</summary>
+    public int RegisterBurst { get; set; } = 3;
+
+    /// <summary>[2026-11-22 tag keys] Most keys this matchmaker hands out (revoked ones count until reset). 0 = no limit.</summary>
+    public int MaxKeys { get; set; } = 2000;
+
+    /// <summary>[2026-11-22 tag keys] A pilot another card server's key (or the shared secret) acted for is off limits to
+    /// a different key until it has been idle this many days (0 = forever, until the operator releases it).</summary>
+    public double PilotClaimIdleDays { get; set; } = 30;
+
+    /// <summary>
+    /// [2026-11-23 fed-release] false (default): the shared <see cref="TagSecret"/> may no longer act for a pilot whose
+    /// card server id has its own key on this matchmaker (or a prefixed pilot a key is using), nor submit a leaderboard
+    /// snapshot for such a server id: 403 (X-Tag-Key: pilot-claimed). Shared-secret card servers keep working for
+    /// their own pilots and for unprefixed (server id 0) pilots exactly as before. true = the old rule (the shared
+    /// secret may act for anyone).
+    /// </summary>
+    public bool SharedSecretActsForKeyedCardServers { get; set; }
+
+    /// <summary>
+    /// [2026-11-24 security audit H1] Card proof on /tag calls (header X-Pilot-Proof, docs/TAG-KEYS.md "Card proof"):
+    /// <c>bind</c> (default): a Client that signs its requests with the card binds that pilot to the card; from then on
+    /// only that card may act for it (through any key). Pilots that never sent a proof keep the old rules, so older
+    /// Clients and other card servers see no change. <c>require</c>: also refuse untrusted keys without a server id
+    /// (exvs2-client) that act for a pilot without a proof; set it only after every Client on this matchmaker is
+    /// updated. <c>off</c>: ignore proofs and bindings (the behaviour before 2026-11-24).
+    /// </summary>
+    public string PilotProof { get; set; } = "bind";
+
+    /// <summary>[2026-11-24 security audit H1] Clock difference allowed on a card proof, in seconds.</summary>
+    public int PilotProofMaxSkewSeconds { get; set; } = 300;
+
+    /// <summary>[2026-11-24 security audit H1] Most pilots one card may be bound to (0 = no limit).</summary>
+    public int MaxPilotsPerCard { get; set; } = 4;
+
+    /// <summary>[2026-11-24 security audit H1] true (default): an untrusted key without a server id (exvs2-client) may
+    /// not act for a pilot whose wire prefix is a server id another card server uses here (its own key, or seen on
+    /// shared-secret calls). false = the old rule (first use only).</summary>
+    public bool ZeroIdKeysStayOutOfServerPrefixes { get; set; } = true;
+
+    /// <summary>[2026-11-24 security audit M3] Most pilots one untrusted key without a server id may hold (0 = no
+    /// limit). Keys with a server id are limited to their own prefix block already.</summary>
+    public int MaxPilotClaimsPerKey { get; set; } = 500;
+
+    /// <summary>[2026-11-24 security audit M3] Most pilot claims overall; idle ones (PilotClaimIdleDays) go first (0 = no limit).</summary>
+    public int MaxPilotClaims { get; set; } = 200_000;
+
+    /// <summary>[2026-11-24 security audit M3] Most live keys registered from one source address (0 = no limit).</summary>
+    public int MaxKeysPerSource { get; set; } = 20;
+
+    /// <summary>[2026-11-24 security audit M3] When MaxKeys is reached, keys without a server id that never acted after
+    /// registering and are older than this many days are forgotten to make room (0 = never).</summary>
+    public double PruneUnusedKeysDays { get; set; } = 14;
+
+    /// <summary>[2026-11-22 tag keys] Defaults for a new invite code: uses (0 = unlimited) and days valid (0 = never expires).</summary>
+    public int InviteDefaultUses { get; set; } = 1;
+    public double InviteDefaultDays { get; set; } = 7;
+
     /// <summary>An unjoined partner code expires this many days after it was created or last shown (0 = never).</summary>
     public double OpenCodeExpiryDays { get; set; } = 7;
 

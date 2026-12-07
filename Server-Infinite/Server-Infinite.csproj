@@ -9,6 +9,9 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <UseWindowsForms>true</UseWindowsForms>
     <CetCompat>false</CetCompat>
+    <!-- [2026-11-24 security audit L6] don't ship the Blazor WebAssembly debug proxy (tools/BlazorDebugProxy) with the
+         server: it is a development tool and has no place on a matchmaker. Set false for local WASM debugging. -->
+    <BlazorWebAssemblyOmitDebugProxyOutput Condition="'$(BlazorWebAssemblyOmitDebugProxyOutput)' == ''">true</BlazorWebAssemblyOmitDebugProxyOutput>
   </PropertyGroup>
   <!-- exvs2-lobbies: optional Linux build (no WinForms disclaimer dialog): dotnet build -p:LinuxHost=true -->
   <PropertyGroup Condition="'$(LinuxHost)' == 'true'">
@@ -29,6 +32,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Server.Tests" />
+    <InternalsVisibleTo Include="Matchmaking.Tests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -50,7 +54,8 @@
   <ItemGroup>
     <PackageReference Include="ErrorOr" Version="1.2.1" />
     <PackageReference Include="MediatR" Version="12.4.1" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="9.0.2" />
+    <!-- [2026-11-24 security audit L6] 9.0.2 has GHSA-qjpx-jqm5-h2c4 (fixed in 9.0.21) -->
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="9.0.23" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="9.0.2" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="9.0.2" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.2" />

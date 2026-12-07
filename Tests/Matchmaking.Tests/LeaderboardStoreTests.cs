@@ -246,4 +246,24 @@ public class LeaderboardStoreTests
         Assert.False(NetworkAccess.IsTagPath("/leaderboard"));
         Assert.True(NetworkAccess.IsTagPath("/tag/leaderboard/submit"));
     }
+
+    [Fact]
+    public void ProvisionalRowsShowUnderMinMatches_AndRankedRowsStayTheSame()
+    {
+        var s = Store();
+        s.Submit(Sub(1, Mix(1, "FOUR", 4, 0), Mix(2, "FIVE", 3, 2), Mix(3, "SIX", 3, 3)));
+        var b = s.Board("mix");
+        Assert.True(b.ShowProvisional);
+        Assert.Equal(2, b.Ranked);
+        Assert.DoesNotContain(b.Rows, r => r.Name == "FOUR");
+        Assert.Equal(1, b.ProvisionalCount);
+        Assert.Equal(new[] { "FOUR" }, b.Provisional.Select(r => r.Name));
+        Assert.Equal(4u, b.Provisional[0].Matches);
+        s.ShowProvisional = false;
+        var hidden = s.Board("mix");
+        Assert.False(hidden.ShowProvisional);
+        Assert.Empty(hidden.Provisional);
+        Assert.Equal(2, hidden.Ranked);
+    }
+
 }

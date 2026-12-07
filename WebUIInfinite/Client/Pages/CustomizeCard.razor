@@ -93,7 +93,7 @@ else
                     EnableImagePreview="@EnableImagePreview"/>
             </MudTabPanel>
 
-            @* Triad CPU Partner tab disabled (Q1=B): client schema removed CpuTriadPartner; keep code for rollback.
+            @* Triad CPU Partner tab disabled (Q1=B): client schema removed CpuTriadPartner; keep the code so it can be turned back on.
             <MudTabPanel Text="@localizer["cputriadpartner"]">
                 <WebUIInfinite.Client.Pages.Components.Customize.CustomizeCpuTriadPartner
                     CustomizeCardContext="@_customizeCardContext"

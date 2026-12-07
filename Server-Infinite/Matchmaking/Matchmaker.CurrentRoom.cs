@@ -9,7 +9,11 @@ namespace ServerInfinite.Matchmaking;
 /// [2026-11-20 current room] A player's public profile for the room view (GET /tag/room/{pilotId}): name (null when the
 /// player hides from the player list), flair numbers and the relay quality word. Never ids, serials or addresses.
 /// </summary>
-public sealed record SeatProfile(string? Name, bool Hidden, uint FavMsId, uint ClassId, uint Grade, string Quality);
+public sealed record SeatProfile(string? Name, bool Hidden, uint FavMsId, uint ClassId, uint Grade, string Quality)
+{
+    /// <summary>[2026-11-22 profiles] Opaque profile key when the player shares a profile (null = not sharing / hidden).</summary>
+    public string? ProfileKey { get; init; }
+}
 
 /// <summary>[2026-11-20 current room] One seat as a host tells the other homes of a cross-server room (federation commit).</summary>
 public sealed record SeatExport(uint NodeId, string Home, string? PilotKey, SeatProfile? Pub, PlayerConn Conn);
@@ -33,7 +37,32 @@ public sealed record CurrentSeatView(
     [property: JsonPropertyName("classId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint ClassId,
     [property: JsonPropertyName("grade"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint Grade,
     [property: JsonPropertyName("pk"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PilotKey,
-    [property: JsonPropertyName("sk"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SerialKey);
+    [property: JsonPropertyName("sk"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SerialKey,
+    [property: JsonPropertyName("pingMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PingMs = null,
+    [property: JsonPropertyName("pingMaxMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PingMaxMs = null,
+    [property: JsonPropertyName("pingSource"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PingSource = null,
+    [property: JsonPropertyName("serverRttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ServerRttMs = null,
+    // [2026-11-22 batch] this seat dropped out of the match (left out when not; older Clients ignore it)
+    [property: JsonPropertyName("dropped"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Dropped = false)
+{
+    /// <summary>[2026-11-22 profiles] Opaque profile key when this player shares a profile (GET /tag/profile/{key}).</summary>
+    [JsonPropertyName("profileKey"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileKey { get; init; }
+
+    /// <summary>[2026-11-24 first drop] This seat was the first one named in the earliest drop report the matchmaker
+    /// received. Left out when not, so older Clients ignore it.</summary>
+    [JsonPropertyName("firstDrop"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FirstDrop { get; init; }
+
+    /// <summary>[2026-12-06 room data] The post-match report this player's own Client shared (whitelisted; left out when
+    /// none). Lets every other Client of the room show the player's full battle and network numbers.</summary>
+    [JsonPropertyName("shared"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.Nodes.JsonObject? Shared { get; init; }
+
+    /// <summary>[2026-12-06 room data] This cab's own live input delay and stalls, from its Client (left out when none).</summary>
+    [JsonPropertyName("live"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.Nodes.JsonObject? Live { get; init; }
+}
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
 /// again, the room is cancelled before anyone fetched it, the card goes out, or <see cref="Matchmaker.CurrentRoomMaxAge"/>).</summary>
@@ -44,7 +73,10 @@ public sealed record CurrentRoomView(
     [property: JsonPropertyName("ageSeconds")] double AgeSeconds,
     [property: JsonPropertyName("crossServer")] bool CrossServer,
     [property: JsonPropertyName("hostServer"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostServer,
-    [property: JsonPropertyName("seats")] IReadOnlyList<CurrentSeatView> Seats);
+    [property: JsonPropertyName("seats")] IReadOnlyList<CurrentSeatView> Seats,
+    // [2026-11-22 batch] "drop" once someone dropped out (the match is over for everyone), and how long ago (s)
+    [property: JsonPropertyName("ended"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Ended = null,
+    [property: JsonPropertyName("endedAgoSeconds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? EndedAgoSeconds = null);
 
 public sealed partial class Matchmaker
 {
@@ -55,6 +87,8 @@ public sealed partial class Matchmaker
     /// <summary>[current room] A room is forgotten this long after it formed even if nobody searched again (s).</summary>
     public double CurrentRoomMaxAge { get; set; } = 1200;
     public const int CurrentRoomMax = 2048;
+    /// <summary>[2026-11-21 live ping] A reported P2P ping is dropped this long after the last POST /tag/room/ping (s).</summary>
+    public double LivePingTtl { get; set; } = 5;
 
     private sealed class CurSeat
     {
@@ -67,6 +101,11 @@ public sealed partial class Matchmaker
         /// <summary>Profile / connection as another server reported them (remote seats only; local seats are read live).</summary>
         public SeatProfile? Pub;
         public PlayerConn? Conn;
+        /// <summary>[2026-11-21 live ping] P2P RTT a Client reported (by serial key), and when (Stopwatch seconds).</summary>
+        public int? GamePingMs, GamePingMaxMs;
+        public double GamePingAt;
+        /// <summary>[2026-11-22 batch] Dropped out of the match (cancel after the match, or a Client's failed-battle report).</summary>
+        public bool Dropped;
     }
 
     private sealed class CurRoom
@@ -77,6 +116,12 @@ public sealed partial class Matchmaker
         public bool Cross;
         public string? Host;
         public List<CurSeat> Seats = new();
+        /// <summary>[2026-11-22 batch] "drop" when someone dropped out; when (Stopwatch seconds).</summary>
+        public string? EndReason;
+        public double EndedAt;
+        /// <summary>[2026-11-24 first drop] Per-room pilot key of the first seat named in the earliest drop report
+        /// this matchmaker received (or a peer's firstPk). Null when the first report named more than one seat or none.</summary>
+        public string? FirstDropPk;
     }
 
     private readonly Dictionary<uint, CurRoom> _curRooms = new();
@@ -184,7 +229,7 @@ public sealed partial class Matchmaker
                     if (u.Remote is { } r)
                         list.Add(new SeatExport(c.NodeId, r.Home, key, i < r.Pubs.Length ? r.Pubs[i] : null, i < r.Conns.Length ? r.Conns[i] : PlayerConn.Default));
                     else
-                        list.Add(new SeatExport(c.NodeId, SelfHome, key, LocalProfile(am, now), LocalConn(am)));
+                        list.Add(new SeatExport(c.NodeId, SelfHome, key, LocalProfile(am, now), LocalConn(am, now)));
                 }
             return list;
         }
@@ -196,13 +241,18 @@ public sealed partial class Matchmaker
 
     private SeatProfile? LocalProfile(uint am, double now)
     {
-        if (am == 0 || ProfileOf is null) return null;
-        try { return ProfileOf(am, now); } catch (Exception) { return null; }
+        if (am == 0) return null;
+        SeatProfile? pub = null;
+        if (ProfileOf is not null) try { pub = ProfileOf(am, now); } catch (Exception) { }
+        // [2026-11-22 batch] another server's card in a team here: what its own server said (display only)
+        return pub ?? PartnerProfile(am, now)?.Pub;
     }
 
-    private PlayerConn LocalConn(uint am)
+    private PlayerConn LocalConn(uint am, double now)
     {
-        if (am == 0 || ConnectionOf is null) return PlayerConn.Default;
+        if (am == 0) return PlayerConn.Default;
+        if (IsPeerCard(am) && !HasLocalProfile(am, now) && PartnerProfile(am, now) is { } pp) return pp.Conn;
+        if (ConnectionOf is null) return PlayerConn.Default;
         try { return ConnectionOf(am); } catch (Exception) { return PlayerConn.Default; }
     }
 
@@ -239,32 +289,80 @@ public sealed partial class Matchmaker
         lock (_gate)
         {
             CurSweep(now);
-            if (!_curByAm.TryGetValue(pilotId, out var roomId) || !_curRooms.TryGetValue(roomId, out var cr)) return null;
+            _curByAm.TryGetValue(pilotId, out var roomId);
+            _curRooms.TryGetValue(roomId, out var cr);
             bool? cardIn = null;
             try { cardIn = CardIn?.Invoke(pilotId, now); } catch (Exception) { }
-            if (cardIn == false) { _curByAm.Remove(pilotId); return null; }
+            if (cardIn == false) { _curByAm.Remove(pilotId); _partnerRooms.Remove(pilotId); return null; }
+            // [2026-11-22 batch] in a team another server holds: that server's view, if newer than ours
+            if (PartnerRoomView(pilotId, cr?.At, now) is { } pv) return pv;
+            if (cr is null) return null;
             var seats = new List<CurrentSeatView>();
             foreach (var s in cr.Seats.OrderBy(s => s.Group).ThenBy(s => cr.Seats.IndexOf(s)))
             {
                 if (!s.Human) { seats.Add(new CurrentSeatView(s.Group, false, true, "cpu", null, null, false, null, 0, "unknown", "unknown", 0, 0, 0, null, null)); continue; }
                 SeatProfile? pub; PlayerConn conn;
-                if (!s.Foreign && s.AmId != 0) { pub = LocalProfile(s.AmId, now); conn = LocalConn(s.AmId); }
+                if (!s.Foreign && s.AmId != 0) { pub = LocalProfile(s.AmId, now); conn = LocalConn(s.AmId, now); }
                 else { pub = s.Pub; conn = s.Conn ?? PlayerConn.Default; }
                 var hidden = pub?.Hidden == true;
                 var home = s.Home == SelfHome ? "self" : s.Home is null ? "unknown" : "peer";
                 string? server = null;
                 if (s.Home is { } h) try { server = ServerName?.Invoke(h == "self" ? FedSelfId : h); } catch (Exception) { }
+                var sk = s.Serial.Length > 0 ? SeatSerialKey(cr.RoomId, s.Serial) : null;
+                int? gamePing = s.GamePingMs is int gp && now - s.GamePingAt <= LivePingTtl ? gp : null;
+                int? gameMax = gamePing is null ? null : s.GamePingMaxMs;
+                // [2026-12-06 room data] a cab-to-cab ping another server's Client measured towards this seat (the worse one wins)
+                if (SharedLiveOf(cr.RoomId, sk, now, ping: true) is { } rp && I(rp["rttMs"], 0, 5000) is int rms && (gamePing is null || rms > gamePing))
+                { gamePing = rms; gameMax = I(rp["maxRttMs"], 0, 5000); }
+                int? serverRtt = hidden ? null : (conn.RttMs is double rr && rr is >= 0 and <= 5000 ? (int)Math.Round(rr) : null);
                 seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
                     hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
-                    hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Kind),
+                    hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Shown),
                     PlayerPresenceStore.NormBadge(pub?.Quality, "stable", "unstable", "unknown"),
                     hidden ? 0 : PresenceFlair.MsId(pub?.FavMsId ?? 0), hidden ? 0 : PresenceFlair.ClassId(pub?.ClassId ?? 0),
                     hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
-                    s.PilotKey, s.Serial.Length > 0 ? SeatSerialKey(cr.RoomId, s.Serial) : null));
+                    s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt, s.Dropped)
+                {
+                    ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == cr.FirstDropPk,
+                    Shared = SharedReportOf(cr.RoomId, s.PilotKey), Live = SharedLiveOf(cr.RoomId, sk, now),
+                });
             }
             string? hostName = null;
             if (cr.Host is { } host) try { hostName = ServerName?.Invoke(host == "self" ? FedSelfId : host); } catch (Exception) { }
-            return new CurrentRoomView(cr.RoomId, cr.WorldName, cr.World, Math.Round(Math.Max(0, now - cr.At), 1), cr.Cross, hostName, seats);
+            return new CurrentRoomView(cr.RoomId, cr.WorldName, cr.World, Math.Round(Math.Max(0, now - cr.At), 1), cr.Cross, hostName, seats,
+                cr.EndReason, cr.EndReason is null ? null : Math.Round(Math.Max(0, now - cr.EndedAt), 1));
+        }
+    }
+
+    /// <summary>
+    /// [2026-11-21 live ping] A Client is reporting P2P RTTs for seats in this room, keyed by the per-room serial
+    /// hash (never the raw serial). Unknown keys are ignored. Values last <see cref="LivePingTtl"/> seconds.
+    /// </summary>
+    public void NoteRoomPings(uint roomId, IReadOnlyList<(string Sk, int RttMs, int? MaxMs)> seats, double now)
+    {
+        if (roomId == 0 || seats.Count == 0) return;
+        lock (_gate)
+        {
+            if (!_curRooms.TryGetValue(roomId, out var cr)) return;
+            foreach (var (sk, rtt, max) in seats)
+            {
+                if (sk is not { Length: 16 } || !sk.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) continue;
+                var ms = Math.Clamp(rtt, 0, 5000);
+                var mx = max is int m ? Math.Clamp(m, 0, 5000) : (int?)null;
+                foreach (var s in cr.Seats)
+                {
+                    if (s.Serial.Length == 0 || SeatSerialKey(cr.RoomId, s.Serial) != sk) continue;
+                    s.GamePingMs = ms; s.GamePingMaxMs = mx; s.GamePingAt = now;
+                }
+                // [2026-12-06 room data] the other servers of the room get it too (once a second, with the live numbers)
+                if (FedEnabled && cr.Cross)
+                {
+                    var sr = SharedFor(roomId, now);
+                    var e = new System.Text.Json.Nodes.JsonObject { ["sk"] = sk, ["kind"] = "ping", ["rttMs"] = ms };
+                    if (mx is int m2) e["maxRttMs"] = m2;
+                    sr.Live[sk + "|p"] = (e, now); sr.LiveDirty = true; sr.At = now;
+                }
+            }
         }
     }
 

@@ -96,6 +96,9 @@ public sealed partial class Matchmaker
         /// tag code can still pair when the two cabinets' attr2 values disagree.</summary>
         public string BaseKey = "";
         public string Key = "";
+        /// <summary>[class merge] <see cref="Key"/> without the class (attr2) of a Class Match entry; equal to Key for
+        /// every other world. Used as the bucket key only when <see cref="ClassMergeWhenThin"/> is on.</summary>
+        public string MergeKey = "";
         /// <summary>Shared cross-server tag codes registered for this cabinet's am_id; empty for same-server / legacy.</summary>
         public string[] TagCodes = Array.Empty<string>();
         public long? Soft;
@@ -104,6 +107,14 @@ public sealed partial class Matchmaker
         public HashSet<uint> BlAm = new();
         public HashSet<string> BlLoc = new();
         public double Timeout, Created, LastSeen;
+        /// <summary>
+        /// When this class-team (or other team-world) search came from a Find-a-Partner 2-human pair room,
+        /// the time leftover practice could start: first CheckMatching fetch of that 2-player room, else the
+        /// 2-player room's start. 0 = not a leftover pair (4-human rooms may form immediately).
+        /// </summary>
+        public double PracticeFrom;
+        /// <summary>PAIR-SEARCH practice-dwell hold line already logged for this unit.</summary>
+        public bool PracticeDwellLogged;
         /// <summary>last CheckMatching per human node (only nodes that polled at least once)</summary>
         public Dictionary<uint, double> SeenByNode = new();
         /// <summary>HTTP source IP of each node's own EntryMatching (diagnostics only)</summary>
@@ -130,6 +141,19 @@ public sealed partial class Matchmaker
         public bool PairHoldLogged;
         /// <summary>QUARANTINE hold line already logged for this unit.</summary>
         public bool QuarantineHoldLogged;
+        /// <summary>[repeat-failure bench] BENCH hold line already logged for this unit.</summary>
+        public bool BenchHoldLogged;
+        /// <summary>
+        /// TeamUpCancelGrace: an early CancelMatching was ignored; keep this unit queued (and accept a
+        /// same-pair re-entry as a resume) until this time. 0 = not in grace.
+        /// </summary>
+        public double CancelGraceUntil;
+        /// <summary>
+        /// TeamUpWaitPracticeCpuBattle: stable practice room id in the 0x7F000000..0x7FFFFFFF
+        /// range, assigned on the first WAIT CheckMatching. Not a committed Room (the pair stays
+        /// queued). 0 = none.
+        /// </summary>
+        public uint PracticeRoomId;
         /// <summary>PAIR-SEARCH: CheckMatching polls from this duo (any of its cabinets).</summary>
         public int PairChecks;
         public double LastPairCheck;
@@ -147,6 +171,14 @@ public sealed partial class Matchmaker
         public string? ReservedHost;
         /// <summary>[federation] Ticket id this unit is exported under (home side), assigned on first export.</summary>
         public string? FedTicketId;
+        /// <summary>[2026-11-23 room federation] The room's home said the room is closed: search here only.</summary>
+        public bool RoomGone;
+        /// <summary>[room federation] "home not reachable, searching here" was logged (cleared when it is back).</summary>
+        public bool RoomHomeDownLogged;
+        /// <summary>[in-store federation] Hash of the shop this in-store search belongs to (null = not shared with peers).</summary>
+        public string? ShopTag;
+        /// <summary>[in-store federation] The "waiting for the shop's cabinets on peers" line was logged.</summary>
+        public bool InStoreHoldLogged;
 
         public static Unit From(Request.EntryMatching e, double now)
         {
@@ -183,11 +215,15 @@ public sealed partial class Matchmaker
                 // registry. One bucket per room, so two rooms in the same custom world never mix. Room ids are
                 // unique per registry: card servers sharing the matchmaker's /tag/rooms (LocalStore = false) can
                 // meet in a room; local-store rooms on different card servers may reuse an id.
+                // [room federation] a cabinet that keeps the id as a signed 32-bit value never sends it negative (ids
+                // stay below 2^31), but fold a sign-extended value back just in case.
+                if (u.Attr2 is < 0 and >= int.MinValue) u.Attr2 &= 0xFFFFFFFFL;
                 u.CustomRoomId = u.Attr2;
                 u.Key += $"|room{u.Attr2}";
             }
             else if (policy is Policy.Class or Policy.Hard || (u.Pair && u.World != CasualRecruitWorld))
                 u.Key += $"|{attrs.GetValueOrDefault(AExtra)}";
+            u.MergeKey = policy == Policy.Class ? u.BaseKey : u.Key;
             u.Soft = policy == Policy.Soft ? attrs.GetValueOrDefault(AExtra) : null;
             u.Level = attrs.GetValueOrDefault(ALevel);
             if (e.BlBanapassportAmIds != null) u.BlAm.UnionWith(e.BlBanapassportAmIds);
@@ -209,6 +245,13 @@ public sealed partial class Matchmaker
 
     private readonly object _gate = new();
     private readonly Dictionary<uint, Unit> _byNode = new();
+    /// <summary>
+    /// Node ids this process has issued, or that entered here as EntryMatching.Myclient.
+    /// Used to spot a split-home team when cab cards are not in any peer's FedRoomBlock
+    /// (shared public card server). A Group partner who never entered here is not local.
+    /// </summary>
+    private readonly HashSet<uint> _localCabinets = new();
+    private const int LocalCabinetsMax = 8192;
     private readonly List<Unit> _queue = new();
     private readonly Dictionary<uint, string[]> _tagByAm = new();
     /// <summary>Optional persisted invite / am_id→code store (the shared matchmaker). When null, <see cref="RegisterTagSearch"/> uses an in-memory map.</summary>
@@ -216,6 +259,14 @@ public sealed partial class Matchmaker
     private readonly Dictionary<uint, double> _ended = new();   // node -> when its unit was dropped by the server
     private readonly Random _rng;
     private uint _nextRoom = 1;
+
+    /// <summary>[2026-11-23 fed-release] First local room id of this process. Production seeds it from the clock
+    /// (<see cref="LocalRoomSeed"/>) so a restart doesn't hand out room 1, 2, 3 again: the match log and the confirmed
+    /// leaderboard key claims by room, and a reused id within the claim window could be mistaken for an older match.
+    /// Local ids stay below 0x80000000 (the cross-server range).</summary>
+    public uint FirstRoomId { set => _nextRoom = value is 0 or >= 0x7F000000 ? 1 : value; }
+
+    public static uint LocalRoomSeed(long unixSeconds) => (uint)(unixSeconds % 0x7E000000L) + 1;
     // first node id of an IssueNodeId batch -> the other ids of that batch (the game uses ids[1] for its CPU)
     private readonly Dictionary<uint, uint[]> _siblings = new();
     private readonly Queue<uint> _siblingOrder = new();
@@ -266,6 +317,16 @@ public sealed partial class Matchmaker
     public double SoftWait { get; set; }
     /// <summary>s without CheckMatching (from any of the unit's cabinets) before a waiting unit is dropped.</summary>
     public double StaleAfter { get; set; } = 20;
+    /// <summary>
+    /// [2026-11-22 bug hunt] A waiting unit is only matched while every cabinet of it that polls has polled within this
+    /// many seconds (0 = off). The disconnect probe found a pair whose partner had stopped polling 15 s earlier matched
+    /// against CPUs at 18 s, just before StaleAfter (20 s) would have dropped it: a room with a ghost partner. A lagging
+    /// unit is only held back, not dropped; it matches again on its next poll.
+    /// </summary>
+    public double MatchFresh { get; set; }
+
+    private bool Lagging(Unit u, double now) =>
+        MatchFresh > 0 && u.Room == null && u.Remote == null && u.SeenByNode.Values.Any(s => now - s > MatchFresh);
     /// <summary>
     /// Online tag diagnostics (2026-11-15): after this many seconds without a partner, a world-5 search logs once
     /// "TAG-WAIT … waiting for partner &lt;wire id&gt;: partner not searching" (or why a searching partner does not fit).
@@ -448,13 +509,304 @@ public sealed partial class Matchmaker
     public bool PairNeverCpu { get; set; } = false;
 
     /// <summary>
+    /// After a pair forms (TEAM REQUEST / continue pair): never fill a CPU stand-in room. The duo stays in the
+    /// queue and keeps polling, so the cabinets can sit in their waiting practice (CAcSecPcbPracticeBattle) with
+    /// only the teammate until another human team arrives. 4-human rooms (team vs team) still form immediately.
+    /// Solos are never placed with the pair (CrossWorldTeamRooms stays independent and should remain false).
+    /// Off by default. When on, overrides ContinuePairMode=VsCpu / Cancel and ignores <see cref="PairHoldMaxSeconds"/>
+    /// (that cap exists only to dodge the ~28 s partner-lost / black screen; turning this on accepts that risk until
+    /// a hook keeps the in-game pair timer alive while CheckMatching still polls).
+    /// </summary>
+    public bool PairPracticeSearch { get; set; } = false;
+
+    /// <summary>
+    /// With <see cref="PairPracticeSearch"/>: do not commit a 4-human class-team room for leftover Find-a-Partner
+    /// pairs until each pair has had this many seconds of leftover practice, measured from the 2-player room
+    /// fetch (else the 2-player room start). CheckMatching answers WAIT until then. Default 30. 0 = off
+    /// (4-human rooms form as soon as two leftover pairs are in the queue, which on 2026-11-26 10:37 PT
+    /// committed a match while practice was still loading and ended in partner-lost / black screens).
+    /// The same window is the "still loading" age under which a class-team re-entry out of a 4-human room
+    /// is rejected (the pair stays in that room; no replacement room is created). Direct Team Up searches
+    /// that never had a 2-player pair room are unchanged. Pairs never face solos and never get CPU fill.
+    /// CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public double PairPracticeDwellSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// [SamePublicIpUseLan] Off by default. In the CheckMatching room list sent to a cabinet, every other human behind
+    /// the same public (STUN global) IP gets its LAN ip:port in the global fields (see
+    /// <see cref="NetDiag.SamePublicIpUseLan"/>). Members behind other IPs are unchanged. 2026-11-25 test: the
+    /// results-screen Team Up waiting practice dials the partner's global address; two cabs behind one router without
+    /// NAT loopback never reach each other and the practice stalls at ~23 s.
+    /// </summary>
+    public bool SamePublicIpUseLan { get; set; } = false;
+    private readonly HashSet<(uint Room, uint Node)> _lanLogged = new();
+
+    /// <summary>The room's client list as cabinet <paramref name="nodeId"/> should receive it.</summary>
+    public IReadOnlyList<(uint Group, Client Client)> ClientsFor(Room room, uint nodeId)
+    {
+        var all = room.Clients.Select(rc => (rc.GroupId, rc.Client)).ToList();
+        if (!SamePublicIpUseLan) return all;
+        var me = room.Clients.Select(rc => rc.Client).FirstOrDefault(c => c.NodeId == nodeId && Unit.IsHuman(c));
+        var r = NetDiag.SamePublicIpUseLan(me, all, out var n);
+        if (n > 0)
+        {
+            bool first;
+            lock (_lanLogged)
+            {
+                if (_lanLogged.Count > 4096) _lanLogged.Clear();
+                first = _lanLogged.Add((room.RoomId, nodeId));
+            }
+            if (first)
+                Log?.Invoke($"SAME-IP room={room.RoomId} node={nodeId}: {n} member(s) behind the same public IP sent with their LAN address as global (" +
+                            string.Join(", ", r.Zip(all).Where(x => !ReferenceEquals(x.First.Client, x.Second.Client))
+                                               .Select(x => $"node {x.First.Client.NodeId} -> {x.First.Client.GlobalIpaddress}:{x.First.Client.GlobalPort}")) + ")");
+        }
+        return r;
+    }
+
+    /// <summary>
+    /// The 2-client practice list a waiting Team Up pair should receive on CheckMatching WAIT, or
+    /// null when the feature is off, the node is not in a waiting all-human 2-slot team, or a real
+    /// room has already been committed. Does not create a room. Same-shop members are rewritten to
+    /// LAN (the SamePublicIpUseLan algorithm), even when that flag is off, because the practice list
+    /// is the path that has to reach a same-router partner.
+    /// </summary>
+    public IReadOnlyList<(uint Group, Client Client)>? PracticeRosterFor(uint nodeId, double now)
+    {
+        if (!TeamUpWaitPracticeRoster || nodeId == 0) return null;
+        Unit? t;
+        lock (_gate)
+        {
+            if (_byNode.TryGetValue(nodeId, out var local) && local.Room == null && local.Reserved == null)
+                t = local;
+            else
+                t = FedEnabled
+                    ? _remote.Values.FirstOrDefault(u =>
+                        u.NodeIds.Contains(nodeId) && u.Room == null && u.Reserved == null &&
+                        u.Remote is { } r && r.ExpiresAt > now)
+                    : null;
+            if (t == null || t.Room != null || t.Reserved != null || !IsLoneDuo(t)) return null;
+            var me = t.Clients.FirstOrDefault(c => c.NodeId == nodeId && Unit.IsHuman(c));
+            if (me == null) return null;
+            var all = t.Clients.Select(c => (Group: 0u, Client: c)).ToList();
+            var list = NetDiag.SamePublicIpUseLan(me, all, out var n);
+            bool first;
+            lock (_practiceLogged)
+            {
+                if (_practiceLogged.Count > 4096) _practiceLogged.Clear();
+                first = _practiceLogged.Add((t.LeaderNode, nodeId));
+            }
+            if (first)
+            {
+                var lan = n > 0
+                    ? " lan=" + string.Join(",", list.Zip(all).Where(x => !ReferenceEquals(x.First.Client, x.Second.Client))
+                        .Select(x => $"node {x.First.Client.NodeId}"))
+                    : "";
+                Log?.Invoke($"PRACTICE-ROSTER nodes=[{string.Join(",", t.NodeIds.OrderBy(x => x))}] for={nodeId} clients={list.Count} rewritten={n}{lan}");
+            }
+            return list;
+        }
+    }
+
+    /// <summary>Practice-only room ids: 0x7F000000..0x7FFFFFFF. Ordinary rooms stay below 0x7F000000;
+    /// federated custom rooms have the 0x80000000 bit set.</summary>
+    public const uint WaitingPracticeRoomBase = 0x7F000000u;
+
+    public static bool IsWaitingPracticeRoomId(uint roomId) =>
+        roomId >= WaitingPracticeRoomBase && (roomId & 0x80000000u) == 0;
+
+    public bool IsWaitingPracticeRoom(uint roomId) => IsWaitingPracticeRoomId(roomId);
+
+    /// <summary>Stable across homes: same human nodes + apply id always produce the same practice room id.</summary>
+    public static uint WaitingPracticeRoomIdFor(IEnumerable<uint> humanNodes, uint applyId)
+    {
+        uint h = 2166136261u ^ applyId;
+        foreach (var n in humanNodes.OrderBy(x => x))
+        {
+            h ^= n;
+            h *= 16777619u;
+        }
+        var id = WaitingPracticeRoomBase | (h & 0x00FFFFFFu);
+        return IsWaitingPracticeRoomId(id) ? id : WaitingPracticeRoomBase + 1;
+    }
+
+    public readonly record struct PracticeCpuBattle(
+        uint RoomId, uint ApplyId, IReadOnlyList<(uint Group, Client Client)> Clients);
+
+    /// <summary>
+    /// The 4-client humans-vs-CPU practice list (plus a practice room id and apply id) a waiting
+    /// Team Up pair should receive on CheckMatching WAIT, or null when the feature is off or the
+    /// node is not in a waiting all-human 2-slot team. Does not create or assign a Room, so the
+    /// pair stays queued. CPU stand-in node ids are deterministic (human node + 1, or the next
+    /// unused id) so both homes of a split-home pair build the same list.
+    /// </summary>
+    public PracticeCpuBattle? PracticeCpuBattleFor(uint nodeId, double now)
+    {
+        if (!TeamUpWaitPracticeCpuBattle || nodeId == 0) return null;
+        Unit? t;
+        lock (_gate)
+        {
+            if (_byNode.TryGetValue(nodeId, out var local) && local.Room == null && local.Reserved == null)
+                t = local;
+            else
+                t = FedEnabled
+                    ? _remote.Values.FirstOrDefault(u =>
+                        u.NodeIds.Contains(nodeId) && u.Room == null && u.Reserved == null &&
+                        u.Remote is { } r && r.ExpiresAt > now)
+                    : null;
+            if (t == null || t.Room != null || t.Reserved != null || !IsLoneDuo(t)) return null;
+            var me = t.Clients.FirstOrDefault(c => c.NodeId == nodeId && Unit.IsHuman(c));
+            if (me == null) return null;
+            var humans = t.Clients.Where(Unit.IsHuman).OrderBy(c => c.NodeId).ToList();
+            if (humans.Count != 2) return null;
+            var humanIds = humans.Select(c => c.NodeId).ToList();
+            var npcs = new List<Client>();
+            foreach (var h in humans)
+            {
+                var n = PracticeStandInNode(h.NodeId, humanIds);
+                if (n == 0) return null;
+                npcs.Add(StandIn(h, n));
+            }
+            var all = humans.Select(c => (Group: 0u, Client: c))
+                .Concat(npcs.Select(c => (Group: 1u, Client: c)))
+                .ToList();
+            var list = NetDiag.SamePublicIpUseLan(me, all, out var rewritten);
+            var roomId = t.PracticeRoomId != 0 ? t.PracticeRoomId : WaitingPracticeRoomIdFor(humanIds, t.ApplyId);
+            t.PracticeRoomId = roomId;
+            bool first;
+            lock (_practiceLogged)
+            {
+                if (_practiceLogged.Count > 4096) _practiceLogged.Clear();
+                first = _practiceLogged.Add((t.LeaderNode, 0xC0000000u)); // once per team, not per poller
+            }
+            if (first)
+            {
+                Log?.Invoke($"PRACTICE-CPU-BATTLE nodes=[{string.Join(",", humanIds)}] room={roomId} apply={t.ApplyId} " +
+                            $"for={nodeId} humans=2 cpu=2 rewritten={rewritten}");
+            }
+            return new PracticeCpuBattle(roomId, t.ApplyId, list);
+        }
+    }
+
+    /// <summary>Deterministic stand-in id so every home agrees: prefer human+1 if that is not a human in this pair.</summary>
+    private static uint PracticeStandInNode(uint humanNode, IReadOnlyCollection<uint> humanNodes)
+    {
+        if (humanNode == uint.MaxValue) return 0;
+        for (uint d = 1; d <= 8; d++)
+        {
+            var n = humanNode + d;
+            if (n != 0 && !humanNodes.Contains(n)) return n;
+        }
+        return 0;
+    }
+
+    /// <summary>Called when a practice-room result arrives: log only; the pair stays queued until a
+    /// real room forms or the cabinet leaves. Guess: the next CheckMatching after the practice result
+    /// (or a re-entry) is how a later 4-human room is picked up, because CheckMatching has no
+    /// "keep searching" flag and the game likely stops polling during the fight.</summary>
+    public void NotePracticeResult(uint roomId, double now = 0)
+    {
+        if (!IsWaitingPracticeRoomId(roomId)) return;
+        lock (_gate)
+        {
+            foreach (var t in _byNode.Values.Concat(_remote.Values).Distinct())
+            {
+                if (t.PracticeRoomId != roomId) continue;
+                Log?.Invoke($"PRACTICE-RESULT-IGNORED room={roomId} nodes=[{string.Join(",", t.NodeIds.OrderBy(x => x))}] " +
+                            $"(no stats; pair still queued, now={now:0.###})");
+            }
+        }
+    }
+
+    private static bool InPracticeBattle(Unit t) => t.PracticeRoomId != 0 && t.Room == null;
+
+    /// <summary>
+    /// Mix / free-mixed shuffle (worlds 23 / 25): never form a short 2-human room, even when
+    /// <see cref="NoCpuPartner"/> is off. Two or three solos stay queued so a later 1v1 group can merge
+    /// into one 4-human 2v2 before CheckMatching answers. Once a 2-human room has been answered the game
+    /// starts a 1+CPU vs 1+CPU match that cannot be merged and hangs on the results screen
+    /// (hang-0034 / hang-0057 / hang-0114, official LM). Off on the matchmaker object (tests opt in);
+    /// OnlineMatching.ShuffleHoldForMerge defaults true. Not applied to Fes 1on1 (world 20).
+    /// CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public bool ShuffleHoldForMerge { get; set; } = false;
+
+    /// <summary>
+    /// [class merge] Class Match (worlds 13 solo / 14 team) normally keeps each class (attr2: 1 Pilot, 2 Valiant,
+    /// 3 Ace, 4 Over) in its own queue. With few players online a promoted card would then only ever meet CPUs. When
+    /// on, a ranked searcher that has waited <see cref="ClassMergeAfterSeconds"/> without a same-class room may meet
+    /// the adjacent class (distance 1); every further <see cref="ClassMergeWidenSeconds"/> widens by one class, up to
+    /// <see cref="ClassMergeMaxDistance"/>. Same-class rooms are always preferred (room score), the level band still
+    /// applies, and solo (13) and team (14) entries never mix (different worlds). Unknown class (0 / out of range)
+    /// never merges. Off by default (matchmaker and config). CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public bool ClassMergeWhenThin { get; set; } = false;
+    /// <summary>Seconds (longer waiter) before the adjacent class is allowed. Default 20.</summary>
+    public double ClassMergeAfterSeconds { get; set; } = 20;
+    /// <summary>Seconds per extra class of distance after the first. 0 = jump to <see cref="ClassMergeMaxDistance"/>. Default 30.</summary>
+    public double ClassMergeWidenSeconds { get; set; } = 30;
+    /// <summary>Largest class distance ever merged (1 = adjacent only). Default 1; 0 turns the merge off.</summary>
+    public int ClassMergeMaxDistance { get; set; } = 1;
+    /// <summary>[class merge] rooms formed with more than one class (status / tests).</summary>
+    public long ClassMergeRooms { get; private set; }
+
+    private static bool KnownClass(Unit u) => u.Attr2 is >= 1 and <= 4;
+
+    /// <summary>Bucket key: the class-free key for ranked entries when <see cref="ClassMergeWhenThin"/> is on.</summary>
+    private string BucketKey(Unit u) =>
+        u.World == OnlineTagWorld ? u.BaseKey
+        : ClassMergeWhenThin && u.Ranked && ClassMergeMaxDistance > 0 && KnownClass(u) && u.MergeKey.Length > 0 ? u.MergeKey
+        : u.Key;
+
+    /// <summary>Largest class distance allowed after waiting <paramref name="waited"/> seconds (0 = same class only).</summary>
+    public int ClassMergeDistance(double waited)
+    {
+        if (!ClassMergeWhenThin || ClassMergeMaxDistance <= 0 || waited < ClassMergeAfterSeconds) return 0;
+        if (ClassMergeWidenSeconds <= 0) return ClassMergeMaxDistance;
+        var extra = (int)Math.Floor((waited - ClassMergeAfterSeconds) / ClassMergeWidenSeconds);
+        return Math.Min(ClassMergeMaxDistance, 1 + Math.Max(0, extra));
+    }
+
+    /// <summary>[class merge] set while the same-class passes run on a merged bucket.</summary>
+    private bool _classStrict;
+
+    private bool ClassMergeAllowed(Unit a, Unit b, double now) =>
+        !_classStrict && a.Ranked && b.Ranked && a.World == b.World && KnownClass(a) && KnownClass(b) &&
+        a.MergeKey.Length > 0 && a.MergeKey == b.MergeKey &&
+        Math.Abs(a.Attr2 - b.Attr2) <= ClassMergeDistance(now - Math.Min(a.Created, b.Created));
+
+    /// <summary>Mix Match and free-mixed: the shuffle / solo-sortie pool.</summary>
+    public static bool IsShuffleWorld(uint world) => world is 23 or 25;
+
+    /// <summary>True when this unit must not get a short-handed or CPU-fill room.</summary>
+    private bool HoldShortRooms(Unit a) =>
+        !a.OneOnOne && !a.Pair && (NoCpuPartner || (ShuffleHoldForMerge && IsShuffleWorld(a.World)));
+
+    /// <summary>Shuffle hold only (Mix / free-mixed), independent of the global NoCpuPartner switch.</summary>
+    private bool ShuffleHold(Unit a) => ShuffleHoldForMerge && IsShuffleWorld(a.World) && !a.OneOnOne && !a.Pair;
+
+    /// <summary>
     /// 0 = same as <see cref="PairNeverCpu"/> (never a CPU fallback for a searching duo).
     /// Negative (default -1) = leave <see cref="ContinuePairMode"/> alone. Only 0 changes behaviour.
     /// </summary>
     public double PairCpuFallbackSeconds { get; set; } = -1;
 
     /// <summary>True when a searching all-human duo must be kept queued with no CPU room.</summary>
-    public bool HoldPairsWithoutCpu => PairNeverCpu || PairCpuFallbackSeconds == 0;
+    public bool HoldPairsWithoutCpu => PairNeverCpu || PairCpuFallbackSeconds == 0 || PairPracticeSearch;
+
+    /// <summary>
+    /// Black-screen fix (4-cab test 2026-11-23 12:10 PT): with <see cref="HoldPairsWithoutCpu"/> a lone all-human duo
+    /// (pair [1146,2872], entry 12:10:02 PT) was held with no room; at about 28 s both cabs' waiting party practice
+    /// stalled (12:10:30), the game showed ONLINE_BATTLE_ERROR_MESSAGE_PARTNER (12:10:40), disbanded the pair
+    /// (CAcSeqPracticePostCheck 12:10:51) and both cabs sat on a black screen until the player backed out (12:12:58).
+    /// The hold answers the 2026-11-15 question (does the cab practise while it polls?): it does not survive past the
+    /// in-game pair timer. So a held duo now gets the team vs 2 CPU stand-ins room (the shape the game plays, 01:23 PT
+    /// 2026-11-15; no human gets a CPU partner, and no solo is ever put with the pair) once it has waited this many
+    /// seconds without a 4-human room. Must stay well under the ~28 s stall. 0 = hold until the cabinet's own timeout
+    /// (the old experiment).
+    /// </summary>
+    public double PairHoldMaxSeconds { get; set; } = 0;
 
     /// <summary>
     /// Log every pair Entry / Check / Cancel / drop with timestamps, the answer, and poll gaps (PAIR-SEARCH
@@ -468,6 +820,41 @@ public sealed partial class Matchmaker
     /// clean restart) or this many seconds have passed. Default 180. 0 = off. Negative = no time expiry.
     /// </summary>
     public double PairCancelQuarantineSeconds { get; set; } = 180;
+
+    /// <summary>
+    /// When a results-screen Team Up pair (an all-human 2-slot team entry, not a pair-world or 1on1
+    /// search) sends CancelMatching within this many seconds of the start of its search, keep the pair
+    /// queued instead of dropping it. A re-entry of the same two nodes during the grace that follows
+    /// (also this many seconds after the swallowed cancel) resumes that search: same wait clock, no
+    /// new queue slot. Covers the cabinet's ~25-28 s team-leave / partner-lost cancel. Default 30.
+    /// 0 = off. A cancel after the window, a stale or timeout drop after the grace, or a solo
+    /// re-entry still ends the search. Never fills the pair with CPU and never places it with solos.
+    /// Does not write match results.
+    /// </summary>
+    public double TeamUpCancelGraceSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// [TeamUpWaitPracticeRoster] Default false. The 2026-11-26 7:00 PT test showed that a 2-client
+    /// WAIT list with no room_id is treated as "match found" (the leader stops polling) but is not
+    /// played, so the pair goes stale. Leave this off. See <see cref="TeamUpWaitPracticeCpuBattle"/>.
+    /// </summary>
+    public bool TeamUpWaitPracticeRoster { get; set; } = false;
+
+    /// <summary>
+    /// [TeamUpWaitPracticeCpuBattle] Default false. On CheckMatching WAIT for a waiting all-human
+    /// 2-slot team, return the humans-vs-CPU practice shape the game has actually played: a practice
+    /// room_id and apply_id, two humans in group 0, two CPU stand-ins in group 1 (dummy PCB serial,
+    /// property 0 = "N", no address, deterministic second node id). The pair stays queued (no Room
+    /// is committed). Practice room ids are in 0x7F000000..0x7FFFFFFF so they never collide with
+    /// ordinary rooms or federated room ids, and result / stats / leaderboard writes for those ids
+    /// are ignored. Same-shop humans get LAN addresses. Both homes of a split-home pair answer with
+    /// the same room id and client list. Solo WAIT is unchanged. Never places the pair with solos.
+    /// Does not use the ranked ContinuePair VsCpu path (that path ends the search and saves a result).
+    /// CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public bool TeamUpWaitPracticeCpuBattle { get; set; } = false;
+
+    private readonly HashSet<(uint Leader, uint Node)> _practiceLogged = new();
 
     /// <summary>In-game pair search / partner-lost timer (~30 s) used only in PAIR-SEARCH log wording.</summary>
     public const double PairTimerHintSeconds = 30;
@@ -548,10 +935,17 @@ public sealed partial class Matchmaker
         public required List<Client> Humans;
         public readonly Dictionary<uint, double> Fetched = new();
         public readonly Dictionary<uint, (double At, string Reason)> Ended = new();
+        /// <summary>[repeat-failure bench] node -> the card (am) id it entered with, for the ROOM-FAIL log only.</summary>
+        public readonly Dictionary<uint, uint> AmByNode = new();
+        /// <summary>[repeat-failure bench] re-entries within RoomFailSeconds; ROOM-FAIL logged; bench judgment done.</summary>
+        public int ShortEnds;
+        public bool FailLogged, FailJudged;
     }
     private readonly Dictionary<uint, RoomTrack> _rooms = new();
     /// <summary>Room ids that have been returned by at least one CheckMatching (independent of RoomEndLog).</summary>
     private readonly HashSet<uint> _fetchedRooms = new();
+    /// <summary>Rooms that have fully ended (every human left) or were dissolved; never returned again.</summary>
+    private readonly HashSet<uint> _endedRooms = new();
 
     // [exvs2-lobbies 2026-11-16] public /status totals: per cabinet (pcb serial + public IP) last contact, and the
     // cabinets placed in a room (until they search again or the in-match window passes). Never exposed one by one.
@@ -841,7 +1235,15 @@ public sealed partial class Matchmaker
         if (Realms != null)
             t.Realms = t.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
         if (InStoreWorlds.Contains(t.World) && !string.Equals(InStoreScope, "ShopCode", StringComparison.OrdinalIgnoreCase))
-            t.Key += "|" + NetDiag.ShopSite(e.Myclient, sourceIp, Realms, ShopKeys);   // different stores never meet
+        {
+            var shopSite = NetDiag.ShopSite(e.Myclient, sourceIp, Realms, ShopKeys);
+            // [in-store federation] a shop known by its public IP or a configured shop key can meet its own cabinets
+            // that search on a peer; the key then carries the shop's tag (a hash, the same on every server) instead.
+            if (FedInStore && NetDiag.ShopSiteFederable(shopSite)) t.ShopTag = NetDiag.ShopTag(shopSite);
+            var site = t.ShopTag != null ? "|fs:" + t.ShopTag : "|" + shopSite;   // different stores never meet
+            t.Key += site;
+            t.MergeKey += site;
+        }
         if (!string.IsNullOrEmpty(sourceIp)) t.SourceByNode[e.Myclient.NodeId] = NetDiag.Norm(sourceIp);
         lock (_gate)
         {
@@ -870,10 +1272,22 @@ public sealed partial class Matchmaker
             // online tag 2026-11-13: same world too, so a leader whose team entry re-uses the node (and apply_id) of its
             // finished world-5 pair search is not handed the old 2-cabinet pair room as its team match.
             if (_byNode.TryGetValue(e.Myclient.NodeId, out var done) && done.Room != null && done.ApplyId == e.ApplyId &&
-                done.World == t.World)
+                done.World == t.World && !RoomIsTornDown(done.Room))
             {
                 done.LastSeen = now;
                 return ErrorCode.Success;                              // next CheckMatching returns the same room
+            }
+            // 2026-11-26 10:37 PT: both leftover pairs re-entered class-team out of a still-loading 4-human
+            // room (partners never CheckMatching; only the leaders had fetched). That ended the room and
+            // immediately created a replacement. Keep them in the existing match until it is no longer loading.
+            if (TryKeepInLoadingFourHumanRoom(e, t, now, sourceIp))
+                return ErrorCode.Success;
+            // [2026-12-06 netcode active] a cab running a modified exe, or whose netcode is off, never queues (ErrMatchCondition, like the
+            // other entry refusals). Checked after the retry shortcuts above so a unit already in a room keeps its room.
+            if (NetcodeGateOf(t) is var gate and not NetcodeRefusal.None)
+            {
+                NoteNetcodeGate(t, gate, $"entry {t.WorldName} refused");
+                return ErrorCode.ErrMatchCondition;
             }
             foreach (var c in t.Humans) StatusContact(c, now, searching: true, amId: AmOf(t, c), world: t.WorldName, classId: ClassOf(t));
             CurEndForSearch(t);   // [2026-11-20 current room] searching again: the last room is over
@@ -884,6 +1298,23 @@ public sealed partial class Matchmaker
                 // disconnect test 2026-11-13: the same leader re-entering with a NEW apply_id (e.g. it lost the
                 // connection, came back and picked another mode) was merged into its old entry -> old mode kept.
                 // Merge only the partner's own entry or a retry of the same entry.
+                if (old.NodeIds.SetEquals(t.NodeIds) && old.Room == null &&
+                    IsLoneDuo(old) && IsLoneDuo(t) && InTeamUpCancelGrace(old, now))
+                {
+                    // same Team Up pair re-entered during cancel grace: resume this search (keep Created)
+                    var prevApply = old.ApplyId;
+                    old.ApplyId = e.ApplyId;
+                    old.LastSeen = now;
+                    old.SeenByNode[e.Myclient.NodeId] = now;
+                    if (!string.IsNullOrEmpty(sourceIp)) old.SourceByNode[e.Myclient.NodeId] = NetDiag.Norm(sourceIp);
+                    old.CancelGraceUntil = 0;
+                    if (WantPairSearchLog(old))
+                        Log?.Invoke(PairSearchLine("resume", old, now, "WAIT",
+                            extra: $"by={e.Myclient.NodeId} apply={e.ApplyId} was-apply={prevApply} " +
+                                   $"waited={now - old.Created:0.#}s"));
+                    NetEntry(e.Myclient, sourceIp, "resume");
+                    return ErrorCode.Success;
+                }
                 if (old.NodeIds.SetEquals(t.NodeIds) &&
                     (e.Myclient.NodeId != old.LeaderNode || e.ApplyId == old.ApplyId))
                 {
@@ -906,9 +1337,11 @@ public sealed partial class Matchmaker
                          u.Humans.Any(c2 => t.Humans.Any(c => NetDiag.SameCabinet(c, c2)))).ToList())
                 Drop(old, now, reason: "same cabinet entered again");
             foreach (var n in t.NodeIds) _byNode[n] = t;
+            RememberLocalCabinet(e.Myclient.NodeId);
             _queue.Add(t);
             EvQueueStart(t, sourceIp);
             ReleaseQuarantineIfNewNode(t, now);
+            NoteBenchedEntry(t, now);   // [2026-12-07 repeat-failure bench]
             if (IsQuarantinedUnit(t, now) && !t.QuarantineHoldLogged)
             {
                 t.QuarantineHoldLogged = true;
@@ -943,16 +1376,34 @@ public sealed partial class Matchmaker
         return ErrorCode.Success;
     }
 
-    /// <summary>Remember an IssueNodeId batch so a CPU stand-in can use the cabinet's own 2nd id.</summary>
-    public void RegisterIssued(IReadOnlyList<uint> ids)
+    /// <summary>Remember an IssueNodeId batch so a CPU stand-in can use the cabinet's own 2nd id.
+    /// When <paramref name="sourceIp"/> is set, leftover room seats for cabinets on that public IP
+    /// (no live unit still in the room) are closed so they are never handed out again. Other cabinets
+    /// in the same room are left until they re-enter or time out.</summary>
+    public void RegisterIssued(IReadOnlyList<uint> ids, string? sourceIp = null, double now = 0)
     {
-        if (ids.Count < 2) return;
+        if (ids.Count < 2 && string.IsNullOrEmpty(sourceIp)) return;
         lock (_gate)
         {
-            _siblings[ids[0]] = ids.Skip(1).ToArray();
-            _siblingOrder.Enqueue(ids[0]);
-            while (_siblingOrder.Count > SiblingsMax) _siblings.Remove(_siblingOrder.Dequeue());
+            if (ids.Count >= 2)
+            {
+                _siblings[ids[0]] = ids.Skip(1).ToArray();
+                _siblingOrder.Enqueue(ids[0]);
+                while (_siblingOrder.Count > SiblingsMax) _siblings.Remove(_siblingOrder.Dequeue());
+                foreach (var id in ids) RememberLocalCabinet(id);
+            }
+            if (!string.IsNullOrEmpty(sourceIp) && now > 0)
+                CloseAbandonedRoomsForSource(sourceIp, now);
         }
+    }
+
+    /// <summary>Call under _gate. Records a cabinet this matchmaker actually serves.</summary>
+    private void RememberLocalCabinet(uint node)
+    {
+        if (node == 0) return;
+        _localCabinets.Add(node);
+        if (_localCabinets.Count > LocalCabinetsMax)
+            _localCabinets.Clear();
     }
 
     public (ErrorCode Code, Room? Room, uint ApplyId) Check(uint nodeId, double now, string? sourceIp = null)
@@ -977,12 +1428,33 @@ public sealed partial class Matchmaker
             }
             Sweep(now);
             if (!_byNode.TryGetValue(nodeId, out var t))
+            {
+                // partner of a split-home class-team: the ticket lives on the leader's server and is ingested here
+                var remote = FedEnabled
+                    ? _remote.Values.FirstOrDefault(u => u.NodeIds.Contains(nodeId) && u.Reserved == null
+                                                         && u.Remote is { } r && r.ExpiresAt > now)
+                    : null;
+                if (remote != null)
+                    return (ErrorCode.Success, remote.Room, remote.ApplyId);
                 // the unit was ended by its timeout / partner's cancel / staleness / a server restart: tell the
                 // cabinet, not "no entry"
                 return (_ended.Remove(nodeId) || (nodeId != 0 && nodeId < FirstNodeThisRun)
                     ? ErrorCode.MatchCanceled : ErrorCode.ErrMatchNoentry, null, 0);
+            }
             t.LastSeen = now;
+            if (t.Room != null && RoomIsTornDown(t.Room))
+                t.Room = null;
+            // [2026-12-06 netcode active] presence changed while searching (the cab's check failed): stop the search, no CPU fill or room.
+            // The cabinet re-enters and is refused at entry with the same reason.
+            if (t.Room == null && NetcodeGateOf(t) is var gate and not NetcodeRefusal.None)
+            {
+                NoteNetcodeGate(t, gate, "search stopped");
+                Drop(t, now, reason: $"netcode check: {NetcodeGate.Code(gate)}");
+                return (ErrorCode.MatchCanceled, null, 0);
+            }
             if (t.Room == null) TryMatch(now);           // bands widen / fill timer runs with time
+            if (t.Room != null && RoomIsTornDown(t.Room))
+                t.Room = null;
             if (t.Room != null)
             {
                 MarkFetched(t.Room.RoomId);
@@ -1012,7 +1484,7 @@ public sealed partial class Matchmaker
                                      $"{CpuPartnerCancelSeconds:0}s so the cabinet can re-enter solo");
                 return (ErrorCode.MatchCanceled, null, 0);
             }
-            if (now - t.Created > t.Timeout)
+            if (now - t.Created > t.Timeout && !InPracticeBattle(t))
             {
                 // disconnect test 2026-11-13: tombstone the polling node too, so a retried poll (response lost)
                 // gets MATCH_CANCELED again instead of ERR_MATCH_NOENTRY
@@ -1040,6 +1512,8 @@ public sealed partial class Matchmaker
                 }
                 // ROOM-END: a CancelMatching from a node that is (or just was) in a fetched room
                 if (t?.Room != null) RoomEnd(t.Room.RoomId, nodeId, now, $"cancel-after-match apply={applyId}");
+                // [2026-11-22 batch] the room view marks that seat as dropped (normal ends re-enter or card out, never cancel)
+                if (t?.Room != null) CurNoteNodeDrop(t.Room.RoomId, nodeId, now);
                 else if (_lastSideByNode.TryGetValue(nodeId, out var last)) RoomEnd(last.Room, nodeId, now, $"cancel apply={applyId}");
                 return;
             }
@@ -1047,6 +1521,17 @@ public sealed partial class Matchmaker
             // re-entered with a new apply_id) cancelled the current entry. The partner's cancel carries its own
             // counter, so only the leader's apply_id is checked.
             if (applyId != 0 && nodeId == t.LeaderNode && applyId != t.ApplyId) return;
+            if (ShouldSwallowTeamUpCancel(t, now))
+            {
+                if (t.CancelGraceUntil <= 0)
+                    t.CancelGraceUntil = now + TeamUpCancelGraceSeconds;
+                t.LastSeen = now;
+                if (WantPairSearchLog(t))
+                    Log?.Invoke(PairSearchLine("cancel-grace", t, now, "WAIT",
+                        extra: $"by={nodeId} apply={applyId} waited={now - t.Created:0.#}s " +
+                               $"grace={t.CancelGraceUntil - now:0.#}s"));
+                return;
+            }
             if (WantPairSearchLog(t))
                 Log?.Invoke(PairSearchLine("cancel", t, now, "CANCEL",
                     extra: $"by={nodeId} apply={applyId} waited={now - t.Created:0.#}s"));
@@ -1157,6 +1642,84 @@ public sealed partial class Matchmaker
         }
     }
 
+    /// <summary>[2026-12-06 netcode active] What a player with fresh presence reported about their cab (exe check, netcode on, exe hash).
+    /// Null = no fresh presence. Set by Program.cs.</summary>
+    public Func<uint, NetcodeStatus?>? NetcodeStatusOf { get; set; }
+
+    /// <summary>[2026-12-06 netcode active] CardServerConfig.NetcodeCheck.RequireNetcodeActive: a card must report both checks true.
+    /// Off (default): only a reported false is refused.</summary>
+    public bool RequireNetcodeActive { get; set; }
+
+    /// <summary>[2026-12-06 netcode active] Cards refused (at entry) or dropped (while searching) because of their cab's exe or netcode.</summary>
+    public int NetcodeGateRefusals { get; private set; }
+
+    private readonly HashSet<(uint, string)> _netGateLogged = new();
+
+    /// <summary>[2026-12-06 netcode active] Why a unit can't search, or None. Without <see cref="NetcodeStatusOf"/> nothing is checked.
+    /// A refused card refuses its whole team (a team is never split or filled with CPUs to get around it).</summary>
+    private NetcodeRefusal NetcodeGateOf(Unit u)
+    {
+        if (NetcodeStatusOf is null || u.Remote != null) return NetcodeRefusal.None;   // a federated unit's home server checks its own cards
+        var all = new List<NetcodeRefusal>();
+        foreach (var am in u.AmIds)
+        {
+            NetcodeStatus? st;
+            try { st = NetcodeStatusOf(am); } catch (Exception) { st = null; }
+            all.Add(NetcodeGate.Verdict(st, RequireNetcodeActive));
+        }
+        return NetcodeGate.Worst(all);
+    }
+
+    /// <summary>[2026-12-06 netcode active] Counts and logs a refusal once per cabinet and reason: the cab (node) only, never an address or an id of a player.</summary>
+    private void NoteNetcodeGate(Unit u, NetcodeRefusal why, string what)
+    {
+        NetcodeGateRefusals++;
+        var code = NetcodeGate.Code(why);
+        if (_netGateLogged.Count > 4096) _netGateLogged.Clear();
+        if (_netGateLogged.Add((u.LeaderNode, code)))
+            Log?.Invoke($"netcode-check: node={u.LeaderNode} {what}: {code}");
+    }
+
+    /// <summary>[2026-12-06] Netcode settings fingerprint of a player with fresh presence (null = none). Set by Program.cs.</summary>
+    public Func<uint, string?>? NetcodeProfileOf { get; set; }
+
+    /// <summary>[2026-12-06] Candidate pairings kept apart because their netcode settings fingerprints differ.</summary>
+    public int NetcodeBlocks { get; private set; }
+
+    private readonly HashSet<(uint, uint)> _netcodeLogged = new();
+
+    /// <summary>[2026-12-06] Distinct fingerprints of a unit's human players (both members of a paired team count).</summary>
+    private IReadOnlyCollection<string> UnitNetcode(Unit u)
+    {
+        if (NetcodeProfileOf is null) return Array.Empty<string>();
+        var set = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var am in u.AmIds)
+        {
+            string? v;
+            try { v = NetcodeFingerprint.IgnoringExactMath(NetcodeFingerprint.Clean(NetcodeProfileOf(am))); } catch (Exception) { v = null; }   // [2026-12-07] ExactMath ignored
+            if (v is not null) set.Add(v);
+        }
+        return set;
+    }
+
+    /// <summary>
+    /// [2026-12-06] Never put two players whose cabs run different netcode settings in one match: they would stall or drift.
+    /// A player without a fingerprint (older Clients) is compatible with everyone, so nobody is locked out.
+    /// </summary>
+    private bool NetcodeAllowed(Unit a, Unit b)
+    {
+        var pa = UnitNetcode(a);
+        if (pa.Count == 0) return true;
+        var pb = UnitNetcode(b);
+        if (NetcodeFingerprint.Allowed(pa, pb)) return true;
+        NetcodeBlocks++;
+        var key = (Math.Min(a.LeaderNode, b.LeaderNode), Math.Max(a.LeaderNode, b.LeaderNode));
+        if (_netcodeLogged.Count > 4096) _netcodeLogged.Clear();
+        if (_netcodeLogged.Add(key))
+            Log?.Invoke($"netcode-profile: node={a.LeaderNode} ({string.Join("/", pa)}) and node={b.LeaderNode} ({string.Join("/", pb)}) kept apart: different delay settings");
+        return false;
+    }
+
     private bool ConnAllowed(Unit a, Unit b, double now)
     {
         if (!ConnFilterEnabled || ConnectionOf is null) return true;
@@ -1204,7 +1767,7 @@ public sealed partial class Matchmaker
                 if (a.Key != b.Key) return false;
             }
         }
-        else if (a.Key != b.Key) return false;
+        else if (a.Key != b.Key && !ClassMergeAllowed(a, b, now)) return false;
         if (a.Pair != b.Pair) return false;
         if (a.OneOnOne != b.OneOnOne) return false;
         if (a.Pair && a.World == OnlineTagWorld && a.Attr2 == 0 && a.TagCodes.Length == 0) return false;   // no pair key: never pair at random
@@ -1213,7 +1776,10 @@ public sealed partial class Matchmaker
         if (a.AmIds.Overlaps(b.AmIds)) return false;                     // same card twice
         if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) return false;
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
+        if (NetcodeGateOf(a) != NetcodeRefusal.None || NetcodeGateOf(b) != NetcodeRefusal.None) return false;   // [2026-12-06 netcode active] exe / netcode check
+        if (!NetcodeAllowed(a, b)) return false;                         // [2026-12-06] different delay settings
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
+        if (!HookLockAllowed(a, b)) return false;                        // [2026-12-05] different hook builds never share a room (off by default)
         if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) return false;   // connection filter (both sides must allow)
         var waited = now - Math.Min(a.Created, b.Created);              // the longer waiter widens the search
         // SoftWait (default 15s): different mix veteran flags / free-battle win-rate buckets stay apart at first
@@ -1255,26 +1821,33 @@ public sealed partial class Matchmaker
             }
     }
 
-    private (double, double, double) Score((List<Unit> S0, List<Unit> S1) sides, Dictionary<Unit, int> idx)
+    /// <param name="ping">[2026-11-23 ping tiebreak] The room's ping bucket (<see cref="PingTerm"/>; 0 = off / neutral),
+    /// ranked after all-human / same-flag (ranked: after level fairness) and before FIFO order.</param>
+    private (double, double, double) Score((List<Unit> S0, List<Unit> S1) sides, Dictionary<Unit, int> idx, double ping = 0)
     {
         var units = sides.S0.Concat(sides.S1).ToList();
         double order = units.Sum(u => idx[u]);
         if (units[0].Ranked)
         {
-            // most even split by level, then smallest level spread, then FIFO
+            // most even split by level, then smallest level spread, then lower ping bucket, then FIFO
             double Avg(List<Unit> s) => s.Sum(u => (double)u.Level * u.Slots) / Math.Max(1, s.Sum(u => u.Slots));
             var spread = units.Max(u => u.Level) - units.Min(u => u.Level);
-            return (units.Count(u => u.HasCpuPartner) * 1e6 + spread * 1000 + Math.Abs(Avg(sides.S0) - Avg(sides.S1)), order, 0);
+            var classSpread = units.Max(u => u.Attr2) - units.Min(u => u.Attr2);   // [class merge] same class first
+            return (units.Count(u => u.HasCpuPartner) * 1e6 + classSpread * 1e5 + spread * 1000 + Math.Abs(Avg(sides.S0) - Avg(sides.S1)), ping, order);
         }
         var softs = units.Where(u => u.Soft != null).Select(u => u.Soft).Distinct().Count();
         var cpuTeams = units.Count(u => u.HasCpuPartner);                      // PlaceCpuPartnerTeams: all-human first
-        return (cpuTeams * 10000 + Math.Max(0, softs - 1) * 100 + order, _rng.NextDouble(), 0);   // random split = shuffle
+        // order is a whole number, so + rng/2 keeps FIFO between rooms and only shuffles one room's splits (random split)
+        return (cpuTeams * 10000 + Math.Max(0, softs - 1) * 100, ping, order + _rng.NextDouble() * 0.5);
     }
 
     private (List<Unit>, List<Unit>)? BestRoom(Unit anchor, List<Unit> pool, Dictionary<Unit, int> idx, double now, bool shortHanded, bool ignoreSoft = false)
     {
         (double, (double, double, double))? bestScore = null;
         (List<Unit>, List<Unit>)? best = null;
+        (double, (double, double, double))? fifoScore = null;   // [ping tiebreak] the pick without it (diagnostics)
+        (List<Unit>, List<Unit>)? fifo = null;
+        var rttCache = new Dictionary<Unit, double?>();
         for (var r = 1; r <= Math.Min(3, pool.Count); r++)
         {
             foreach (var combo in Combinations(pool, r))
@@ -1305,16 +1878,33 @@ public sealed partial class Matchmaker
                     continue;
                 }
 
+                var ping = PingTerm(units, now, rttCache);
                 foreach (var sides in SideSplits(units))
                 {
-                    var s = ((double)(shortHanded ? -slots : 0), Score(sides, idx));
+                    var sc = Score(sides, idx, ping);
+                    var s = ((double)(shortHanded ? -slots : 0), sc);
                     if (bestScore == null || s.CompareTo(bestScore.Value) < 0)
                     {
                         bestScore = s;
                         best = sides;
                     }
+                    var f = ((double)(shortHanded ? -slots : 0), (sc.Item1, 0.0, sc.Item3));
+                    if (fifoScore == null || f.CompareTo(fifoScore.Value) < 0)
+                    {
+                        fifoScore = f;
+                        fifo = sides;
+                    }
                 }
             }
+        }
+        if (best is { } b && fifo is { } fb &&
+            !b.Item1.Concat(b.Item2).ToHashSet().SetEquals(fb.Item1.Concat(fb.Item2)))
+        {
+            PingTiebreakPicks++;
+            string D(IEnumerable<Unit> us) => string.Join(",", us.SelectMany(u => u.NodeIds));
+            List<Unit> All((List<Unit>, List<Unit>) x) => x.Item1.Concat(x.Item2).ToList();
+            Log?.Invoke($"ping-tiebreak: room [{D(All(b))}] (bucket {bestScore!.Value.Item2.Item2:0}) over FIFO [{D(All(fb))}] " +
+                        $"(bucket {PingTerm(All(fb), now, rttCache):0}, {PingTiebreakBucketMs:0} ms buckets)");
         }
         return best;
     }
@@ -1330,8 +1920,10 @@ public sealed partial class Matchmaker
                 made = true;
                 continue;
             }
-            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null)
-                         .GroupBy(u => u.World == OnlineTagWorld ? u.BaseKey : u.Key).Select(g => g.ToList()))
+            // [room federation] a search in another server's room waits for that home (never a local room here)
+            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now) &&
+                                                     !(u.CustomRoomId > 0 && FedEnabled && IsForwarded(u, now)))
+                         .GroupBy(BucketKey).Select(g => g.ToList()))
             {
                 var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
                 if (bucket[0].OneOnOne)
@@ -1339,7 +1931,7 @@ public sealed partial class Matchmaker
                     // 1on1 worlds: first come, first matched; exactly 2 cabinets, one per side; no fill timer / CPU seats
                     for (var i = 0; i < bucket.Count && !made; i++)
                     {
-                        var b = bucket.Skip(i + 1).FirstOrDefault(u => Compatible(bucket[i], u, now) &&
+                        var b = PingPick(bucket[i], bucket.Skip(i + 1), now, u => Compatible(bucket[i], u, now) &&
                                                                        !CooldownDefer(new List<Unit> { bucket[i], u }, now));
                         if (b == null) continue;
                         MakeOneOnOneRoom(bucket[i], b, now);
@@ -1353,7 +1945,7 @@ public sealed partial class Matchmaker
                     // pair worlds: first come, first paired; exactly 2 cabinets; never short rooms / CPU fill
                     for (var i = 0; i < bucket.Count && !made; i++)
                     {
-                        var b = bucket.Skip(i + 1).FirstOrDefault(u => Compatible(bucket[i], u, now));
+                        var b = PingPick(bucket[i], bucket.Skip(i + 1), now, u => Compatible(bucket[i], u, now));
                         if (b == null) continue;
                         MakePairRoom(bucket[i], b, now);
                         made = true;
@@ -1361,17 +1953,20 @@ public sealed partial class Matchmaker
                     if (made) break;
                     continue;
                 }
+                // [class merge] a merged class bucket first tries same-class full rooms (passes 1 and 2) so a merge never
+                // takes players a same-class room could use; then the same passes again with merging allowed.
+                var strictFirst = ClassMergeWhenThin && bucket[0].Ranked && bucket.Select(u => u.Attr2).Distinct().Count() > 1;
+                foreach (var strict in strictFirst ? new[] { true, false } : new[] { false })
+                {
+                _classStrict = strict;
                 // Pass 1: a complete 4-human room of the same soft flag (veteran / win-rate bucket).
                 for (var i = 0; i < bucket.Count && !made; i++)
                 {
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     var sides = BestRoom(a, pool, idx, now, false);
-                    if (sides != null)
-                    {
-                        MakeRoom(sides.Value, now);
+                    if (sides != null && TryMakeRoom(sides.Value, now))
                         made = true;
-                    }
                 }
                 // Pass 2: if no same-flag 4 exists, start a mixed 4-human room immediately (do not wait SoftWait).
                 // Same-flag rooms are still preferred: a leftover different-flag searcher must not steal a
@@ -1383,27 +1978,51 @@ public sealed partial class Matchmaker
                         var a = bucket[i];
                         var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
                         var sides = BestRoom(a, pool, idx, now, false, ignoreSoft: true);
-                        if (sides != null)
-                        {
-                            MakeRoom(sides.Value, now);
+                        if (sides != null && TryMakeRoom(sides.Value, now))
                             made = true;
-                        }
                     }
                 }
+                if (made) break;
+                }
+                _classStrict = false;
+                // [room federation] peers' players are searching in this room of ours: no short-handed / CPU room here,
+                // the cross pass below makes the full room with them.
+                if (!made && bucket[0].CustomRoomId > 0 && FedEnabled && IsOwnFedRoom(bucket[0].CustomRoomId) &&
+                    _remote.Values.Any(r => r.Key == bucket[0].Key && r.Remote!.ExpiresAt > now))
+                    continue;
+                // [in-store federation] the same shop's cabinets on peers make 4 humans with ours: no short-handed / CPU
+                // room here, the cross pass makes the full room (fewer than 4 in the whole shop: local rules as before)
+                if (!made && InStoreCrossHold(bucket, now)) continue;
                 for (var i = 0; i < bucket.Count && !made; i++)
                 {
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
-                    var fullPool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now, ignoreSoft: true)).Take(PoolMax).ToList();
+                    // [2026-11-23 release] never consume a custom-room member, and prefer a cross-server human
+                    // team (TryCrossMatch runs at the end of this pass) over CPU if one is already available.
+                    if (HoldPairsWithoutCpu && IsLoneDuo(a) && PairHoldMaxSeconds > 0 && !PairPracticeSearch
+                        && now - a.Created >= PairHoldMaxSeconds
+                        && a.CustomRoomId <= 0 && !CrossHumanTeamAvailable(a, now))
+                    {
+                        Log?.Invoke(PairSearchLine("vs-cpu", a, now, "ROOM",
+                            extra: $"no 4-human room within {PairHoldMaxSeconds:0.#}s; team vs 2 CPU stand-ins before the " +
+                                   "in-game pair timer (a longer hold ends in partner-lost and a black screen)"));
+                        if (!MakeHumansVsCpuRoom(new List<Unit> { a }, now))
+                            Drop(a, now, reason: "held pair: no free 2nd node id for a CPU stand-in, MATCH_CANCELED " +
+                                                 "instead of letting the pair time out into a black screen");
+                        made = true;
+                        continue;
+                    }
                     if (HoldPairsWithoutCpu && IsLoneDuo(a))
                     {
                         if (!a.PairHoldLogged && now - a.Created >= Math.Min(Math.Max(1, ContinuePairSeconds), PairTimerHintSeconds))
                         {
                             a.PairHoldLogged = true;
-                            Log?.Invoke(PairSearchLine("hold", a, now, "WAIT",
-                                extra: "no CPU room; keeping the pair queued until 4 humans arrive or the cabinet " +
-                                       "stops / times out (polls past ~30s = waiting practice; stop or CancelMatching " +
-                                       "= partner-lost)"));
+                            Log?.Invoke(PairSearchLine(PairPracticeSearch ? "practice-search" : "hold", a, now, "WAIT",
+                                extra: PairPracticeSearch
+                                    ? "PairPracticeSearch: no CPU fill; pair stays queued in waiting practice until a human team arrives or the cabinet stops / times out (the in-game pair timer can still partner-lost at ~28s without a hook)"
+                                    : "no CPU room; keeping the pair queued until 4 humans arrive or the cabinet " +
+                                      "stops / times out (polls past ~30s = waiting practice; stop or CancelMatching " +
+                                      "= partner-lost)"));
                         }
                         // fall through to the NoCpuPartner hold (or keep waiting)
                     }
@@ -1424,20 +2043,26 @@ public sealed partial class Matchmaker
                         made = true;
                         continue;
                     }
-                    if (NoCpuPartner && SoloPairVsCpuSeconds > 0 && TrySoloPairVsCpu(a, bucket, now))
+                    if (NoCpuPartner && SoloPairVsCpuSeconds > 0 && !ShuffleHold(a) && TrySoloPairVsCpu(a, bucket, now))
                     {
                         made = true;
                         continue;
                     }
-                    if (NoCpuPartner)
+                    if (HoldShortRooms(a))
                     {
-                        // never a short-handed room: some solo would get a CPU partner (results hang). Keep waiting.
+                        // never a short-handed room: a solo would get a CPU partner and hang on results
+                        // (hang-0034 / 0057 / 0114). Keep waiting so later solos can merge into a 2v2.
                         if (!a.NoCpuHoldLogged && ReadyForPartial(a, pool, now))
                         {
                             a.NoCpuHoldLogged = true;
-                            // count everyone who could join a full room, including different soft flags
-                            var humans = a.Humans.Count() + fullPool.Sum(u => u.Humans.Count());
-                            Log?.Invoke($"NOCPU hold {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] slots={a.Slots} " +
+                            // everyone in this bucket who could join a full room, including earlier
+                            // searchers and different soft flags (Skip(i+1) is only for room construction)
+                            var humans = a.Humans.Count() +
+                                         bucket.Where(u => !ReferenceEquals(u, a) &&
+                                                           Compatible(a, u, now, ignoreSoft: true))
+                                               .Sum(u => u.Humans.Count());
+                            var tag = NoCpuPartner ? "NOCPU hold" : "SHUFFLE hold";
+                            Log?.Invoke($"{tag} {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] slots={a.Slots} " +
                                         $"compatible-humans={humans}/4: no short-handed room (a solo would get a CPU partner); " +
                                         $"waiting for 4 humans or the cabinet's own timeout ({a.Timeout:0}s)");
                         }
@@ -1457,9 +2082,8 @@ public sealed partial class Matchmaker
                                 continue;
                             }
                         }
-                        if (sides != null)
+                        if (sides != null && TryMakeRoom(sides.Value, now))
                         {
-                            MakeRoom(sides.Value, now);
                             made = true;
                             continue;
                         }
@@ -1542,6 +2166,7 @@ public sealed partial class Matchmaker
     /// <summary>First EntryMatching of each node after its last room: cooldown anchor + ROOM-END reentry.</summary>
     private void NoteReentry(Unit t, double now)
     {
+        StampPracticeFrom(t);
         foreach (var c in t.Humans)
         {
             var n = c.NodeId;
@@ -1557,7 +2182,6 @@ public sealed partial class Matchmaker
         if (_roomFirstReentry.Count > LastRoomMax)
             foreach (var k in _roomFirstReentry.OrderBy(kv => kv.Value).Take(_roomFirstReentry.Count - LastRoomMax).Select(kv => kv.Key).ToList())
                 _roomFirstReentry.Remove(k);
-        if (!RoomEndLog) return;
         // the same cabinet back on a NEW node id (IssueNodeId after a restart / new credit)
         foreach (var tr in _rooms.Values.ToList())
             foreach (var h in tr.Humans)
@@ -1575,7 +2199,6 @@ public sealed partial class Matchmaker
         if (room.Clients.All(rc => Unit.IsHuman(rc.Client)) && room.Clients.Any(rc => rc.GroupId == 0) &&
             room.Clients.Any(rc => rc.GroupId != 0))
             _pvpRoomIds.Add(room.RoomId);
-        if (!RoomEndLog && RematchCooldownSeconds <= 0) return;
         if (_rooms.ContainsKey(room.RoomId)) return;
         // first unit of a new room: every unit of the room is still mapped in _byNode
         var deferred = room.Clients.Where(rc => Unit.IsHuman(rc.Client))
@@ -1584,12 +2207,17 @@ public sealed partial class Matchmaker
         if (deferred.Count > 0)
             Log?.Invoke($"REMATCH-COOLDOWN placed room={room.RoomId} nodes=[{string.Join(",", deferred.SelectMany(x => x!.NodeIds))}] " +
                         $"after {room.At - deferred.Min(x => x!.CooldownDeferredAt!.Value):0.#}s held");
-        if (!RoomEndLog) return;
         _rooms[room.RoomId] = new RoomTrack
         {
             Room = room, WorldName = u.WorldName,
             Humans = room.Clients.Where(rc => Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client)).Select(rc => rc.Client).ToList(),
         };
+        foreach (var rc in room.Clients)
+        {
+            if (!Unit.IsHuman(rc.Client) || room.IsForeign(rc.Client) || !_byNode.TryGetValue(rc.Client.NodeId, out var owner)) continue;
+            var ix = owner.Clients.FindIndex(c => c.NodeId == rc.Client.NodeId);
+            if (ix >= 0 && ix < owner.Players.Count) _rooms[room.RoomId].AmByNode[rc.Client.NodeId] = owner.Players[ix].BanapassportAmId;
+        }
         if (_rooms.Count > RoomTrackMax)
             foreach (var k in _rooms.OrderBy(kv => kv.Value.Room.At).Take(_rooms.Count - RoomTrackMax).Select(kv => kv.Key).ToList())
                 _rooms.Remove(k);
@@ -1636,6 +2264,7 @@ public sealed partial class Matchmaker
                     _lastRoomByIp.Remove(NetDiag.Norm(c.GlobalIpaddress));
         }
         _pvpRoomIds.Remove(roomId);
+        RememberEndedRoom(roomId);
         _rooms.Remove(roomId);
         CurForget(roomId);   // [2026-11-20 current room]
         _evRooms.Remove(roomId);
@@ -1663,7 +2292,7 @@ public sealed partial class Matchmaker
 
     private void NoteFetch(uint roomId, uint node, double now)
     {
-        if (!RoomEndLog || !_rooms.TryGetValue(roomId, out var tr) || tr.Fetched.ContainsKey(node)) return;
+        if (!_rooms.TryGetValue(roomId, out var tr) || tr.Fetched.ContainsKey(node)) return;
         if (tr.Humans.Any(h => h.NodeId == node)) tr.Fetched[node] = now;
     }
 
@@ -1673,20 +2302,25 @@ public sealed partial class Matchmaker
     /// <summary>ROOM-END for one node; ROOM-SUMMARY once every human node of the room has ended.</summary>
     private void RoomEnd(uint roomId, uint node, double now, string reason)
     {
-        if (!RoomEndLog || !_rooms.TryGetValue(roomId, out var tr) || tr.Ended.ContainsKey(node)) return;
+        if (!_rooms.TryGetValue(roomId, out var tr) || tr.Ended.ContainsKey(node)) return;
         if (!tr.Humans.Any(h => h.NodeId == node)) return;
         tr.Ended[node] = (now, reason);
+        BenchNoteEnd(tr, node, now, reason);   // [2026-12-07 repeat-failure bench]
         EvRoomEnd(roomId, tr.Humans.First(h => h.NodeId == node), now - tr.Room.At, tr.Fetched.ContainsKey(node), reason);
         var serial = tr.Humans.First(h => h.NodeId == node).PcbSerial;
-        Log?.Invoke($"ROOM-END room={roomId} {tr.WorldName} node={node} serial={serial} reason={reason} " +
-                    $"+{now - tr.Room.At:0.#}s since match fetched={FetchText(tr, node)} order={tr.Ended.Count}/{tr.Humans.Count}");
+        if (RoomEndLog)
+            Log?.Invoke($"ROOM-END room={roomId} {tr.WorldName} node={node} serial={serial} reason={reason} " +
+                        $"+{now - tr.Room.At:0.#}s since match fetched={FetchText(tr, node)} order={tr.Ended.Count}/{tr.Humans.Count}");
         if (tr.Ended.Count < tr.Humans.Count) return;
         var ends = tr.Humans.OrderBy(h => tr.Ended[h.NodeId].At).ThenBy(h => h.NodeId)
             .Select(h => $"{h.NodeId}:{tr.Ended[h.NodeId].Reason.Split(' ')[0]}@+{tr.Ended[h.NodeId].At - tr.Room.At:0.#}s" +
                          $"(fetch {FetchText(tr, h.NodeId)})");
         var times = tr.Humans.Select(h => tr.Ended[h.NodeId].At).ToList();
-        Log?.Invoke($"ROOM-SUMMARY room={roomId} {tr.WorldName} humans={tr.Humans.Count} spread={times.Max() - times.Min():0.#}s " +
-                    $"ends: {string.Join(" ", ends)}");
+        if (RoomEndLog)
+            Log?.Invoke($"ROOM-SUMMARY room={roomId} {tr.WorldName} humans={tr.Humans.Count} spread={times.Max() - times.Min():0.#}s " +
+                        $"ends: {string.Join(" ", ends)}");
+        RememberEndedRoom(roomId);
+        ForgetLastRoomAnnotations(roomId);
         _rooms.Remove(roomId);
     }
 
@@ -1753,22 +2387,65 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>CrossWorldTeamRooms: a lone all-human duo in a team world + exactly two all-human solos (and nobody else)
-    /// in the linked solo world -> one 4-human room.</summary>
+    /// in the linked solo world -> one 4-human room. Units may be local or federated remote tickets; a mix is an XMATCH
+    /// offer (at least one local search and one peer ticket). Same-server rooms stay local (no offer).</summary>
     private bool TryCrossWorldRoom(double now)
     {
         static bool AllHuman(Unit u) => u.Clients.All(Unit.IsHuman) && !u.Pair && !u.OneOnOne;
         static string Game(Unit u) { var p = u.BaseKey.Split('|'); return p.Length >= 4 ? $"{p[0]}|{p[1]}|{p[3]}" : u.BaseKey; }
-        foreach (var d in _queue.Where(u => u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && u.IsTeam && u.Slots == TeamSlots && AllHuman(u)).ToList())
+        bool Open(Unit u) =>
+            u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && !Lagging(u, now) &&
+            (u.Remote == null || (u.Remote.ExpiresAt > now && (FedMayHostWith?.Invoke(u.Remote.Home) ?? true)));
+        var visible = _queue.AsEnumerable();
+        if (FedEnabled) visible = visible.Concat(_remote.Values);
+        var open = visible.Where(Open).ToList();
+        foreach (var d in open.Where(u => u.IsTeam && u.Slots == TeamSlots && AllHuman(u)).ToList())
         {
             if (!CrossWorldOk.Contains(d.World) || !LinkedWorlds.TryGetValue(d.World, out var soloWorld) || !CrossWorldOk.Contains(soloWorld))
                 continue;
             if (d.World < soloWorld) continue;                       // 14 -> 13, 19 -> 18: d must be the team world
-            if (_queue.Any(u => !ReferenceEquals(u, d) && u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && u.World == d.World && Game(u) == Game(d))) continue;
-            var solos = _queue.Where(u => u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && u.World == soloWorld && Game(u) == Game(d)).OrderBy(u => u.Created).ToList();
+            if (open.Any(u => !ReferenceEquals(u, d) && u.World == d.World && Game(u) == Game(d))) continue;
+            var solos = open.Where(u => u.World == soloWorld && Game(u) == Game(d)).OrderBy(u => u.Created).ToList();
             if (solos.Count != 2 || !solos.All(u => !u.IsTeam && AllHuman(u))) continue;
-            Log?.Invoke($"cross-world room: team nodes=[{string.Join(",", d.NodeIds)}] ({d.WorldName}) + solos " +
-                        $"[{solos[0].Clients[0].NodeId},{solos[1].Clients[0].NodeId}] ({solos[0].WorldName}), EXPERIMENTAL");
-            MakeRoom((new List<Unit> { d }, solos), now);
+            var all = new List<Unit> { d };
+            all.AddRange(solos);
+            // [2026-12-06] different delay settings never share a room, on this path too
+            var netOk = true;
+            for (var i = 0; i < all.Count && netOk; i++)
+                for (var j = i + 1; j < all.Count && netOk; j++)
+                    netOk = NetcodeAllowed(all[i], all[j]);
+            if (!netOk) continue;
+            var anyRemote = all.Any(u => u.Remote != null);
+            if (anyRemote && (!FedEnabled || all.All(u => u.Remote != null))) continue;
+            if (!AllHookLockAllowed(all)) continue;                    // [2026-12-05] same hook build only
+            if (anyRemote)
+            {
+                var ok = true;
+                for (var i = 0; i < all.Count && ok; i++)
+                    for (var j = i + 1; j < all.Count && ok; j++)
+                    {
+                        var a = all[i]; var b = all[j];
+                        if (a.AmIds.Overlaps(b.AmIds) || a.NodeIds.Overlaps(b.NodeIds)) { ok = false; break; }
+                        if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) { ok = false; break; }
+                        if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) ok = false;
+                    }
+                if (!ok || CooldownBlocks(all, now, out _)) continue;
+            }
+            var who = $"team nodes=[{string.Join(",", d.NodeIds)}] ({d.WorldName}) + solos " +
+                      $"[{solos[0].Clients[0].NodeId},{solos[1].Clients[0].NodeId}] ({solos[0].WorldName})";
+            if (anyRemote)
+            {
+                Log?.Invoke($"XMATCH cross-world room: {who}");
+                var clients = d.Clients.Select(c => new RoomClient(0, c))
+                    .Concat(solos.SelectMany(u => u.Clients.Select(c => new RoomClient(1, c)))).ToList();
+                Propose(all, clients, now);
+            }
+            else
+            {
+                Log?.Invoke($"cross-world room: {who}, EXPERIMENTAL");
+                if (!TryMakeRoom((new List<Unit> { d }, solos), now))
+                    return false;
+            }
             return true;
         }
         return false;
@@ -1811,6 +2488,7 @@ public sealed partial class Matchmaker
             RememberRoom(u, room);
         }
         _cpuRooms.Add(room);
+        EmitLocalRoom(room, units, units[0].WorldName);
         _humansVsCpuRoomAt[room.RoomId] = now;
         if (_humansVsCpuRoomAt.Count > LastRoomMax)
             foreach (var k in _humansVsCpuRoomAt.OrderBy(kv => kv.Value).Take(_humansVsCpuRoomAt.Count - LastRoomMax).Select(kv => kv.Key).ToList())
@@ -1835,6 +2513,7 @@ public sealed partial class Matchmaker
         _queue.Remove(team);
         team.Room = room;
         RememberRoom(team, room);
+        EmitLocalRoom(room, new[] { team }, team.WorldName);
         Log?.Invoke($"MATCH room={room.RoomId} {team.WorldName} lone-team-vs-cpu T[{string.Join(",", team.NodeIds)}] " +
                     $"vs CPU (humans={room.Humans}/4, LoneTeamVsCpu)");
         Log?.Invoke(NetDiag.MatchLine(room.RoomId, room.Clients.Select(c => (c.GroupId, c.Client)), team.SourceByNode, Realms));
@@ -1845,6 +2524,12 @@ public sealed partial class Matchmaker
         var clients = new List<RoomClient>();
         var all = sides.S0.Concat(sides.S1).ToList();
         var npcs = new List<string>();
+        if (all[0].Ranked && all.Select(u => u.Attr2).Distinct().Count() > 1)
+        {
+            ClassMergeRooms++;
+            Log?.Invoke($"CLASS merge: {all[0].WorldName} classes=[{string.Join(",", all.Select(u => u.Attr2))}] " +
+                        $"waited={now - all.Min(u => u.Created):0.#}s (no same-class room; max distance {ClassMergeMaxDistance})");
+        }
         void AddSide(List<Unit> side, uint group)
         {
             foreach (var u in side) clients.AddRange(u.Clients.Select(c => new RoomClient(group, c)));
@@ -1875,6 +2560,7 @@ public sealed partial class Matchmaker
             u.Room = room;
             RememberRoom(u, room);
         }
+        EmitLocalRoom(room, all, all[0].WorldName);
         string Desc(List<Unit> s) => string.Join("+", s.Select(u => $"{(u.IsTeam ? "T" : "S")}[{string.Join(",", u.NodeIds)}]"));
         Log?.Invoke($"MATCH room={room.RoomId} {all[0].WorldName} {Desc(sides.S0)} vs {Desc(sides.S1)} (humans={room.Humans}/4)");
         if (npcs.Count > 0) Log?.Invoke($"MATCH room={room.RoomId} cpu-stand-ins: {string.Join(", ", npcs)}");
@@ -1898,6 +2584,7 @@ public sealed partial class Matchmaker
             u.Room = room;
             RememberRoom(u, room);
         }
+        EmitLocalRoom(room, ordered, a.WorldName);
         Log?.Invoke($"MATCH room={room.RoomId} {a.WorldName} 1on1 S[{ordered[0].LeaderNode}] vs S[{ordered[1].LeaderNode}] " +
                     "(humans=2/2, no CPU seats)");
         var src = new Dictionary<uint, string>();
@@ -1965,9 +2652,183 @@ public sealed partial class Matchmaker
         return c;
     }
 
+    /// <summary>
+    /// True when the cross pass at the end of this local TryMatch can still give this duo a 4-human room with a
+    /// peer's team (eligible, not reserved, same bucket, compatible). In that case the 20s CPU fallback must wait.
+    /// </summary>
+    private bool CrossHumanTeamAvailable(Unit a, double now)
+    {
+        if (!FedEnabled || a.Reserved != null || a.CustomRoomId > 0) return false;
+        if (!FedEligibleLocal(a, now)) return false;
+        return _remote.Values.Any(u =>
+            u.Reserved == null && u.Remote is { } r && r.ExpiresAt > now &&
+            (FedMayHostWith?.Invoke(r.Home) ?? true) &&
+            BucketKey(u) == BucketKey(a) && IsLoneDuo(u) && Compatible(a, u, now, ignoreSoft: true));
+    }
+
     /// <summary>duo fix: a 2-slot team entry of two humans (not a pair-world entry, not 1on1).</summary>
+    /// <summary>
+    /// Commit a 4-human room unless a leftover Find-a-Partner pair still needs leftover practice time.
+    /// Call under <c>_gate</c>. Returns false when the room was not created (caller must not treat it as placed).
+    /// </summary>
+    private bool TryMakeRoom((List<Unit> S0, List<Unit> S1) sides, double now)
+    {
+        if (PracticeDwellBlocks(sides, now)) return false;
+        MakeRoom(sides, now);
+        return true;
+    }
+
+    /// <summary>True when this 4-human (or would-be 4-human) room includes a leftover FAP pair still in its practice dwell.</summary>
+    private bool PracticeDwellBlocks((List<Unit> S0, List<Unit> S1) sides, double now)
+    {
+        var units = sides.S0.Concat(sides.S1).ToList();
+        if (units.Sum(u => u.Humans.Count()) < 4) return false;
+        var held = units.Where(u => DuoNeedsPracticeDwell(u, now)).ToList();
+        if (held.Count == 0) return false;
+        foreach (var u in held)
+        {
+            if (u.PracticeDwellLogged) continue;
+            u.PracticeDwellLogged = true;
+            var waited = now - PracticeAnchor(u);
+            var remain = Math.Max(0, PairPracticeDwellSeconds - waited);
+            Log?.Invoke($"PAIR-SEARCH practice-dwell nodes=[{string.Join(",", u.NodeIds)}] " +
+                        $"answer=WAIT held 4-human room until leftover practice " +
+                        $"{PairPracticeDwellSeconds:0}s (waited {waited:0.#}s, {remain:0.#}s left)");
+        }
+        return true;
+    }
+
+    private static double PracticeAnchor(Unit t) => t.PracticeFrom > 0 ? t.PracticeFrom : t.Created;
+
+    /// <summary>Leftover Find-a-Partner duo still inside the leftover-practice window.</summary>
+    private bool DuoNeedsPracticeDwell(Unit t, double now) =>
+        PairPracticeSearch && PairPracticeDwellSeconds > 0 && t.PracticeFrom > 0 && t.Room == null &&
+        IsLoneDuo(t) && now - t.PracticeFrom < PairPracticeDwellSeconds;
+
+    /// <summary>
+    /// Before CurEndForSearch / NoteReentry: if this cabinet is already in a 4-human room that is still
+    /// loading (very young, or a local team leader has not fetched it), keep that room and do not start
+    /// a new search. Call under <c>_gate</c>.
+    /// </summary>
+    private bool TryKeepInLoadingFourHumanRoom(Request.EntryMatching e, Unit incoming, double now, string? sourceIp)
+    {
+        if (!_byNode.TryGetValue(e.Myclient.NodeId, out var cur) || cur.Room == null) return false;
+        if (RoomIsTornDown(cur.Room) || !FourHumanStillLoading(cur.Room, now)) return false;
+        var room = cur.Room;
+        cur.LastSeen = now;
+        if (cur.SeenByNode != null) cur.SeenByNode[e.Myclient.NodeId] = now;
+        var prev = cur.ApplyId;
+        cur.ApplyId = incoming.ApplyId;
+        if (!string.IsNullOrEmpty(sourceIp)) cur.SourceByNode[e.Myclient.NodeId] = NetDiag.Norm(sourceIp);
+        var fetched = 0;
+        var leaders = _byNode.Values.Where(u => u.Room?.RoomId == room.RoomId).Distinct().Select(u => u.LeaderNode).ToList();
+        if (_rooms.TryGetValue(room.RoomId, out var tr))
+            fetched = leaders.Count(n => tr.Fetched.ContainsKey(n));
+        Log?.Invoke($"PAIR-SEARCH reject-reentry room={room.RoomId} nodes=[{string.Join(",", cur.NodeIds)}] " +
+                    $"apply={incoming.ApplyId} was-apply={prev} still-loading age={now - room.At:0.#}s " +
+                    $"leaders-fetched={fetched}/{leaders.Count} keep the 4-human match");
+        return true;
+    }
+
+    /// <summary>
+    /// A 4-human all-human PvP room is still loading when it is younger than the practice dwell, or a
+    /// local team's leader has not fetched it yet (partners never poll after a class-team re-entry).
+    /// The unfetched-leader clause is also capped at the dwell so a finished match whose partner never
+    /// CheckMatching'd can still be left.
+    /// </summary>
+    private bool FourHumanStillLoading(Room room, double now)
+    {
+        if (room.Humans < 4) return false;
+        if (room.Clients.Any(rc => !Unit.IsHuman(rc.Client))) return false;
+        var dwell = PairPracticeDwellSeconds > 0 ? PairPracticeDwellSeconds : 30;
+        var young = now - room.At < dwell;
+        var units = _byNode.Values.Where(u => u.Room?.RoomId == room.RoomId).Distinct().ToList();
+        var unfetchedLeader = units.Any(u =>
+            !_rooms.TryGetValue(room.RoomId, out var tr) || !tr.Fetched.ContainsKey(u.LeaderNode));
+        return young || (unfetchedLeader && now - room.At < dwell);
+    }
+
+    private bool RoomIsTornDown(Room room) => room != null && _endedRooms.Contains(room.RoomId);
+
+    private void RememberEndedRoom(uint roomId)
+    {
+        _endedRooms.Add(roomId);
+        if (_endedRooms.Count > RoomTrackMax * 2)
+            foreach (var k in _endedRooms.Take(_endedRooms.Count - RoomTrackMax).ToList())
+                _endedRooms.Remove(k);
+    }
+
+    private void ForgetLastRoomAnnotations(uint roomId)
+    {
+        // Only the MMS-POST last-room annotation. _lastSideByNode stays: rematch cooldown and
+        // regroup still need to know who was just in this room after it has fully ended.
+        foreach (var k in _lastRoomByNode.Where(kv => kv.Value.Room == roomId).Select(kv => kv.Key).ToList())
+            _lastRoomByNode.Remove(k);
+        foreach (var k in _lastRoomByIp.Where(kv => kv.Value.Room == roomId).Select(kv => kv.Key).ToList())
+            _lastRoomByIp.Remove(k);
+    }
+
+    /// <summary>
+    /// Close leftover room seats for cabinets behind this public IP that are no longer in a live unit
+    /// (IssueNodeId after a credit / restart). Other cabinets in the same room are left until they
+    /// re-enter or time out, so they are not logged as having abandoned the room. Call under <c>_gate</c>.
+    /// </summary>
+    private void CloseAbandonedRoomsForSource(string sourceIp, double now)
+    {
+        var ip = NetDiag.Norm(sourceIp);
+        if (string.IsNullOrEmpty(ip)) return;
+        foreach (var tr in _rooms.Values.ToList())
+        {
+            var involved = tr.Humans.Any(h => NetDiag.Norm(h.GlobalIpaddress) == ip) ||
+                           (_lastRoomByIp.TryGetValue(ip, out var last) && last.Room == tr.Room.RoomId);
+            if (!involved) continue;
+            if (_byNode.Values.Any(u => u.Room?.RoomId == tr.Room.RoomId)) continue;
+            var leftover = tr.Humans.Where(h => !tr.Ended.ContainsKey(h.NodeId)).ToList();
+            if (leftover.Count == 0) continue;
+            foreach (var h in leftover.Where(h => NetDiag.Norm(h.GlobalIpaddress) == ip))
+                RoomEnd(tr.Room.RoomId, h.NodeId, now, "abandoned-reregister");
+        }
+    }
+
+    /// <summary>
+    /// If this team search just left a 2-human Find-a-Partner room, stamp <see cref="Unit.PracticeFrom"/>
+    /// from the first fetch of that room (else the room start). Call under <c>_gate</c> before RoomEnd.
+    /// </summary>
+    private void StampPracticeFrom(Unit t)
+    {
+        if (t.PracticeFrom > 0) return;
+        double? from = null;
+        foreach (var c in t.Humans)
+        {
+            if (!_lastSideByNode.TryGetValue(c.NodeId, out var last)) continue;
+            if (!_rooms.TryGetValue(last.Room, out var tr)) continue;
+            if (!IsPairPracticeRoom(tr.Room)) continue;
+            var at = tr.Fetched.TryGetValue(c.NodeId, out var f) ? f
+                     : tr.Fetched.Count > 0 ? tr.Fetched.Values.Min()
+                     : tr.Room.At;
+            from = from == null ? at : Math.Min(from.Value, at);
+        }
+        if (from != null) t.PracticeFrom = from.Value;
+    }
+
+    /// <summary>Find-a-Partner / recruit / tag pair room: two humans, both group 0.</summary>
+    private static bool IsPairPracticeRoom(Room room) =>
+        room.Humans == 2 && room.Clients.Count == 2 && room.Clients.All(rc => rc.GroupId == 0 && Unit.IsHuman(rc.Client));
+
     private bool IsLoneDuo(Unit t) => !t.Pair && !t.OneOnOne && t.Slots == TeamSlots && t.Clients.Count == 2 &&
                                      t.Clients.All(Unit.IsHuman);
+
+    /// <summary>True while a swallowed early Team Up cancel is holding this unit in the queue.</summary>
+    private bool InTeamUpCancelGrace(Unit t, double now) =>
+        TeamUpCancelGraceSeconds > 0 && t.CancelGraceUntil > 0 && now < t.CancelGraceUntil;
+
+    /// <summary>
+    /// Swallow CancelMatching for a waiting all-human team entry when it arrives in the first
+    /// TeamUpCancelGraceSeconds of the search, or during the grace started by an earlier swallowed cancel.
+    /// </summary>
+    private bool ShouldSwallowTeamUpCancel(Unit t, double now) =>
+        TeamUpCancelGraceSeconds > 0 && t.Room == null && IsLoneDuo(t) &&
+        (now - t.Created < TeamUpCancelGraceSeconds || InTeamUpCancelGrace(t, now));
 
     /// <summary>continue-pair fix: both humans of a 2-slot all-human team were on the same side of one recent room.</summary>
     private bool IsContinuePair(Unit t, double now)
@@ -2121,8 +2982,11 @@ public sealed partial class Matchmaker
         return now >= q.At;
     }
 
+    // [2026-12-07] a benched cab (repeat-failure bench) is held out exactly like a quarantined one: every matching path
+    // (local rooms, CPU rooms, cross-world, federated offers) already skips quarantined units
     private bool IsQuarantinedUnit(Unit t, double now) =>
-        QuarantineEnabled && t.Room == null && t.Humans.Any(c => IsQuarantined(c.NodeId, SerialOf(c), now));
+        (QuarantineEnabled && t.Room == null && t.Humans.Any(c => IsQuarantined(c.NodeId, SerialOf(c), now))) ||
+        IsBenchedUnit(t, now);
 
     private string QuarantineUntilText(uint node, string serial, double now)
     {
@@ -2217,6 +3081,31 @@ public sealed partial class Matchmaker
     private static string StatusKey(Client c) =>
         (string.IsNullOrEmpty(c.PcbSerial) ? "node:" + c.NodeId : c.PcbSerial) + "|" + NetDiag.Norm(c.GlobalIpaddress);
 
+    // ---- [2026-11-23 confirmed leaderboard] rooms this matchmaker made, for the result check (docs/FEDERATION-MATCHLOG.md) ----
+
+    /// <summary>A room this matchmaker made (not a cross-server room): its human seats (team, am_id, node). CPU seats and
+    /// other servers' cabinets are left out; am 0 = a human whose card id is unknown (it can never claim).</summary>
+    public sealed record LocalRoomInfo(uint RoomId, uint World, string WorldName, string BootId, IReadOnlyList<(uint Team, uint Am, uint Node)> Humans);
+
+    /// <summary>Called under the matchmaker lock right after a local battle room is made (must only queue). Null = off.</summary>
+    public Action<LocalRoomInfo>? LocalRoomFormed { get; set; }
+
+    private void EmitLocalRoom(Room room, IReadOnlyCollection<Unit> units, string worldName)
+    {
+        var cb = LocalRoomFormed;
+        if (cb is null || IsFedRoomId(room.RoomId) || room.FedOffer != null) return;
+        var humans = new List<(uint Team, uint Am, uint Node)>();
+        foreach (var rc in room.Clients)
+        {
+            if (!Unit.IsHuman(rc.Client) || room.IsForeign(rc.Client)) continue;
+            uint am = 0;
+            foreach (var u in units) if (u.Clients.Any(c => c.NodeId == rc.Client.NodeId)) { am = AmOf(u, rc.Client); break; }
+            humans.Add((rc.GroupId, am, rc.Client.NodeId));
+        }
+        try { cb(new LocalRoomInfo(room.RoomId, room.World, worldName, BootId, humans)); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Warn?.Invoke($"local room record not queued ({e.GetType().Name})"); }
+    }
+
     private static uint AmOf(Unit t, Client c)
     {
         for (var i = 0; i < t.Clients.Count && i < t.Players.Count; i++)
@@ -2266,6 +3155,12 @@ public sealed partial class Matchmaker
     /// saved): an in-match entry older than that is over. Null = unknown (old Client): InMatchWindowSeconds decides.</summary>
     public Func<uint, double?>? MatchEndedAt { get; set; }
 
+    /// <summary>
+    /// [2026-11-23 result-fixes] An in-match seat with no wire pilot id (a nameless leftover) is cleared after this
+    /// many seconds. Fresh nameless mid-match rows are kept. 0 = only InMatchWindowSeconds / MatchEndedAt decide.
+    /// </summary>
+    public double InMatchNoPresenceGrace { get; set; } = 90;
+
     /// <summary>Call under _gate. [2026-11-20 status] A search that ended without a room (cancelled, timed out, stale)
     /// stops counting the cabinet as online at once, unless it is still searching in another unit; it used to stay
     /// "online" for the whole OnlineWindowSeconds (10 min).</summary>
@@ -2284,25 +3179,57 @@ public sealed partial class Matchmaker
 
     /// <summary>Call under _gate. [2026-11-20 status] Forget cabinets whose card the card server says is out, and the
     /// (cancelled rooms are cleared where they are cancelled).</summary>
+    private void ClearInMatchRoom(uint roomId, double seenAt)
+    {
+        foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == roomId).Select(kv => kv.Key).ToList())
+        {
+            _statusInMatch.Remove(k);
+            _statusSeen[k] = Math.Max(seenAt, _statusSeen.TryGetValue(k, out var s0) ? s0 : 0);
+        }
+    }
+
     private void StatusPrune(double now, HashSet<string> searching)
     {
-        if (CardIn is null && MatchEndedAt is null) return;
-        foreach (var k in _statusSeen.Keys.Concat(_statusInMatch.Keys).Distinct().ToList())
+        // [2026-11-23 result-fixes] if any cab in a room has a reported result, clear every in-match seat in that
+        // room (a remapped tag-team partner never talks to the team-home server, so its nameless seat used to linger)
+        if (MatchEndedAt is not null)
         {
-            if (searching.Contains(k)) continue;
-            var am = _statusMeta.TryGetValue(k, out var m) ? m.AmId : 0;
-            if (am == 0) continue;
-            if (MatchEndedAt is not null && _statusInMatch.TryGetValue(k, out var im))
+            var endedRooms = new Dictionary<uint, double>();
+            foreach (var kv in _statusInMatch)
             {
+                if (searching.Contains(kv.Key)) continue;
+                var am = _statusMeta.TryGetValue(kv.Key, out var m) ? m.AmId : 0;
+                if (am == 0) continue;
                 double? ended;
                 try { ended = MatchEndedAt(am); } catch (Exception) { ended = null; }
-                // still online (results / continue screen); the "seen" time moves to when the match ended
-                if (ended is double e && e > im.At) { _statusInMatch.Remove(k); _statusSeen[k] = Math.Max(e, _statusSeen.TryGetValue(k, out var s0) ? s0 : 0); }
+                if (ended is double e && e > kv.Value.At)
+                    endedRooms[kv.Value.Room] = endedRooms.TryGetValue(kv.Value.Room, out var was) ? Math.Max(was, e) : e;
             }
-            if (CardIn is null) continue;
-            bool? cardIn;
-            try { cardIn = CardIn(am, now); } catch (Exception) { cardIn = null; }
-            if (cardIn == false) { _statusSeen.Remove(k); _statusInMatch.Remove(k); }
+            foreach (var (room, at) in endedRooms) ClearInMatchRoom(room, at);
+        }
+
+        if (CardIn is not null)
+        {
+            foreach (var k in _statusSeen.Keys.Concat(_statusInMatch.Keys).Distinct().ToList())
+            {
+                if (searching.Contains(k)) continue;
+                var am = _statusMeta.TryGetValue(k, out var m) ? m.AmId : 0;
+                if (am == 0) continue;
+                bool? cardIn;
+                try { cardIn = CardIn(am, now); } catch (Exception) { cardIn = null; }
+                if (cardIn == false) { _statusSeen.Remove(k); _statusInMatch.Remove(k); }
+            }
+        }
+
+        // nameless leftover (no wire pilot id) after a grace; mid-match fresh nameless rows stay
+        if (InMatchNoPresenceGrace > 0)
+        {
+            foreach (var k in _statusInMatch.Where(kv =>
+                         !searching.Contains(kv.Key)
+                         && now - kv.Value.At >= InMatchNoPresenceGrace
+                         && (!_statusMeta.TryGetValue(kv.Key, out var m) || m.AmId == 0))
+                         .Select(kv => kv.Key).ToList())
+                _statusInMatch.Remove(k);
         }
     }
 
@@ -2396,6 +3323,7 @@ public sealed partial class Matchmaker
     {
         if (FedEnabled) FedSweep(now);
         ExpireQuarantine(now);
+        ExpireBench(now);   // [2026-12-07 repeat-failure bench]
         SweepRooms(now);
         CurSweep(now);
         EvSweep(now);
@@ -2405,7 +3333,8 @@ public sealed partial class Matchmaker
             // matchable for ~170 s and was put into rooms as a ghost.
             // disconnect test 2026-11-13: staleness per cabinet. With one LastSeen per unit, the partner's polls
             // kept a pair whose leader had vanished (or vice versa) matchable -> ghost in the room.
-            if (t.Room == null && (now - t.LastSeen > StaleAfter || t.SeenByNode.Values.Any(s => now - s > StaleAfter)))
+            if (t.Room == null && !InTeamUpCancelGrace(t, now) && !InPracticeBattle(t) &&
+                (now - t.LastSeen > StaleAfter || t.SeenByNode.Values.Any(s => now - s > StaleAfter)))
                 Drop(t, now, reason: "stopped polling (stale)");
             else if (t.Room != null && now - t.Room.At > MatchedKeep) Drop(t);
         }

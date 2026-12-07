@@ -8,6 +8,13 @@
 <MudSwitch T="bool" @bind-Value="Value.BarsFilterEnabled" Color="Color.Primary" Disabled="!Value.Enabled" Label="@localizer["cf_bars_filter"]" />
 <MudSwitch T="bool" @bind-Value="Value.ShowBarsOnPlayerList" Color="Color.Primary" Disabled="!Value.Enabled" Label="@localizer["cf_bars_list"]" />
 <MudSwitch T="bool" @bind-Value="Value.AllowNeverWiden" Color="Color.Primary" Disabled="!Value.Enabled" Label="@localizer["cf_never_widen"]" />
+@* [2026-11-23] ping tiebreak: independent of the filter switch (remote players' pings still count) *@
+<MudSwitch T="bool" @bind-Value="Value.PingTiebreak" Color="Color.Primary" Label="@localizer["cf_ping_tiebreak"]" />
+<MudGrid Spacing="1">
+    <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="Value.PingTiebreakBucketMs" Label="@localizer["cf_ping_bucket"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="1" Max="500" Disabled="!Value.PingTiebreak" /></MudItem>
+    <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="Value.PingTiebreakMaxWaitSeconds" Label="@localizer["cf_ping_maxwait"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="3600" Disabled="!Value.PingTiebreak" /></MudItem>
+</MudGrid>
+<MudText Typo="Typo.caption" Class="d-block">@localizer["cf_ping_tiebreak_help"]</MudText>
 <MudTextField T="string" @bind-Value="Steps" Label="@localizer["cf_steps"]" HelperText="@localizer["cf_steps_help"]" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="!Value.Enabled" Class="mt-2" Immediate="true" />
 <MudExpansionPanels Elevation="0" Class="mt-2">
     <MudExpansionPanel Text="@localizer["cf_advanced"]">

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc;
 using ServerInfinite.Matchmaking;
 
@@ -30,4 +31,108 @@ public class CurrentRoomController : ControllerBase
         Response.Headers.CacheControl = "no-store";
         return room is null ? Ok(new { inRoom = false }) : Ok(new { inRoom = true, room });
     }
+
+    /// <summary>
+    /// [2026-11-21 live ping] POST /tag/room/ping: a Client reports P2P RTTs for seats in a room, keyed by the
+    /// per-room serial hash (never the raw serial). Same X-Tag-Secret as GET. Unknown rooms or keys are ignored.
+    /// </summary>
+    [HttpPost("ping")]
+    public IActionResult Ping([FromBody] RoomPingBody? body)
+    {
+        if (body is null || body.RoomId == 0 || ((body.Seats is null || body.Seats.Count == 0) && (body.Self is null || body.Self.Count == 0))) return BadRequest();
+        var seats = new List<(string Sk, int RttMs, int? MaxMs)>();
+        foreach (var s in (body.Seats ?? new List<RoomPingSeat>()).Take(8))
+        {
+            if (s.Sk is not { Length: 16 }) continue;
+            seats.Add((s.Sk, s.RttMs, s.MaxRttMs));
+        }
+        // [2026-12-06 room data] "self": the reporting Client's own cabs' live delay / stalls (older Clients send none)
+        var self = (body.Self ?? new List<JsonObject>()).Take(8).ToList();
+        if (seats.Count == 0 && self.Count == 0) return BadRequest();
+        if (seats.Count > 0) _mm.NoteRoomPings(body.RoomId, seats, Now());
+        if (self.Count > 0) _mm.NoteRoomLive(body.RoomId, self, Now());
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new { ok = true, n = seats.Count });
+    }
+
+    /// <summary>
+    /// [2026-11-22 batch] POST /tag/room/drop: a Client's cab saved a failed battle for this room (the game's
+    /// SaveFailedBattleLogOn). <c>pk</c> = the reporting card's per-room pilot key (must be a seat of the room),
+    /// <c>dropped</c> = the per-room pilot keys the game marked at fault (may be empty: someone dropped, unknown who).
+    /// The room view then says ended "drop" and marks those seats; other servers of the room are told. No ids.
+    /// </summary>
+    [HttpPost("drop")]
+    public IActionResult Drop([FromBody] RoomDropBody? body)
+    {
+        if (body is null || body.RoomId == 0 || body.Pk is not { Length: 16 }) return BadRequest();
+        var ok = _mm.NoteRoomDrop(body.RoomId, (body.Dropped ?? new List<string>()).Take(8).Where(x => x is { Length: 16 }).ToList(), body.Pk, Now());
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new { ok });
+    }
+
+    /// <summary>
+    /// [2026-12-06 room data] POST /tag/room/report: a Client shares the post-match report of one of its players
+    /// (<c>pk</c> = that player's per-room pilot key, a seat of the room). Whitelisted numbers, per-room keys and a suit
+    /// name only. The other servers of the room are told. Same X-Tag-Secret as GET.
+    /// </summary>
+    /// <summary>[2026-12-06 room data] GET /tag/room/suit-names: { suits: { "id": "name" } } from this server's web data
+    /// (empty when the server has none). Text only, no pictures.</summary>
+    [HttpGet("suit-names")]
+    public IActionResult SuitNames([FromServices] IWebHostEnvironment env)
+    {
+        Response.Headers.CacheControl = "private, max-age=3600";
+        return Ok(new { suits = SuitNameCatalog.Load(env.WebRootPath) });
+    }
+
+    [HttpPost("report")]
+    public IActionResult Report([FromBody] RoomReportBody? body)
+    {
+        if (body is null || body.RoomId == 0 || body.Pk is not { Length: 16 } || body.Report is null) return BadRequest();
+        var ok = _mm.NoteRoomReport(body.RoomId, body.Pk, body.Report, Now());
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new { ok });
+    }
+
+    /// <summary>
+    /// [2026-12-06 room data] GET /tag/room/reports/{roomId}?pk=: every report shared for a room, for a Client whose card
+    /// sat in it (pk = that card's per-room pilot key). Answers for a while after the room itself is over.
+    /// </summary>
+    [HttpGet("reports/{roomId}")]
+    public IActionResult Reports(string roomId, [FromQuery] string? pk)
+    {
+        if (!uint.TryParse(roomId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) || id == 0 || pk is not { Length: 16 })
+            return BadRequest();
+        var list = _mm.RoomReportsFor(id, pk, Now());
+        Response.Headers.CacheControl = "no-store";
+        return list is null ? Ok(new { known = false, reports = Array.Empty<object>() }) : Ok(new { known = true, reports = list });
+    }
+}
+
+public sealed class RoomReportBody
+{
+    public uint RoomId { get; set; }
+    public string? Pk { get; set; }
+    public JsonObject? Report { get; set; }
+}
+
+public sealed class RoomDropBody
+{
+    public uint RoomId { get; set; }
+    public string? Pk { get; set; }
+    public List<string>? Dropped { get; set; }
+}
+
+public sealed class RoomPingBody
+{
+    public uint RoomId { get; set; }
+    public List<RoomPingSeat>? Seats { get; set; }
+    /// <summary>[2026-12-06 room data] The reporting Client's own cabs: sk, delay, startDelay, stallEvents, stallFrames.</summary>
+    public List<JsonObject>? Self { get; set; }
+}
+
+public sealed class RoomPingSeat
+{
+    public string? Sk { get; set; }
+    public int RttMs { get; set; }
+    public int? MaxRttMs { get; set; }
 }

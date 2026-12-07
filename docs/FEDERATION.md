@@ -528,3 +528,41 @@ Not deployed. Everything below is off unless `Federation.Enabled` (identity + si
   (the game's own timeout ends it). No stats are written for a room that never played.
 - Peers see each other's players' public IPs (needed for the P2P room).
 - Peers are pinned by hand; no enroll / rotation / revocation statements yet (4.4).
+
+## Match log (trust phase T0)
+
+Signed, hash-chained match log on disk plus watch-only result claims and verdicts (agree / mismatch / missing):
+see [FEDERATION-MATCHLOG.md](FEDERATION-MATCHLOG.md). Off by default (`Federation.MatchLog.Enabled`).
+
+## Shared custom rooms (2026-11-23, branch `feature/room-federation`)
+
+Custom Match rooms have a home server. Other servers forward room API calls to it over the signed
+`POST /fed/v1/rooms`, and they send room searches only to the home (`OnlyTo`), which ingests them for its own open
+rooms and always hosts the room match. Closed rooms come back as `roomGone` in the `/tickets` reply. When the home
+is down, the search falls back to local matching. Config: `Federation.SharedRooms` (default true). Details,
+id layout and failure handling: `docs/ROOM-FEDERATION.md`.
+
+
+## In-store match across peers (2026-11-25)
+
+Opt-in `Federation.SharedInStore` (default off): one shop's cabinets that search in-store on different matchmakers meet in
+one room (shop tag = hash of the public IP / shop key, exported at once, only to peers with `fed-instore-v1`, lowest
+server id hosts, needs `NodeIdRanges`). Details: [INSTORE-FEDERATION.md](INSTORE-FEDERATION.md).
+
+## Peer refresh after a restart or settings change (2026-11-26)
+
+Before: a server re-read a peer's descriptor only when the copy it held was 30 min old. On 2026-11-26 01:50 PT
+SharedInStore was turned on with one restart each (Paris, Taipei, LA): Paris kept LA's and Taipei's old descriptors and
+Taipei kept LA's, so they showed 0 and 1 in-store peers until restarted a second time.
+
+Now:
+- Every signed request and reply carries `X-Fed-Desc-Seq`, the `seq` of the sender's current descriptor. A peer holding
+  a lower `seq` re-reads `GET /fed/v1/descriptor` on its next round. The header is not signed. It can only cause a
+  re-read, at most once per 10 s per peer, and the descriptor that comes back must still verify and is never rolled back.
+- Peer descriptors loaded from `peers.cache.json` at start-up are re-read on the first round. The cache is only a
+  fallback while a peer is unreachable.
+- An in-store search (shop tag) from a peer we have as not in-store capable also triggers a re-read.
+- Older peers ignore the header. Mixed versions work as before.
+
+Log line: `federation: re-reading <peer>'s descriptor (<why>)`. Tests: `Tests/Matchmaking.Tests/PeerRefreshTests.cs`.
+Simulation: `tools/instore-fed-sim` S8 (all off, then on with one restart each in the live order, then a plain restart of the host).

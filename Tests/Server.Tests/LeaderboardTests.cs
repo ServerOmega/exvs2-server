@@ -153,6 +153,7 @@ public sealed class LeaderboardTests : IDisposable
         Assert.DoesNotContain("SECRETACCESS", json);
         Assert.DoesNotContain("SECRETCHIP", json);
         Assert.DoesNotContain("\"a\"", json); // session id
+        // [fed-release] an unprefixed card server (no pilot id block) sends no pilot id at all
         Assert.DoesNotContain("pilot", json, StringComparison.OrdinalIgnoreCase);
     }
 

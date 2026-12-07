@@ -15,7 +15,18 @@ public sealed class IpRateLimiter
     {
         PerMinute = Math.Max(0, perMinute);
         Burst = Math.Max(1, burst);
+        _perSecond = PerMinute / 60.0;
     }
+
+    /// <summary>[2026-11-22 tag keys] A bucket that refills <paramref name="perHour"/> tokens an hour (registration).</summary>
+    public static IpRateLimiter PerHour(int perHour, int burst)
+    {
+        var l = new IpRateLimiter(perHour > 0 ? 1 : 0, burst);
+        l._perSecond = Math.Max(0, perHour) / 3600.0;
+        return l;
+    }
+
+    private double _perSecond;
 
     public int PerMinute { get; }
     public int Burst { get; }
@@ -27,7 +38,7 @@ public sealed class IpRateLimiter
     public bool TryAcquire(string key, double now)
     {
         if (!Enabled) return true;
-        var rate = PerMinute / 60.0;
+        var rate = _perSecond;
         lock (_gate)
         {
             if (now - _lastPrune > 60 || _buckets.Count > MaxKeys) Prune(now, rate);

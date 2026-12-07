@@ -64,6 +64,9 @@
   "CrossWorldTeamRooms": false,// experimental: class/free pair vs two solos in the linked world; untested in-game
   "PairNeverCpu": false,       // test only: never send a waiting pair a CPU room (game still cancels at ~30 s)
   "PairCpuFallbackSeconds": -1,
+  "PairPracticeSearch": false, // leftover Find-a-Partner pair: no CPU fill, wait for a human team
+  "PairPracticeDwellSeconds": 30, // with the above: hold the 4-human room until both leftover pairs have had this many seconds of practice (0 = no hold)
+  "TeamUpCancelGraceSeconds": 30, // early CancelMatching from a results-screen Team Up pair is ignored; the same pair can resume that search
   "PairCancelQuarantineSeconds": 180, // after a pair cancel, hold those cabs out of human rooms until a clean restart or this many seconds
   "StaleAfterSeconds": 20,     // drop a waiting cabinet that stopped polling (min 3 x poll interval)
   "ClassMatchScheduleMode": "Both",  // Both | Hours | UnixTime
@@ -267,6 +270,23 @@ history every other solo rematch formed 39 s or more after the first re-entry an
   `ROOM-SUMMARY room=N .. spread=Ns ends: node:reason@+Ns(fetch ..) ..` (earliest first). A cab that comes back ~100 s
   after its match while the others come back ~180 s+ or never is the one that dropped. The MMS protocol carries no
   UDPHP / RTT result (that goes to the card server's CheckCommunication), so these lines are what the matchmaker sees.
+* **Repeat-failure bench** (2026-12-07) - `OnlineMatching.BenchSeconds` (default **600**, 0 = off), `BenchStrikes` (**3**),
+  `BenchWindowSeconds` (**1800**), `RoomFailSeconds` (**60**, 0 = off), `LogRoomFailNet` (default on).
+  One cab that cannot reach its peers breaks every room it is put in, and the other players lose ~35 s each time and meet it
+  again. A room is *failed* when two of its local humans re-enter within `RoomFailSeconds` of the match. Every local human of a
+  failed room extends its own run of failed rooms; a room it plays through, or `BenchWindowSeconds` without a new failure, ends the
+  run. The matchmaker cannot see which link broke, so a run alone is not blame: a cab is benched only when its run is at least
+  `BenchStrikes` AND strictly longer than every other local human's run in that room, or when it is the only local human that
+  never fetched the room. The same four players failing again and again (equal runs) bench nobody until their histories differ.
+  A benched cab is held out of matching for `BenchSeconds` like a quarantined cab: it stays in waiting practice (no error in the
+  game), is never put in a room, a CPU-filled room or a federated offer, and a paired team waits with it. Federation: only local
+  humans are judged, and a room with a single local human is never judged (the culprit could be the remote cab; same as the
+  rematch cooldown). Log lines (IPs masked): `BENCH add cab=.. node=.. ip=a.b.x.x room=N <world>: 3 failed rooms in a row ..`,
+  `BENCH hold cab=.. node=.. answer=WAIT left=Ns`, `BENCH release cab=.. node=.. reason=expired after 600s`.
+  `LogRoomFailNet`: one `ROOM-FAIL room=N <world> humans=n first re-entry +Ns after the match: [node=.. cab=.. game-port=48010
+  stun-port=48010 kept|remapped|missing nat=a/b portmap=<state>[/UPnP|PCP|NAT-PMP] router-port=<n>|closed|no-entry
+  same-as-stun|differs-from-stun fetched|never-fetched] ..` per failed room: the game port, the port STUN saw, and what the
+  Client's presence `portMap` said (state words and port numbers only; logging only, it never changes matching).
 
 ## SoftWait and full 4-human rooms (v12, 2026-11-15)
 `SoftAttributeWaitSeconds` (default 15) still keeps different Mix veteran flags / free-battle win-rate buckets apart at first, so a same-flag 4-human room can still form if more players arrive. A complete 4-human room no longer waits for SoftWait: if a same-flag 4 is not already waiting, a mixed 4 (for example a Teamplay duo + 2 solos with different veteran flags) starts immediately. SoftWait still applies to short-handed rooms (when `NoCpuPartner` is off). Tested 2026-11-15 03:13 PT: a duo + 2 solos used to wait ~14–16 s; they now match at once. 5 new tests (150 total).
@@ -314,6 +334,12 @@ Config: `CardServerConfig.Security` and `CardServerConfig.OnlineTag` in `Configu
   `/tag` answers LAN sources only. Keep the secret out of git: put it in the local `server.json` (restrict the file's
   permissions) or the environment variable `CardServerConfig__OnlineTag__TagSecret`. The startup config dump leaves
   it out. `/tag/register` keeps only codes that the given pilot created or joined.
+- **Per-card-server keys** (2026-11-22, `OnlineTag.TagAccess`, [docs/TAG-KEYS.md](docs/TAG-KEYS.md)). Instead of
+  pasting the shared secret, a card server can get its own key from `POST /tag/keys/register` and send it in the same
+  `X-Tag-Secret` header. `TagAccess` is `legacy-only` (default when missing: no keys, exactly as before), `open` (any
+  card server registers itself) or `invite` (registration needs an operator-made invite code). The shared secret keeps
+  working in every mode. Only key hashes are stored; the operator lists, revokes and resets keys and makes invite codes
+  with `Server-Infinite tag-keys …` or `/ui/operator/tag-keys`.
 - **`/match` hardening.** Cabinets call `/match` directly and send no secret, so `/match` stays public but is
   hardened. With `Security.BindMatchNodesToSourceIp` (default on), CheckMatching and CancelMatching for a node are
   honoured only from the source IP that sent that node's EntryMatching. A stranger who guesses node ids gets
@@ -469,19 +495,89 @@ unless `CrossWorldTeamRooms` is on. That option is **experimental, off, and unte
 Workaround: use **Mix Match** for a night of pairs and solos together, or have the two solos also pair up so
 both teams are in the team queue.
 
+### PairPracticeSearch leftover practice (off) and PairPracticeDwellSeconds
+
+`PairPracticeSearch` (default **false**) keeps a leftover Find-a-Partner pair queued after the 2-player room,
+with no CPU fill, until another human team arrives (solos are never placed with the pair;
+`CrossWorldTeamRooms` stays false). `PairPracticeDwellSeconds` (default **30**, 0 = off) holds the 4-human
+class-team room until **both** leftover pairs have had that many seconds of leftover practice, measured from
+the 2-player room fetch (or the 2-player room start if nobody has fetched it). CheckMatching answers WAIT
+until then.
+
+Cabinet test 2026-11-26 10:37 PT (all four cabs on one home, no hook): both leftover pairs re-entered
+class-team together 14 s after the 2-player rooms, before practice had loaded. The matchmaker committed the
+4-human room immediately; only the two pair leaders were still polling, so the partners never received it.
+18 s later both pairs re-entered out of that still-loading room and a second 4-human room was created. The
+game's ~25–28 s partner timer then showed partner-lost and every cab went to a black screen. The 2026-11-25
+12:17 PT session worked because only one leftover pair was in the queue, so it waited in practice (~90 s)
+until a 4-player class match was offered.
+
+With the dwell on, two leftover pairs that re-enter together at 14 s stay in WAIT until 30 s of leftover
+practice have elapsed, and a class-team re-entry out of a 4-human room that is still loading (younger than
+the dwell, or a local leader has not fetched it) is rejected: the pair stays in that room and no replacement
+is created. EntryMatching and CheckMatching never return a torn-down or already-ended room. When the same
+cabinets IssueNodeId or enter again, leftover rooms with no live unit are closed. Direct results-screen
+Team Up searches that never had a 2-player pair room still form a 4-human room immediately. Stats and
+leaderboards are unchanged.
+
 ### PairNeverCpu test (off)
 `PairNeverCpu` (and `PairCpuFallbackSeconds=0`) was a test: never answer a waiting pair with a CPU room, and
 keep them in the queue, in the hope they could practice and still be matched. Cabinet test 2026-11-15 evening:
 the server kept the pair waiting, but at about 30 s the **game** cancelled the search and showed the
 partner-lost prompt. Because the two cabinets answered differently, both went to a black screen. The unpatched
 game does **not** practice-and-keep-search. The flag is off in this build. Official cabinets avoid a long idle
-search by starting waiting Practice while the search continues; this server cannot do that by itself.
+search by starting waiting Practice (対戦待ちCPU戦) while the search continues. See the Team Up waiting-practice
+sections below.
 
 ### Optional game change (last resort, not in this build)
 There is research into a small game-side change that would raise the in-game pair-search timeout (about 30 s)
 toward the general matching timeout (about 150 s), so a pair could stay in search longer and closer to official
 waiting Practice. That work is a last resort, is not part of this release, and this document does not include
 patch bytes or offsets.
+
+### Team Up waiting-practice roster (off)
+`TeamUpWaitPracticeRoster` (default **false**). Cabinet test 2026-11-26 7:00 PT: a results-screen Team Up
+pair received a 2-client WAIT list with no `room_id`. The team leader treated that as "match found"
+("preparing a match") and stopped CheckMatching; the fight never started (phase 0, no handshake). The
+matchmaker then dropped the pair as stale. A 2026-11-15 test had already shown that a committed room of
+two humans on group 0 with no other clients is not played. Leave this flag off.
+
+### Team Up waiting-practice CPU battle (off)
+`TeamUpWaitPracticeCpuBattle` (default **false**) is the guessed official CheckMatching shape for waiting
+Practice (対戦待ちCPU戦), inferred from the protobuf (CheckMatching has only optional `room_id`, optional
+`apply_id`, and a client list — there is no practice / "keep searching" flag) and from a 2026-11-15
+cabinet test in which the humans-vs-CPU room **was** played: two humans in group 0, two CPU stand-ins in
+group 1 (dummy PCB serial, property 0 = "N", no address, each human's unused second node id, listed after
+the humans).
+
+When the flag is on, a waiting all-human 2-slot team gets that 4-client list plus a **practice** `room_id`
+(in `0x7F000000..0x7FFFFFFF`, stable across both homes of a split-home pair, derived from the human node
+ids and apply id) and the team's `apply_id`. The matchmaker does **not** commit a Room: the pair stays
+queued, `PairNeverCpu` and `TeamUpCancelGraceSeconds` still apply, pairs are never placed with solos, and
+`CrossWorldTeamRooms` stays false. This is not the ranked ContinuePair VsCpu path, which ends the search
+and saves a result. `SaveVsmOnResult` for a practice room id is ignored (no stats, no leaderboard, no
+federation claim). Same-shop humans get LAN addresses. Solo WAIT is unchanged. While a practice id is
+assigned, stale-poll and matching-timeout drops are skipped so a silent fight does not evict the pair.
+
+**Guess, how a later 4-human room is picked up (medium / low confidence):** CheckMatching has no "keep
+searching" flag, and the 7:00 PT test showed that a client list stops polling. Official search-during-practice
+is therefore probably the official LiteMonitor, or a CheckMatching poll after the practice result (or a
+re-entry). This server returns the real 4-human room on the next CheckMatching once one is committed. The
+built-in stand-in LM does not parse CheckMatching and does not keep a matchmaker search alive during a CPU
+fight; no stand-in LM code change is included with this flag. If practice starts but a later human room is
+never fetched, that points to the stand-in LM (or the game never polling again), not a missing CheckMatching
+field.
+
+Cabinet tests of this flag have not been run; it stays off until an operator turns it on.
+
+### Team Up cancel grace
+A results-screen Team Up pair (an all-human 2-slot team entry) still sends `CancelMatching` about 25 seconds
+into a search if waiting practice never starts. `TeamUpCancelGraceSeconds` (default 30, 0 = off) keeps that
+pair queued when the cancel arrives in the first 30 seconds, and a re-entry of the same two nodes during the
+following grace (also 30 seconds after the swallowed cancel) resumes the same search — same wait clock, no
+new queue slot, no match record. A cancel after the window, a stale or timeout drop after the grace, or a
+solo re-entry still ends the search. The pair is never filled with CPU and is never placed with solos
+(`CrossWorldTeamRooms` stays false).
 
 ### Pair-cancel quarantine
 After a pair cancels (or is dropped stale / on timeout), `PairCancelQuarantineSeconds` (default 180) holds those
@@ -557,7 +653,7 @@ other card servers show as "Player N" in the history (the result carries no name
 result is not saved (offline saves keep doing that).
 Tests: `Tests/Server.Tests` (15, in-memory SQLite with all migrations): Class solo, Class team, class W/L with the
 class persistence off, Mix solo / team, Fes, other modes, retry de-duplication (also after a restart), retry without
-timestamp, two battles in one room, two cards in one battle, flag off, progress off, unknown session, failure rollback.
+timestamp, two battles in one room, two cards in one battle, flag off, progress off, unknown session, failure undo.
 
 ## Card stats page (2026-11-16, branch `suit-stats-page`) — DB + local HTTP tests, not yet tried by a player
 View Card has a new first tab, **Stats** (VS Mobile style), read-only, for the logged-in card only (the same access
@@ -642,6 +738,7 @@ snapshots and shows the boards.
 | matchmaker | `MinMatches` / `MaxRows` | 5 / 100 | ranking threshold / rows per board |
 | matchmaker | `PublicPage` | true | serve `/leaderboard` (internet in PublicMatchmaker mode) |
 | matchmaker | `PublicRequestsPerMinute` / `PublicBurst` | 60 / 20 | per-IP limit for `/leaderboard` |
+| matchmaker | `ShareWithMasters` | true | answer the signed `GET /fed/v1/board` of a master this server publishes to (one-way player ids and the board's numbers, never a card key or id), so the master can build the combined "All servers" board (`docs/COMBINED-BOARD.md`). Off: 404 and this server stays out of it |
 | matchmaker | `MinSubmitIntervalSeconds`, `MaxSubmitBytes`, `MaxEntriesPerSubmit`, `MaxEntriesPerServer`, `MaxTotalEntries`, `MaxServers`, `EntryExpiryDays`, `MaxClockSkewMinutes`, `MaxSnapshotAgeHours`, `StateFile` | 20, 512 KiB, 2000, 5000, 100000, 1000, 60, 10, 24, `leaderboard.json` | abuse limits / storage |
 
 **Class rate stuck at 1500 (+0)**
@@ -746,8 +843,9 @@ adapter address or availability change, and then re-sends presence.
 
 **2. Presence carries the filter.** `POST /tag/presence` gains `connFilter` (`anyone` / `wired-or-unknown` /
 `wired-only`; omitted means anyone) and `probeSession`. The Client sends presence at card-in, every 30 s and when the
-filter or adapter changes. With the player list switched off, it still sends presence when a card here has a filter
-(as `hidden: true`, so the player is never listed). When the filter is on, the reply adds:
+filter or adapter changes. Current Clients always send presence while a card is in (`hidden` is always false),
+even when this Client's Players page is turned off. This matchmaker ignores `hidden: true` from older Clients
+so those players are listed too. When the filter is on, the reply adds:
 
 ```json
 {"ok":true,"connFilter":{"enabled":true,"widenAfterSeconds":0,"requireVerifiedWired":true},
@@ -873,8 +971,80 @@ while probes run), `MaxPairRttMs` 0. With `ConnectionFilter.Enabled` false the p
 region preference needs federation (home-server region). Rank: presence has the card's class, but no skill rating
 the server could honestly filter on; not invented.
 
+### Ping tiebreak (2026-11-23, branch `feature/ping-tiebreak`)
+
+Before this, ping was only a pass/fail filter (connection type, bars, region, `MaxPairRttMs`, the cross-server pair
+estimate). Now, **among rooms that pass every filter**, the matchmaker prefers the room with the lower estimated **worst
+pair ping**. Order of preference for a 4-player room:
+
+1. all-human before rooms with a CPU-partner team;
+2. same soft flag (veteran / win-rate) before mixed flags; ranked: level fairness (smallest spread, most even split);
+3. **lower ping bucket** (new);
+4. queue order (FIFO); casual: a random split among the same four.
+
+- **Estimate:** A's median RTT to its matchmaker + B's + the server-to-server hop when they're on different servers,
+  exactly the cross-server filter's pair estimate (a team counts as its worst member). Room score = worst pair.
+- **Buckets** (`PingTiebreakBucketMs`, default 20): `floor(worst / bucket)`. Rooms in the same bucket keep queue order,
+  so a few ms never beat fairness.
+- **Unknown RTT is neutral:** a pair with no estimate (old Client, no probes yet, unknown hop) is left out of the
+  room's worst pair; a room with no known pair is bucket 0. It is never treated as the worst.
+- **Starvation cap** (`PingTiebreakMaxWaitSeconds`, default 30, 0 = no cap): a room holding a unit that has searched
+  that long scores bucket 0, so that unit is matched in plain FIFO order again. Remote tickets count their home wait.
+- **1on1 / pair worlds:** the earliest compatible partner in the lowest bucket (same cap).
+- **Cross-server:** the same score picks the remote tickets for a hosted cross room, and the nearest remote for 1on1 /
+  pair worlds.
+- Local RTTs are measured only while the link probes run (`ConnectionFilter.Enabled` + `Probe.Enabled`); with them off,
+  local players are "unknown" (neutral) and only peers' tickets carry RTTs. The switch itself doesn't need `Enabled`.
+- Note: rooms form as soon as four compatible searches exist, so the tiebreak only matters when more than one valid room
+  is open at once (filters / bands releasing several searches together, cross-server ticket batches, busy queues).
+- Log: `ping-tiebreak: room [...] (bucket N) over FIFO [...]` / `ping-tiebreak: node=X paired with node=Y ...` when it
+  changed the pick.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `PingTiebreak` | `true` | prefer lower ping among valid rooms |
+| `PingTiebreakBucketMs` | `20` | 1–500 in the operator panel |
+| `PingTiebreakMaxWaitSeconds` | `30` | 0 = no cap; 0–3600 in the operator panel |
+
+The operator panel (Settings > Connection filter) has the switch and both numbers; like the rest of `ConnectionFilter`
+they need a matchmaker restart.
+
 Operator UI: Settings → Connection filter and setup step "Connection filter" (restart needed).
 
+
+## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
+
+Clients may add an optional profile summary to `POST /tag/presence` when the player turned **Share my profile with other
+players** on (Player settings on the Client). Older Clients send neither field; older matchmakers ignore both.
+
+```json
+{ "pilotId": 1, "name": "…", "shareProfile": true,
+  "profile": { "key": "<32 hex>", "level": 120, "prestige": 2,
+    "classSolo": { "classId": 3, "grade": 4, "rate": 1234.5 }, "classTeam": { "classId": 2, "grade": 9, "rate": 800 },
+    "favorites": [1001, 1002], "topSuits": [{ "id": 1001, "uses": 40 }],
+    "modes": [{ "mode": "class-solo", "wins": 30, "losses": 20 }],
+    "title": "…", "titleId": 77, "gaugeId": 5,
+    "recent": [{ "mode": "class-solo", "win": true, "suitId": 1001 }] } }
+```
+
+- **Key**: an opaque per-card hash the Client derives just for profiles (`HMAC(card key, "exvs2-profile-v1")`, 16 bytes
+  hex). It is not the leaderboard key and not a card / pilot id, so a profile can't be joined to anything else.
+- **Validation** (`PlayerProfileStore`): bodies over 32 KiB are refused (413); level 1–9999, prestige 1–99, class 1–4,
+  grade 1–10, rate 0–100000, counts 0–10 000 000; at most 5 favorites, 5 top suits, 10 modes
+  (class-solo / class-team / free / fes / shuffle / private / online / tournament / offline / cpu), 10 recent results; title ≤ 40 printable characters (control and
+  bidi-format characters removed). Anything out of range is dropped (never clamped into a wrong id).
+- **Stored with presence**, in memory only (nothing on disk). A heartbeat without the fields keeps it; it lasts
+  6 hours after the last report so a name in a just-finished match can still be opened; at most 4096 profiles.
+- **Opt-out**: `"shareProfile": false` (or a hidden player) drops it at once.
+- **Served**: `GET /tag/profile/{key}` (card servers only: /tag secret + rate limit) → `{ ok, home: "self"|"peer", profile }`,
+  404 when not shared. `GET /players` rows, `GET /tag/room` seats and `GET /tag/friends/{pilotId}` list items carry
+  `profileKey` only for players who share (same rule as this endpoint). The friends list does not store the key;
+  older Clients ignore the field.
+- **Federation**: the key rides on the seat profile in tickets (`pub.pk`), and a server that doesn't hold a profile asks
+  its peers with the signed `/profile` call (first hit wins, re-validated, cached 60 s, misses 20 s). Older peers answer
+  "not found".
+- No stats or leaderboard changes.
+- Tests: `Tests/Matchmaking.Tests/ProfileShareTests.cs`, `Tests/Server.Tests/ProfileControllerTests.cs`.
 
 ## Public player list (2026-11-18, branch `feature/player-list`) — unit tests; not deployed
 
@@ -889,8 +1059,8 @@ who have a card in (reported by their card server) or who are searching / in a m
 
 * **Who appears.** Card servers POST `/tag/presence` (same tag secret as the rest of `/tag`) on LoadCard and
   every `PlayerList.HeartbeatSeconds` (30) while the card was seen in the last `IdleAfterSeconds` (600).
-  Searching / in-match cabinets from the matchmaker itself are also listed. Hidden players are omitted
-  entirely. Older card servers that do not send presence still appear as unnamed with connection/quality
+  Searching / in-match cabinets from the matchmaker itself are also listed. A presence `hidden` flag from
+  a Client is ignored, so those players are listed. Older card servers that do not send presence still appear as unnamed with connection/quality
   `unknown` when they search or enter a match.
 * **Never in the reply:** card ids, access codes, chip ids, pilot ids, serials, node ids, IPs, ports,
   loc_id, prefecture, NAT, adapter names, SSIDs, MACs, or exact RTT.
@@ -1043,3 +1213,92 @@ The card server and the matchmaker also write one JSON line per match step to `L
 ## Hosting the matchmaker on a VPS
 See [tools/vps/README.md](tools/vps/README.md): `tools/vps/deploy.sh` builds a committed ref for linux-x64 and runs it
 as the systemd service `exvs2-mm`; local card servers point `MatchUrl`/`StunHost` at the VPS.
+
+## Netcode settings fingerprint (2026-12-06)
+
+Clients report the delay settings their cab runs as `netcodeProfile` on `POST /tag/presence` (or, when the body has
+none, the `X-Exvs2-Netcode-Profile` header): `n1-` plus 16 lower-case hex digits. Anything else counts as missing.
+The matchmaker keeps the value with the player's presence (fresh presence only) and never puts two different non-empty
+values in one match, in every world (Class, Mix Match, 1on1, pair worlds, team rooms); both members of a team count.
+A player without a value (older Clients) is compatible with everyone, so nobody is locked out. No config key.
+
+Log lines (info): `netcode-profile: a player's Client reported n1-… (was none; client …)` once per new value per
+session, and `netcode-profile: node=… (n1-…) and node=… (n1-…) kept apart: different delay settings` once per
+cabinet pair. No addresses or player ids.
+## Hook lock (2026-12-05, branch `feature/hook-version-lock`): unit tests; not deployed
+
+Cabs running different hook DLL builds are never put in the same room, in any mode (class, team, Mix Match, 1on1, custom
+and federated rooms). Off by default:
+
+```json
+"HookLock": { "Enabled": true, "IncludeGameDlls": false }
+```
+
+(under `CardServerConfig`, next to `ConnectionFilter`).
+
+- **The key.** Each Client's presence report (`POST /tag/presence`) carries its hook fingerprints. `hookKey` is the
+  SHA-256 of the hook DLL at the cab the card is in (Clients from the `feature/hook-version-lock` build on). Older Clients
+  (2026-12-02 and later, which includes 0.1.0-pre.3 and pre.4) only send `hookSha256`: every official hook in that Client's
+  game folders, comma-separated. That list, sorted, is used as the key when `hookKey` is missing. A DLL hash is exact:
+  identical builds always match, and any rebuild or test build is its own key.
+- **bngrw.dll and lmgrw.dll.** Newer Clients also send `cardDllKey` (SHA-256 of `bngrw.dll`) and `lmDllKey` (SHA-256 of
+  `lmgrw.dll`) for the same cab. Hashes only, never the file or a path. These are always stored. They become part of the
+  lock key only when `IncludeGameDlls` is true (default false): the key is then `hook/bngrw/lmgrw`, with `-` for a missing
+  hash. Two players who both omitted a file can still meet; a custom `bngrw.dll` (some add a dev menu) will not meet the
+  stock one. Leave this off until those hashes have been compared on a few disputed matches.
+- **No key = "unknown".** Players whose Client sent no usable key (very old Clients, no fresh presence, a malformed value)
+  share one "unknown" pool: they meet each other, never a player with a key. Nobody is locked out, and an unknown build can
+  never land in a room with a known one. A missing bngrw or lmgrw hash is the same kind of unknown slot.
+- **Hard rule.** Never relaxed by waiting, and it only removes pairings: Mix Match still needs 4 humans (no 1v1s),
+  CrossWorldTeamRooms stays as configured (off), and paired teams still never get CPU fill. A paired team whose two cabs
+  run different builds finds no opponents (the Client tells each player when their hook is out of date).
+- **Federation.** With the lock on, exported tickets carry `hooks`, `cardDlls` and `lmDlls` (one key per client, "" =
+  unknown). Tickets from a peer without the lock (or an older build) count as unknown, so turn the lock on on every
+  federated server together.
+- **Logs.** `hook-lock: node=… (hook 1a2b3c4d) and node=… (hook 5e6f7a8b) kept apart (different hook builds)`, once per
+  pair, with an 8-digit prefix only. When a match is disputed or incomplete (for example `team-disagrees`), a second line:
+  `hook-dlls: room=… disputed (team-disagrees) seats: hook=aaaaaaaa bngrw=bbbbbbbb lmgrw=cccccccc; hook=…`. Prefixes only;
+  no player ids, paths or full hashes. A missing file is `unknown`.
+- **Presence is the only source (2026-12-07 review).** A key counts only while the pilot's presence is fresh (the same
+  `PlayerList.PresenceTtlSeconds` window as the other presence rules). A Client sends no presence at all when its owner
+  turned the player list off and has no strict connection filter, so that player is "unknown" and meets only other unknown
+  players while the lock is on. Check how many pilots are in the unknown pool before turning the lock on. A reported key is
+  a claim, not proof: it keeps honest, mismatched builds apart and does not stop a modified Client from reporting someone
+  else's hash.
+- **Log wording.** With `IncludeGameDlls` on, the kept-apart line says "hook/bngrw/lmgrw" and "hook or game file builds".
+
+## Netcode active check (2026-12-06)
+
+Newer Clients report three more values per card with `POST /tag/presence`, next to `netcodeProfile` (body fields, sent on every
+report; an omitted value clears the stored one): `exeKey` (SHA-256 of the cab's game exe, 64 lower-case hex digits, hash only; anything
+else counts as missing), `exeOk` (bool: the exe is the original) and `netActive` (bool, or null/omitted = not known: the cab's hook
+turned its netcode on at boot). The matchmaker keeps them with the player's presence (fresh presence only).
+
+**Rule.** A card reported `exeOk: false` or `netActive: false` is never queued or matched, in every world; both members of a team
+count, so one bad teammate refuses the whole team (it is never split and never filled with CPUs to get around it).
+- At entry (`EntryMatching`) the answer is `ERR_MATCH_CONDITION`, like the other entry refusals; nothing is queued.
+- A unit already searching whose presence turns bad is dropped on its next poll (`MATCH_CANCELED`, drop reason `netcode check: <code>`)
+  and is refused at its next entry. A unit that already has a room keeps it.
+- A value that was not reported (an older Client or hook, or no fresh presence) is allowed, unless the strict option below is on.
+- Federated (remote) units are not checked here; their home server checks its own cards.
+- Nothing else about matching changes: Mix Match still needs 4 humans, `CrossWorldTeamRooms` stays off, and paired teams never get CPU fill.
+
+**Config** (`server.json`, default off; sits beside the hook/netcode settings sections):
+
+```json
+"CardServerConfig": { "NetcodeCheck": {
+  "RequireNetcodeActive": false
+} }
+```
+
+`RequireNetcodeActive: true` = both `exeOk` and `netActive` must be reported true, so older Clients and hooks (and cards with no fresh
+presence) can't queue either. Turn it on only after the players have updated. A reported false is refused with or without it.
+
+**Reply.** The presence reply carries `netcodeCheck` = `{ "state": "ok" | "refused", "reason": null | "exe_not_original" | "netcode_off" |
+"not_reported", "message": null | "<one plain line>" }` (also with the connection filter on or off). `not_reported` only happens in strict
+mode. A Client can show `message` as is. Older Clients ignore the field. The value comes from the Client, so a modified Client can
+still lie; it catches honest setups (a custom exe, a hook that didn't load), not a determined cheat.
+
+Log lines (info): `netcode-check: node=… entry <world> refused: <code>` or `node=… search stopped: <code>`, once per cabinet and reason,
+and `netcode-check: a player's Client reported exe=… netcode=… (exe <8 characters>; was …; client …)` when a value changes and a refusal
+is involved. Cab (node) numbers and the first 8 characters of the exe hash only: no addresses, player ids or card ids.

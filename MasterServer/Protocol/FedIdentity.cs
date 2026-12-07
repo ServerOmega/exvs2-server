@@ -134,6 +134,8 @@ public static class FedCaps2
     public const string Sign = "fed-sign-v1";
     /// <summary>Cross-server shared queues (tickets, two-phase room offers, signed match records).</summary>
     public const string Queues = "fed-queues-v1";
+    /// <summary>[2026-11-25] Shares in-store searches (one shop's cabinets on different matchmakers meet in one room).</summary>
+    public const string InStore = "fed-instore-v1";
     /// <summary>Master: stores descriptors and gossips them with other masters.</summary>
     public const string Gossip = "fed-gossip-v1";
 }

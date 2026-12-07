@@ -103,6 +103,8 @@ public sealed class FederationService : BackgroundService
             }
             try { await Task.Delay(Math.Clamp(_cfg.PushIntervalMs, 200, 10_000), ct); } catch (OperationCanceledException) { break; }
         }
+        // [T0] write what is still queued (records / claims) before the process exits
+        try { _node.Watch?.Pump(); } catch (Exception ex) { _log.LogWarning("matchlog: final write failed: {Error}", ex.GetType().Name); }
     }
 
     // keep the file reading on the instance path

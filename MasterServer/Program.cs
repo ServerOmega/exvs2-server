@@ -35,9 +35,12 @@ builder.Services.AddSingleton<OperatorAuth>();
 builder.Services.AddSingleton<MaintenanceService>();
 builder.Services.AddSingleton(sp => new DescriptorStore(sp.GetRequiredService<IClock>(),
     () => sp.GetRequiredService<IOptionsMonitor<MasterOptions>>().CurrentValue.MaxServers * 2));
-builder.Services.AddSingleton<GossipService>();
+builder.Services.AddSingleton(sp => new GossipService(sp.GetRequiredService<DescriptorStore>(), sp.GetRequiredService<IOptionsMonitor<MasterOptions>>(),
+    sp.GetRequiredService<ILogger<GossipService>>(), sp.GetRequiredService<ServerRegistry>()));   // [fed-release] relays peers' lists
 builder.Services.AddHostedService(sp => sp.GetRequiredService<GossipService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<MaintenanceService>());
+builder.Services.AddSingleton<Exvs2.Master.Boards.BoardAggregator>();   // [2026-12-06 combined board] pulls each server's signed board and merges them
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Exvs2.Master.Boards.BoardAggregator>());
 
 var app = builder.Build();
 

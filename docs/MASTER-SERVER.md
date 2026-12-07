@@ -169,7 +169,7 @@ Goal: servers that opt in (`SharedQueues`) can match players across each other w
 
 - Heartbeat replies already carry `latestServerVersion`; Settings shows "a newer server version is available".
 - Next: Stable/Beta channels from GitHub releases (same scheme as the Client's signed, checksummed updater), applied
-  only when no match is running, with rollback; the master can mark a minimum version for listing so host and Client
+  only when no match is running, with a way back to the previous version; the master can mark a minimum version for listing so host and Client
   versions stay matched.
 
 
@@ -189,3 +189,45 @@ other fields: the host must be a name or a public IP (private only with `AllowPr
 `cardSignin` is true when `HubPass.Enabled` is on and `HubKey` is set.
 
 Card sign-in itself is docs/LM-HUB.md "Card sign-in"; the hub side is the standin's docs/CARD-SIGNIN.md.
+
+## 2026-11-23: masters serve each other's servers (`Master:RelayPeerLists`, default on)
+
+With `Master:GossipPeers` set, each gossip round now also pulls every peer master's public list
+(`GET /api/v1/servers`) after its descriptors, and this master serves those servers too, marked
+`"relayedBy": "<peer host>"`. A Client on any master then sees every server, also while the master it
+heartbeats to is down.
+
+- A relayed row is taken only when the server's own signed descriptor names the same endpoint; its id is the
+  server's federation id (`srv1-…`) and its name / versions come from that descriptor (a peer master can't add
+  endpoints or rename servers). Counts (online, searching …) are the peer's last numbers.
+- It stays listed while the peer saw the server within `StaleAfterSeconds`, or while this master's own `/status`
+  check of it (with `VerifyEndpoints`, every 30 s) succeeded within `StaleAfterSeconds`. A dead server drops off
+  like a local one. With `VerifyEndpoints` off, relayed rows end `StaleAfterSeconds` after the peer goes down.
+- A server registered here wins over a relayed copy (same endpoint). `RequireVerified` applies to relayed rows by
+  this master's own check.
+- For a full mesh give each master the others in `GossipPeers` (rows also travel one master further).
+
+## 2026-12-06: the combined "All servers" board (`Master:CombinedBoard`, default on)
+
+Design and merge rules: docs/COMBINED-BOARD.md. In short, every `BoardPullSeconds` (60) the master asks each server it lists
+and has verified for its signed board and merges them: one row per player however many servers they played on.
+
+- **Pull.** `GET {endpoint}/fed/v1/board?board=class-solo|class-team|mix`, signed like a heartbeat (same per-server key,
+  `GET` + path and query + empty body), so only a master the server publishes to can read it. The server answers 404 when
+  its `Leaderboard.ShareWithMasters` is off (it is then skipped), 401 for anything unsigned, stale, replayed or signed
+  for another path. One server being down or slow never blocks the rest (8 s timeout, 8 MB cap, 4 at a time).
+- **Which servers.** Only servers that heartbeat to this master, are listed, have an enabled key and passed the endpoint
+  check (`Verified`). Servers relayed from a peer master are not pulled (this master has no key for them); each master
+  merges its own servers.
+- **Stale feeds.** A server that stops answering keeps its last good board in the merge for `BoardKeepSeconds` (900), then
+  it is skipped until it answers again.
+- **Serve.** `GET /api/v1/leaderboard/{class-solo|class-team|mix}?limit=` (public, same per-IP limit as the list, CORS `*`,
+  `Cache-Control: max-age=30`): `{service:"exvs2-master", board, minMatches, ranked, updatedUtc, rows[], showProvisional,
+  provisionalCount, provisional[], servers:{listed, answered, skipped[names]}}`. A row is `{rank, name (null when hidden),
+  hidden, classId, grade, rate, wins, losses, matches, winRate, topSuitId}`: no player id, card key or pilot id of any kind.
+  503 until the first pass has an answer (the Client then falls back to the servers' own public boards); 404 when off.
+- **Settings** (`Master:` section): `CombinedBoard` (true), `BoardPullSeconds` (60), `BoardKeepSeconds` (900),
+  `BoardTimeoutMs` (8000), `BoardMaxBytes` (8000000), `BoardMinMatches` (5, applied to the merged totals), `BoardMaxRows`
+  (200), `BoardShowProvisional` (false).
+- The pull uses the same address rules as the endpoint check: no redirects, and no private addresses unless
+  `AllowPrivateEndpoints`.

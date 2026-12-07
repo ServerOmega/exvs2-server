@@ -86,13 +86,46 @@ public class CheckMatchingCommandHandler : IRequestHandler<CheckMatchingCommand,
             // room_id + ALL clients incl. the requester and CPU stand-ins; group_id = team (0/1)
             body.RoomId = room.RoomId;
             body.ApplyId = applyId;
-            body.Clients.AddRange(room.Clients.Select(c => new Response.CheckMatching.MatchedClient
+            // SamePublicIpUseLan (default off): same-public-IP members get their LAN address as global
+            body.Clients.AddRange(_mm.ClientsFor(room, req.check_matching?.NodeId ?? 0).Select(c => new Response.CheckMatching.MatchedClient
             {
-                GroupId = c.GroupId,
+                GroupId = c.Group,
                 Client = c.Client
             }));
         }
-        // code 0 + empty client list = "keep polling"
+        else if (code == ErrorCode.Success)
+        {
+            var nodeId = req.check_matching?.NodeId ?? 0;
+            var now = MmsClock.Now;
+            // TeamUpWaitPracticeCpuBattle (default off): 2 humans + 2 CPU stand-ins, practice room_id
+            // + apply_id. The matchmaker did not commit a Room, so a later 4-human room can still form.
+            var battle = _mm.PracticeCpuBattleFor(nodeId, now);
+            if (battle != null)
+            {
+                body.RoomId = battle.Value.RoomId;
+                body.ApplyId = battle.Value.ApplyId;
+                body.Clients.AddRange(battle.Value.Clients.Select(c => new Response.CheckMatching.MatchedClient
+                {
+                    GroupId = c.Group,
+                    Client = c.Client
+                }));
+            }
+            else
+            {
+                // TeamUpWaitPracticeRoster (default off, known harmful): 2-client list, no room_id.
+                var practice = _mm.PracticeRosterFor(nodeId, now);
+                if (practice != null)
+                {
+                    body.Clients.AddRange(practice.Select(c => new Response.CheckMatching.MatchedClient
+                    {
+                        GroupId = c.Group,
+                        Client = c.Client
+                    }));
+                }
+            }
+        }
+        // code 0 + empty client list = "keep polling"; a practice CPU battle has a practice room_id
+        // but no committed Room on the matchmaker
         return Task.FromResult(new Response
         {
             Type = req.Type,

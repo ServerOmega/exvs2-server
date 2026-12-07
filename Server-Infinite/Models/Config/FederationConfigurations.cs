@@ -8,6 +8,18 @@ namespace ServerInfinite.Models.Config;
 /// </summary>
 public sealed class FederationConfigurations
 {
+    /// <summary>[2026-11-23 room federation] Custom rooms work across peers: room ids carry this server's wire block, a
+    /// search for another server's room is matched on that home (normal cross-server offer / commit), and the room API
+    /// (join, leave, pick) forwards to the home. Needs <see cref="Enabled"/> and <see cref="SharedQueues"/>.</summary>
+    public bool SharedRooms { get; set; } = true;
+
+    /// <summary>[2026-11-25 in-store federation] Off by default. In-store match (worlds 15 / 16) across peers: the cabinets
+    /// of one shop (same public IP, or the same OnlineMatching.ShopKeys name on every server) that search on different
+    /// matchmakers meet in one room, hosted by the normal cross-server rule (lower server id). Only peers that turned this
+    /// on too get in-store searches. Needs <see cref="Enabled"/>, <see cref="SharedQueues"/> and
+    /// OnlineMatching.InStoreScope = "Site". Results still go to each card's own server.</summary>
+    public bool SharedInStore { get; set; }
+
     public bool Enabled { get; set; }
     /// <summary>Opt-in: offer this server's long-waiting searches to peers and host cross-server rooms.</summary>
     public bool SharedQueues { get; set; }
@@ -48,6 +60,34 @@ public sealed class FederationConfigurations
     /// below 2^31. False = the old 1000.. sequence (cross rooms then skip pairs whose ids collide).</summary>
     public bool NodeIdRanges { get; set; } = true;
     public List<FederationPeer> Peers { get; set; } = new();
+    /// <summary>[2026-11-23 federation trust T0] Local signed match log + watch-only result check (needs Enabled).</summary>
+    public FedMatchLogConfigurations MatchLog { get; set; } = new();
+}
+
+/// <summary>
+/// [exvs2-lobbies 2026-11-23 federation trust T0] (docs/FEDERATION-MATCHLOG.md) Off by default. On: the signed match
+/// records of cross-server rooms are kept in an append-only, hash-chained log on disk, result claims for this
+/// server's players are added (and sent to the room's host), and the host writes a watch-only verdict per match
+/// (agree / mismatch / missing). Nothing in it changes cards, stats, leaderboards, rooms or what a Client sees.
+/// Needs Federation.Enabled (the log is signed with the federation identity key).
+/// </summary>
+public sealed class FedMatchLogConfigurations
+{
+    public bool Enabled { get; set; }
+    /// <summary>Owner-only directory of the log segments (relative = next to the server).</summary>
+    public string Directory { get; set; } = "Data/federation/matchlog";
+    /// <summary>A new segment file is started past this size (KiB).</summary>
+    public int MaxSegmentKb { get; set; } = 8192;
+    /// <summary>Oldest segments beyond this many are deleted (8 MiB x 32 = 256 MiB at most; about 600 bytes per entry).</summary>
+    public int MaxSegments { get; set; } = 32;
+    /// <summary>How long the host waits for every side's claim before a match counts as "missing" (incomplete).</summary>
+    public double ClaimWindowHours { get; set; } = 24;
+    /// <summary>Send this server's claims for rooms a peer hosted to that peer (signed peer call POST /fed/v1/claim).</summary>
+    public bool ForwardClaims { get; set; } = true;
+    /// <summary>Accept POST /tag/result-claim from card servers on this matchmaker (same /tag secret / key rules).</summary>
+    public bool AcceptCardServerClaims { get; set; } = true;
+    /// <summary>Answer peers' signed POST /fed/v1/log/head and /fed/v1/log/entries (read-only; configured peers only).</summary>
+    public bool ServeToPeers { get; set; } = true;
 }
 
 public sealed class FederationPeer

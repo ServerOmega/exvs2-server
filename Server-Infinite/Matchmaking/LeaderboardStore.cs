@@ -25,6 +25,16 @@ public static class LeaderboardBoards
     }
 
     public static bool IsClass(string board) => board is ClassSolo or ClassTeam;
+
+    /// <summary>[2026-11-23 fed-release] The board a matchmaking world's results count on (as the card server's own
+    /// counters: Class solo / Class team / Free = mix), null = a world no board counts.</summary>
+    public static string? OfWorld(int world) => world switch
+    {
+        13 => ClassSolo,
+        14 or 22 => ClassTeam,
+        18 or 19 or 20 or 21 or 23 or 25 => Mix,
+        _ => null,
+    };
 }
 
 /// <summary>One card's record on one board, as a card server reports it.</summary>
@@ -48,6 +58,12 @@ public sealed class LeaderboardStats
 public sealed class LeaderboardEntryIn
 {
     public string Key { get; set; } = "";
+    /// <summary>[2026-11-23 fed-release] Optional: the card's wire pilot id. Kept on this matchmaker only (never shown),
+    /// so a result claim that names only the pilot (older card servers) still moves the right row under the confirm
+    /// gate. Taken only when the id carries the submitting card server's own prefix.</summary>
+    /// It is the id the matchmaker already sees in every match and claim; only the link to the opaque key is new.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? PilotId { get; set; }
     public string Name { get; set; } = "";
     public bool Hidden { get; set; }
     public LeaderboardStats? ClassSolo { get; set; }
@@ -106,6 +122,11 @@ public sealed class LeaderboardPage
     public int Ranked { get; set; }
     public DateTime? UpdatedUtc { get; set; }
     public List<LeaderboardRow> Rows { get; set; } = new();
+    /// <summary>[2026-11-23 result-fixes] Players with at least one match but fewer than <see cref="MinMatches"/>,
+    /// when <see cref="ShowProvisional"/> is on. Ranked <see cref="Rows"/> are unchanged.</summary>
+    public bool ShowProvisional { get; set; }
+    public int ProvisionalCount { get; set; }
+    public List<LeaderboardRow> Provisional { get; set; } = new();
 }
 
 /// <summary>
@@ -135,6 +156,7 @@ public sealed class LeaderboardStore
     public bool AcceptSubmissions { get; set; } = true;
     public string Region { get; set; } = "";
     public int MinMatches { get; set; } = 5;
+    public bool ShowProvisional { get; set; } = true;
     public int MaxRows { get; set; } = 100;
     public TimeSpan MinSubmitInterval { get; set; } = TimeSpan.FromSeconds(20);
     public int MaxEntriesPerSubmit { get; set; } = 2000;
@@ -146,7 +168,25 @@ public sealed class LeaderboardStore
     public TimeSpan MaxSnapshotAge { get; set; } = TimeSpan.FromHours(24);
     public Action<string>? Log { get; set; }
 
+    /// <summary>[2026-11-23 confirmed leaderboard] When set and active, the boards show only what every cab confirmed
+    /// (see <see cref="ConfirmedLeaderboard"/>). The stored rows stay the card servers' raw snapshots either way, so the
+    /// state file format is unchanged and switching the gate off shows today's numbers again.</summary>
+    public ILeaderboardGate? Gate { get; set; }
+
     public int Count { get { lock (_gate) return _rows.Count; } }
+
+    /// <summary>Every stored card's numbers per board, as the card servers sent them (for the gate's one-time baseline).</summary>
+    public List<(uint ServerId, string Key, string Board, LeaderboardStats Stats)> RawRows()
+    {
+        lock (_gate)
+        {
+            var list = new List<(uint, string, string, LeaderboardStats)>();
+            foreach (var r in _rows.Values)
+                foreach (var b in LeaderboardBoards.All)
+                    if (Pick(r, b) is { } st) list.Add((r.ServerId, r.Key, b, st));
+            return list;
+        }
+    }
 
     public LeaderboardSubmitResult Submit(LeaderboardSubmission? s)
     {
@@ -196,6 +236,7 @@ public sealed class LeaderboardStore
                 {
                     ServerId = s.ServerId,
                     Key = key,
+                    PilotId = e.PilotId is uint pid && pid / (uint)ServerInfinite.Matchmaking.PilotId.Block == s.ServerId && pid % (uint)ServerInfinite.Matchmaking.PilotId.Block != 0 ? pid : 0,
                     Name = e.Hidden ? "" : TagInviteStore.CleanName(e.Name),
                     Hidden = e.Hidden,
                     ClassSolo = Clean(e.ClassSolo, true),
@@ -221,6 +262,7 @@ public sealed class LeaderboardStore
             st.LastAcceptedUtc = now;
             _servers[s.ServerId] = st;
             PruneExpired(now);
+            ReindexPilots();
             Persist();
             Log?.Invoke($"LEADERBOARD submit server={s.ServerId} cards={entries.Count} accepted={result.Accepted} " +
                         $"rejected={result.Rejected} removed={result.Removed} total={_rows.Count}");
@@ -236,8 +278,10 @@ public sealed class LeaderboardStore
         lock (_gate)
         {
             PruneExpired(UtcNow());
+            var gate = Gate is { Active: true } g ? g : null;
             var candidates = _rows.Values
                 .Select(r => (Row: r, Stats: Pick(r, b)))
+                .Select(x => (x.Row, Stats: gate is null || x.Stats is null ? x.Stats : gate.Publish(x.Row.ServerId, x.Row.Key, b, x.Stats)))
                 .Where(x => x.Stats != null && x.Stats.Matches >= min)
                 .Select(x => (x.Row, Stats: x.Stats!))
                 .ToList();
@@ -279,7 +323,75 @@ public sealed class LeaderboardStore
                     TopSuitId = st.TopSuitId,
                 });
             }
+            page.ShowProvisional = ShowProvisional;
+            if (ShowProvisional)
+            {
+                var under = _rows.Values
+                    .Select(r => (Row: r, Stats: Pick(r, b)))
+                    .Select(x => (x.Row, Stats: gate is null || x.Stats is null ? x.Stats : gate.Publish(x.Row.ServerId, x.Row.Key, b, x.Stats)))
+                    .Where(x => x.Stats != null && x.Stats.Matches > 0 && x.Stats.Matches < min)
+                    .Select(x => (x.Row, Stats: x.Stats!))
+                    .ToList();
+                var orderedUnder = LeaderboardBoards.IsClass(b)
+                    ? under.OrderByDescending(x => x.Stats.ClassId)
+                        .ThenByDescending(x => x.Stats.Rate)
+                        .ThenByDescending(x => Wilson(x.Stats.Wins, x.Stats.Matches))
+                        .ThenByDescending(x => x.Stats.Matches)
+                    : under.OrderByDescending(x => Wilson(x.Stats.Wins, x.Stats.Matches))
+                        .ThenByDescending(x => x.Stats.Wins)
+                        .ThenByDescending(x => x.Stats.Matches);
+                var underList = orderedUnder.ThenBy(x => x.Row.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(x => x.Row.Key, StringComparer.Ordinal)
+                    .ToList();
+                page.ProvisionalCount = underList.Count;
+                var pr = 0;
+                foreach (var (row, st) in underList.Take(take))
+                {
+                    pr++;
+                    page.Provisional.Add(new LeaderboardRow
+                    {
+                        Rank = pr,
+                        Name = row.Hidden || string.IsNullOrEmpty(row.Name) ? null : row.Name,
+                        Hidden = row.Hidden,
+                        ClassId = st.ClassId,
+                        Grade = st.Grade,
+                        Rate = MathF.Round(st.Rate, 1),
+                        Wins = st.Wins,
+                        Losses = st.Losses,
+                        Matches = st.Matches,
+                        WinRate = st.Matches == 0 ? 0 : Math.Round(100.0 * st.Wins / st.Matches, 1),
+                        TopSuitId = st.TopSuitId,
+                    });
+                }
+            }
             return page;
+        }
+    }
+
+    /// <summary>[2026-12-06 combined board] One stored card's numbers on a board, for a master that merges boards.
+    /// <see cref="Pid"/> is <see cref="BoardPid.Of"/> of the card key, never the key. <see cref="Confirmed"/> is what this
+    /// matchmaker's own board shows (after the confirmed-match gate), <see cref="Reported"/> is the card's own lifetime total
+    /// from its snapshot. The master caps a summed total by <see cref="Reported"/>, so a card's matches are never counted twice.</summary>
+    public sealed record AggregatorRow(string Pid, string? Name, bool Hidden, LeaderboardStats Confirmed, LeaderboardStats Reported);
+
+    /// <summary>[2026-12-06 combined board] Every card with at least one confirmed match on <paramref name="board"/> (below the
+    /// public minimum too: the master applies its own minimum to the merged totals). Only for the signed master feed.</summary>
+    public List<AggregatorRow> AggregatorRows(string board)
+    {
+        var b = LeaderboardBoards.Normalize(board) ?? LeaderboardBoards.Mix;
+        lock (_gate)
+        {
+            PruneExpired(UtcNow());
+            var gate = Gate is { Active: true } g ? g : null;
+            var list = new List<AggregatorRow>();
+            foreach (var r in _rows.Values)
+            {
+                if (Pick(r, b) is not { } raw) continue;
+                var shown = gate is null ? raw : gate.Publish(r.ServerId, r.Key, b, raw);
+                if (shown is null || shown.Matches == 0) continue;
+                list.Add(new AggregatorRow(BoardPid.Of(r.Key), r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name, r.Hidden, shown, raw));
+            }
+            return list;
         }
     }
 
@@ -319,6 +431,26 @@ public sealed class LeaderboardStore
         };
     }
 
+    // [2026-11-23 fed-release] pilot id -> (card server, key); its own lock, never taken while holding the ledger's
+    // (the ledger asks this while it holds its own; the store holds its _gate while it asks the ledger)
+    private readonly object _pilotGate = new();
+    private Dictionary<uint, (uint ServerId, string Key)> _byPilot = new();
+
+    /// <summary>[2026-11-23 fed-release] The row of a card by its wire pilot id (from the snapshots that sent it), else null.</summary>
+    public (uint ServerId, string Key)? RowOfPilot(uint pilot)
+    {
+        if (pilot == 0) return null;
+        lock (_pilotGate) return _byPilot.TryGetValue(pilot, out var r) ? r : null;
+    }
+
+    private void ReindexPilots()
+    {
+        var d = new Dictionary<uint, (uint, string)>();
+        foreach (var r in _rows.Values)
+            if (r.PilotId != 0 && r.PilotId / (uint)ServerInfinite.Matchmaking.PilotId.Block == r.ServerId) d[r.PilotId] = (r.ServerId, r.Key);
+        lock (_pilotGate) _byPilot = d;
+    }
+
     private void PruneExpired(DateTime now)
     {
         if (EntryTtl is not { } ttl || ttl <= TimeSpan.Zero) return;
@@ -335,6 +467,8 @@ public sealed class LeaderboardStore
     {
         public uint ServerId { get; set; }
         public string Key { get; set; } = "";
+        /// <summary>[fed-release] wire pilot id (0 = not sent); only for <see cref="RowOfPilot"/>, never on a public row.</summary>
+        public uint PilotId { get; set; }
         public string Name { get; set; } = "";
         public bool Hidden { get; set; }
         public LeaderboardStats? ClassSolo { get; set; }
@@ -368,6 +502,7 @@ public sealed class LeaderboardStore
                 _rows[(r.ServerId, r.Key)] = r;
             foreach (var s in snap.Servers.Where(s => s.ServerId != 0))
                 _servers[s.ServerId] = s;
+            ReindexPilots();
         }
         catch (Exception ex)
         {

@@ -16,13 +16,23 @@ public class PresenceController : ControllerBase
     private readonly PlayerPresenceStore _store;
     private readonly ConnectionFilterService? _conn;
     private readonly Matchmaker? _mm;
+    private readonly PlayerProfileStore? _profiles;
+    private readonly ILogger<PresenceController>? _log;
 
-    public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null, Matchmaker? mm = null)
+    /// <summary>[2026-11-22 profiles] Presence bodies are small; the optional profile summary keeps them well under this.</summary>
+    public const int MaxBodyBytes = 32 * 1024;
+
+    public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null, Matchmaker? mm = null, PlayerProfileStore? profiles = null,
+        ILogger<PresenceController>? log = null)
     {
+        _log = log;
         _store = store;
+        _profiles = profiles;
         _conn = conn;
         _mm = mm;
     }
+
+    private static string Word(bool? v) => v is null ? "unknown" : v.Value ? "ok" : "off";
 
     private static double Now() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
 
@@ -31,18 +41,53 @@ public class PresenceController : ControllerBase
     private double? Next(double waited) => Steps().Where(x => x > waited).Select(x => (double?)x).FirstOrDefault();
 
     [HttpPost("presence")]
+    [RequestSizeLimit(MaxBodyBytes)]
     public IActionResult Post([FromBody] PresenceReport? report)
     {
+        if (HttpContext?.Request.ContentLength is > MaxBodyBytes) return StatusCode(StatusCodes.Status413PayloadTooLarge);
         if (report is null || report.PilotId == 0) return BadRequest();
         var now = Now();
-        _store.Upsert(report, now);
+        if (report.Leave)
+        {
+            _store.Leave(report.PilotId, now);
+            return Ok(new { ok = true, left = true });
+        }
+        // [2026-12-06] netcode settings fingerprint: the body value, else the Client-wide header; malformed = missing
+        report.NetcodeProfile = NetcodeFingerprint.Clean(report.NetcodeProfile)
+            ?? NetcodeFingerprint.Clean(HttpContext?.Request.Headers[NetcodeFingerprint.Header].ToString());
+        var netBefore = _store.LastNetcodeOf(report.PilotId);
+        var netStatusBefore = _store.LastNetStatusOf(report.PilotId);
+        // Use the TCP peer only (never X-Forwarded-For): a spoofed header must not change Auto region.
+        _store.Upsert(report, now, HttpContext?.Connection?.RemoteIpAddress);
+        if (!string.Equals(netBefore, report.NetcodeProfile, StringComparison.Ordinal))
+            _log?.LogInformation("netcode-profile: a player's Client reported {Profile} (was {Before}; client {Client})",
+                report.NetcodeProfile ?? "none", netBefore ?? "none", BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
+        // [2026-12-06 netcode active] log only a change that involves a refusal (no player or card id; the exe hash is cut to 8 characters)
+        var (exeBefore, netActBefore) = (netStatusBefore?.ExeOk, netStatusBefore?.NetActive);
+        if ((exeBefore, netActBefore) != (report.ExeOk, report.NetActive) &&
+            (report.ExeOk == false || report.NetActive == false || exeBefore == false || netActBefore == false))
+            _log?.LogInformation("netcode-check: a player's Client reported exe={Exe} netcode={Net} (exe {Key}; was exe={ExeBefore} netcode={NetBefore}; client {Client})",
+                Word(report.ExeOk), Word(report.NetActive), NetcodeGate.Short(NetcodeGate.CleanKey(report.ExeKey)), Word(exeBefore), Word(netActBefore),
+                BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
+        // [2026-11-22 profiles] share on = store the (validated) summary; off = drop it now.
+        // [2026-12-07] The Client hide flag is ignored, so a hidden report no longer drops a shared profile.
+        _profiles?.Apply(report.PilotId, hidden: false, report.ShareProfile, report.Profile, now);
+        var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);
+        // [2026-12-06 netcode active] the verdict on what this report said: { state "ok" | "refused", reason, message }. A refused card is never
+        // queued or matched; the Client can show the message as one plain line. Older Clients ignore the field.
+        var gate = NetcodeGate.Verdict(new NetcodeStatus(NetcodeGate.CleanKey(report.ExeKey), report.ExeOk, report.NetActive), _mm?.RequireNetcodeActive ?? false);
+        var netcodeCheck = gate == NetcodeRefusal.None
+            ? new { state = "ok", reason = (string?)null, message = (string?)null }
+            : new { state = "refused", reason = (string?)NetcodeGate.Code(gate), message = (string?)NetcodeGate.Message(gate) };
         // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
-        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, connFilter = new { enabled = false } });
+        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false } });
         var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
         var o = _conn.Options.Probe;
         return Ok(new
         {
             ok = true,
+            playerRegion,
+            netcodeCheck,
             connFilter = new
             {
                 enabled = true,
@@ -51,6 +96,7 @@ public class PresenceController : ControllerBase
                 // [2026-11-20 quality]
                 widenSteps = Steps(),
                 allowNeverWiden = _conn.Options.AllowNeverWiden,
+                strictWired = _conn.Options.AllowNeverWiden,   // [2026-11-22] honors "Wired only, no Wi-Fi ever" (older servers: absent)
                 bars = _conn.Options.Bars.FilterEnabled,
                 regionFilter = _conn.Options.RegionFilter,   // [2026-11-20 player region]
             },

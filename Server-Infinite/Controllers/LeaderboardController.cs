@@ -25,11 +25,13 @@ public class LeaderboardTagController : ControllerBase
 
     private readonly LeaderboardStore _store;
     private readonly LeaderboardConfigurations _cfg;
+    private readonly bool _sharedActsForKeyed;
 
     public LeaderboardTagController(LeaderboardStore store, IOptions<CardServerConfig> options)
     {
         _store = store;
         _cfg = options.Value.Leaderboard;
+        _sharedActsForKeyed = options.Value.OnlineTag.SharedSecretActsForKeyedCardServers;
     }
 
     [HttpPost("submit")]
@@ -64,6 +66,34 @@ public class LeaderboardTagController : ControllerBase
         {
             return BadRequest(new { ok = false, error = "snapshot is not valid JSON." });
         }
+        // [2026-11-22 tag keys] a card server key submits only its own server id's snapshot (Full = true would
+        // otherwise wipe another server's rows); shared-secret submitters mark their id as taken
+        if (submission is not null && HttpContext.Items[TagCaller.ItemKey] is TagCaller caller)
+        {
+            // [2026-11-23 result-fixes] a registered key owns its server id; stamp it on the snapshot so a Client
+            // that doesn't store the numeric id can still submit (Full replaces only this key's rows)
+            if (caller.Key is { } key)
+            {
+                // [2026-11-24 leaderboard-fix] an exvs2-client key has no server id of its own (0). Every snapshot it
+                // sent was refused here (403 server-id-mismatch, LA 2026-11-24), so its cards never reached the boards.
+                // Its cards' rows go under their own pilot ids' prefixes instead: the same (server, key) the result
+                // claims already use for the confirm ledger (ResultClaimController: "else the wire prefix of the pilot id").
+                if (key.ServerId <= 0)
+                {
+                    var r0 = SubmitByPilotPrefix(submission, key, caller.Restricted, HttpContext.RequestServices.GetService<TagKeyStore>());
+                    return StatusCode(r0.Status, r0);
+                }
+                submission.ServerId = (uint)key.ServerId;
+            }
+            if (caller.Key is null && HttpContext.RequestServices.GetService<TagKeyStore>() is { } keys)
+            {
+                // [2026-11-23 fed-release] the shared secret can't replace (Full = true wipes) a keyed card server's rows
+                if (!_sharedActsForKeyed && keys.ServerIdHasKey((int)Math.Min(submission.ServerId, int.MaxValue)))
+                    return StatusCode(403, new { ok = false, error = "server-id-has-key",
+                        message = "This server id has its own key on this matchmaker; submit with that key." });
+                keys.NoteLegacyServerId((int)Math.Min(submission.ServerId, int.MaxValue));
+            }
+        }
         var r = _store.Submit(submission);
         return StatusCode(r.Status, r);
     }
@@ -75,6 +105,43 @@ public class LeaderboardTagController : ControllerBase
         var b = LeaderboardBoards.Normalize(board);
         if (b == null) return BadRequest(new { error = "board must be class-solo, class-team or mix." });
         return Ok(_store.Board(b, limit));
+    }
+
+    /// <summary>
+    /// [2026-11-24 leaderboard-fix] A snapshot from a key without a server id (exvs2-client): each entry is stored under
+    /// its pilot id's wire prefix (pilot / <see cref="PilotId.Block"/>), as an update (never Full, so it can't remove
+    /// another Client's rows that share a prefix). An entry is skipped when it has no prefixed pilot id, when that
+    /// prefix belongs to a card server with its own key here, or (restricted keys) when another key holds that pilot.
+    /// </summary>
+    internal LeaderboardSubmitResult SubmitByPilotPrefix(LeaderboardSubmission s, TagKeyRecord key, bool restricted, TagKeyStore? keys)
+    {
+        var total = new LeaderboardSubmitResult { Ok = true };
+        var groups = new SortedDictionary<uint, List<LeaderboardEntryIn>>();
+        foreach (var e in s.Entries ?? new List<LeaderboardEntryIn>())
+        {
+            if (e?.PilotId is not uint pid || pid < (uint)PilotId.Block || pid % (uint)PilotId.Block == 0) { total.Rejected++; continue; }
+            var prefix = pid / (uint)PilotId.Block;
+            if (keys is not null && keys.ServerIdHasKey((int)Math.Min(prefix, int.MaxValue))) { total.Rejected++; continue; }
+            if (restricted && keys is not null && keys.CheckPilot(key.Id, pid) != TagPilotCheck.Allowed) { total.Rejected++; continue; }
+            if (!groups.TryGetValue(prefix, out var list)) groups[prefix] = list = new List<LeaderboardEntryIn>();
+            list.Add(e);
+        }
+        if (groups.Count == 0)
+            return new LeaderboardSubmitResult { Ok = true, Rejected = total.Rejected, Status = 200 };
+        LeaderboardSubmitResult? firstFail = null;
+        var anyOk = false;
+        foreach (var (prefix, list) in groups)
+        {
+            var r = _store.Submit(new LeaderboardSubmission
+            {
+                Version = s.Version, ServerId = prefix, GeneratedUnixMs = s.GeneratedUnixMs, Full = false, Entries = list,
+            });
+            if (r.Status is >= 200 and < 300) { anyOk = true; total.Accepted += r.Accepted; total.Rejected += r.Rejected; total.Stale |= r.Stale; }
+            else { firstFail ??= r; total.Rejected += list.Count; }
+        }
+        if (!anyOk && firstFail is not null) return firstFail;
+        total.Status = 200;
+        return total;
     }
 
     private ObjectResult TooLarge(int max) =>

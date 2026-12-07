@@ -30,6 +30,16 @@ public class OnlineMatchingConfigurations
     public uint BuiltinStunAltPort { get; set; } = 0;
     /// <summary>Optional second local IP for full RFC 5780 change-IP tests ("" = single-IP mode).</summary>
     public string BuiltinStunAltIp { get; set; } = "";
+    /// <summary>[2026-11-27 security] Built-in STUN answers at most this many requests per minute per source IP
+    /// (0 = no limit). A cabinet's NAT test sends a handful; the limit stops the server being used as a reflector.</summary>
+    public int BuiltinStunPerIpPerMinute { get; set; } = 600;
+    /// <summary>[2026-11-27 security] Requests a source IP may send at once before the per-minute rate applies.</summary>
+    public int BuiltinStunBurst { get; set; } = 40;
+    /// <summary>[2026-11-27 security] Replies per second for all sources together (0 = no limit).</summary>
+    public int BuiltinStunGlobalPerSecond { get; set; } = 3000;
+    /// <summary>[2026-11-27 security] Ignore requests from source ports below this (0 = answer every port). Well-known
+    /// ports are where reflection attacks aim; cabinets behind NAT use high ports.</summary>
+    public int BuiltinStunMinSourcePort { get; set; } = 1024;
     /// <summary>Only used if the STUN server answers 401/438 (long-term credentials).</summary>
     public string StunUser { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore] // keep it out of the startup config log
@@ -142,6 +152,62 @@ public class OnlineMatchingConfigurations
     public bool PairNeverCpu { get; set; } = false;
     /// <summary>0 = same as PairNeverCpu (no CPU fallback for a searching duo). Negative (default -1) = unchanged.</summary>
     public double PairCpuFallbackSeconds { get; set; } = -1;
+    /// <summary>
+    /// After a pair forms: never fill a CPU stand-in room; keep the duo queued (cabinets can sit in waiting practice
+    /// with only the teammate) until a human team arrives. Off by default. When on, overrides ContinuePairMode=VsCpu /
+    /// Cancel and ignores PairHoldMaxSeconds. 4-human rooms from leftover Find-a-Partner pairs wait
+    /// PairPracticeDwellSeconds before they form (default 30). Direct Team Up searches with no prior 2-player
+    /// room still form a 4-human room immediately. Solos are never placed with the pair. CrossWorldTeamRooms is
+    /// unchanged (keep false). The game's ~28 s pair timer can still end in partner-lost and a black screen
+    /// until a hook keeps waiting practice alive.
+    /// </summary>
+    public bool PairPracticeSearch { get; set; } = false;
+    /// <summary>
+    /// With PairPracticeSearch: hold a 4-human class-team room for leftover Find-a-Partner pairs until each
+    /// pair has had this many seconds of leftover practice, measured from the 2-player room fetch (else the
+    /// 2-player room start). CheckMatching answers WAIT until then. Default 30. 0 = form the 4-human room
+    /// as soon as two leftover pairs are queued (2026-11-26 10:37 PT: both pairs re-entered at 14 s while
+    /// practice was still loading, only the leaders received the match, then a replacement room was created
+    /// and every cab hit partner-lost / a black screen). The same window rejects a class-team re-entry out
+    /// of a 4-human room that is still loading (the pair stays in that room; no replacement is created).
+    /// Ended rooms are never returned from EntryMatching or CheckMatching. Direct Team Up searches are
+    /// unchanged. Pairs never face solos and never get CPU fill. CrossWorldTeamRooms stays false.
+    /// </summary>
+    public double PairPracticeDwellSeconds { get; set; } = 30;
+    /// <summary>
+    /// Off by default. In the room list sent to a cabinet, every other player behind the same public IP gets their LAN
+    /// ip:port in the public-address fields. Players behind other public IPs are unchanged, and normal matches dial the
+    /// same address as before. Lets a results-screen Team Up pair behind one router (no NAT loopback) reach each other
+    /// in the waiting practice.
+    /// </summary>
+    public bool SamePublicIpUseLan { get; set; } = false;
+    /// <summary>
+    /// Mix / free-mixed shuffle (worlds 23 / 25): never form a short 2-human room, even if NoCpuPartner is off.
+    /// Waiting 1v1 groups stay queued and merge into one 4-human 2v2 when another group arrives. Once a 2-human
+    /// room has been answered the game starts 1+CPU vs 1+CPU, which cannot be merged and hangs on results
+    /// (hang-0034 / 0057 / 0114). Default true. Fes 1on1 (world 20) is unchanged. CrossWorldTeamRooms stays false.
+    /// </summary>
+    public bool ShuffleHoldForMerge { get; set; } = true;
+    /// <summary>
+    /// Class Match (worlds 13 / 14): when queues are thin, let a searcher that has waited ClassMergeAfterSeconds
+    /// without a same-class room meet the adjacent class, widening one class per ClassMergeWidenSeconds up to
+    /// ClassMergeMaxDistance. Same-class rooms are always preferred; solo and team entries never mix; the level band
+    /// still applies. Off by default. CrossWorldTeamRooms stays false.
+    /// </summary>
+    public bool ClassMergeWhenThin { get; set; } = false;
+    /// <summary>Seconds before the adjacent class is allowed (default 20).</summary>
+    public double ClassMergeAfterSeconds { get; set; } = 20;
+    /// <summary>Seconds per extra class of distance after the first (default 30; 0 = straight to the max).</summary>
+    public double ClassMergeWidenSeconds { get; set; } = 30;
+    /// <summary>Largest class distance merged (default 1 = adjacent only; 0 = off).</summary>
+    public int ClassMergeMaxDistance { get; set; } = 1;
+    /// <summary>
+    /// With PairNeverCpu (or PairCpuFallbackSeconds 0): a lone all-human duo that has no 4-human room after this many
+    /// seconds gets the team vs 2 CPU stand-ins room instead of being held. Holding longer ends in the game's
+    /// partner-lost popup and a black screen (~28 s, 4-cab test 2026-11-23 12:10 PT). Default 20. 0 = hold until
+    /// the cabinet's own timeout (old experiment). Never puts a solo with the pair.
+    /// </summary>
+    public double PairHoldMaxSeconds { get; set; } = 20;
     /// <summary>Log every pair Entry / Check / Cancel / drop (PAIR-SEARCH). Auto-on when PairNeverCpu is true or
     /// PairCpuFallbackSeconds is 0.</summary>
     public bool PairSearchLog { get; set; } = false;
@@ -153,6 +219,31 @@ public class OnlineMatchingConfigurations
     /// with others; its own matching timeout still ends the search with MATCH_CANCELED.
     /// </summary>
     public double PairCancelQuarantineSeconds { get; set; } = 180;
+    /// <summary>
+    /// When a results-screen Team Up pair (an all-human 2-slot team entry) sends CancelMatching within
+    /// this many seconds of the start of its search, keep the pair queued and treat a re-entry of the
+    /// same pair during the following grace (also this many seconds) as a resume of that search.
+    /// Default 30. 0 = off. A cancel after the window, a stale or timeout drop after the grace, or a
+    /// real disconnect still ends the search. Never fills the pair with CPU and never places it with
+    /// solos. Does not write match results.
+    /// </summary>
+    public double TeamUpCancelGraceSeconds { get; set; } = 30;
+    /// <summary>
+    /// Deprecated 2-client WAIT list (no room_id). Default false. The 2026-11-26 7:00 PT test showed
+    /// this is treated as "match found" (the leader stops polling) but is not played, so the pair goes
+    /// stale. Leave this off. See <see cref="TeamUpWaitPracticeCpuBattle"/>.
+    /// </summary>
+    public bool TeamUpWaitPracticeRoster { get; set; } = false;
+    /// <summary>
+    /// Default false. On CheckMatching WAIT for a results-screen Team Up pair (an all-human 2-slot
+    /// team), send the humans-vs-CPU practice shape: practice room_id + apply_id, two humans in
+    /// group 0, two CPU stand-ins in group 1. The pair stays queued; practice room ids never write
+    /// match, stats, or leaderboard entries. Same-shop humans get LAN addresses. Federated
+    /// split-home pairs get the same room id and list on both homes. Solo WAIT is unchanged.
+    /// Never places the pair with solos. Does not use the ranked ContinuePair VsCpu path.
+    /// CrossWorldTeamRooms is unchanged (keep false).
+    /// </summary>
+    public bool TeamUpWaitPracticeCpuBattle { get; set; } = false;
     /// <summary>rematch cooldown 2026-11-16 (21-01 on LA, rooms 13 and 19 were exact rematches of rooms 12 and 18, same four
     /// node ids, 46 s / 27 s after the results): two cabinet nodes that were in the same room (their last room) are not put
     /// in a room together again until this many seconds after that room's first re-entry (the first EntryMatching of any of
@@ -167,6 +258,22 @@ public class OnlineMatchingConfigurations
     public bool LogRoomEnd { get; set; } = true;
     /// <summary>ROOM-END: a node with no re-entry or cancel this many seconds after its match is logged as timeout.</summary>
     public double RoomEndTimeoutSeconds { get; set; } = 900;
+    /// <summary>[2026-12-07 repeat-failure bench] A room that a cab leaves (re-entry) this many seconds or fewer after the match
+    /// counts as a failed room (the load phase never finished). 4-human rooms that play last minutes; the failures seen on
+    /// Taipei ended 33-45 s after the match. Also the cut-off for the ROOM-FAIL line. 0 = off.</summary>
+    public double RoomFailSeconds { get; set; } = 60;
+    /// <summary>[2026-12-07 repeat-failure bench] Seconds a cab that keeps breaking rooms is held out of matching (it stays in
+    /// waiting practice, no error in the game, no CPU fill; a paired team waits with it). 0 = off.</summary>
+    public double BenchSeconds { get; set; } = 600;
+    /// <summary>[2026-12-07 repeat-failure bench] Failed rooms in a row (see <see cref="RoomFailSeconds"/>) before a cab can be
+    /// benched. Only the cab that is clearly the common factor is benched: the other members of a broken room are not.</summary>
+    public int BenchStrikes { get; set; } = 3;
+    /// <summary>[2026-12-07 repeat-failure bench] A cab's run of failed rooms is forgotten when its last failure is older than
+    /// this many seconds. A room it plays through (longer than <see cref="RoomFailSeconds"/>) also ends its run.</summary>
+    public double BenchWindowSeconds { get; set; } = 1800;
+    /// <summary>[2026-12-07] Log one ROOM-FAIL line per failed room with each local cab's game port, the STUN-observed port and
+    /// the Client's router port mapping (state words and port numbers only; no IPs). Logging only.</summary>
+    public bool LogRoomFailNet { get; set; } = true;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>

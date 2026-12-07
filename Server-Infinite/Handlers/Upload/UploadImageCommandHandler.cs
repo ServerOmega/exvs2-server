@@ -26,6 +26,10 @@ public class UploadImageCommandHandler : IRequestHandler<UploadImageCommand, str
             return await Task.FromResult("Done");
         }
         
+        // [2026-11-24 security audit M6] route values become a file name: safe characters only
+        if (!UploadSafety.IsId(request.CardId) || !UploadSafety.IsToken(request.AccessToken))
+            throw new BadHttpRequestException("invalid image upload name", StatusCodes.Status400BadRequest);
+
         var cardProfile = _context.CardProfiles
             .Include(x => x.UploadImages)
             .FirstOrDefault(x => x.Id.ToString() == request.CardId 
@@ -46,12 +50,11 @@ public class UploadImageCommandHandler : IRequestHandler<UploadImageCommand, str
             Filename = fileName
         });
         
-        using var ms = new MemoryStream(2048);
-        await request.HttpRequest.Body.CopyToAsync(ms);
-        var byteArray = ms.ToArray();
+        var byteArray = await UploadSafety.ReadBodyAsync(request.HttpRequest, UploadSafety.MaxImageBytes, cancellationToken);
 
-        var targetPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot/uploadimage/" + fileName);
-        var folderPath = Path.GetDirectoryName(targetPath) ?? throw new InvalidOperationException("Destination Folder is invalid");
+        var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploadimage");
+        var targetPath = UploadSafety.PathInside(folderPath, fileName) ??
+                         throw new BadHttpRequestException("invalid image upload name", StatusCodes.Status400BadRequest);
         Directory.CreateDirectory(folderPath);
         
         await using StreamWriter outputFile = new StreamWriter(targetPath);

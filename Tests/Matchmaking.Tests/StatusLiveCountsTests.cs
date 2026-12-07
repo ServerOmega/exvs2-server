@@ -155,4 +155,51 @@ public class StatusLiveCountsTests
         using (var d = JsonDocument.Parse(JsonSerializer.Serialize(st.Get())))
             Assert.False(d.RootElement.TryGetProperty("region", out _));
     }
+
+    [Fact]
+    public void A_presence_leave_drops_the_player_and_the_online_count_at_once()
+    {
+        var mm = New();
+        var presence = new PlayerPresenceStore();
+        mm.CardIn = (pilot, now) => presence.CardIn(pilot, now, 90);
+        var es = Enumerable.Range(0, 4).Select(_ => Entry()).ToList();
+        es.ForEach(e => mm.Entry(e, 0));
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        for (var i = 0; i < es.Count; i++)
+            presence.Upsert(new PresenceReport { PilotId = es[i].Myplayer.BanapassportAmId, Name = $"SIM-{i}" }, 2);
+        Assert.Equal(4, mm.GetStatusCounts(3).InMatch);
+        Assert.Equal(4, mm.GetStatusCounts(3).Online);
+        Assert.Equal(4, presence.Build(mm.GetStatusCounts(3), mm.GetLiveCabinets(3), 3, 90, 200, "t", 5, DateTime.UtcNow).Players.Count);
+
+        // two cabs crash / close: leave does not wait for the 90 s TTL
+        presence.Leave(es[0].Myplayer.BanapassportAmId, 4);
+        presence.Leave(es[1].Myplayer.BanapassportAmId, 4);
+        Assert.False(presence.CardIn(es[0].Myplayer.BanapassportAmId, 4, 90));
+        var c = mm.GetStatusCounts(5);
+        Assert.Equal(2, c.InMatch);
+        Assert.Equal(2, c.Online);
+        Assert.Equal(1, c.Matches);
+        var names = presence.Build(c, mm.GetLiveCabinets(5), 5, 90, 200, "t", 5, DateTime.UtcNow).Players.Select(p => p.Name).ToList();
+        Assert.Equal(2, names.Count);
+        Assert.DoesNotContain("SIM-0", names);
+        Assert.DoesNotContain("SIM-1", names);
+    }
+
+    [Fact]
+    public void One_reported_result_clears_every_in_match_seat_in_that_room()
+    {
+        // [2026-11-23 result-fixes] a remapped tag-team partner never talks to the team-home server; one teammate's
+        // result must clear the leftover nameless in-match seat too
+        var mm = New();
+        var es = Enumerable.Range(0, 4).Select(_ => Entry()).ToList();
+        es.ForEach(e => mm.Entry(e, 0));
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        Assert.Equal(4, mm.GetStatusCounts(2).InMatch);
+        mm.MatchEndedAt = p => p == es[0].Myplayer.BanapassportAmId ? 50 : null;
+        var c = mm.GetStatusCounts(51);
+        Assert.Equal(0, c.InMatch);
+        Assert.Equal(0, c.Matches);
+        Assert.Equal(4, c.Online);
+    }
+
 }

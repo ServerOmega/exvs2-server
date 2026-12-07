@@ -58,4 +58,106 @@ public class CurrentRoomControllerTests
         Assert.IsType<BadRequestResult>(c.Get("-1"));
         Assert.IsType<BadRequestResult>(c.Get("abc"));
     }
+
+
+    [Fact]
+    public void InRoom_LivePings_GameAndServer_ThenExpire()
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        var presence = new PlayerPresenceStore();
+        presence.Upsert(new PresenceReport { PilotId = 70001, Name = "Setsuna", Connection = "wired" }, now);
+        presence.Upsert(new PresenceReport { PilotId = 70002, Name = "Graham", Connection = "wifi" }, now);
+        var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1) { StaleAfter = 1e6, LivePingTtl = 5 };
+        mm.ProfileOf = (pilot, t) => presence.ProfileOf(pilot, t, 90);
+        mm.ConnectionOf = am => new PlayerConn(am == 70001 ? LinkKind.Wired : LinkKind.Wifi, ConnPref.Anyone) { Bars = 4, RttMs = am == 70001 ? 18 : 120 };
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(901, 70001), now));
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(902, 70002), now));
+        var c = new CurrentRoomController(mm) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+
+        var first = Json(c.Get("70001"));
+        var room = first.GetProperty("room");
+        var roomId = room.GetProperty("roomId").GetUInt32();
+        var seats0 = room.GetProperty("seats");
+        var me = seats0.EnumerateArray().Single(s => s.GetProperty("you").GetBoolean());
+        var other = seats0.EnumerateArray().Single(s => !s.GetProperty("you").GetBoolean());
+        Assert.Equal(18, me.GetProperty("serverRttMs").GetInt32());
+        Assert.Equal(120, other.GetProperty("serverRttMs").GetInt32());
+        Assert.False(me.TryGetProperty("pingMs", out _));
+        var skOther = other.GetProperty("sk").GetString()!;
+
+        Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(c.Ping(new RoomPingBody
+        {
+            RoomId = roomId,
+            Seats = new() { new RoomPingSeat { Sk = skOther, RttMs = 320, MaxRttMs = 335 } },
+        }));
+
+        var after = Json(c.Get("70001"));
+        var other2 = after.GetProperty("room").GetProperty("seats").EnumerateArray().Single(s => !s.GetProperty("you").GetBoolean());
+        Assert.Equal(320, other2.GetProperty("pingMs").GetInt32());
+        Assert.Equal(335, other2.GetProperty("pingMaxMs").GetInt32());
+        Assert.Equal("game", other2.GetProperty("pingSource").GetString());
+        Assert.Equal(120, other2.GetProperty("serverRttMs").GetInt32());
+        var raw = after.GetRawText();
+        foreach (var bad in new[] { "70001", "70002", "PCBSERIAL", "198.51.100" }) Assert.DoesNotContain(bad, raw);
+
+        // expired report falls back to server RTT only
+        mm.NoteRoomPings(roomId, new[] { (skOther, 320, (int?)335) }, now - 6);
+        var expired = Json(c.Get("70001"));
+        var other3 = expired.GetProperty("room").GetProperty("seats").EnumerateArray().Single(s => !s.GetProperty("you").GetBoolean());
+        Assert.False(other3.TryGetProperty("pingMs", out _));
+        Assert.Equal(120, other3.GetProperty("serverRttMs").GetInt32());
+
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestResult>(c.Ping(new RoomPingBody { RoomId = 0, Seats = new() { new RoomPingSeat { Sk = skOther, RttMs = 1 } } }));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestResult>(c.Ping(null));
+    }
+
+    [Fact]
+    public void Drop_report_marks_the_room_ended_and_the_seat_dropped()
+    {
+        // [2026-11-22 batch] POST /tag/room/drop
+        var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1) { StaleAfter = 1e6 };
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(911, 71001), now));
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(912, 71002), now));
+        var c = new CurrentRoomController(mm) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        var roomId = Json(c.Get("71001")).GetProperty("room").GetProperty("roomId").GetUInt32();
+        Assert.IsType<BadRequestResult>(c.Drop(new RoomDropBody { RoomId = roomId, Pk = "short" }));
+        var ok = Json(c.Drop(new RoomDropBody { RoomId = roomId, Pk = Matchmaker.SeatPilotKey(roomId, 71001), Dropped = new() { Matchmaker.SeatPilotKey(roomId, 71002) } }));
+        Assert.True(ok.GetProperty("ok").GetBoolean());
+        var room = Json(c.Get("71001")).GetProperty("room");
+        Assert.Equal("drop", room.GetProperty("ended").GetString());
+        var other = room.GetProperty("seats").EnumerateArray().Single(s => !s.GetProperty("you").GetBoolean());
+        Assert.True(other.GetProperty("dropped").GetBoolean());
+        Assert.True(other.GetProperty("firstDrop").GetBoolean());
+        var you = room.GetProperty("seats").EnumerateArray().Single(s => s.GetProperty("you").GetBoolean());
+        Assert.False(you.TryGetProperty("dropped", out _));
+        Assert.False(you.TryGetProperty("firstDrop", out _));
+    }
+
+    // [2026-12-06 room data] POST /tag/room/report + GET /tag/room/reports/{roomId}: one Client shares, the other reads
+    [Fact]
+    public void Report_then_reports_for_another_seat_with_no_ids()
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1) { StaleAfter = 1e6 };
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(911, 70011), now));
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(912, 70012), now));
+        var c = new CurrentRoomController(mm) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        var room = Json(c.Get("70011")).GetProperty("room");
+        var roomId = room.GetProperty("roomId").GetUInt32();
+        var pkB = Matchmaker.SeatPilotKey(roomId, 70012);
+        var pkA = Matchmaker.SeatPilotKey(roomId, 70011);
+        var report = System.Text.Json.Nodes.JsonNode.Parse($"{{\"pk\":\"{pkB}\",\"suitId\":334,\"battle\":{{\"score\":800}},\"pilotId\":70012}}")!.AsObject();
+        Assert.True(Json(c.Report(new RoomReportBody { RoomId = roomId, Pk = pkB, Report = report })).GetProperty("ok").GetBoolean());
+        var j = Json(c.Reports(roomId.ToString(), pkA));
+        Assert.True(j.GetProperty("known").GetBoolean());
+        var one = Assert.Single(j.GetProperty("reports").EnumerateArray().ToList());
+        Assert.Equal(800, one.GetProperty("battle").GetProperty("score").GetInt32());
+        Assert.DoesNotContain("70012", j.GetRawText());
+        // the room view carries it on B's seat too
+        var seatB = Json(c.Get("70011")).GetProperty("room").GetProperty("seats").EnumerateArray().Single(s => s.GetProperty("pk").GetString() == pkB);
+        Assert.Equal(334, seatB.GetProperty("shared").GetProperty("suitId").GetInt32());
+        Assert.False(Json(c.Reports(roomId.ToString(), "0123456789abcdef")).GetProperty("known").GetBoolean());
+        Assert.IsType<BadRequestResult>(c.Report(new RoomReportBody { RoomId = roomId, Pk = "short" }));
+    }
 }

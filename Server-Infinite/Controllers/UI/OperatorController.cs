@@ -60,6 +60,22 @@ public class OperatorController : BaseController<OperatorController>
     [HttpPost("settings")]
     public ActionResult<OperatorSaveResponse> Save([FromBody] OperatorSettingsRequest r) => IsOperator ? _svc.Save(r, IsLoopback) : NotOperator();
 
+    /// <summary>
+    /// Generate a new shared OnlineTag.TagSecret, save it like a pasted secret, apply it live, and return the
+    /// value once. Operator only. Never logs the secret.
+    /// </summary>
+    [HttpPost("tag-secret/generate")]
+    public ActionResult<OperatorGenerateTagSecretResponse> GenerateTagSecret()
+    {
+        if (!IsOperator)
+            return StatusCode(403, new OperatorGenerateTagSecretResponse
+            {
+                Status = "NotOperator",
+                Messages = { _access.PasswordSet ? "Sign in with the operator password." : "Open this page on the PC running the server (http://localhost)." },
+            });
+        return _svc.GenerateTagSecret(IsLoopback);
+    }
+
     [HttpPost("setup")]
     public ActionResult<OperatorSaveResponse> Setup([FromBody] OperatorSetupStepRequest r) => IsOperator ? _svc.SetupStep(r, IsLoopback) : NotOperator();
 

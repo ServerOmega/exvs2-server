@@ -112,7 +112,7 @@ public sealed class RegionF1ServerTests : IDisposable
     // ---- /players --------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Players_reply_carries_the_region_on_the_reply_and_each_row()
+    public async Task Players_reply_keeps_server_region_on_the_list_not_on_auto_rows()
     {
         var store = new PlayerPresenceStore();
         await new InProcessPresenceClient(store, () => 5).SendAsync(new PresenceReport { PilotId = 9, Name = "Gale" });
@@ -123,10 +123,15 @@ public sealed class RegionF1ServerTests : IDisposable
         var region = "eu";
         store.RegionCode = () => region;
         var eu = store.Build(new Matchmaker.StatusCounts(1, 0, 0, 0), Array.Empty<LiveCabinet>(), 5, 90, 200, "t", 5, DateTime.UtcNow);
-        Assert.Equal("EU", eu.Region);
-        Assert.Equal("EU", eu.Players[0].Region);
+        Assert.Equal("EU", eu.Region);              // list-level is still the server's tag (via)
+        Assert.Null(eu.Players[0].Region);          // Auto/empty + no GeoIP: no chip, not inherited EU
+        await new InProcessPresenceClient(store, () => 6).SendAsync(new PresenceReport { PilotId = 10, Name = "Amuro", Region = "JP" });
+        var mixed = store.Build(new Matchmaker.StatusCounts(1, 0, 0, 0), Array.Empty<LiveCabinet>(), 6, 90, 200, "t", 5, DateTime.UtcNow);
+        Assert.Equal("EU", mixed.Region);
+        Assert.Null(Assert.Single(mixed.Players, p => p.Name == "Gale").Region);
+        Assert.Equal("JP", Assert.Single(mixed.Players, p => p.Name == "Amuro").Region); // own chosen region is kept
         region = "Mars";
-        Assert.Null(store.Build(new Matchmaker.StatusCounts(1, 0, 0, 0), Array.Empty<LiveCabinet>(), 5, 90, 200, "t", 5, DateTime.UtcNow).Region);
+        Assert.Null(store.Build(new Matchmaker.StatusCounts(1, 0, 0, 0), Array.Empty<LiveCabinet>(), 6, 90, 200, "t", 5, DateTime.UtcNow).Region);
     }
 
     // ---- F1: several masters ---------------------------------------------------------------------------

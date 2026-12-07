@@ -42,4 +42,12 @@ public class PlayerListConfigurations
 
     /// <summary>Card-server file of per-card "hide me from the player list" choices.</summary>
     public string HiddenFile { get; set; } = "playerlist_hidden.json";
+
+    /// <summary>
+    /// [2026-11-21] Path to the Auto-region lookup file (start-end,CC or cidr,CC / region). Empty means
+    /// Data/geoip-regions.txt next to the server binary, produced by tools/update-dbip-geoip.py from DB-IP
+    /// Country Lite (not committed; see NOTICE and docs/REGIONS.md). If the file is missing, Auto cannot be
+    /// detected (no chip, not the server's region). Addresses are never written out.
+    /// </summary>
+    public string GeoIpFile { get; set; } = "";
 }

@@ -134,12 +134,12 @@ public sealed class HubPassTests : IDisposable
         Assert.True(h.CardSignin); Assert.Equal(key, h.HubKey); Assert.Equal(48101, h.Port);
         cfg.MasterServer.HubHost = "bad host!";
         Assert.Null(MasterPublisher.HubFor(cfg));
-        cfg.MasterServer.HubHost = "45.63.49.159"; cfg.MasterServer.HubPort = 70000;
+        cfg.MasterServer.HubHost = "198.51.100.11"; cfg.MasterServer.HubPort = 70000;
         Assert.Null(MasterPublisher.HubFor(cfg));
         // The heartbeat JSON never has a token or a code in it.
         cfg.MasterServer.HubPort = 48100;
         var json = JsonSerializer.Serialize(new HeartbeatRequest { Hub = MasterPublisher.HubFor(cfg) });
-        Assert.Contains("\"hub\":{\"host\":\"45.63.49.159\",\"port\":48100,\"cardSignin\":true,\"hubKey\":\"" + key + "\"}", json);
+        Assert.Contains("\"hub\":{\"host\":\"198.51.100.11\",\"port\":48100,\"cardSignin\":true,\"hubKey\":\"" + key + "\"}", json);
     }
 
     [Fact]

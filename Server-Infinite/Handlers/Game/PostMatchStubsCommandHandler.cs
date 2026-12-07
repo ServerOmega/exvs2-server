@@ -30,8 +30,12 @@ public class PostMatchStubCommandHandler : IRequestHandler<PostMatchStubCommand,
     private readonly ILogger<PostMatchStubCommandHandler> _logger;
     private readonly ServerDbContext _context;
 
-    public PostMatchStubCommandHandler(ILogger<PostMatchStubCommandHandler> logger, ServerDbContext context)
+    /// <summary>[2026-11-23 confirmed leaderboard] A failed battle still answers for its seat, as "abandon".</summary>
+    private readonly ServerInfinite.Federation.FederationNode? _fed;
+
+    public PostMatchStubCommandHandler(ILogger<PostMatchStubCommandHandler> logger, ServerDbContext context, ServerInfinite.Federation.FederationNode? fed = null)
     {
+        _fed = fed;
         _logger = logger;
         _context = context;
     }
@@ -53,6 +57,13 @@ public class PostMatchStubCommandHandler : IRequestHandler<PostMatchStubCommand,
                 _logger.LogWarning("STUB SaveFailedBattleLogOn pilot={Pilot} room={Room} my_fault={Fault} mode={Mode} pilots=[{Pilots}]",
                     f?.PilotId, f?.RoomId, f?.MyFaultFlag, f?.OnlineMatchingMode,
                     f == null ? "" : string.Join(",", f.Pilots.Select(p => $"{p.PilotId}:{(p.MyFaultFlag ? "fault" : "ok")}")));
+                // [confirmed leaderboard] the game saved no win or loss for this card: its seat claims "abandon" so the match
+                // can still be decided for everyone else (docs/FEDERATION-MATCHLOG.md, abandon rule). Our own cards only.
+                if (f is { PilotId: > 0, RoomId: > 0 and <= uint.MaxValue } && !ServerInfinite.Matchmaking.PilotId.IsRemote(f.PilotId) && _fed?.Watch?.Watches((uint)f.RoomId) == true)
+                {
+                    try { _fed.ResultAbandoned(f.PilotId, (uint)f.RoomId); }
+                    catch (Exception e) { _logger.LogDebug("matchlog: abandon claim not queued ({Error})", e.GetType().Name); }
+                }
                 break;
             }
             case MethodType.MthdRegisterOption:

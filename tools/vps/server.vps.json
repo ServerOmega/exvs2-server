@@ -64,6 +64,7 @@
             "CrossWorldTeamRooms":  false,
             "PairNeverCpu":  false,
             "PairCpuFallbackSeconds":  -1,
+            "PairPracticeDwellSeconds": 30,
             "PairSearchLog":  false,
             "RematchCooldownSeconds":  30,
             "LogRoomEnd":  true,
@@ -71,7 +72,9 @@
         },
         "OnlineTag":  {
             "OpenCodeExpiryDays":  7,
-            "JoinedCodeExpiryDays":  90
+            "JoinedCodeExpiryDays":  90,
+            "TagAccess":  "legacy-only",
+            "TagKeyStateFile":  "tag_keys.json"
         },
         "Security":  {
             "AccessMode":  "PublicMatchmaker",
@@ -91,6 +94,7 @@
             "PublicPage":  true,
             "PublicRequestsPerMinute":  60,
             "PublicBurst":  20,
+            "ShareWithMasters":  true,
             "MinSubmitIntervalSeconds":  20,
             "MaxSubmitBytes":  524288,
             "EntryExpiryDays":  60

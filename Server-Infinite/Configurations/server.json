@@ -78,6 +78,16 @@
       "CrossWorldTeamRooms": false,
       "PairNeverCpu": false,
       "PairCpuFallbackSeconds": -1,
+      "PairPracticeSearch": false,
+      "PairPracticeDwellSeconds": 30,
+      "TeamUpWaitPracticeRoster": false,
+      "TeamUpWaitPracticeCpuBattle": false,
+      "ShuffleHoldForMerge": true,
+      "ClassMergeWhenThin": false,
+      "ClassMergeAfterSeconds": 20,
+      "ClassMergeWidenSeconds": 30,
+      "ClassMergeMaxDistance": 1,
+      "PairHoldMaxSeconds": 20,
       "PairSearchLog": false,
       "AllowPartialRooms": true,
       "SoftAttributeWaitSeconds": 15,
@@ -98,6 +108,8 @@
       "ServerIdFile": "tag_server_id.txt",
       "InviteUrl": "",
       "InviteStateFile": "tag_invites.json",
+      "TagAccess": "open",
+      "TagKeyStateFile": "tag_keys.json",
       "TagSecret": "",
       "OpenCodeExpiryDays": 7,
       "JoinedCodeExpiryDays": 90
@@ -140,7 +152,8 @@
       "RegionName": "",
       "MinMatches": 5,
       "MaxRows": 100,
-      "PublicPage": true
+      "PublicPage": true,
+      "ShareWithMasters": true
     },
     "Status": {
       "PublicStatus": true,

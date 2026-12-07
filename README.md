@@ -123,6 +123,18 @@ For a public matchmaker, use `Security.AccessMode: PublicMatchmaker`. The intern
 
 See `tools/vps/README.md` for the full steps.
 
+## Auto region and GeoIP
+
+A player's **Auto** region comes from [DB-IP IP to Country Lite](https://db-ip.com/db/lite.php) (CC BY 4.0).
+[IP Geolocation by DB-IP](https://db-ip.com).
+
+The monthly CSV is not committed here (see `NOTICE`). Fetch and convert it with:
+
+    python3 tools/update-dbip-geoip.py --deploy /path/to/publish
+
+This writes `Data/geoip-regions.txt` (gitignored) next to the server binary. With `PlayerList.GeoIpFile` empty, that
+default path is used; if the file is missing, Auto shows no chip rather than the server's region. Details: `docs/REGIONS.md`.
+
 ## Credits
 
 Started from [Chiang-17/EXVS2-IB-Server](https://github.com/Chiang-17/EXVS2-IB-Server).

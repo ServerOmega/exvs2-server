@@ -42,12 +42,18 @@ public sealed class ServerRegistry
         public bool Verified;
         public DateTime? VerifiedAt, VerifyAttemptAt;
         public string? VerifyError;
+        /// <summary>[fed-release] Relayed from a peer master's list (its host), null = registered here.</summary>
+        public string? RelayedBy;
+        /// <summary>[fed-release] Relayed rows: when this master last got it from a peer.</summary>
+        public DateTime ReceivedAt;
     }
 
     public sealed record UpsertResult(bool Ok, string? Error, List<string> Warnings, bool Listed);
 
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    /// <summary>[fed-release] Rows from peer masters' lists, by the server's federation id (its descriptor).</summary>
+    private readonly Dictionary<string, Entry> _relayed = new(StringComparer.Ordinal);
     private readonly Func<MasterOptions> _opt;
     private readonly IClock _clock;
 
@@ -139,6 +145,88 @@ public sealed class ServerRegistry
 
     public bool Remove(string serverId) { lock (_gate) return _entries.Remove(serverId); }
 
+    // ------------------------------------------------------------------ [2026-11-23 fed-release] relayed rows
+
+    /// <summary>
+    /// Rows from a peer master's public list. Each is taken only when a valid self-signed descriptor in
+    /// <paramref name="descriptors"/> names the same endpoint (so a peer can't list endpoints no server signed); the
+    /// name and versions come from that descriptor, the counts from the peer. Keyed by the server's federation id.
+    /// </summary>
+    public int OfferRelayed(IEnumerable<ServerListEntry> rows, string via, DescriptorStore descriptors)
+    {
+        var o = _opt();
+        var now = _clock.UtcNow;
+        var n = 0;
+        foreach (var r in rows)
+        {
+            if (r is null) continue;
+            var endpoint = EndpointRules.Normalize(r.Endpoint, o.AllowPrivateEndpoints, out _);
+            if (endpoint is null) continue;
+            var d = descriptors.FindByEndpoint(endpoint, o.AllowPrivateEndpoints);
+            if (d is null) continue;
+            var originSeen = r.LastSeen.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(r.LastSeen, DateTimeKind.Utc) : r.LastSeen.ToUniversalTime();
+            if (originSeen > now.AddSeconds(Math.Max(0, o.MaxClockSkewSeconds))) originSeen = now;
+            var data = new HeartbeatRequest
+            {
+                Name = Clean(d.Name, NameMax) is { Length: > 0 } dn ? dn : Clean(r.Name, NameMax),
+                Region = Clean(r.Region, RegionMax), Description = Clean(r.Description, DescriptionMax), Endpoint = endpoint,
+                Version = CleanVersion(d.Version), GameVersion = CleanVersion(d.GameVersion),
+                Online = Count(r.Online), Searching = Count(r.Searching), InMatch = Count(r.InMatch), Matches = Count(r.Matches),
+                Lms = (r.Lms ?? new()).Take(MaxLms).Select(l => new LmSummary { Id = Clean(l.Id, LmIdMax), Name = Clean(l.Name, NameMax), MaxCabs = Math.Clamp(l.MaxCabs, 1, 16), Group = l.Group is null ? null : Clean(l.Group, LmIdMax) })
+                    .Where(l => l.Id.Length > 0).ToList(),
+                Listed = true, SharedQueues = d.SharedQueues, ConnFilter = r.ConnFilter?.Cleaned(), RegionCode = RegionCodes.Clean(r.RegionCode),
+                Caps = FedCaps.Clean(r.Caps), Hub = r.Hub is null ? null : CleanHub(r.Hub, o.AllowPrivateEndpoints, new List<string>()),
+            };
+            lock (_gate)
+            {
+                if (_relayed.TryGetValue(d.ServerId, out var have) && have.LastSeen > originSeen && have.RelayedBy != via) continue;   // a fresher copy via another peer
+                if (have is null && _relayed.Count >= Math.Max(1, o.MaxServers)) continue;
+                if (have is null) _relayed[d.ServerId] = have = new Entry { Id = d.ServerId, FirstSeen = r.FirstSeen == default ? now : r.FirstSeen };
+                if (have.Endpoint != endpoint) { have.Verified = false; have.VerifiedAt = null; have.VerifyAttemptAt = null; }
+                have.Data = data;
+                have.Endpoint = endpoint;
+                have.LastSeen = have.VerifiedAt is { } va && va > originSeen ? va : originSeen;
+                have.ReceivedAt = now;
+                have.RelayedBy = Clean(via, 80);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /// <summary>A relayed row is alive while the peer saw the server recently, or this master's own check of it succeeded
+    /// recently (so it outlives the peer master going down, but not the server itself).</summary>
+    private static bool RelayAlive(Entry e, DateTime now, MasterOptions o)
+    {
+        var stale = Math.Max(5, o.StaleAfterSeconds);
+        var viaPeer = (now - e.ReceivedAt).TotalSeconds <= stale && (now - e.LastSeen).TotalSeconds <= stale + Math.Max(0, o.MaxClockSkewSeconds);
+        var ownCheck = e.VerifiedAt is { } v && (now - v).TotalSeconds <= stale;
+        return viaPeer || ownCheck;
+    }
+
+    /// <summary>Relayed rows due for this master's own /status check (MaintenanceService).</summary>
+    public List<Entry> RelayedDue(int max = 20)
+    {
+        var now = _clock.UtcNow;
+        lock (_gate)
+            return _relayed.Values.Where(e => e.VerifyAttemptAt is null || (now - e.VerifyAttemptAt.Value).TotalSeconds >= 30)
+                .OrderBy(e => e.VerifyAttemptAt ?? DateTime.MinValue).Take(max).Select(Clone).ToList();
+    }
+
+    public void MarkRelayedVerified(string id, string endpoint, bool ok, string? error)
+    {
+        var now = _clock.UtcNow;
+        lock (_gate)
+        {
+            if (!_relayed.TryGetValue(id, out var e) || e.Endpoint != endpoint) return;
+            e.VerifyAttemptAt = now;
+            if (ok) { e.Verified = true; e.VerifiedAt = now; e.VerifyError = null; if (now > e.LastSeen) e.LastSeen = now; }
+            else { e.Verified = false; e.VerifyError = error; }
+        }
+    }
+
+    public int RelayedCount { get { lock (_gate) return _relayed.Count; } }
+
     private static bool IsStale(Entry e, DateTime now, MasterOptions o) => (now - e.LastSeen).TotalSeconds > Math.Max(5, o.StaleAfterSeconds);
 
 
@@ -152,6 +240,8 @@ public sealed class ServerRegistry
             var forget = Math.Max(o.StaleAfterSeconds, o.ForgetAfterSeconds);
             var old = _entries.Values.Where(e => (now - e.LastSeen).TotalSeconds > forget).Select(e => e.Id).ToList();
             foreach (var id in old) _entries.Remove(id);
+            foreach (var id in _relayed.Values.Where(e => (now - e.LastSeen).TotalSeconds > forget && (now - e.ReceivedAt).TotalSeconds > forget).Select(e => e.Id).ToList())
+                _relayed.Remove(id);
             return old.Count;
         }
     }
@@ -166,6 +256,7 @@ public sealed class ServerRegistry
     {
         Id = e.Id, Data = e.Data, Endpoint = e.Endpoint, FirstSeen = e.FirstSeen, LastSeen = e.LastSeen, RemoteAddress = e.RemoteAddress,
         Heartbeats = e.Heartbeats, Verified = e.Verified, VerifiedAt = e.VerifiedAt, VerifyAttemptAt = e.VerifyAttemptAt, VerifyError = e.VerifyError,
+        RelayedBy = e.RelayedBy, ReceivedAt = e.ReceivedAt,
     };
 
     public bool IsStale(Entry e) => IsStale(e, _clock.UtcNow, _opt());
@@ -188,7 +279,17 @@ public sealed class ServerRegistry
         var o = _opt();
         var now = _clock.UtcNow;
         IEnumerable<Entry> rows;
-        lock (_gate) rows = _entries.Values.Where(e => e.Data.Listed && !IsStale(e, now, o) && keyEnabled(e.Id)).Select(Clone).ToList();
+        lock (_gate)
+        {
+            var own = _entries.Values.Where(e => e.Data.Listed && !IsStale(e, now, o) && keyEnabled(e.Id)).Select(Clone).ToList();
+            // [fed-release] peers' servers this master doesn't have itself (own registration wins, by endpoint)
+            if (o.RelayPeerLists)
+            {
+                var have = own.Select(e => e.Endpoint).ToHashSet(StringComparer.Ordinal);
+                own.AddRange(_relayed.Values.Where(e => RelayAlive(e, now, o) && have.Add(e.Endpoint)).Select(Clone));
+            }
+            rows = own;
+        }
         if (o.RequireVerified || f.VerifiedOnly) rows = rows.Where(e => e.Verified);
         if (!string.IsNullOrWhiteSpace(f.Region)) rows = rows.Where(e => e.Data.Region.Equals(f.Region.Trim(), StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(f.RegionCode)) { var rc = RegionCodes.Clean(f.RegionCode); rows = rows.Where(e => rc.Length > 0 && e.Data.RegionCode == rc); }
@@ -223,5 +324,13 @@ public sealed class ServerRegistry
         RegionCode = RegionCodes.Clean(e.Data.RegionCode),
         Caps = FedCaps.Clean(e.Data.Caps),
         Hub = e.Data.Hub?.Cleaned(),
+        RelayedBy = e.RelayedBy,
     };
+
+    /// <summary>[fed-release] A relayed row by id (for GET /api/v1/servers/{id}), when alive.</summary>
+    public Entry? FindRelayed(string id)
+    {
+        var o = _opt();
+        lock (_gate) return o.RelayPeerLists && _relayed.TryGetValue(id, out var e) && RelayAlive(e, _clock.UtcNow, o) ? Clone(e) : null;
+    }
 }

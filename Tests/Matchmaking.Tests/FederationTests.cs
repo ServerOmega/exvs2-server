@@ -24,6 +24,8 @@ public sealed class FedSwitchboard
     public readonly Dictionary<string, int> LoseReplies = new();
     /// <summary>Replace reply bodies (forgery test).</summary>
     public Func<string, byte[], byte[]>? TamperReply;
+    /// <summary>[2026-11-26 peer refresh] Rewrite request and reply headers (unsigned hint tests).</summary>
+    public Func<IReadOnlyDictionary<string, string>, IReadOnlyDictionary<string, string>>? TamperHeaders;
     public int Requests;
 
     public IFedTransport For(string fromUrl) => new Link(this, fromUrl);
@@ -43,7 +45,9 @@ public sealed class FedSwitchboard
             }
             if (lat * 2 > timeoutMs) { await Task.Delay(timeoutMs, ct); throw new TaskCanceledException("timeout"); }
             if (lat > 0) await Task.Delay(lat, ct);
+            if (_b.TamperHeaders != null) headers = _b.TamperHeaders(headers);
             var r = await target.HandleAsync(method, path, headers, body, ct);
+            if (_b.TamperHeaders != null) r = r with { Headers = new Dictionary<string, string>(_b.TamperHeaders(r.Headers)) };
             lock (_b.LoseReplies)
                 if (_b.LoseReplies.TryGetValue(path, out var n) && n > 0) { _b.LoseReplies[path] = n - 1; throw new HttpRequestException("reply lost"); }
             if (_b.Down.Contains(baseUrl)) throw new HttpRequestException("died while answering");
@@ -483,12 +487,27 @@ public class FederationTests
     [Fact]
     public async Task NeverWidenStaysApart()
     {
+        // [2026-11-22 batch] only "Wired only, no Wi-Fi ever" (strictWired) keeps the type; never widen alone does not
         var (w, la, fr) = Two();
-        var a = w.Enter(la, OneOnOne, Wired(pref: ConnPref.WiredOnly, noWiden: true));
+        var a = w.Enter(la, OneOnOne, Wired(pref: ConnPref.WiredOnly, noWiden: true) with { StrictWired = true });
         var b = w.Enter(fr, OneOnOne, Wifi());
         w.Offset += 300;
         await w.Pump(3);
         Assert.Null(w.Room(la, a.Node));
+    }
+
+    [Fact]
+    public async Task WiredFirst_WithNeverWiden_StillOpensUpToWifi_AcrossServers()
+    {
+        // [2026-11-22 batch] "Wired first" + never widen: the type widens on schedule, bars / region stay
+        var (w, la, fr) = Two();
+        var a = w.Enter(la, OneOnOne, Wired(pref: ConnPref.WiredOnly, noWiden: true));
+        var b = w.Enter(fr, OneOnOne, Wifi());
+        await w.Pump(2);
+        Assert.Null(w.Room(la, a.Node));            // not before the widening time
+        w.Offset += 300;
+        await w.Pump(3);
+        Assert.NotNull(w.Room(la, a.Node));
     }
 
     [Fact]
@@ -749,7 +768,7 @@ public class FederationTests
     }
 
     [Fact]
-    public void DescriptorRollbackRefused_AndUnpinnedIgnored()
+    public void DescriptorDowngradeRefused_AndUnpinnedIgnored()
     {
         var w = new FedWorld();
         var la = w.Add("la", 101); var fr = w.Add("fr", 202);
@@ -944,5 +963,83 @@ public class FederationTests
         var mm = new Matchmaker();
         Assert.Equal(5, mm.PairBars(80)); Assert.Equal(4, mm.PairBars(81)); Assert.Equal(3, mm.PairBars(190));
         Assert.Equal(2, mm.PairBars(400)); Assert.Equal(1, mm.PairBars(401)); Assert.Equal(0, mm.PairBars(null));
+    }
+
+    // ---------------- CrossWorldTeamRooms over XMATCH (class-team 14 + class-solo 13) ----------------
+
+    private const uint ClassSolo = 13, ClassTeam = 14;
+
+    private static void EnableCrossWorld(Matchmaker mm)
+    {
+        mm.NoCpuPartner = true;
+        mm.CrossWorldTeamRooms = true;
+    }
+
+    private static (FedWorld W, FedServer La, FedServer Fr) TwoCross(double crossAfter = 15)
+    {
+        var w = new FedWorld();
+        var la = w.Add("la", 101, crossAfter: crossAfter, mmTweak: EnableCrossWorld);
+        var fr = w.Add("fr", 202, crossAfter: crossAfter, mmTweak: EnableCrossWorld);
+        w.Start();
+        return (w, la, fr);
+    }
+
+    [Fact]
+    public async Task CrossWorld_PairOnA_OneLocalSolo_OneRemoteSolo_MakesFour()
+    {
+        // 2026-11-21 18:25 PT: winning duo + one loser on Taipei, the other loser on Paris. Local CrossWorld
+        // needed exactly two local solos, so it never made the room. XMATCH must count the remote solo.
+        var (w, tw, fr) = TwoCross();
+        var team = w.Enter(tw, ClassTeam, Wired(), team: true, partnerConn: Wired());
+        var localSolo = w.Enter(tw, ClassSolo, Wired());
+        var remoteSolo = w.Enter(fr, ClassSolo, Wired());
+        await w.Pump(4);
+        var rt = w.Room(tw, team.Node);
+        Assert.NotNull(rt);
+        Assert.Equal(4, rt!.Humans);
+        Assert.Equal(rt.RoomId, w.Room(tw, localSolo.Node)!.RoomId);
+        Assert.Equal(rt.RoomId, w.Room(fr, remoteSolo.Node)!.RoomId);
+        var teamNodes = new HashSet<uint> { team.Node, team.E.Groups[0].Client.NodeId };
+        Assert.All(rt.Clients.Where(c => teamNodes.Contains(c.Client.NodeId)), c => Assert.Equal(0u, c.GroupId));
+        Assert.All(rt.Clients.Where(c => !teamNodes.Contains(c.Client.NodeId)), c => Assert.Equal(1u, c.GroupId));
+        Assert.Contains(tw.Log, l => l.Contains("XMATCH") && l.Contains("cross-world"));
+    }
+
+    [Fact]
+    public async Task CrossWorld_PairOnA_SolosOnBAndC_MakesFour()
+    {
+        var w = new FedWorld();
+        var a = w.Add("la", 101, mmTweak: EnableCrossWorld);
+        var b = w.Add("fr", 202, mmTweak: EnableCrossWorld);
+        var c = w.Add("tw", 303, mmTweak: EnableCrossWorld);
+        w.Start();
+        var team = w.Enter(a, ClassTeam, Wired(), team: true, partnerConn: Wired());
+        var s1 = w.Enter(b, ClassSolo, Wired());
+        var s2 = w.Enter(c, ClassSolo, Wired());
+        await w.Pump(5);
+        var rt = w.Room(a, team.Node);
+        Assert.NotNull(rt);
+        Assert.Equal(4, rt!.Humans);
+        Assert.Equal(rt.RoomId, w.Room(b, s1.Node)!.RoomId);
+        Assert.Equal(rt.RoomId, w.Room(c, s2.Node)!.RoomId);
+        var teamNodes = new HashSet<uint> { team.Node, team.E.Groups[0].Client.NodeId };
+        Assert.All(rt.Clients.Where(c => teamNodes.Contains(c.Client.NodeId)), c => Assert.Equal(0u, c.GroupId));
+        Assert.All(rt.Clients.Where(c => c.Client.NodeId == s1.Node || c.Client.NodeId == s2.Node), c => Assert.Equal(1u, c.GroupId));
+    }
+
+    [Fact]
+    public async Task CrossWorld_Off_TeamAndRemoteSolosDoNotMerge()
+    {
+        var (w, tw, fr) = Two();   // default: CrossWorldTeamRooms off
+        tw.Mm.NoCpuPartner = true;
+        fr.Mm.NoCpuPartner = true;
+        var team = w.Enter(tw, ClassTeam, Wired(), team: true, partnerConn: Wired());
+        var s1 = w.Enter(fr, ClassSolo, Wired());
+        var s2 = w.Enter(fr, ClassSolo, Wired());
+        await w.Pump(4);
+        Assert.Null(w.Room(tw, team.Node));
+        Assert.Null(w.Room(fr, s1.Node));
+        Assert.DoesNotContain(tw.Log, l => l.Contains("cross-world"));
+        Assert.DoesNotContain(fr.Log, l => l.Contains("cross-world"));
     }
 }

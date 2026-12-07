@@ -60,6 +60,9 @@ public class CardServerConfig
     /// <summary>[exvs2-lobbies 2026-11-20] Optional connection filter (wired / Wi-Fi) with server-side link probes.</summary>
     public ConnectionFilterConfigurations ConnectionFilter { get; set; } = new();
 
+    /// <summary>[2026-12-05] Only put cabs running the same hook DLL build in one room (off by default).</summary>
+    public HookLockConfigurations HookLock { get; set; } = new();
+
     // exvs2-lobbies: structured match events (JSON lines, background writer), 2026-11-17
     public StructuredLogConfigurations StructuredLog { get; set; } = new();
 
@@ -71,6 +74,9 @@ public class CardServerConfig
 
     /// <summary>[exvs2-lobbies 2026-11-20 federation F2/F3] Signed peering and cross-server shared queues (off by default).</summary>
     public FederationConfigurations Federation { get; set; } = new();
+
+    /// <summary>[2026-12-06 netcode active] Refuse cards whose cab runs a modified exe or has no netcode (ONLINE_MATCHMAKING.md "Netcode active check").</summary>
+    public NetcodeCheckConfigurations NetcodeCheck { get; set; } = new();
 
     /// <summary>[exvs2-lobbies 2026-11-19] The relay hub's LM catalog (lms.json) and, optionally, the hub process (docs/LM-HUB.md).</summary>
     public LmHubConfigurations LmHub { get; set; } = new();

@@ -34,6 +34,10 @@
             @* exvs2-lobbies 2026-11-19: this server's version (semver + commit) *@
             <MudText Typo="Typo.caption" Class="px-4 py-2 mud-text-secondary">@localizer["ver_server"] @Operator.Status.ServerVersion</MudText>
         }
+        @* CC BY 4.0 required attribution for Auto region (DB-IP Country Lite). Phrase is not translated. *@
+        <MudText Typo="Typo.caption" Class="px-4 pb-3 mud-text-secondary">
+            <MudLink Href="https://db-ip.com" Target="_blank" Typo="Typo.caption">IP Geolocation by DB-IP</MudLink>
+        </MudText>
     </MudDrawer>
     <MudMainContent>
         <MudContainer MaxWidth="MaxWidth.Large" Class="my-16 pt-16">
@@ -47,6 +51,9 @@
             }
             @Body
         </MudContainer>
+        <MudText Typo="Typo.caption" Class="px-4 pb-4 mud-text-secondary" Align="Align.Center">
+            <MudLink Href="https://db-ip.com" Target="_blank" Typo="Typo.caption">IP Geolocation by DB-IP</MudLink>
+        </MudText>
     </MudMainContent>
 </MudLayout>
 

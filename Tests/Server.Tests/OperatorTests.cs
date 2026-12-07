@@ -339,8 +339,9 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         var r = _svc.Save(new OperatorSettingsRequest { TagSecret = "  " + Secret + "  " }, true);
         Assert.True(r.Success, string.Join(" ", r.Messages));
         Assert.Equal(Secret, File_().OnlineTag.TagSecret);
+        Assert.Equal(Secret, _live.OnlineTag.TagSecret); // applied live; no restart
         Assert.True(r.Settings!.TagSecretSet);
-        Assert.Contains(OperatorSettingsService.RTagSecret, r.RestartNeeded);
+        Assert.DoesNotContain(OperatorSettingsService.RTagSecret, r.RestartNeeded);
         var json = JsonSerializer.Serialize(r) + JsonSerializer.Serialize(_svc.View(true)) + JsonSerializer.Serialize(_svc.Status(IPAddress.Loopback, null));
         Assert.DoesNotContain(Secret, json);
         Assert.DoesNotContain(Secret, string.Join("\n", _log.Lines));
@@ -350,6 +351,7 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         var c = _svc.Save(new OperatorSettingsRequest { ClearTagSecret = true }, true);
         Assert.True(c.Success);
         Assert.Equal("", File_().OnlineTag.TagSecret);
+        Assert.Equal("", _live.OnlineTag.TagSecret);
         Assert.False(c.Settings!.TagSecretSet);
         Assert.DoesNotContain(_svc.View(true).Servers, o => o.TagSecretSet);
     }
@@ -391,7 +393,7 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         var stored = _svc.Save(new OperatorSettingsRequest { TagSecretServerName = "TW", TagSecret = twSecret }, true);
         Assert.True(stored.Success, string.Join(" ", stored.Messages));
         Assert.Equal(laSecret, File_().OnlineTag.TagSecret);
-        // RestartNeeded lists saved-vs-startup, so the earlier LA secret still needs a restart; this write did not change the active secret.
+        Assert.Equal(laSecret, _live.OnlineTag.TagSecret); // storing a secret for TW does not change the live active secret
         var view = stored.Settings!;
         Assert.Contains(view.Servers, s => s.Name == "LA" && s.TagSecretSet);
         Assert.Contains(view.Servers, s => s.Name == "TW" && s.TagSecretSet);
@@ -403,7 +405,9 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.True(toTw.Success, string.Join(" ", toTw.Messages));
         Assert.Equal(twSecret, File_().OnlineTag.TagSecret);
         Assert.Equal("TW", toTw.Settings!.MatchServerName);
-        Assert.Contains(OperatorSettingsService.RTagSecret, toTw.RestartNeeded);
+        Assert.Contains(OperatorSettingsService.RMatchmaker, toTw.RestartNeeded);
+        Assert.DoesNotContain(OperatorSettingsService.RTagSecret, toTw.RestartNeeded);
+        Assert.Equal(twSecret, _live.OnlineTag.TagSecret);
         Assert.Contains("stored online tag secret", string.Join(" ", toTw.Messages));
         Assert.DoesNotContain(twSecret, JsonSerializer.Serialize(toTw));
 
@@ -515,7 +519,8 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.False(_svc.Save(new OperatorSettingsRequest { ConnFilter = new OperatorConnFilterSettings { Rtt5Ms = 90 } }, true).Success);
         var ok = _svc.Save(new OperatorSettingsRequest
         {
-            ConnFilter = new OperatorConnFilterSettings { Enabled = true, BarsFilterEnabled = true, WidenSteps = new() { 45, 90, 150 }, MaxPairRttMs = 220 },
+            ConnFilter = new OperatorConnFilterSettings { Enabled = true, BarsFilterEnabled = true, WidenSteps = new() { 45, 90, 150 }, MaxPairRttMs = 220,
+                PingTiebreak = false, PingTiebreakBucketMs = 30, PingTiebreakMaxWaitSeconds = 45 },
         }, true);
         Assert.True(ok.Success);
         Assert.Contains(OperatorSettingsService.RConnFilter, ok.RestartNeeded);
@@ -524,6 +529,7 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.True(f.ConnectionFilter.Bars.FilterEnabled);
         Assert.Equal(new double[] { 45, 90, 150 }, f.ConnectionFilter.Steps());
         Assert.Equal(220, f.ConnectionFilter.MaxPairRttMs);
+        Assert.Equal((false, 30.0, 45.0), (f.ConnectionFilter.PingTiebreak, f.ConnectionFilter.PingTiebreakBucketMs, f.ConnectionFilter.PingTiebreakMaxWaitSeconds));
         // empty = never widen (saved as [0], not the default)
         Assert.True(_svc.Save(new OperatorSettingsRequest { ConnFilter = new OperatorConnFilterSettings { Enabled = true, WidenSteps = new() } }, true).Success);
         Assert.Empty(File_().ConnectionFilter.Steps());
@@ -595,6 +601,95 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.Equal(new[] { "name", "images" }, ws.StepsDone);
         Assert.Equal("One", File_().ServerName);
     }
+
+    [Fact]
+    public void NewSharedSecret_Is32BytesUrlSafeBase64_AndUnique()
+    {
+        var secrets = Enumerable.Range(0, 40).Select(_ => OperatorSettingsService.NewSharedSecret()).ToList();
+        Assert.Equal(secrets.Count, secrets.Distinct().Count());
+        foreach (var s in secrets)
+        {
+            Assert.Matches("^[A-Za-z0-9_-]+$", s);
+            Assert.InRange(s.Length, 43, 44); // 32 bytes, no padding
+            var padded = s + new string('=', (4 - s.Length % 4) % 4);
+            var bytes = Convert.FromBase64String(padded.Replace('-', '+').Replace('_', '/'));
+            Assert.True(bytes.Length >= 32, s);
+        }
+    }
+
+    [Fact]
+    public void GenerateTagSecret_WritesLiveSecretOnce_NeverLogsIt()
+    {
+        Assert.True(_svc.View(true).CanGenerateTagSecret);
+        var outbound = new OutboundTagSecret();
+        var http = new HttpClient();
+        outbound.Track(http);
+        var svc = NewService(outbound);
+        var r = svc.GenerateTagSecret(true);
+        Assert.True(r.Success, string.Join(" ", r.Messages));
+        var secret = r.TagSecret!;
+        Assert.False(string.IsNullOrEmpty(secret));
+        Assert.Matches("^[A-Za-z0-9_-]+$", secret);
+        Assert.True(secret.Length >= 43);
+        Assert.Equal(secret, File_().OnlineTag.TagSecret);
+        Assert.Equal(secret, _live.OnlineTag.TagSecret);
+        Assert.True(r.Settings!.TagSecretSet);
+        Assert.True(r.Settings.CanGenerateTagSecret);
+        Assert.Empty(r.RestartNeeded);
+        Assert.Contains("Online tag secret", r.Applied);
+        Assert.Equal(secret, http.DefaultRequestHeaders.GetValues("X-Tag-Secret").Single());
+
+        // The value is only in TagSecret; Settings, messages and logs never include it.
+        r.TagSecret = null;
+        var json = JsonSerializer.Serialize(r) + JsonSerializer.Serialize(svc.View(true)) + JsonSerializer.Serialize(svc.Status(IPAddress.Loopback, null));
+        Assert.DoesNotContain(secret, json);
+        Assert.DoesNotContain(secret, string.Join("\n", _log.Lines));
+
+        // A second generate replaces it; the old one stops working in the live config.
+        var r2 = svc.GenerateTagSecret(true);
+        Assert.True(r2.Success);
+        Assert.NotEqual(secret, r2.TagSecret);
+        Assert.Equal(r2.TagSecret, _live.OnlineTag.TagSecret);
+        Assert.Equal(r2.TagSecret, File_().OnlineTag.TagSecret);
+        Assert.DoesNotContain(secret, File_().OnlineTag.TagSecrets?.Select(e => e.Secret) ?? Array.Empty<string>());
+    }
+
+    [Fact]
+    public void GenerateTagSecret_RefusesEnvironmentVariable_AndLeavesFileUnchanged()
+    {
+        var before = File_().OnlineTag.TagSecret ?? "";
+        _svc.TagSecretEnvReader = _ => "env-secret-value-not-written";
+        Assert.False(_svc.View(true).CanGenerateTagSecret);
+        var r = _svc.GenerateTagSecret(true);
+        Assert.False(r.Success);
+        Assert.Equal("FromEnvironment", r.Status);
+        Assert.Contains(OperatorSettingsService.TagSecretEnvVar, string.Join(" ", r.Messages));
+        Assert.Null(r.TagSecret);
+        Assert.Equal(before, File_().OnlineTag.TagSecret ?? "");
+        Assert.DoesNotContain("env-secret-value-not-written", string.Join("\n", _log.Lines));
+        Assert.DoesNotContain("env-secret-value-not-written", JsonSerializer.Serialize(r));
+    }
+
+    [Fact]
+    public void GenerateTagSecret_RefusesWhenUsingARemoteMatchmaker()
+    {
+        Assert.True(_svc.Save(new OperatorSettingsRequest { MatchUrl = "mm.example.org" }, true).Success);
+        Assert.False(_svc.View(true).CanGenerateTagSecret);
+        var before = File_().OnlineTag.TagSecret ?? "";
+        var r = _svc.GenerateTagSecret(true);
+        Assert.False(r.Success);
+        Assert.Equal("NotBuiltin", r.Status);
+        Assert.Null(r.TagSecret);
+        Assert.Equal(before, File_().OnlineTag.TagSecret ?? "");
+        Assert.Contains("paste it here", string.Join(" ", r.Messages), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private OperatorSettingsService NewService(OutboundTagSecret outbound)
+    {
+        var store = new ServerJsonStore(_path);
+        return new OperatorSettingsService(store, Options.Create(_live), _access, new NotBuiltImageLabeler(), _log, _browser, outbound);
+    }
+
 }
 
 public sealed class OperatorControllerTests : IDisposable
@@ -625,6 +720,7 @@ public sealed class OperatorControllerTests : IDisposable
     }
 
     private static int Code<T>(ActionResult<T> r) => r.Result is ObjectResult o ? o.StatusCode ?? 200 : 200;
+    private static T? Body<T>(ActionResult<T> r) where T : class => r.Value ?? (r.Result as ObjectResult)?.Value as T;
 
     [Fact]
     public async Task Lan_WithoutSession_IsRefusedEverywhere_PublicStatusHasNoValues()
@@ -636,6 +732,8 @@ public sealed class OperatorControllerTests : IDisposable
         Assert.Equal(403, Code(c.Servers(new OperatorServerListRequest { Op = "add", Name = "x", Url = "x.example.org" })));
         Assert.Equal(403, Code(c.Scan(new OperatorImagesRequest())));
         Assert.Equal(403, Code(await c.Label(default)));
+        Assert.Equal(403, Code(c.GenerateTagSecret()));
+        Assert.Null(Body<OperatorGenerateTagSecretResponse>(c.GenerateTagSecret())?.TagSecret);
         var st = c.Status().Value!;
         Assert.False(st.IsOperator);
         Assert.True(st.PasswordSet);
@@ -656,6 +754,28 @@ public sealed class OperatorControllerTests : IDisposable
         Assert.Equal("Wrong", Ctl("192.168.1.50").Login(new OperatorLoginRequest { Password = "nope" }).Value!.Status);
     }
 
+    [Fact]
+    public void GenerateTagSecret_IsOperatorOnly_ReturnsSecretOnceOnSuccess()
+    {
+        var denied = Ctl("192.168.1.50").GenerateTagSecret();
+        Assert.Equal(403, Code(denied));
+        var deniedBody = Body<OperatorGenerateTagSecretResponse>(denied);
+        Assert.NotNull(deniedBody);
+        Assert.False(deniedBody!.Success);
+        Assert.Equal("NotOperator", deniedBody.Status);
+        Assert.Null(deniedBody.TagSecret);
+
+        var ok = Ctl("127.0.0.1").GenerateTagSecret();
+        Assert.Equal(200, Code(ok));
+        var body = ok.Value ?? Body<OperatorGenerateTagSecretResponse>(ok);
+        Assert.NotNull(body);
+        Assert.True(body!.Success, string.Join(" ", body.Messages));
+        Assert.False(string.IsNullOrEmpty(body.TagSecret));
+        Assert.DoesNotContain(body.TagSecret!, JsonSerializer.Serialize(body.Settings));
+        Assert.True(body.Settings!.TagSecretSet);
+        Assert.Empty(body.RestartNeeded);
+    }
+
     /// <summary>Operators change server settings only: nothing here takes a card's access code or chip id, so an
     /// operator session can't be used to edit someone's card (card routes check the card's own access code).</summary>
     [Fact]
@@ -669,6 +789,23 @@ public sealed class OperatorControllerTests : IDisposable
             Assert.DoesNotContain(m.GetParameters(), p => p.ParameterType.Namespace?.Contains("Card", StringComparison.Ordinal) == true);
         var route = (RouteAttribute)typeof(OperatorController).GetCustomAttributes(typeof(RouteAttribute), false).Single();
         Assert.Equal("ui/operator", route.Template);
+    }
+}
+
+public class OutboundTagSecretTests
+{
+    [Fact]
+    public void Apply_UpdatesTrackedClients_AndCanClear()
+    {
+        var http = new HttpClient();
+        var o = new OutboundTagSecret();
+        o.Track(http);
+        o.Apply("first-secret-value");
+        Assert.Equal("first-secret-value", http.DefaultRequestHeaders.GetValues("X-Tag-Secret").Single());
+        o.Apply("second-secret-value");
+        Assert.Equal("second-secret-value", http.DefaultRequestHeaders.GetValues("X-Tag-Secret").Single());
+        o.Apply("");
+        Assert.False(http.DefaultRequestHeaders.Contains("X-Tag-Secret"));
     }
 }
 

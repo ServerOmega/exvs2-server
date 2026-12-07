@@ -33,6 +33,18 @@ public static class PilotId
     public static bool IsRemote(uint wire) =>
         ServerId > 0 && ServerOf(wire) != 0 && ServerOf(wire) != ServerId;
 
+    /// <summary>
+    /// [2026-11-22 bug hunt] A partner id typed in the WebUI: the local user id (card id), or this server's pilot id
+    /// (shown on the same panel, and in game). Another server's pilot id names no local card (0).
+    /// </summary>
+    public static int LocalCardIdFromInput(uint typed) => LocalCardIdFromInput(typed, ServerId);
+
+    public static int LocalCardIdFromInput(uint typed, int serverId)
+    {
+        if (serverId <= 0 || typed < Block) return typed > int.MaxValue ? 0 : (int)typed;
+        return typed / (uint)Block == (uint)serverId ? (int)(typed % (uint)Block) : 0;
+    }
+
     public static void SetServerId(int serverId)
     {
         if (serverId < 0 || serverId > MaxServerId)

@@ -20,13 +20,23 @@ public readonly record struct PlayerConn(LinkKind Kind, ConnPref Pref)
     public int MinBars { get; init; }
     /// <summary>[2026-11-20 quality] Median RTT to this matchmaker (null = not measured).</summary>
     public double? RttMs { get; init; }
-    /// <summary>[2026-11-20 quality] The player keeps their filter however long they search.</summary>
+    /// <summary>[2026-11-20 quality] "Never widen my search": the player keeps their bars and region filters however
+    /// long they search. [2026-11-22 batch] It no longer freezes the connection type: "Wired first" still opens up to
+    /// Wi-Fi on the normal schedule; only <see cref="StrictWired"/> keeps wired-only for good.</summary>
     public bool NoWiden { get; init; }
+    /// <summary>[2026-11-22] "Wired only, no Wi-Fi ever": a Wired only filter that never widens (the bars and region
+    /// filters still widen as usual unless <see cref="NoWiden"/>).</summary>
+    public bool StrictWired { get; init; }
     /// <summary>[2026-11-20 player region] The region this side matches as (player's pick, else the server's); null =
     /// None / not set / a team of mixed regions, which counts as "any".</summary>
     public string? Region { get; init; }
     /// <summary>[2026-11-20 player region] "Same region only" (after widening).</summary>
     public bool SameRegion { get; init; }
+    /// <summary>[2026-11-22] The word players see when it differs from <see cref="Kind"/> (null = same as Kind). See
+    /// <see cref="ConnectionFilter.Shown"/>.</summary>
+    public LinkKind? ShownKind { get; init; }
+    /// <summary>[2026-11-22] The word shown on the player list / room view (not what the filter matches on).</summary>
+    public LinkKind Shown => ShownKind ?? Kind;
 }
 
 /// <summary>
@@ -92,9 +102,20 @@ public static class ConnectionFilter
     }
 
     /// <summary>
+    /// [2026-11-22] The word shown to players. The badge says what the player's Client detected from the adapter its
+    /// game traffic goes out of; this server's probes can only take "wired" down to unknown when they measure a
+    /// wireless-like link. While the probes have no verdict yet (none / still checking) a reported "wired" is shown
+    /// as wired: the filter still waits for the verdict when RequireVerifiedWired is on (see <see cref="Effective"/>),
+    /// but the list no longer shows a real wired player as Unknown for the first 10+ s or while probes can't run.
+    /// </summary>
+    public static LinkKind Shown(LinkKind reported, ProbeVerdict verdict) =>
+        reported == LinkKind.Wired && verdict == ProbeVerdict.WirelessLike ? LinkKind.Unknown : reported;
+
+    /// <summary>
     /// A unit (team) as one side: its worst human's kind, bars and RTT and its strictest human's filters. Each member's
-    /// filter is first loosened by <paramref name="widenLevel"/> (unless that member chose "never widen"), so a team
-    /// widens together. An unmeasured member makes the team's bars 0 and RTT unknown.
+    /// filter is first loosened by <paramref name="widenLevel"/>, so a team widens together. [2026-11-22 batch] "Never
+    /// widen" keeps a member's bars and region filters; the connection type widens for everyone except a member with
+    /// "Wired only, no Wi-Fi ever" (StrictWired). An unmeasured member makes the team's bars 0 and RTT unknown.
     /// </summary>
     public static PlayerConn Combine(IEnumerable<PlayerConn> members, int widenLevel = 0, int steps = 0)
     {
@@ -113,7 +134,9 @@ public static class ConnectionFilter
             if (m.SameRegion && (m.NoWiden || widenLevel <= 0)) same = true;
             any = true;
             if (m.Kind < kind) kind = m.Kind;
-            var (p, mb) = Widen(m.Pref, m.MinBars, m.NoWiden ? 0 : widenLevel, steps);
+            var p = WidenPref(m.Pref, widenLevel, steps);                                      // [2026-11-22 batch] type: always on schedule
+            var mb = Widen(ConnPref.Anyone, m.MinBars, m.NoWiden ? 0 : widenLevel, steps).MinBars;   // bars: frozen by never widen
+            if (m.StrictWired && m.Pref == ConnPref.WiredOnly) p = ConnPref.WiredOnly;   // [2026-11-22] never widens
             if (p > pref) pref = p;
             if (mb > minBars) minBars = mb;
             if (m.Bars < bars) bars = m.Bars;
@@ -132,6 +155,9 @@ public static class ConnectionFilter
         var b = minBars <= 0 ? 0 : Math.Max(1, minBars - level);
         return (p, b == 1 ? 0 : b);
     }
+
+    /// <summary>[2026-11-22 batch] The connection-type filter after <paramref name="level"/> steps (ignores never widen).</summary>
+    public static ConnPref WidenPref(ConnPref pref, int level, int steps) => Widen(pref, 0, level, steps).Pref;
 
     /// <summary>Widening steps passed after <paramref name="waited"/> seconds of searching.</summary>
     public static int WidenLevel(double waited, IReadOnlyList<double>? steps)

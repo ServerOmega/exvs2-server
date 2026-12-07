@@ -251,7 +251,8 @@ public class PairKeepSearchingTests
         mm.Check(a, 103);
         mm.Check(a, 118);   // 15 s gap, like the pair leader's second poll
         Assert.Contains(log, l => l.Contains("PAIR-SEARCH check") && l.Contains("since-last=15s") && l.Contains("poll-gap=15s"));
-        mm.Cancel(a, 119, applyId: 1);
+        mm.Check(a, 130);
+        mm.Cancel(a, 131, applyId: 1);   // past TeamUpCancelGraceSeconds (30): a real cancel
         Assert.Contains(log, l => l.StartsWith("PAIR-SEARCH cancel") && l.Contains("answer=CANCEL"));
         Assert.Contains(log, l => l.StartsWith("PAIR-SEARCH end") && l.Contains("cancelled by node"));
     }
@@ -280,11 +281,11 @@ public class PairKeepSearchingTests
         Assert.NotNull(ctx);
         Assert.Contains("waiting", ctx);
         Assert.Contains(a.ToString(), ctx);
-        mm.Cancel(a, 25, applyId: 1);
-        var ended = mm.PairSearchContext(a, 26);
+        mm.Cancel(a, 41, applyId: 1);   // 31 s after entry: past TeamUpCancelGraceSeconds
+        var ended = mm.PairSearchContext(a, 42);
         Assert.NotNull(ended);
         Assert.Contains("ended", ended);
-        Assert.Null(mm.PairSearchContext(a, 26 + 200));   // remember window over
+        Assert.Null(mm.PairSearchContext(a, 42 + 200));   // remember window over
         Assert.Null(mm.PairSearchContext(99999, 26));
     }
 
