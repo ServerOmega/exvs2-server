@@ -270,6 +270,23 @@ history every other solo rematch formed 39 s or more after the first re-entry an
   `ROOM-SUMMARY room=N .. spread=Ns ends: node:reason@+Ns(fetch ..) ..` (earliest first). A cab that comes back ~100 s
   after its match while the others come back ~180 s+ or never is the one that dropped. The MMS protocol carries no
   UDPHP / RTT result (that goes to the card server's CheckCommunication), so these lines are what the matchmaker sees.
+* **Repeat-failure bench** (2026-12-07) - `OnlineMatching.BenchSeconds` (default **600**, 0 = off), `BenchStrikes` (**3**),
+  `BenchWindowSeconds` (**1800**), `RoomFailSeconds` (**60**, 0 = off), `LogRoomFailNet` (default on).
+  One cab that cannot reach its peers breaks every room it is put in, and the other players lose ~35 s each time and meet it
+  again. A room is *failed* when two of its local humans re-enter within `RoomFailSeconds` of the match. Every local human of a
+  failed room extends its own run of failed rooms; a room it plays through, or `BenchWindowSeconds` without a new failure, ends the
+  run. The matchmaker cannot see which link broke, so a run alone is not blame: a cab is benched only when its run is at least
+  `BenchStrikes` AND strictly longer than every other local human's run in that room, or when it is the only local human that
+  never fetched the room. The same four players failing again and again (equal runs) bench nobody until their histories differ.
+  A benched cab is held out of matching for `BenchSeconds` like a quarantined cab: it stays in waiting practice (no error in the
+  game), is never put in a room, a CPU-filled room or a federated offer, and a paired team waits with it. Federation: only local
+  humans are judged, and a room with a single local human is never judged (the culprit could be the remote cab; same as the
+  rematch cooldown). Log lines (IPs masked): `BENCH add cab=.. node=.. ip=a.b.x.x room=N <world>: 3 failed rooms in a row ..`,
+  `BENCH hold cab=.. node=.. answer=WAIT left=Ns`, `BENCH release cab=.. node=.. reason=expired after 600s`.
+  `LogRoomFailNet`: one `ROOM-FAIL room=N <world> humans=n first re-entry +Ns after the match: [node=.. cab=.. game-port=48010
+  stun-port=48010 kept|remapped|missing nat=a/b portmap=<state>[/UPnP|PCP|NAT-PMP] router-port=<n>|closed|no-entry
+  same-as-stun|differs-from-stun fetched|never-fetched] ..` per failed room: the game port, the port STUN saw, and what the
+  Client's presence `portMap` said (state words and port numbers only; logging only, it never changes matching).
 
 ## SoftWait and full 4-human rooms (v12, 2026-11-15)
 `SoftAttributeWaitSeconds` (default 15) still keeps different Mix veteran flags / free-battle win-rate buckets apart at first, so a same-flag 4-human room can still form if more players arrive. A complete 4-human room no longer waits for SoftWait: if a same-flag 4 is not already waiting, a mixed 4 (for example a Teamplay duo + 2 solos with different veteran flags) starts immediately. SoftWait still applies to short-handed rooms (when `NoCpuPartner` is off). Tested 2026-11-15 03:13 PT: a duo + 2 solos used to wait ~14–16 s; they now match at once. 5 new tests (150 total).

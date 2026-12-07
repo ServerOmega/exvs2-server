@@ -141,6 +141,8 @@ public sealed partial class Matchmaker
         public bool PairHoldLogged;
         /// <summary>QUARANTINE hold line already logged for this unit.</summary>
         public bool QuarantineHoldLogged;
+        /// <summary>[repeat-failure bench] BENCH hold line already logged for this unit.</summary>
+        public bool BenchHoldLogged;
         /// <summary>
         /// TeamUpCancelGrace: an early CancelMatching was ignored; keep this unit queued (and accept a
         /// same-pair re-entry as a resume) until this time. 0 = not in grace.
@@ -933,6 +935,11 @@ public sealed partial class Matchmaker
         public required List<Client> Humans;
         public readonly Dictionary<uint, double> Fetched = new();
         public readonly Dictionary<uint, (double At, string Reason)> Ended = new();
+        /// <summary>[repeat-failure bench] node -> the card (am) id it entered with, for the ROOM-FAIL log only.</summary>
+        public readonly Dictionary<uint, uint> AmByNode = new();
+        /// <summary>[repeat-failure bench] re-entries within RoomFailSeconds; ROOM-FAIL logged; bench judgment done.</summary>
+        public int ShortEnds;
+        public bool FailLogged, FailJudged;
     }
     private readonly Dictionary<uint, RoomTrack> _rooms = new();
     /// <summary>Room ids that have been returned by at least one CheckMatching (independent of RoomEndLog).</summary>
@@ -1327,6 +1334,7 @@ public sealed partial class Matchmaker
             _queue.Add(t);
             EvQueueStart(t, sourceIp);
             ReleaseQuarantineIfNewNode(t, now);
+            NoteBenchedEntry(t, now);   // [2026-12-07 repeat-failure bench]
             if (IsQuarantinedUnit(t, now) && !t.QuarantineHoldLogged)
             {
                 t.QuarantineHoldLogged = true;
@@ -2145,6 +2153,12 @@ public sealed partial class Matchmaker
             Room = room, WorldName = u.WorldName,
             Humans = room.Clients.Where(rc => Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client)).Select(rc => rc.Client).ToList(),
         };
+        foreach (var rc in room.Clients)
+        {
+            if (!Unit.IsHuman(rc.Client) || room.IsForeign(rc.Client) || !_byNode.TryGetValue(rc.Client.NodeId, out var owner)) continue;
+            var ix = owner.Clients.FindIndex(c => c.NodeId == rc.Client.NodeId);
+            if (ix >= 0 && ix < owner.Players.Count) _rooms[room.RoomId].AmByNode[rc.Client.NodeId] = owner.Players[ix].BanapassportAmId;
+        }
         if (_rooms.Count > RoomTrackMax)
             foreach (var k in _rooms.OrderBy(kv => kv.Value.Room.At).Take(_rooms.Count - RoomTrackMax).Select(kv => kv.Key).ToList())
                 _rooms.Remove(k);
@@ -2232,6 +2246,7 @@ public sealed partial class Matchmaker
         if (!_rooms.TryGetValue(roomId, out var tr) || tr.Ended.ContainsKey(node)) return;
         if (!tr.Humans.Any(h => h.NodeId == node)) return;
         tr.Ended[node] = (now, reason);
+        BenchNoteEnd(tr, node, now, reason);   // [2026-12-07 repeat-failure bench]
         EvRoomEnd(roomId, tr.Humans.First(h => h.NodeId == node), now - tr.Room.At, tr.Fetched.ContainsKey(node), reason);
         var serial = tr.Humans.First(h => h.NodeId == node).PcbSerial;
         if (RoomEndLog)
@@ -2906,8 +2921,11 @@ public sealed partial class Matchmaker
         return now >= q.At;
     }
 
+    // [2026-12-07] a benched cab (repeat-failure bench) is held out exactly like a quarantined one: every matching path
+    // (local rooms, CPU rooms, cross-world, federated offers) already skips quarantined units
     private bool IsQuarantinedUnit(Unit t, double now) =>
-        QuarantineEnabled && t.Room == null && t.Humans.Any(c => IsQuarantined(c.NodeId, SerialOf(c), now));
+        (QuarantineEnabled && t.Room == null && t.Humans.Any(c => IsQuarantined(c.NodeId, SerialOf(c), now))) ||
+        IsBenchedUnit(t, now);
 
     private string QuarantineUntilText(uint node, string serial, double now)
     {
@@ -3244,6 +3262,7 @@ public sealed partial class Matchmaker
     {
         if (FedEnabled) FedSweep(now);
         ExpireQuarantine(now);
+        ExpireBench(now);   // [2026-12-07 repeat-failure bench]
         SweepRooms(now);
         CurSweep(now);
         EvSweep(now);

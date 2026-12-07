@@ -464,6 +464,16 @@ try
             NetcodeProfileOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().NetcodeOf(pilot,
                 System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
                 sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
+            // [2026-12-07] router port mapping from fresh presence: only for the room-failure log line
+            PortMapOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().PortMapOf(pilot,
+                System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
+                sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
+            // [2026-12-07] repeat-failure bench
+            BenchSeconds = mm.BenchSeconds,
+            BenchStrikes = mm.BenchStrikes,
+            BenchWindowSeconds = mm.BenchWindowSeconds,
+            RoomFailSeconds = mm.RoomFailSeconds,
+            LogRoomFailNet = mm.LogRoomFailNet,
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*
