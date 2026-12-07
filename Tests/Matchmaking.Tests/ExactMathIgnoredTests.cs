@@ -12,7 +12,7 @@ public class ExactMathIgnoredTests
     private const string On = NetcodeFingerprint.Pre7SharedExactMathOn;
     private const string Off = NetcodeFingerprint.Pre7SharedExactMathOff;
     private const string Pre6 = NetcodeFingerprint.Pre6Shared;
-    private const string Pre5Like = "n1-5555555555555555";    // pre.5's profile has different delay settings than pre.6/pre.7
+    private const string Pre5Like = "n1-5555555555555555";    // a made-up value standing for any other settings (not pre.5's real profile)
     private const string Edited = "n1-0123456789abcdef";
     private const uint OneOnOne = 20, Mix = 23, ClassSolo = 13, ClassTeam = 14;
 
@@ -107,7 +107,7 @@ public class ExactMathIgnoredTests
     [InlineData(Pre6, Pre6)]
     [InlineData(Edited, Edited)]
     [InlineData(null, null)]
-    public void IgnoringExactMath_MapsOnlyThePre7SharedValues(string? v, string? want) => Assert.Equal(want, NetcodeFingerprint.IgnoringExactMath(v));
+    public void IgnoringExactMath_MapsOnlyTheKnownSharedValues(string? v, string? want) => Assert.Equal(want, NetcodeFingerprint.IgnoringExactMath(v));
 
     [Fact]
     public void MixMatch_AllFourKindsTogether()

@@ -8,7 +8,7 @@ namespace Matchmaking.Tests;
 // malformed) value is compatible with everyone, so older Clients are never locked out. Fake entries only.
 public class NetcodeFingerprintMatchTests
 {
-    private const string A = "n1-aaf61b1ad1ca268f";
+    private const string A = "n1-5a5a5a5a5a5a5a5a";   // [2026-12-07] was n1-aaf61b1ad1ca268f, which is pre.5's shared profile and now compares as pre.6's
     private const string B = "n1-0123456789abcdef";
     private const uint OneOnOne = 20, Mix = 23, ClassSolo = 13;
 

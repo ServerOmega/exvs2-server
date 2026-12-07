@@ -36,14 +36,20 @@ public static class NetcodeFingerprint
     /// cab whose hook predates ExactMath).</summary>
     public const string Pre7SharedExactMathOff = "n1-24ca0601bb399b4e";
 
+    /// <summary>[2026-12-07 pre.5] Client 0.1.0-pre.5's shared netcode profile. Compared with pre.6/pre.7 it differs in three keys:
+    /// AgreedStartDelay (0 vs 1), PingProfileHigh.MaxInputDelay (9 vs 10) and PingProfileHigh.SmartDelayMargin (0 vs 1). Pre.5 had no
+    /// ExactMath, so it has only this one shared profile.</summary>
+    public const string Pre5Shared = "n1-aaf61b1ad1ca268f";
+
     /// <summary>
-    /// [2026-12-07 ExactMath] The value compared for matching: the ExactMath switch is ignored. A fingerprint is a hash, so this works
-    /// on the known values: both pre.7 shared profiles (ExactMath on or off) compare as the pre.6 shared profile, which is the same
-    /// settings without ExactMath. Every other value (and null) is returned unchanged.
+    /// [2026-12-07 ExactMath] The value compared for matching: the ExactMath switch is ignored, and Client 0.1.0-pre.5's shared profile
+    /// compares as pre.6's (so pre.5 players match everyone). A fingerprint is a hash, so this works on the known values: both pre.7
+    /// shared profiles (ExactMath on or off) and the pre.5 shared profile compare as the pre.6 shared profile. Every other value
+    /// (and null) is returned unchanged.
     /// </summary>
     public static string? IgnoringExactMath(string? v) => v switch
     {
-        Pre7SharedExactMathOn or Pre7SharedExactMathOff => Pre6Shared,
+        Pre7SharedExactMathOn or Pre7SharedExactMathOff or Pre5Shared => Pre6Shared,
         _ => v,
     };
 
