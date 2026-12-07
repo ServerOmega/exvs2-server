@@ -1696,7 +1696,7 @@ public sealed partial class Matchmaker
         foreach (var am in u.AmIds)
         {
             string? v;
-            try { v = NetcodeFingerprint.Clean(NetcodeProfileOf(am)); } catch (Exception) { v = null; }
+            try { v = NetcodeFingerprint.IgnoringExactMath(NetcodeFingerprint.Clean(NetcodeProfileOf(am))); } catch (Exception) { v = null; }   // [2026-12-07] ExactMath ignored
             if (v is not null) set.Add(v);
         }
         return set;
