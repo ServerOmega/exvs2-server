@@ -99,7 +99,7 @@ public class PlayerListTests
     }
 
     [Fact]
-    public void PresenceAddsNameAndBadgesAndHiddenPlayersAreOmitted()
+    public void PresenceAddsNameAndBadges_AndAHiddenFlagIsIgnored()
     {
         var mm = New();
         mm.Entry(Entry(23, am: 1000001), 0);
@@ -108,11 +108,12 @@ public class PlayerListTests
         store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Alice", Connection = "wired", Quality = "stable" }, 1);
         store.Upsert(new PresenceReport { PilotId = 1000002, Name = "Bob", Hidden = true, Connection = "wifi", Quality = "unstable" }, 1);
         var list = store.Build(mm.GetStatusCounts(2), mm.GetLiveCabinets(2), 2, 90, 200, "test", 5, DateTime.UtcNow);
-        Assert.Single(list.Players);
-        Assert.Equal("Alice", list.Players[0].Name);
-        Assert.Equal("wired", list.Players[0].Connection);
-        Assert.Equal("stable", list.Players[0].Quality);
-        Assert.DoesNotContain(list.Players, p => p.Name == "Bob");
+        Assert.Equal(2, list.Players.Count);
+        Assert.Equal("wired", list.Players.Single(p => p.Name == "Alice").Connection);
+        Assert.Equal("stable", list.Players.Single(p => p.Name == "Alice").Quality);
+        var bob = list.Players.Single(p => p.Name == "Bob");
+        Assert.Equal("wifi", bob.Connection);
+        Assert.Equal("unstable", bob.Quality);
         AssertPrivate(JsonSerializer.Serialize(list));
     }
 
@@ -230,7 +231,7 @@ public class PlayerListTests
     }
 
     [Fact]
-    public void InMatchCabinetsKeepTheirModeAndHiddenStillOmitsThem()
+    public void InMatchCabinetsKeepTheirMode_AndAHiddenFlagIsStillListed()
     {
         var mm = New();
         var es = Enumerable.Range(0, 4).Select(_ => Entry(23, am: 1000001 + _node)).ToList();
@@ -246,8 +247,9 @@ public class PlayerListTests
         var list = store.Build(mm.GetStatusCounts(2), mm.GetLiveCabinets(2), 2, 90, 200, "t", 5, DateTime.UtcNow);
         Assert.Equal(0, list.Searching);
         Assert.Equal(4, list.InMatch);
-        Assert.Equal(3, list.Players.Count); // one hidden
+        Assert.Equal(4, list.Players.Count);
         Assert.Contains(list.Players, p => p.Name == "Ann" && p.State == "inMatch");
+        Assert.Contains(list.Players, p => p.Name == "Bea" && p.State == "inMatch");
         Assert.Equal(2, list.Players.Count(p => p.Name is null && p.State == "inMatch"));
         AssertPrivate(JsonSerializer.Serialize(list));
     }
@@ -297,15 +299,19 @@ public class PlayerListTests
     }
 
     [Fact]
-    public void Flair_HiddenPlayersStayOmittedEntirely()
+    public void Flair_AHiddenFlagStillShowsNameAndFlair()
     {
         var store = new PlayerPresenceStore();
         store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Secret", Hidden = true, ClassId = 4, Grade = 1, FavMsId = 77, BadgeId = 5 }, 1);
         var mm = New();
         mm.Entry(Entry(13, am: 1000001, attr2: 4), 0);
         var list = store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow);
-        Assert.Empty(list.Players);
-        Assert.DoesNotContain("Secret", JsonSerializer.Serialize(list));
+        var r = Assert.Single(list.Players);
+        Assert.Equal("Secret", r.Name);
+        Assert.Equal(4u, r.ClassId);
+        Assert.Equal(1u, r.Grade);
+        Assert.Equal(77u, r.FavMsId);
+        Assert.Equal(5u, r.BadgeId);
     }
 
     [Fact]

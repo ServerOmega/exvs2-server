@@ -69,8 +69,9 @@ public class PresenceController : ControllerBase
             _log?.LogInformation("netcode-check: a player's Client reported exe={Exe} netcode={Net} (exe {Key}; was exe={ExeBefore} netcode={NetBefore}; client {Client})",
                 Word(report.ExeOk), Word(report.NetActive), NetcodeGate.Short(NetcodeGate.CleanKey(report.ExeKey)), Word(exeBefore), Word(netActBefore),
                 BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
-        // [2026-11-22 profiles] share on = store the (validated) summary; off or hidden = drop it now
-        _profiles?.Apply(report.PilotId, report.Hidden, report.ShareProfile, report.Profile, now);
+        // [2026-11-22 profiles] share on = store the (validated) summary; off = drop it now.
+        // [2026-12-07] The Client hide flag is ignored, so a hidden report no longer drops a shared profile.
+        _profiles?.Apply(report.PilotId, hidden: false, report.ShareProfile, report.Profile, now);
         var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);
         // [2026-12-06 netcode active] the verdict on what this report said: { state "ok" | "refused", reason, message }. A refused card is never
         // queued or matched; the Client can show the message as one plain line. Older Clients ignore the field.

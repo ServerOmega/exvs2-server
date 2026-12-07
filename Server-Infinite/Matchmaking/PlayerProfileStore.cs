@@ -98,13 +98,14 @@ public sealed class PlayerProfileStore
 
     /// <summary>
     /// Apply a presence report: share == false drops this pilot's profile; share == true with a valid profile stores it;
-    /// share null (older card servers) leaves things as they are. A hidden player never shares.
+    /// share null (older card servers) leaves things as they are. The hidden flag is ignored (the Client hide switch is retired).
     /// </summary>
     public void Apply(uint pilotId, bool hidden, bool? share, ProfileSummaryIn? profile, double now)
     {
+        _ = hidden;
         if (pilotId == 0) return;
         if (share is null && profile is null) { Touch(pilotId, now); return; }
-        if (hidden || share == false || profile is null) { Drop(pilotId); return; }
+        if (share == false || profile is null) { Drop(pilotId); return; }
         var key = CleanKey(profile.Key);
         if (key is null) { Drop(pilotId); return; }
         var clean = Clean(profile, key);

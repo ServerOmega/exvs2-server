@@ -10,6 +10,7 @@ public sealed class PresenceReport
 {
     public uint PilotId { get; set; }
     public string? Name { get; set; }
+    /// <summary>[2026-12-07] Accepted from older Clients but ignored: everyone shows on the player list.</summary>
     public bool Hidden { get; set; }
     /// <summary>wired / wifi / unknown.</summary>
     public string? Connection { get; set; }
@@ -273,7 +274,8 @@ public sealed class PlayerPresenceStore
             _gone.Remove(report.PilotId);
             var name = TagInviteStore.CleanName(report.Name);
             if (name.Length > 0) h.Name = name;
-            h.Hidden = report.Hidden;
+            // [2026-12-07] The Client hide switch is retired: everyone shows. Older Clients may still send hidden.
+            h.Hidden = false;
             h.Connection = NormBadge(report.Connection, "wired", "wifi", "unknown");
             h.Quality = NormBadge(report.Quality, "stable", "unstable", "unknown");
             var prevClass = h.ClassId;

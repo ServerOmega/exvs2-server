@@ -68,12 +68,12 @@ public class ProfileShareTests
     }
 
     [Fact]
-    public void HiddenPlayersNeverShare()
+    public void HiddenFlagDoesNotDropASharedProfile()
     {
         var s = new PlayerProfileStore();
         s.Apply(7, false, true, Sample(), 1);
         s.Apply(7, hidden: true, share: true, Sample(), 2);
-        Assert.Null(s.Get(Key, 3));
+        Assert.NotNull(s.Get(Key, 3));
     }
 
     [Fact]
