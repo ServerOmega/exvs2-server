@@ -258,6 +258,22 @@ public class OnlineMatchingConfigurations
     public bool LogRoomEnd { get; set; } = true;
     /// <summary>ROOM-END: a node with no re-entry or cancel this many seconds after its match is logged as timeout.</summary>
     public double RoomEndTimeoutSeconds { get; set; } = 900;
+    /// <summary>[2026-12-07 repeat-failure bench] A room that a cab leaves (re-entry) this many seconds or fewer after the match
+    /// counts as a failed room (the load phase never finished). 4-human rooms that play last minutes; the failures seen on
+    /// Taipei ended 33-45 s after the match. Also the cut-off for the ROOM-FAIL line. 0 = off.</summary>
+    public double RoomFailSeconds { get; set; } = 60;
+    /// <summary>[2026-12-07 repeat-failure bench] Seconds a cab that keeps breaking rooms is held out of matching (it stays in
+    /// waiting practice, no error in the game, no CPU fill; a paired team waits with it). 0 = off.</summary>
+    public double BenchSeconds { get; set; } = 600;
+    /// <summary>[2026-12-07 repeat-failure bench] Failed rooms in a row (see <see cref="RoomFailSeconds"/>) before a cab can be
+    /// benched. Only the cab that is clearly the common factor is benched: the other members of a broken room are not.</summary>
+    public int BenchStrikes { get; set; } = 3;
+    /// <summary>[2026-12-07 repeat-failure bench] A cab's run of failed rooms is forgotten when its last failure is older than
+    /// this many seconds. A room it plays through (longer than <see cref="RoomFailSeconds"/>) also ends its run.</summary>
+    public double BenchWindowSeconds { get; set; } = 1800;
+    /// <summary>[2026-12-07] Log one ROOM-FAIL line per failed room with each local cab's game port, the STUN-observed port and
+    /// the Client's router port mapping (state words and port numbers only; no IPs). Logging only.</summary>
+    public bool LogRoomFailNet { get; set; } = true;
     /// <summary>Seconds during which a "soft" mode attribute (win-rate bucket, veteran flag) must match.</summary>
     public double SoftAttributeWaitSeconds { get; set; } = 15;
     /// <summary>Seconds without a CheckMatching poll before a waiting cabinet is dropped (no ghost matches).</summary>

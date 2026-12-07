@@ -74,7 +74,46 @@ public sealed class PresenceReport
     public string? CardDllKey { get; set; }
     /// <summary>[2026-12-05 hook lock] Optional: SHA-256 of lmgrw.dll (LM library) at the cab this card is in.</summary>
     public string? LmDllKey { get; set; }
+    /// <summary>[2026-12-07] Optional: whether the Client's router port mapping (UPnP / PCP / NAT-PMP) opened the cabs' game ports.
+    /// Words and port numbers only, never an address. Used for the room-failure log line only; it never changes matching.</summary>
+    public PortMapIn? PortMap { get; set; }
 }
+
+/// <summary>[2026-12-07] The Client's router port mapping result as sent in presence (see <see cref="PortMapInfo"/> for the cleaned form).</summary>
+public sealed class PortMapIn
+{
+    public string? State { get; set; }
+    public string? Via { get; set; }
+    public List<PortMapPortIn>? Ports { get; set; }
+}
+
+/// <summary>One cab's game UDP port (48000 + seat) and the router port it was opened on (0 = not open).</summary>
+public sealed class PortMapPortIn
+{
+    public int Port { get; set; }
+    public int ExternalPort { get; set; }
+    public bool Mapped { get; set; }
+}
+
+/// <summary>[2026-12-07] Cleaned router port mapping of a player's Client: a known state word, a known protocol word or null,
+/// and up to 16 game ports with the router port each was opened on (0 = not open).</summary>
+public sealed record PortMapInfo(string State, string? Via, IReadOnlyList<PortMapPort> Ports)
+{
+    private static readonly HashSet<string> States = new(StringComparer.Ordinal) { "mapped", "partial", "failed", "shared", "working" };
+    private static readonly HashSet<string> Vias = new(StringComparer.Ordinal) { "UPnP", "PCP", "NAT-PMP" };
+
+    /// <summary>Unknown state word or no report = null. Game ports outside 48001-48016 and router ports outside 0-65535 are dropped.</summary>
+    public static PortMapInfo? Clean(PortMapIn? p)
+    {
+        if (p?.State is not { } st || !States.Contains(st)) return null;
+        var ports = (p.Ports ?? new()).Where(x => x is { Port: >= 48001 and <= 48016, ExternalPort: >= 0 and <= 65535 }).Take(16)
+            .Select(x => new PortMapPort(x.Port, x.Mapped ? x.ExternalPort : 0, x.Mapped && x.ExternalPort > 0)).ToList();
+        return new PortMapInfo(st, p.Via is { } v && Vias.Contains(v) ? v : null, ports);
+    }
+}
+
+/// <summary>One game port of a <see cref="PortMapInfo"/>.</summary>
+public readonly record struct PortMapPort(int Port, int ExternalPort, bool Mapped);
 
 /// <summary>
 /// [2026-11-19] Bounds for the optional flair fields on presence and GET /players. Numbers only (master ids); names
@@ -205,6 +244,8 @@ public sealed class PlayerPresenceStore
         public double MatchEndedAt = double.NegativeInfinity;
         /// <summary>[2026-12-06] Last netcode settings fingerprint reported (null = none).</summary>
         public string? Netcode;
+        /// <summary>[2026-12-07] Last router port mapping reported (null = none).</summary>
+        public PortMapInfo? PortMap;
         public double At;
     }
 
@@ -261,6 +302,8 @@ public sealed class PlayerPresenceStore
             if (report.MatchesDone is int md && md > 0 && md != h.MatchesDone) { h.MatchesDone = md; h.MatchEndedAt = now; }
             // [2026-12-06] the Client sends it on every report while known, so an omitted value clears it
             h.Netcode = NetcodeFingerprint.Clean(report.NetcodeProfile);
+            // [2026-12-07] same: the Client sends it while it is known, so an omitted value clears it
+            h.PortMap = PortMapInfo.Clean(report.PortMap);
             h.At = now;
         }
     }
@@ -286,6 +329,15 @@ public sealed class PlayerPresenceStore
         if (ttl <= 0) ttl = DefaultTtl;
         lock (_gate)
             return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? h.Netcode : null;
+    }
+
+    /// <summary>[2026-12-07] Router port mapping of a pilot with fresh presence (null = none reported, or no fresh presence). Log use only.</summary>
+    public PortMapInfo? PortMapOf(uint pilotId, double now, double ttl = DefaultTtl)
+    {
+        if (pilotId == 0) return null;
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+            return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? h.PortMap : null;
     }
 
     /// <summary>[2026-12-06] The last stored fingerprint, ignoring freshness (for "changed" logging only).</summary>
