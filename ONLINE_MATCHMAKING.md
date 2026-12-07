@@ -826,8 +826,9 @@ adapter address or availability change, and then re-sends presence.
 
 **2. Presence carries the filter.** `POST /tag/presence` gains `connFilter` (`anyone` / `wired-or-unknown` /
 `wired-only`; omitted means anyone) and `probeSession`. The Client sends presence at card-in, every 30 s and when the
-filter or adapter changes. With the player list switched off, it still sends presence when a card here has a filter
-(as `hidden: true`, so the player is never listed). When the filter is on, the reply adds:
+filter or adapter changes. Current Clients always send presence while a card is in (`hidden` is always false),
+even when this Client's Players page is turned off. This matchmaker ignores `hidden: true` from older Clients
+so those players are listed too. When the filter is on, the reply adds:
 
 ```json
 {"ok":true,"connFilter":{"enabled":true,"widenAfterSeconds":0,"requireVerifiedWired":true},
@@ -1041,8 +1042,8 @@ who have a card in (reported by their card server) or who are searching / in a m
 
 * **Who appears.** Card servers POST `/tag/presence` (same tag secret as the rest of `/tag`) on LoadCard and
   every `PlayerList.HeartbeatSeconds` (30) while the card was seen in the last `IdleAfterSeconds` (600).
-  Searching / in-match cabinets from the matchmaker itself are also listed. Hidden players are omitted
-  entirely. Older card servers that do not send presence still appear as unnamed with connection/quality
+  Searching / in-match cabinets from the matchmaker itself are also listed. A presence `hidden` flag from
+  a Client is ignored, so those players are listed. Older card servers that do not send presence still appear as unnamed with connection/quality
   `unknown` when they search or enter a match.
 * **Never in the reply:** card ids, access codes, chip ids, pilot ids, serials, node ids, IPs, ports,
   loc_id, prefecture, NAT, adapter names, SSIDs, MACs, or exact RTT.

@@ -59,8 +59,9 @@ public class PresenceController : ControllerBase
         if (!string.Equals(netBefore, report.NetcodeProfile, StringComparison.Ordinal))
             _log?.LogInformation("netcode-profile: a player's Client reported {Profile} (was {Before}; client {Client})",
                 report.NetcodeProfile ?? "none", netBefore ?? "none", BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
-        // [2026-11-22 profiles] share on = store the (validated) summary; off or hidden = drop it now
-        _profiles?.Apply(report.PilotId, report.Hidden, report.ShareProfile, report.Profile, now);
+        // [2026-11-22 profiles] share on = store the (validated) summary; off = drop it now.
+        // [2026-12-07] The Client hide flag is ignored, so a hidden report no longer drops a shared profile.
+        _profiles?.Apply(report.PilotId, hidden: false, report.ShareProfile, report.Profile, now);
         var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);
         // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
         if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, playerRegion, connFilter = new { enabled = false } });

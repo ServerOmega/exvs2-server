@@ -66,17 +66,17 @@ public class FriendProfileKeyTests
     }
 
     [Fact]
-    public void HiddenOrExpiredProfilesDoNotSendAKey()
+    public void HiddenFlagStillSendsAKey_ExpiredProfilesDoNot()
     {
         var p = new PlayerProfileStore();
         p.Apply(B, hidden: false, share: true, Sample(KeyB), now: 10);
-        p.Apply(C, hidden: true, share: true, Sample(KeyC), now: 10);   // hidden never shares
+        p.Apply(C, hidden: true, share: true, Sample(KeyC), now: 10);   // hide flag is ignored
         var f = new FriendStore { ProfileKeyOf = (id, _) => p.KeyOf(id, 11) };
         f.Request(A, "a", B, "web"); f.Accept(B, "b", A);
         f.Request(A, "a", C, "web"); f.Accept(C, "c", A);
 
         Assert.Equal(KeyB, Item(f, A, B).ProfileKey);
-        Assert.Null(Item(f, A, C).ProfileKey);
+        Assert.Equal(KeyC, Item(f, A, C).ProfileKey);
 
         f.ProfileKeyOf = (id, _) => p.KeyOf(id, 10 + PlayerProfileStore.KeepAfterSeconds + 1);
         Assert.Null(Item(f, A, B).ProfileKey);

@@ -66,7 +66,7 @@ public class ProfileControllerTests
     }
 
     [Fact]
-    public void Leave_keeps_the_profile_but_hidden_drops_it()
+    public void Leave_keeps_the_profile_and_a_hidden_flag_no_longer_drops_it()
     {
         var (pc, _, store) = New();
         pc.Post(Report(true));
@@ -75,6 +75,8 @@ public class ProfileControllerTests
         pc.Post(Report(true));
         var hidden = Report(true); hidden.Hidden = true;
         pc.Post(hidden);
+        Assert.Equal(1, store.Count);   // hide flag is ignored; share still on
+        pc.Post(Report(false));
         Assert.Equal(0, store.Count);
     }
 }

@@ -8,7 +8,7 @@ namespace ServerInfinite.Controllers;
 /// <summary>
 /// [exvs2-lobbies 2026-11-18] Public read-only player list: GET /players. Reachable from the internet under
 /// Security.AccessMode = PublicMatchmaker when PlayerList.PublicPlayerList is on (exact path only), rate-limited
-/// per source IP and cached. Hidden players are omitted. The body never has identifiers or addresses.
+/// per source IP and cached. The body never has identifiers or addresses.
 /// </summary>
 [ApiController]
 [Route("players")]
