@@ -31,11 +31,11 @@ public class CombinedBoardTests
     public void A_shared_baseline_or_a_raw_snapshot_is_never_counted_twice()
     {
         // both servers show the same lifetime numbers (raw snapshot / same baseline): the sum would be 80, the card says 40
-        var p = Solo(F("la", R(1, "Kira", S(40, 10, 2, 5, 1500), S(40, 10, 2, 5, 1500))), F("tw", R(1, "Kira", S(40, 10, 2, 5, 1500), S(40, 10, 2, 5, 1500))));
+        var p = Solo(F("la", R(1, "Kamille", S(40, 10, 2, 5, 1500), S(40, 10, 2, 5, 1500))), F("tw", R(1, "Kamille", S(40, 10, 2, 5, 1500), S(40, 10, 2, 5, 1500))));
         var row = Assert.Single(p.Rows);
         Assert.Equal(40u, row.Wins); Assert.Equal(10u, row.Losses);
         // one server confirmed only part of it, the other shows everything
-        var q = Solo(F("la", R(1, "Kira", S(10, 2), S(60, 20))), F("tw", R(1, "Kira", S(60, 20), S(60, 20))));
+        var q = Solo(F("la", R(1, "Kamille", S(10, 2), S(60, 20))), F("tw", R(1, "Kamille", S(60, 20), S(60, 20))));
         Assert.Equal(60u, q.Rows[0].Wins); Assert.Equal(20u, q.Rows[0].Losses);
     }
 
@@ -137,7 +137,7 @@ public class CombinedBoardTests
     [Fact]
     public void Server_order_does_not_change_the_result()
     {
-        var a = F("la", R(1, "Amuro", S(30, 10, 3, 2, 1600, 5), S(30, 10, 3, 2, 1600)), R(2, "Kira", S(10, 10, 2, 3, 1500)));
+        var a = F("la", R(1, "Amuro", S(30, 10, 3, 2, 1600, 5), S(30, 10, 3, 2, 1600)), R(2, "Kamille", S(10, 10, 2, 3, 1500)));
         var b = F("tw", R(1, "Amuro", S(20, 5, 3, 2, 1590, 6), S(50, 15, 3, 2, 1600)), R(3, "Heero", S(9, 1, 1, 1, 1450)));
         Assert.Equal(Solo(a, b).Rows, Solo(b, a).Rows);
     }

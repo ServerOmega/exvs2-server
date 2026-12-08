@@ -31,7 +31,7 @@ public class PresenceModesTests
         return e;
     }
 
-    private static Matchmaker New(double hold = 120) => new(fillAfter: 30, allowPartial: true, softWait: 15, seed: 1) { StaleAfter = 1e6, SearchHoldSeconds = hold };
+    private static Matchmaker New(double hold = 60) => new(fillAfter: 30, allowPartial: true, softWait: 15, seed: 1) { StaleAfter = 1e6, SearchHoldSeconds = hold };
 
     private static PlayerListReply List(Matchmaker mm, PlayerPresenceStore store, double now) =>
         store.Build(mm.GetStatusCounts(now), mm.GetLiveCabinets(now), now, 600, 200, "t", 5, DateTime.UtcNow);

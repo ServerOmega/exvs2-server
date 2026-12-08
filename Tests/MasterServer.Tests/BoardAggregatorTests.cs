@@ -95,7 +95,7 @@ public sealed class BoardAggregatorTests : IDisposable
     [Fact]
     public async Task One_player_on_two_servers_is_one_row_with_capped_totals_and_no_id_in_the_snapshot()
     {
-        Add("a.example.net", "LA", serve: b => (200, Feed(b, Row(1, "Amuro", 30, 5, 30, 5), Row(2, "Kira", 10, 0, 10, 0))));
+        Add("a.example.net", "LA", serve: b => (200, Feed(b, Row(1, "Amuro", 30, 5, 30, 5), Row(2, "Kamille", 10, 0, 10, 0))));
         Add("b.example.net", "Paris", serve: b => (200, Feed(b, Row(1, "Amuro", 15, 5, 45, 10))));
         var agg = Agg();
         await agg.RunOnce(default);
@@ -112,7 +112,7 @@ public sealed class BoardAggregatorTests : IDisposable
     public async Task A_server_that_stops_answering_keeps_its_last_board_for_15_minutes_then_is_skipped_by_name()
     {
         Add("a.example.net", "LA", serve: b => (200, Feed(b, Row(1, "Amuro", 20, 5, 20, 5))));
-        Add("b.example.net", "Paris", serve: b => (200, Feed(b, Row(2, "Kira", 20, 5, 20, 5))));
+        Add("b.example.net", "Paris", serve: b => (200, Feed(b, Row(2, "Kamille", 20, 5, 20, 5))));
         var agg = Agg();
         await agg.RunOnce(default);
         Assert.Equal(2, agg.Current!.Pages["mix"].Rows.Count);
@@ -132,7 +132,7 @@ public sealed class BoardAggregatorTests : IDisposable
         Assert.Equal(new[] { "Paris" }, s.Servers.Skipped);
         Assert.Equal("Amuro", Assert.Single(s.Pages["mix"].Rows).Name);
 
-        _net.Hosts["b.example.net"] = b => (200, Feed(b, Row(2, "Kira", 20, 5, 20, 5)));   // and comes back
+        _net.Hosts["b.example.net"] = b => (200, Feed(b, Row(2, "Kamille", 20, 5, 20, 5)));   // and comes back
         await agg.RunOnce(default);
         Assert.Equal(2, agg.Current!.Servers.Answered);
     }
@@ -171,7 +171,7 @@ public sealed class BoardAggregatorTests : IDisposable
     public async Task A_disabled_key_a_stale_server_and_an_unlisted_server_are_not_pulled()
     {
         var a = Add("a.example.net", "LA", serve: b => (200, Feed(b, Row(1, "Amuro", 20, 5, 20, 5))));
-        Add("b.example.net", "Paris", serve: b => (200, Feed(b, Row(2, "Kira", 20, 5, 20, 5))));
+        Add("b.example.net", "Paris", serve: b => (200, Feed(b, Row(2, "Kamille", 20, 5, 20, 5))));
         _keys.SetEnabled(_keys.List().Single(k => k.Label == "Paris").Id, false);
         var agg = Agg();
         await agg.RunOnce(default);

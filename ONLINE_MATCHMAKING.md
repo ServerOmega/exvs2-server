@@ -1332,7 +1332,7 @@ CrossWorldTeamRooms stays off, paired teams never get CPU fill).
 
 - **Waiting between searches.** A cab that waits in practice drops out of the queue between two searches. GET `/players`
   now keeps it listed as `searching` (same mode and room) with `"waiting": true` for `PlayerList.SearchHoldSeconds`
-  (default 120, 0 = off) after its last search. The hold ends at a match, when the card is out, or when the Client
+  (default 60, 0 = off) after its last search. The hold ends at a match, when the card is out, or when the Client
   reports `activity: "menu"` after the last search.
 - **Activity.** `POST /tag/presence` may carry `activity` (`menu`, `practice`, `offline`) and `activityAgeSeconds`.
   Idle rows show it as `activity`. The reply's `atMenu` counts listed players at the main menu.
