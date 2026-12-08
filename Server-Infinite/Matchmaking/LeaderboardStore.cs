@@ -392,6 +392,17 @@ public sealed class LeaderboardStore
             var gate = Gate is { Active: true } g ? g : null;
             var list = new List<AggregatorRow>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            // [2026-12-08 board names] The name and hidden flag belong to the card, not to one board: a snapshot stored here names
+            // the card on every board, even one where the snapshot has no numbers (a card that played class here and Mix on the
+            // server that hosted the room). Before, such a card reached the master with no name and showed as "Hidden pilot".
+            var identity = new Dictionary<string, (string? Name, bool Hidden)>(StringComparer.Ordinal);
+            foreach (var r in _rows.Values)
+            {
+                var pid = BoardPid.Of(r.Key);
+                var name = r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name;
+                if (!identity.TryGetValue(pid, out var id)) identity[pid] = (name, r.Hidden);
+                else identity[pid] = (id.Hidden || r.Hidden ? null : id.Name ?? name, id.Hidden || r.Hidden);
+            }
             foreach (var r in _rows.Values)
             {
                 if (Pick(r, b) is not { } raw) continue;
@@ -404,7 +415,8 @@ public sealed class LeaderboardStore
                 }
                 var pid = BoardPid.Of(r.Key);
                 if (!seen.Add(pid)) continue;
-                list.Add(new AggregatorRow(pid, r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name, r.Hidden, shown, raw));
+                var id = identity[pid];
+                list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, shown, raw));
             }
             if (gate is not null)
             {
@@ -423,7 +435,22 @@ public sealed class LeaderboardStore
                     };
                 }
                 foreach (var (pid, st) in extra.OrderBy(x => x.Key, StringComparer.Ordinal))
-                    list.Add(new AggregatorRow(pid, null, false, st, null));
+                {
+                    // the snapshot here has no numbers on this board, but it still names the card (Reported stays null: no card
+                    // total for this board here, so the master doesn't cap the sum with it)
+                    var id = identity.GetValueOrDefault(pid);
+                    list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, st, null));
+                    seen.Add(pid);
+                }
+            }
+            // [2026-12-08 board names] a snapshot here with no numbers on this board and no confirmed match here: send the name
+            // (and hidden flag) alone, so the master can name the card when another server confirmed its matches on this board.
+            // Confirmed 0 and Reported null: it adds nothing to any total.
+            foreach (var (pid, id) in identity.OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                if (seen.Contains(pid) || (id.Name is null && !id.Hidden)) continue;
+                list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, new LeaderboardStats(), null));
+                seen.Add(pid);
             }
             return list;
         }

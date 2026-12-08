@@ -235,6 +235,6 @@ and has verified for its signed board and merges them: one row per player howeve
   503 until the first pass has an answer (the Client then falls back to the servers' own public boards); 404 when off.
 - **Settings** (`Master:` section): `CombinedBoard` (true), `BoardPullSeconds` (60), `BoardKeepSeconds` (900),
   `BoardTimeoutMs` (8000), `BoardMaxBytes` (8000000), `BoardMinMatches` (5, applied to the merged totals), `BoardMaxRows`
-  (200), `BoardShowProvisional` (false).
+  (200), `BoardShowProvisional` (true since 2026-12-08, like a matchmaker's own board; was false).
 - The pull uses the same address rules as the endpoint check: no redirects, and no private addresses unless
   `AllowPrivateEndpoints`.

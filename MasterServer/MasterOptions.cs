@@ -60,8 +60,9 @@ public sealed class MasterOptions
     /// <summary>Ranked from this many merged matches (the same rule a single matchmaker uses).</summary>
     public int BoardMinMatches { get; set; } = 5;
     public int BoardMaxRows { get; set; } = 200;
-    /// <summary>Also publish the players under the minimum (named "provisional" in the reply).</summary>
-    public bool BoardShowProvisional { get; set; }
+    /// <summary>Also publish the players under the minimum (named "provisional" in the reply). On by default, like a matchmaker's
+    /// own board (Leaderboard.ShowProvisional), so the "All servers" board shows the same players a server's board does.</summary>
+    public bool BoardShowProvisional { get; set; } = true;
 
     public string KeysPath => Path.Combine(Path.GetFullPath(DataDir), "keys.json");
     public string OperatorPath => Path.Combine(Path.GetFullPath(DataDir), "operator.json");
