@@ -52,6 +52,10 @@ public sealed class HeartbeatRequest
     /// only the master list can fill in the hub. Never a token or code: only host, port, the hub's public key
     /// fingerprint and whether it takes card sign-in (passes from this server's POST /hub/pass).</summary>
     [JsonPropertyName("hub")] public HubInfo? Hub { get; set; }
+    /// <summary>[2026-12-08 cross-match links] Federation ids ("srv1-...") of the peers this server can reach right now (both
+    /// sides list each other and the signed link answers). Null = an older server that doesn't say; empty = none. The master
+    /// counts two servers as cross-matching only when each one lists the other here. Ids only: never an address or a key.</summary>
+    [JsonPropertyName("fedLinks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? FedLinks { get; set; }
 }
 
 /// <summary>[2026-11-20 card sign-in] Where a server's LM relay hub is, for the Client's Relay mode (docs/LM-HUB.md "Card sign-in").</summary>
@@ -179,8 +183,20 @@ public sealed class ServerListEntry
     [JsonPropertyName("caps")] public List<string> Caps { get; set; } = new();
     /// <summary>[2026-11-20 card sign-in] The server's relay hub (null = not shared).</summary>
     [JsonPropertyName("hub")] public HubInfo? Hub { get; set; }
+    /// <summary>[2026-12-08 cross-match links] Which listed servers this one cross-matches with. Absent = the master doesn't know
+    /// (older server, or a relayed row); older Clients ignore it.</summary>
+    [JsonPropertyName("crossMatch"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public CrossMatchInfo? CrossMatch { get; set; }
     /// <summary>[2026-11-23 fed-release] Null = registered on this master; else the peer master's host it came from.</summary>
     [JsonPropertyName("relayedBy"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? RelayedBy { get; set; }
+}
+
+/// <summary>[2026-12-08 cross-match links] Public link info of one listed server. <c>group</c> is the same for every server in one
+/// connected group (the lowest server id in it), "" when linked to nothing; <c>with</c> lists the listed servers it is directly
+/// linked to (their list ids). Only mutual, healthy links count.</summary>
+public sealed class CrossMatchInfo
+{
+    [JsonPropertyName("group")] public string Group { get; set; } = "";
+    [JsonPropertyName("with")] public List<string> With { get; set; } = new();
 }
 
 public sealed class ServerListReply
