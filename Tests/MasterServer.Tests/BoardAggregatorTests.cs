@@ -109,6 +109,36 @@ public sealed class BoardAggregatorTests : IDisposable
     }
 
     [Fact]
+    public async Task Matches_confirmed_on_servers_without_the_snapshot_reach_the_row_of_the_server_that_holds_it()
+    {
+        // 2026-12-08: LA holds the card's snapshot (name, class, total) and confirmed none of its matches; Paris and Taipei confirmed
+        // them and hold no snapshot ("snapshot": false, no card total)
+        static object Home(int pid, string name) => new
+        {
+            pid = Pid(pid), name, hidden = false, snapshot = true,
+            confirmed = new { wins = 0u, losses = 0u, classId = 0u, grade = 0u, rate = 0f, topSuitId = 7u },
+            reported = new { wins = 39u, losses = 88u, classId = 2u, grade = 4u, rate = 1650f, topSuitId = 7u },
+        };
+        static object Away(int pid, uint w, uint l) => new
+        {
+            pid = Pid(pid), name = (string?)null, hidden = false, snapshot = false,
+            confirmed = new { wins = w, losses = l, classId = 0u, grade = 0u, rate = 0f, topSuitId = 0u },
+            reported = (object?)null,
+        };
+        Add("a.example.net", "LA", serve: b => (200, Feed(b, Home(1, "BIG"))));
+        Add("b.example.net", "Paris", serve: b => (200, Feed(b, Away(1, 12, 18))));
+        Add("c.example.net", "Taipei", serve: b => (200, Feed(b, Away(1, 17, 22))));
+        var agg = Agg();
+        await agg.RunOnce(default);
+        var solo = agg.Current!.Pages["class-solo"];
+        var row = Assert.Single(solo.Rows);
+        Assert.Equal("BIG", row.Name);
+        Assert.Equal((29u, 40u), (row.Wins, row.Losses));
+        Assert.Equal((2u, 4u), (row.ClassId, row.Grade));
+        Assert.DoesNotContain("p1-", JsonSerializer.Serialize(agg.Current));
+    }
+
+    [Fact]
     public async Task A_server_that_stops_answering_keeps_its_last_board_for_15_minutes_then_is_skipped_by_name()
     {
         Add("a.example.net", "LA", serve: b => (200, Feed(b, Row(1, "Amuro", 20, 5, 20, 5))));

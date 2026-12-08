@@ -372,10 +372,17 @@ public sealed class LeaderboardStore
     /// <see cref="Pid"/> is <see cref="BoardPid.Of"/> of the card key, never the key. <see cref="Confirmed"/> is what this
     /// matchmaker's own board shows (after the confirmed-match gate), <see cref="Reported"/> is the card's own lifetime total
     /// from its snapshot. The master caps a summed total by <see cref="Reported"/>, so a card's matches are never counted twice.</summary>
-    public sealed record AggregatorRow(string Pid, string? Name, bool Hidden, LeaderboardStats Confirmed, LeaderboardStats Reported);
+    public sealed record AggregatorRow(string Pid, string? Name, bool Hidden, LeaderboardStats Confirmed, LeaderboardStats? Reported);
 
     /// <summary>[2026-12-06 combined board] Every card with at least one confirmed match on <paramref name="board"/> (below the
-    /// public minimum too: the master applies its own minimum to the merged totals). Only for the signed master feed.</summary>
+    /// public minimum too: the master applies its own minimum to the merged totals). Only for the signed master feed.
+    /// [2026-12-08 board-feed fix] A card's snapshot and its confirmed matches can sit on different matchmakers (the snapshot
+    /// goes to the matchmaker its Client is set to; a match is confirmed on the one that hosted the room), so this also lists
+    /// (1) a card whose snapshot is stored here but has no confirmed match here yet: confirmed 0, with its name, hidden flag
+    /// and card total, so the master can name it and cap the sum from the other servers, and (2) a card with confirmed matches
+    /// here but no snapshot here: its confirmed numbers, no name, and no card total (Reported null: the master adds it to
+    /// the rows of the servers that do hold the snapshot, and doesn't let it raise the cap on the sum). Before this the top players of a
+    /// busy server were left off the "All servers" board. One row per player id.</summary>
     public List<AggregatorRow> AggregatorRows(string board)
     {
         var b = LeaderboardBoards.Normalize(board) ?? LeaderboardBoards.Mix;
@@ -384,12 +391,39 @@ public sealed class LeaderboardStore
             PruneExpired(UtcNow());
             var gate = Gate is { Active: true } g ? g : null;
             var list = new List<AggregatorRow>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var r in _rows.Values)
             {
                 if (Pick(r, b) is not { } raw) continue;
                 var shown = gate is null ? raw : gate.Publish(r.ServerId, r.Key, b, raw);
-                if (shown is null || shown.Matches == 0) continue;
-                list.Add(new AggregatorRow(BoardPid.Of(r.Key), r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name, r.Hidden, shown, raw));
+                if (shown is null || shown.Matches == 0)
+                {
+                    // the gate shows nothing for this card here: keep it as a zero row so its name and total still reach the master
+                    if (gate is null || raw.Matches == 0) continue;
+                    shown = new LeaderboardStats { TopSuitId = raw.TopSuitId };
+                }
+                var pid = BoardPid.Of(r.Key);
+                if (!seen.Add(pid)) continue;
+                list.Add(new AggregatorRow(pid, r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name, r.Hidden, shown, raw));
+            }
+            if (gate is not null)
+            {
+                // confirmed here, snapshot elsewhere: one row per player id (a card seen under two card server ids adds up)
+                var extra = new Dictionary<string, LeaderboardStats>(StringComparer.Ordinal);
+                foreach (var (_, key, st) in gate.ConfirmedAccounts(b))
+                {
+                    var pid = BoardPid.Of(key);
+                    if (seen.Contains(pid) || st.Matches == 0) continue;
+                    if (!extra.TryGetValue(pid, out var cur)) { extra[pid] = st; continue; }
+                    var more = st.ClassId > cur.ClassId || st.ClassId == cur.ClassId && st.Rate > cur.Rate ? st : cur;
+                    extra[pid] = new LeaderboardStats
+                    {
+                        Wins = Math.Min(cur.Wins + st.Wins, MaxCount), Losses = Math.Min(cur.Losses + st.Losses, MaxCount),
+                        ClassId = more.ClassId, Grade = more.Grade, Rate = more.Rate, TopSuitId = more.TopSuitId,
+                    };
+                }
+                foreach (var (pid, st) in extra.OrderBy(x => x.Key, StringComparer.Ordinal))
+                    list.Add(new AggregatorRow(pid, null, false, st, null));
             }
             return list;
         }
