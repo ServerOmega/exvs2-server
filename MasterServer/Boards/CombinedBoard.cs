@@ -52,12 +52,25 @@ public static class CombinedBoard
         var byPid = new Dictionary<string, List<FeedRow>>(StringComparer.Ordinal);
         foreach (var feed in feeds)
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new Dictionary<string, int>(StringComparer.Ordinal);   // pid -> index in byPid[pid]
             foreach (var r in feed.Rows.Take(MaxRowsPerServer))
             {
-                if (!ValidPid(r.Pid) || r.Confirmed.Matches == 0 && (r.Reported?.Matches ?? 0) == 0) continue;
-                if (!seen.Add(r.Pid)) continue;
+                // [2026-12-08 board names] a row with no numbers but a name (or the hidden flag) is kept: it names the card when
+                // another server confirmed its matches on this board. It adds nothing to any total, and a card with no confirmed
+                // match anywhere is still dropped below (wins + losses == 0).
+                if (!ValidPid(r.Pid) || r.Confirmed.Matches == 0 && (r.Reported?.Matches ?? 0) == 0
+                    && string.IsNullOrWhiteSpace(r.Name) && !r.Hidden) continue;
                 if (!byPid.TryGetValue(r.Pid, out var list)) byPid[r.Pid] = list = new List<FeedRow>();
+                if (seen.TryGetValue(r.Pid, out var at))
+                {
+                    // [2026-12-08 board names] the same server lists the player twice: keep the first row's numbers (a server can't
+                    // add to its own sum by repeating a player) and take a name or the hidden flag from the repeat
+                    var first = list[at];
+                    var hid = first.Hidden || r.Hidden;
+                    list[at] = first with { Hidden = hid, Name = hid ? null : string.IsNullOrWhiteSpace(first.Name) ? r.Name : first.Name };
+                    continue;
+                }
+                seen[r.Pid] = list.Count;
                 list.Add(r);
             }
         }
@@ -69,7 +82,9 @@ public static class CombinedBoard
             var rep = rows.Select((r, i) => r.Reported is null ? conf[i] : Clamp(r.Reported)).ToList();
             // the cap is the largest lifetime total a server that holds the card's snapshot reports; with none (every row is a
             // server that only confirmed matches) the confirmed matches are all there is, so they just add up
-            var held = Enumerable.Range(0, rows.Count).Where(i => !rows[i].NoSnapshot).ToList();
+            // a name-only row (no snapshot numbers on this board, nothing confirmed) says nothing about the card's total either
+            var held = Enumerable.Range(0, rows.Count).Where(i => !rows[i].NoSnapshot
+                && !(rows[i].Confirmed.Matches == 0 && (rows[i].Reported?.Matches ?? 0) == 0)).ToList();
             var winsCap = held.Count > 0 ? held.Max(i => rep[i].Wins) : MaxCount;
             var lossesCap = held.Count > 0 ? held.Max(i => rep[i].Losses) : MaxCount;
             var wins = Math.Min(Sum(conf.Select(c => c.Wins)), winsCap);

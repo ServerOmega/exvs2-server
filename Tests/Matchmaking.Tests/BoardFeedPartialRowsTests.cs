@@ -134,4 +134,58 @@ public sealed class BoardFeedPartialRowsTests : IDisposable
         Assert.Empty(s.AggregatorRows(LeaderboardBoards.ClassSolo));
         Assert.Single(s.AggregatorRows(LeaderboardBoards.Mix));
     }
+
+    // ---- 2026-12-08 board names: the name belongs to the card, not to one board ----
+
+    private static LeaderboardEntryIn MixOnly(int i, string name, uint w, uint l, bool hidden = false) => new()
+    {
+        Key = Key(i), Name = hidden ? "" : name, Hidden = hidden,
+        Mix = new LeaderboardStats { Wins = w, Losses = l },
+    };
+
+    [Fact]
+    public void A_snapshot_here_with_no_numbers_on_this_board_still_names_the_cards_confirmed_matches_here()
+    {
+        var ledger = Ledger();
+        var s = Store(ledger);
+        // the snapshot stored here only has class solo numbers; the card's Mix matches were confirmed here
+        s.Submit(new LeaderboardSubmission { ServerId = Srv, GeneratedUnixMs = NowMs, Entries = { Solo(9, "TUM", 1, 0) } });
+        for (var i = 0; i < 10; i++) Claim(ledger, 9, "win", LeaderboardBoards.Mix);
+        for (var i = 0; i < 10; i++) Claim(ledger, 9, "loss", LeaderboardBoards.Mix);
+        var row = Assert.Single(s.AggregatorRows(LeaderboardBoards.Mix));
+        Assert.Equal("TUM", row.Name);
+        Assert.False(row.Hidden);
+        Assert.Equal((10u, 10u), (row.Confirmed.Wins, row.Confirmed.Losses));
+        Assert.Null(row.Reported);   // no Mix total in the snapshot here: the master doesn't cap the sum with it
+    }
+
+    [Fact]
+    public void A_snapshot_here_names_the_card_on_a_board_where_this_server_has_nothing_else_for_it()
+    {
+        var ledger = Ledger();
+        var s = Store(ledger);
+        s.Submit(new LeaderboardSubmission { ServerId = Srv, GeneratedUnixMs = NowMs, Entries = { Solo(10, "HOME", 30, 10), MixOnly(11, "", 2, 0, hidden: true) } });
+        var mix = s.AggregatorRows(LeaderboardBoards.Mix);
+        Assert.Equal(2, mix.Count);
+        var home = mix.Single(r => r.Pid == BoardPid.Of(Key(10)));
+        Assert.Equal("HOME", home.Name);
+        Assert.Equal(0u, home.Confirmed.Matches);
+        Assert.Null(home.Reported);
+        var hidden = mix.Single(r => r.Pid == BoardPid.Of(Key(11)));
+        Assert.True(hidden.Hidden);
+        Assert.Null(hidden.Name);
+    }
+
+    [Fact]
+    public void A_card_hidden_in_its_snapshot_is_not_named_by_its_confirmed_matches_on_another_board()
+    {
+        var ledger = Ledger();
+        var s = Store(ledger);
+        s.Submit(new LeaderboardSubmission { ServerId = Srv, GeneratedUnixMs = NowMs, Entries = { Solo(12, "", 3, 3, hidden: true) } });
+        for (var i = 0; i < 6; i++) Claim(ledger, 12, "win", LeaderboardBoards.Mix);
+        var row = Assert.Single(s.AggregatorRows(LeaderboardBoards.Mix));
+        Assert.True(row.Hidden);
+        Assert.Null(row.Name);
+        Assert.Equal(6u, row.Confirmed.Wins);
+    }
 }
