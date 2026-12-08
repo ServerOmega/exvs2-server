@@ -260,4 +260,26 @@ public class CrossRoomFailureTests
         // same home, same cab serial, another public address (Dec 8: one serial was used by three players)
         Assert.NotNull(h.Cross(new[] { A, B, C }, remote: 9002, serial: $"PCB{X}"));
     }
+
+    // Taipei, Dec 8 (7:49-8:05 PM local): four Taipei players searching, three of them just out of a failed room with the Paris
+    // cab. The local four were held by the rematch cooldown, and the cooldown skipped remote units, so ~10 s later the same
+    // three were put with the same Paris cab again. Now neither forms during the cooldown, and then the local four do.
+    [Fact]
+    public void After_a_failed_cross_room_the_four_local_players_match_each_other_not_the_same_remote_cab()
+    {
+        var h = new Host(bench: 0);
+        h.Fail(new[] { A, B, C });
+        var t = h.T;
+        h.Search(D, t + 1);
+        h.Remote(t + 10);
+        var r = h.Mm.Check(A, t + 10);
+        Assert.Null(r.Room);
+        Assert.Empty(h.Mm.TakeProposals().New);
+        h.Remote(t + 31);
+        r = h.Mm.Check(A, t + 31);
+        Assert.Empty(h.Mm.TakeProposals().New);
+        Assert.True(r.Room != null, string.Join("\n", h.Log.TakeLast(15)));
+        Assert.Equal(4, r.Room!.Humans);
+        Assert.Null(r.Room.FedOffer);
+    }
 }
