@@ -283,6 +283,9 @@ public sealed class MasterPublisher : IHostedService, IDisposable
 
     /// <summary>[2026-11-20 F2] The federation node's signed descriptor (null = federation off).</summary>
     public Func<System.Text.Json.Nodes.JsonObject?>? FedDescriptorSource { get; set; }
+    /// <summary>[2026-12-08 cross-match links] Federation ids of the peers this server cross-matches with now (null source = federation off:
+    /// sent as an empty list, so the list says "own players only" instead of "unknown").</summary>
+    public Func<IReadOnlyList<string>>? FedLinksSource { get; set; }
     /// <summary>[2026-11-20 F2] Extra capability tokens ("fed-sign-v1", "fed-queues-v1").</summary>
     public Func<IEnumerable<string>>? FedExtraCaps { get; set; }
 
@@ -307,6 +310,7 @@ public sealed class MasterPublisher : IHostedService, IDisposable
             RegionCode = RegionCodes.Clean(cfg.RegionCode),
             Caps = new[] { FedCaps.MultiMaster }.Concat(FedExtraCaps?.Invoke() ?? Array.Empty<string>()).Distinct().ToList(),
             Descriptor = FedDescriptorSource?.Invoke(),
+            FedLinks = (FedLinksSource?.Invoke() ?? Array.Empty<string>()).ToList(),
             Hub = HubFor(cfg),
         };
     }

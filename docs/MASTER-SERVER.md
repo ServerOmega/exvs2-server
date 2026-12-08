@@ -177,6 +177,13 @@ Goal: servers that opt in (`SharedQueues`) can match players across each other w
 
 - Heartbeats may carry `regionCode` (fixed list, docs/REGIONS.md) and `caps` (e.g. `multi-master-v1`). List rows carry
   `regionCode` ("" when not set) and `caps`. Older servers send neither and are listed as before.
+- Heartbeats may carry `fedLinks`: the federation ids (`srv1-...`) of the peers the server cross-matches with right now (shared
+  queues on both sides, link answering). Two servers count as linked only when **each lists the other**; a one-sided link is not a
+  link. Linked servers form connected groups. List rows (and `GET /api/v1/servers/{id}`) then carry
+  `"crossMatch": { "group": "<lowest list id in the group, or "" when linked to nothing>", "with": ["<list id>", ...] }`.
+  A server that sends no `fedLinks` (older server, relayed row) has no `crossMatch` field: unknown, not "own players only".
+  The reply names servers by their list ids only; federation ids and addresses are never added to it. A federation id claimed
+  by two servers is ignored for both.
 - Server-Infinite can publish to several masters (`MasterServer.Urls`, docs/FEDERATION.md "F1 as built").
   [2026-11-20] Settings > Master server > "Extra master servers": paste each extra master's address and the key it
   issued (write-only; saved as `master_server.N.key`, owner-only). Removing one deletes its key file; the main key is never touched.

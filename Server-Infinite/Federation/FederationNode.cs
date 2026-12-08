@@ -265,6 +265,17 @@ public sealed class FederationNode
     public bool PeerUp(string id) => Peer(id) is { } p && p.Enabled && p.Compatible && p.Descriptor != null &&
                                      _clock() - p.LastOutOk <= _cfg.PeerDownAfterSeconds;
 
+    /// <summary>[2026-12-08 cross-match links] Federation ids of the peers that cross-match with this server right now: shared queues on
+    /// here and on the peer's descriptor, compatible, and answering our signed calls. Sent to the master in the heartbeat; the master only
+    /// counts a link when the peer lists this server too. Ids only.</summary>
+    public IReadOnlyList<string> LinkedPeerIds()
+    {
+        if (!SharedQueues) return Array.Empty<string>();
+        var now = _clock();
+        return Peers.Where(p => p.Enabled && p.Compatible && p.Descriptor is { SharedQueues: true } && now - p.LastOutOk <= _cfg.PeerDownAfterSeconds)
+            .Select(p => p.ServerId).OrderBy(i => i, StringComparer.Ordinal).ToList();
+    }
+
     /// <summary>[room federation] Display name of a peer (descriptor name, else the configured one), or of this server.</summary>
     public string NameOf(string id) => id == SelfId ? (_cfg.Name.Length > 0 ? _cfg.Name : SelfId[..Math.Min(10, SelfId.Length)])
         : Peer(id) is { } p ? (p.Descriptor?.Name is { Length: > 0 } dn ? dn : p.Name.Length > 0 ? p.Name : Short(id)) : Short(id);

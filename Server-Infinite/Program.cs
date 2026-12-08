@@ -786,6 +786,7 @@ try
         var fedNode = app.Services.GetRequiredService<ServerInfinite.Federation.FederationNode>();
         var pub = app.Services.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>();
         pub.FedDescriptorSource = () => fedNode.Descriptor;
+        pub.FedLinksSource = () => fedNode.LinkedPeerIds();   // [2026-12-08 cross-match links]
         pub.FedExtraCaps = () => !fedNode.SharedQueues ? new[] { Exvs2.Master.Protocol.FedCaps2.Sign }
             : config.Federation.SharedInStore ? new[] { Exvs2.Master.Protocol.FedCaps2.Sign, Exvs2.Master.Protocol.FedCaps2.Queues, Exvs2.Master.Protocol.FedCaps2.InStore }
             : new[] { Exvs2.Master.Protocol.FedCaps2.Sign, Exvs2.Master.Protocol.FedCaps2.Queues };
