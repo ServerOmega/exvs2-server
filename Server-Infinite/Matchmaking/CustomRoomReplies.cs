@@ -11,18 +11,18 @@ namespace ServerInfinite.Matchmaking;
 /// </summary>
 public static class CustomRoomReplies
 {
-    // vsac29 CAcSeqLmCustomMatch LoadRoom callback 0x1408e7970 (entry 0x1408e8550):
+    // vsac29 CAcSeqLmCustomMatch LoadRoom callback [exe addr] (entry [exe addr]):
     // success only when Response.Error == 0 and load_room.status == 1 (then dest status at +0xa58 is cleared to 0).
-    // Other LoadRoom.status values are remapped at 0x1408e7f2d and shown by Proc_ErrorResponse 0x1408bd910:
+    // Other LoadRoom.status values are remapped at [exe addr] and shown by Proc_ErrorResponse [exe addr]:
     //   2 -> LM_RPLY_DAT_ERR_3, 3 -> LM_CUS_DIALOG_NOROOM, 4 -> LM_CUS_DIALOG_COMP,
     //   0 or anything else -> internal 4 -> LM_BANAP_MES_ERROR_NOTUSE ("このカードは使用できません").
-    // is_new_card is copied to +0xa5c only on success; if true, WaitResponse 0x1408bd16d also shows NOTUSE.
-    // RegisterRoom is the opposite: callback 0x1408e8560 treats status 0 as OK (dest 0 at +0xa88).
+    // is_new_card is copied to +0xa5c only on success; if true, WaitResponse [exe addr] also shows NOTUSE.
+    // RegisterRoom is the opposite: callback [exe addr] treats status 0 as OK (dest 0 at +0xa88).
     public const uint LoadRoomStatusOk = 1;
     public const uint RegisterRoomStatusOk = 0;
     public const uint RegisterRoomStatusError = 1;
 
-    /// <summary>RoomGroup.tag_type values kept by the LM date/type filter at 0x1408bd204:
+    /// <summary>RoomGroup.tag_type values kept by the LM date/type filter at [exe addr]:
     /// 2 = shown in the room list, 4 = special single slot. 1 and 3 are skipped, which is
     /// LM_CUS_DIALOG_NOROOM if every room is skipped.</summary>
     public const uint LoadRoomTagTypeListable = 2;
@@ -45,7 +45,7 @@ public static class CustomRoomReplies
     }
 
     /// <summary>
-    /// One LM room row. LM display (vsac29 0x1408bd1cc → panel 0x140a29c20): start/end → "HH:MM~HH:MM" (LM local time),
+    /// One LM room row. LM display (vsac29 [exe addr] → panel [exe addr]): start/end → "HH:MM~HH:MM" (LM local time),
     /// current_num/member_limit → "n/limit", matching_type → SOLO/TEAM/MIX, class/grade min..max → class icons,
     /// win_rate_min (field 9, default 100) / win_rate_max (field 10, default 0) → "f9%~f10%", rule_type ≠ 0 → unit rule
     /// ON, fes_rule_type → RENT_RULE_* text, policy 1-11 → comment CUSTOM_MTCH_MSG_n. Only time and tag_type filter.

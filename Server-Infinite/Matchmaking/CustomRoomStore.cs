@@ -109,7 +109,7 @@ public static class CustomRoomLimits
     public const int MaxNameBytes = 36;                    // the cabinet copies 0x24 bytes of tag_name
     public static readonly uint[] TagTypes = { 1, 2, 4 };
     public static readonly uint[] MatchingTypes = { 1, 2, 3 };
-    /// <summary>LM 0x1408e7970: 1-7 → kinds DUAL..MUGEN, 10-14 → ONE_0..4, 20-24 → ONEXU_0..4; anything else shows none.</summary>
+    /// <summary>LM [exe addr]: 1-7 → kinds DUAL..MUGEN, 10-14 → ONE_0..4, 20-24 → ONEXU_0..4; anything else shows none.</summary>
     public static readonly uint[] FesRuleTypes = { 0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24 };
     public static bool IsFesRule(uint v) => Array.IndexOf(FesRuleTypes, v) >= 0;
     /// <summary>Fes rules that are a real 1on1 (ONE_0..4 = 10-14, ONEXU_0..4 = 20-24): one human per side.

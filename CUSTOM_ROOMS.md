@@ -77,7 +77,7 @@ body (never URL), the server maps the card to its wire pilot id and calls `ICust
 ## Matchmaker: one bucket per room
 
 The cabinet sends `attr2 = PreLoadCard.matching_tag.id` (the room id) in worlds 6–9, 24, 26–33 (vsac29 attr table
-`0x140753ab4`). `Matchmaker.IsCustomRoomWorld` marks those worlds; their bucket key is
+`[exe addr]`). `Matchmaker.IsCustomRoomWorld` marks those worlds; their bucket key is
 `game|version|world|attr1|room<attr2>`, so two rooms never mix, and attr3 (matching_attribute) never splits a room.
 `queue_start` events carry `custom_room=<id>` there. Room ids are unique per registry: card servers that should meet in
 the same rooms must share the matchmaker registry (`LocalStore=false`); a `LocalStore=true` server numbers its rooms
@@ -85,13 +85,13 @@ from 1 too and could collide with another server's room 1 on the same matchmaker
 
 ## What the LM actually checks (vsac29 `CAcSeqLmCustomMatch`)
 
-LoadRoom response callback: `0x1408e7970` (thunk `0x1408e8550`). WaitResponse: `0x1408bd0e0`. Error window: `Proc_ErrorResponse` `0x1408bd910`.
+LoadRoom response callback: `[exe addr]` (thunk `[exe addr]`). WaitResponse: `[exe addr]`. Error window: `Proc_ErrorResponse` `[exe addr]`.
 
 * `Response.Error` must be `SUCCESS`. Then `load_room.status` must be **1** (clears dest `+0xa58` to 0). `status = 0` (what the first trial sent) is remapped to internal 4 and shown as **LM_BANAP_MES_ERROR_NOTUSE**. 2 = `LM_RPLY_DAT_ERR_3`, 3 = `LM_CUS_DIALOG_NOROOM`, 4 = `LM_CUS_DIALOG_COMP`.
 * On that success path, `is_new_card` is copied to `+0xa5c`. If it is true, WaitResponse shows NOTUSE (a new card cannot join rooms). `acid_error` is not consulted once status is 1.
-* Rooms are then copied (stride `0x78`). WaitResponse keeps a room only if `_time64` + the LM clock offset is inside `[start_date, end_date]` (Unix seconds, confirmed via the `_time64` import at `0x1406d7fa0`) and `tag_type` is **2** (list, up to 7 rooms) or **4** (one special slot). Types 1 and 3 are skipped; if nothing remains, dest `+0xa8c` is set and the LM shows **LM_CUS_DIALOG_NOROOM**.
+* Rooms are then copied (stride `0x78`). WaitResponse keeps a room only if `_time64` + the LM clock offset is inside `[start_date, end_date]` (Unix seconds, confirmed via the `_time64` import at `[exe addr]`) and `tag_type` is **2** (list, up to 7 rooms) or **4** (one special slot). Types 1 and 3 are skipped; if nothing remains, dest `+0xa8c` is set and the LM shows **LM_CUS_DIALOG_NOROOM**.
 * Class / win-rate / grade bounds are copied for display (defaults: class 1–4, win-rate max 100). They are not used as a keep-or-skip filter.
-* RegisterRoom is separate: callback `0x1408e8560` treats `status = 0` as OK.
+* RegisterRoom is separate: callback `[exe addr]` treats `status = 0` as OK.
 
 ## Open questions (need the real LM / cabinet)
 

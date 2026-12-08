@@ -645,7 +645,7 @@ Battle modes in the history: `online_matching_mode` + `shuffle_flag` → `ClassM
 the stored history row (same card, `played_at`, mode, suit). A result with `played_at` = 0 is only de-duplicated in
 memory. Saves run one at a time (a retry that arrives while the first save still runs waits, then is recognised).
 **Failure.** The battle part runs in one DB transaction; if it fails (for example a damaged card without its stats
-row), it is rolled back and only the old badge + class part is stored; the cabinet still gets Success.
+row), it is undone and only the old badge + class part is stored; the cabinet still gets Success.
 **Switch off:** `"PersistOnlineBattleResults": false` → exactly the previous behaviour. No DB schema change (no
 migration); backing up `ServerInfinite.db` before swapping builds is still recommended.
 Only battles played with this build are recorded; earlier online games cannot be recovered. Partners / foes on

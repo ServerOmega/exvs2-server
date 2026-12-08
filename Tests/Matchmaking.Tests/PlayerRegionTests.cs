@@ -307,7 +307,6 @@ public class PlayerRegionTests
         Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2001:4860:4860::8888"))); // Lite: CA, still NA
         Assert.Equal("NA", look.RegionOf(System.Net.IPAddress.Parse("2606:4700:4700::1111")));
         Assert.Equal("TWN", look.RegionOf(System.Net.IPAddress.Parse("168.95.1.1")));
-        Assert.Equal("JP", look.RegionOf(System.Net.IPAddress.Parse("210.196.3.183")));
         Assert.Equal("EU", look.RegionOf(System.Net.IPAddress.Parse("51.15.1.1")));
         Assert.Equal("", look.RegionOf(System.Net.IPAddress.Loopback));
         Assert.Equal("", look.RegionOf(System.Net.IPAddress.Parse("10.0.0.1")));

@@ -336,7 +336,7 @@ public sealed partial class Matchmaker
     /// <summary>
     /// results-hang test 2026-11-13: fill each short side of a short-handed room with a CPU stand-in client
     /// (pcb_serial PCB00000NPC, property "N", node_id = the human's unused 2nd IssueNodeId id, same group_id),
-    /// i.e. the same entry the game itself builds for a CPU partner (0x140753962), so every seat has an owner.
+    /// i.e. the same entry the game itself builds for a CPU partner ([exe addr]), so every seat has an owner.
     /// Off by default: in the real game it did not fix the results-screen hang (which also happens without any matchmaker).
     /// </summary>
     public bool CpuStandIns { get; set; } = false;
@@ -981,7 +981,7 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>Custom Match / tag worlds where the cabinet sends attr2 = PreLoadCard.matching_tag.id (vsac29 table
-    /// 0x140753ab4). They are Policy.Hard, so rooms never mix; the id is logged as custom_room.</summary>
+    /// [exe addr]). They are Policy.Hard, so rooms never mix; the id is logged as custom_room.</summary>
     public static bool IsCustomRoomWorld(uint world) => world is 6 or 7 or 8 or 9 or 24 or (>= 26 and <= 33);
 
     private static string? CabOf(Client c) => ServerInfinite.Lobbies.EventIds.Cab(c.PcbSerial);
@@ -2639,7 +2639,7 @@ public sealed partial class Matchmaker
         return humanNode == uint.MaxValue || Taken(humanNode + 1) ? 0 : humanNode + 1;
     }
 
-    /// <summary>Same shape as the game's own CPU partner entry (0x140753962): no address, am_id 0, own loc/pref.</summary>
+    /// <summary>Same shape as the game's own CPU partner entry ([exe addr]): no address, am_id 0, own loc/pref.</summary>
     private static Client StandIn(Client owner, uint node)
     {
         var c = new Client
