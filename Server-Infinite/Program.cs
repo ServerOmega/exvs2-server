@@ -486,6 +486,8 @@ try
             BenchWindowSeconds = mm.BenchWindowSeconds,
             RoomFailSeconds = mm.RoomFailSeconds,
             LogRoomFailNet = mm.LogRoomFailNet,
+            BenchRemoteCabs = mm.BenchRemoteCabs,                     // [2026-12-08 remote bench]
+            CrossRoomReleaseReentries = mm.CrossRoomReleaseReentries, // [2026-12-08 dead-room release]
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*

@@ -271,6 +271,14 @@ public class OnlineMatchingConfigurations
     /// <summary>[2026-12-07 repeat-failure bench] A cab's run of failed rooms is forgotten when its last failure is older than
     /// this many seconds. A room it plays through (longer than <see cref="RoomFailSeconds"/>) also ends its run.</summary>
     public double BenchWindowSeconds { get; set; } = 1800;
+    /// <summary>[2026-12-08 remote bench] Also hold another server's cab out of cross-server offers made here when it is clearly
+    /// the common factor of failed cross-server rooms hosted here (same strikes and hold time as the bench; its own server
+    /// keeps it searching). Needs <see cref="BenchSeconds"/> &gt; 0.</summary>
+    public bool BenchRemoteCabs { get; set; } = true;
+    /// <summary>[2026-12-08 dead-room release] A cross-server room is let go (its cabs search normally) once every local cab has
+    /// searched again this many times while it was still loading, instead of being kept for the whole ~30 s. Taipei, Dec 8:
+    /// rooms whose cabs searched again 1-3 times sometimes still played; every room with 4 failed. 0 = off.</summary>
+    public int CrossRoomReleaseReentries { get; set; } = 4;
     /// <summary>[2026-12-07] Log one ROOM-FAIL line per failed room with each local cab's game port, the STUN-observed port and
     /// the Client's router port mapping (state words and port numbers only; no IPs). Logging only.</summary>
     public bool LogRoomFailNet { get; set; } = true;

@@ -72,6 +72,8 @@ public sealed partial class Matchmaker
         public bool IsForeign(Client c) => Foreign != null && Foreign.Contains(c);
         /// <summary>[federation] Offer id of a cross-server room (null = local room).</summary>
         public string? FedOffer { get; init; }
+        /// <summary>[2026-12-08 remote bench] Host side only: the home server of each foreign client (null on a home's copy).</summary>
+        public IReadOnlyDictionary<Client, string>? ForeignHome { get; init; }
     }
 
     public sealed class Unit
@@ -940,6 +942,14 @@ public sealed partial class Matchmaker
         /// <summary>[repeat-failure bench] re-entries within RoomFailSeconds; ROOM-FAIL logged; bench judgment done.</summary>
         public int ShortEnds;
         public bool FailLogged, FailJudged;
+        /// <summary>[2026-12-08 remote bench] Host side: (home|cab key, client) of every other server's human in this room.</summary>
+        public readonly List<(string Key, Client C)> Remotes = new();
+        /// <summary>[2026-12-08 remote bench] The failed cross-server room was noted (remote runs, rematch cooldown).</summary>
+        public bool CrossFailNoted;
+        /// <summary>[2026-12-08 dead-room release] local node -> searches refused while this cross-server room was loading.</summary>
+        public readonly Dictionary<uint, int> HeldReentries = new();
+        /// <summary>[2026-12-08 dead-room release] every local cab gave up on it: it is no longer kept as loading.</summary>
+        public bool Released;
     }
     private readonly Dictionary<uint, RoomTrack> _rooms = new();
     /// <summary>Room ids that have been returned by at least one CheckMatching (independent of RoomEndLog).</summary>
@@ -2117,7 +2127,10 @@ public sealed partial class Matchmaker
         // former opponents (09:01:59Z room 3 within 1 s, 10:17:28Z room 8 within 5 s, both played) keeps forming at once,
         // so the continue-pair / after-CPU answers are unchanged
         if (units.Any(u => u.IsTeam)) return false;
-        if (units.Any(u => u.Remote != null)) return false;   // [federation] node ids of another server: no shared history
+        if (units.Any(u => u.Remote != null))
+            // [federation] node ids of another server: no shared history, except a cross-server room hosted here that
+            // failed (ROOM-FAIL) [2026-12-08]: its local and remote players are not put together again until the cooldown
+            return CrossFailBlocks(units, now, out why);
         double worst = 0; uint room = 0;
         var pairs = new List<string>();
         for (var i = 0; i < units.Count; i++)
@@ -2151,7 +2164,7 @@ public sealed partial class Matchmaker
         if (_cooldownDefers.Count == 0) return;
         foreach (var (units, why) in _cooldownDefers)
         {
-            if (units.Any(u => u.Room != null || !_queue.Contains(u))) continue;
+            if (units.Any(u => u.Room != null || (u.Remote == null ? !_queue.Contains(u) : !_remote.ContainsValue(u)))) continue;
             foreach (var u in units) u.CooldownDeferredAt ??= now;
             var nodes = units.SelectMany(u => u.NodeIds).OrderBy(n => n).ToList();
             var key = $"{string.Join(",", nodes)}|{why.Split(' ')[0]}";
@@ -2212,6 +2225,11 @@ public sealed partial class Matchmaker
             Room = room, WorldName = u.WorldName,
             Humans = room.Clients.Where(rc => Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client)).Select(rc => rc.Client).ToList(),
         };
+        // [2026-12-08 remote bench] host side: remember who the other servers' players were (home + cab)
+        if (room.ForeignHome is { } fh)
+            foreach (var rc in room.Clients)
+                if (Unit.IsHuman(rc.Client) && room.IsForeign(rc.Client) && fh.TryGetValue(rc.Client, out var home))
+                    _rooms[room.RoomId].Remotes.Add((RemoteCabKey(home, rc.Client), rc.Client));
         foreach (var rc in room.Clients)
         {
             if (!Unit.IsHuman(rc.Client) || room.IsForeign(rc.Client) || !_byNode.TryGetValue(rc.Client.NodeId, out var owner)) continue;
@@ -2395,7 +2413,7 @@ public sealed partial class Matchmaker
         static string Game(Unit u) { var p = u.BaseKey.Split('|'); return p.Length >= 4 ? $"{p[0]}|{p[1]}|{p[3]}" : u.BaseKey; }
         bool Open(Unit u) =>
             u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && !Lagging(u, now) &&
-            (u.Remote == null || (u.Remote.ExpiresAt > now && (FedMayHostWith?.Invoke(u.Remote.Home) ?? true)));
+            (u.Remote == null || (u.Remote.ExpiresAt > now && (FedMayHostWith?.Invoke(u.Remote.Home) ?? true) && !IsRemoteBenched(u, now)));
         var visible = _queue.AsEnumerable();
         if (FedEnabled) visible = visible.Concat(_remote.Values);
         var open = visible.Where(Open).ToList();
@@ -2715,6 +2733,7 @@ public sealed partial class Matchmaker
         if (!_byNode.TryGetValue(e.Myclient.NodeId, out var cur) || cur.Room == null) return false;
         if (RoomIsTornDown(cur.Room) || !FourHumanStillLoading(cur.Room, now)) return false;
         var room = cur.Room;
+        if (CrossRoomGivenUp(room, e.Myclient.NodeId, now)) return false;
         cur.LastSeen = now;
         if (cur.SeenByNode != null) cur.SeenByNode[e.Myclient.NodeId] = now;
         var prev = cur.ApplyId;
@@ -2739,6 +2758,7 @@ public sealed partial class Matchmaker
     private bool FourHumanStillLoading(Room room, double now)
     {
         if (room.Humans < 4) return false;
+        if (room.FedOffer != null && _rooms.TryGetValue(room.RoomId, out var rel) && rel.Released) return false;   // [2026-12-08]
         if (room.Clients.Any(rc => !Unit.IsHuman(rc.Client))) return false;
         var dwell = PairPracticeDwellSeconds > 0 ? PairPracticeDwellSeconds : 30;
         var young = now - room.At < dwell;
@@ -2746,6 +2766,27 @@ public sealed partial class Matchmaker
         var unfetchedLeader = units.Any(u =>
             !_rooms.TryGetValue(room.RoomId, out var tr) || !tr.Fetched.ContainsKey(u.LeaderNode));
         return young || (unfetchedLeader && now - room.At < dwell);
+    }
+
+    /// <summary>[2026-12-08 dead-room release] Number of times every local cab of a cross-server room must search again while
+    /// the room is still loading before the room is let go (the cabs search normally again). 0 = off (default here; the config
+    /// default is 4). Taipei, Dec 8: cross-server rooms whose cabs searched again 1-3 times still played in some cases (3 of 4
+    /// rooms with 1-2 tries, 1 of 4 with 3), every room with 4 failed, and those held everyone about 34 s.</summary>
+    public int CrossRoomReleaseReentries { get; set; }
+
+    /// <summary>Count this refused search; true when every local cab of this cross-server room has now given up on it.</summary>
+    private bool CrossRoomGivenUp(Room room, uint node, double now)
+    {
+        if (room.FedOffer == null || CrossRoomReleaseReentries <= 0 || !_rooms.TryGetValue(room.RoomId, out var tr)) return false;
+        if (tr.Released) return true;
+        tr.HeldReentries[node] = tr.HeldReentries.GetValueOrDefault(node) + 1;
+        if (tr.Humans.Count == 0 || !tr.Humans.All(h => tr.HeldReentries.GetValueOrDefault(h.NodeId) >= CrossRoomReleaseReentries))
+            return false;
+        tr.Released = true;
+        Log?.Invoke($"PAIR-SEARCH release-dead-room room={room.RoomId} nodes=[{string.Join(",", tr.Humans.Select(h => h.NodeId))}] " +
+                    $"age={now - room.At:0.#}s: every local cab searched again {CrossRoomReleaseReentries}+ times while the cross-server " +
+                    "room was loading; letting it go so they search normally");
+        return true;
     }
 
     private bool RoomIsTornDown(Room room) => room != null && _endedRooms.Contains(room.RoomId);

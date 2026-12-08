@@ -279,14 +279,30 @@ history every other solo rematch formed 39 s or more after the first re-entry an
   `BenchStrikes` AND strictly longer than every other local human's run in that room, or when it is the only local human that
   never fetched the room. The same four players failing again and again (equal runs) bench nobody until their histories differ.
   A benched cab is held out of matching for `BenchSeconds` like a quarantined cab: it stays in waiting practice (no error in the
-  game), is never put in a room, a CPU-filled room or a federated offer, and a paired team waits with it. Federation: only local
-  humans are judged, and a room with a single local human is never judged (the culprit could be the remote cab; same as the
-  rematch cooldown). Log lines (IPs masked): `BENCH add cab=.. node=.. ip=a.b.x.x room=N <world>: 3 failed rooms in a row ..`,
+  game), is never put in a room, a CPU-filled room or a federated offer, and a paired team waits with it. Federation: the local
+  bench judges only local humans, and a room with a single local human is never judged for them (the culprit could be the remote
+  cab). Log lines (IPs masked): `BENCH add cab=.. node=.. ip=a.b.x.x room=N <world>: 3 failed rooms in a row ..`,
   `BENCH hold cab=.. node=.. answer=WAIT left=Ns`, `BENCH release cab=.. node=.. reason=expired after 600s`.
   `LogRoomFailNet`: one `ROOM-FAIL room=N <world> humans=n first re-entry +Ns after the match: [node=.. cab=.. game-port=48010
   stun-port=48010 kept|remapped|missing nat=a/b portmap=<state>[/UPnP|PCP|NAT-PMP] router-port=<n>|closed|no-entry
   same-as-stun|differs-from-stun fetched|never-fetched] ..` per failed room: the game port, the port STUN saw, and what the
   Client's presence `portMap` said (state words and port numbers only; logging only, it never changes matching).
+* **Cross-server room failures** (2026-12-08) - `OnlineMatching.BenchRemoteCabs` (default on, needs `BenchSeconds` > 0),
+  `CrossRoomReleaseReentries` (default **4**, 0 = off), and the existing `RematchCooldownSeconds`.
+  On the server that hosts a cross-server room, a failed room (two local re-entries within `RoomFailSeconds`, or the only local
+  cab's re-entry) is remembered per other-server cab (its home server plus its cab serial):
+  - *Remote bench*: that cab's run of failed rooms hosted here grows; a room here that it plays through ends it. It is held out of
+    offers made here for `BenchSeconds` only when its run is at least `BenchStrikes` and strictly longer than every local
+    player's run in the room (theirs end when they play other rooms) and every other remote cab's. Its own server keeps it
+    searching (waiting practice, no CPU fill); other hosts may still match it. `BENCH add remote cab=.. node=.. home=.. room=N ..`,
+    `BENCH release remote ..`.
+  - *Rematch cooldown*: the local and remote players of that room are not put together again until `RematchCooldownSeconds`
+    after the failure (`REMATCH-COOLDOWN defer .. failed-cross pairs=[..]`). Solo entries only, as for local rooms.
+  - *Dead-room release* (host and home): a cross-server room still loading keeps cabs that search again in the room (as for
+    local 4-human rooms) until every local cab of it has searched again `CrossRoomReleaseReentries` times; then it is let go and
+    they search normally (`PAIR-SEARCH release-dead-room room=N ..`). Taipei, Dec 8: rooms whose cabs searched again 1-3 times
+    sometimes still played; every room with 4 failed.
+  Mix Match still needs 4 humans; no CPU fill and no short-handed rooms come from any of this.
 
 ## SoftWait and full 4-human rooms (v12, 2026-11-15)
 `SoftAttributeWaitSeconds` (default 15) still keeps different Mix veteran flags / free-battle win-rate buckets apart at first, so a same-flag 4-human room can still form if more players arrive. A complete 4-human room no longer waits for SoftWait: if a same-flag 4 is not already waiting, a mixed 4 (for example a Teamplay duo + 2 solos with different veteran flags) starts immediately. SoftWait still applies to short-handed rooms (when `NoCpuPartner` is off). Tested 2026-11-15 03:13 PT: a duo + 2 solos used to wait ~14–16 s; they now match at once. 5 new tests (150 total).

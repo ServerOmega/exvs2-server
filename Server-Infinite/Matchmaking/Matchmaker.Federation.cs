@@ -568,7 +568,8 @@ public sealed partial class Matchmaker
             bool Hostable(Unit u) => u.CustomRoomId > 0 && IsCustomRoomWorld(u.World)
                 ? IsOwnFedRoom(u.CustomRoomId) && (FedReach?.Invoke(u.Remote!.Home) ?? true)
                 : FedMayHostWith?.Invoke(u.Remote!.Home) ?? true;
-            var remotes = _remote.Values.Where(u => u.Reserved == null && u.Remote!.ExpiresAt > now && Hostable(u)).ToList();
+            // [2026-12-08 remote bench] another server's cab that keeps breaking rooms hosted here is not offered from here
+            var remotes = _remote.Values.Where(u => u.Reserved == null && u.Remote!.ExpiresAt > now && Hostable(u) && !IsRemoteBenched(u, now)).ToList();
             if (remotes.Count == 0) return;
             if (locals.Count == 0 && !remotes.Any(u => u.CustomRoomId > 0)) return;
             foreach (var bucket in locals.Concat(remotes).GroupBy(BucketKey)
@@ -702,10 +703,12 @@ public sealed partial class Matchmaker
         {
             if (!_proposals.TryGetValue(offerId, out var p) || p.State != "committing") return null;
             var foreign = new HashSet<Client>(p.Remote.SelectMany(u => u.Clients), ReferenceEqualityComparer.Instance);
+            var homes = new Dictionary<Client, string>(ReferenceEqualityComparer.Instance);
+            foreach (var u in p.Remote) foreach (var c in u.Clients) homes[c] = u.Remote!.Home;
             var room = new Room
             {
                 RoomId = p.RoomId, Clients = p.Clients, At = now, World = p.World,
-                Humans = p.Clients.Count(rc => Unit.IsHuman(rc.Client)), Foreign = foreign, FedOffer = offerId,
+                Humans = p.Clients.Count(rc => Unit.IsHuman(rc.Client)), Foreign = foreign, FedOffer = offerId, ForeignHome = homes,
             };
             foreach (var u in p.Local)
             {
