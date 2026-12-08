@@ -1300,6 +1300,7 @@ public sealed partial class Matchmaker
                 return ErrorCode.ErrMatchCondition;
             }
             foreach (var c in t.Humans) StatusContact(c, now, searching: true, amId: AmOf(t, c), world: t.WorldName, classId: ClassOf(t));
+            foreach (var c in t.Humans) NoteSearchSeen(c, now, AmOf(t, c), t.WorldName, ClassOf(t), RoomTagOf(t));   // [2026-12-08 presence]
             CurEndForSearch(t);   // [2026-11-20 current room] searching again: the last room is over
             foreach (var n in t.NodeIds)
             {
@@ -2907,6 +2908,7 @@ public sealed partial class Matchmaker
                             if (ReferenceEquals(h, rc.Client) || h.NodeId == rc.Client.NodeId)
                             { am = AmOf(unit, h); if (ClassOf(unit) != 0) cls = ClassOf(unit); }
                 _statusMeta[key] = (am, u.WorldName, cls);
+                NoteSearchMatched(key, RoomTagOf(u));   // [2026-12-08 presence] a match ends the search hold
             }
         foreach (var rc in room.Clients)
             if (Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client)) _lastSideByNode[rc.Client.NodeId] = (room.RoomId, rc.GroupId, room.At);
@@ -3169,7 +3171,10 @@ public sealed partial class Matchmaker
             foreach (var u in _queue)
                 if (u.Room == null)
                     foreach (var c in u.Humans)
-                        searching[StatusKey(c)] = new LiveCabinet(AmOf(u, c), "searching", u.WorldName, ClassOf(u));
+                    {
+                        searching[StatusKey(c)] = new LiveCabinet(AmOf(u, c), "searching", u.WorldName, ClassOf(u), RoomTagOf(u));
+                        NoteSearchSeen(c, now, AmOf(u, c), u.WorldName, ClassOf(u), RoomTagOf(u));
+                    }
             StatusPrune(now, new HashSet<string>(searching.Keys));
             foreach (var k in _statusInMatch.Where(kv => now - kv.Value.At > inMatchWindow).Select(kv => kv.Key).ToList())
                 _statusInMatch.Remove(k);
@@ -3179,8 +3184,9 @@ public sealed partial class Matchmaker
             {
                 if (searching.ContainsKey(kv.Key)) continue;
                 var meta = _statusMeta.TryGetValue(kv.Key, out var m) ? m : default;
-                list.Add(new LiveCabinet(meta.AmId, "inMatch", meta.World ?? "", meta.ClassId));
+                list.Add(new LiveCabinet(meta.AmId, "inMatch", meta.World ?? "", meta.ClassId, InMatchRoomTag(kv.Key)));
             }
+            AddHeldSearches(list, searching, now);   // [2026-12-08 presence]
             return list;
         }
     }

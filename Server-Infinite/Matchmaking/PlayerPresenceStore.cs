@@ -84,6 +84,49 @@ public sealed class PresenceReport
     public bool? ExeOk { get; set; }
     /// <summary>[2026-12-06 netcode active] Optional: the cab's hook turned its netcode on at boot. false = refused; omitted or null = not known.</summary>
     public bool? NetActive { get; set; }
+    /// <summary>[2026-12-08 presence] Optional: what the cab is doing when it isn't searching or in a match, from the Client's own
+    /// card server: "menu" (card in, at the mode select), "offline" (an offline mode: CPU, training, local versus) or "practice".
+    /// Anything else = not known. Older Clients don't send it. Display only.</summary>
+    public string? Activity { get; set; }
+    /// <summary>[2026-12-08 presence] Optional: seconds since <see cref="Activity"/> started (0-3600).</summary>
+    public int? ActivityAgeSeconds { get; set; }
+}
+
+/// <summary>[2026-12-08 presence] Activity words a Client may report (see <see cref="PresenceReport.Activity"/>).</summary>
+public static class PresenceActivity
+{
+    public const string Menu = "menu", Offline = "offline", Practice = "practice";
+    public static string? Clean(string? v) => (v ?? "").Trim().ToLowerInvariant() switch
+    {
+        Menu => Menu, Offline => Offline, Practice => Practice, _ => null,
+    };
+}
+
+/// <summary>[2026-12-08 presence] A custom room on GET /players. Public rooms carry their name, id (to join from a player list)
+/// and size; private rooms carry the kind only. Never a room code, member list or owner.</summary>
+public sealed record PlayerRoomRow(
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Id = null,
+    [property: JsonPropertyName("name"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
+    [property: JsonPropertyName("mode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode = null,
+    [property: JsonPropertyName("members"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Members = null,
+    [property: JsonPropertyName("limit"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Limit = null,
+    [property: JsonPropertyName("home"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Home = null,
+    [property: JsonPropertyName("classMin"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] uint? ClassMin = null,
+    [property: JsonPropertyName("classMax"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] uint? ClassMax = null,
+    [property: JsonPropertyName("open"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Open = null)
+{
+    public const string Public = "public", Private = "private";
+
+    /// <summary>The public row for a room: everything for a public room, the kind only for a private one.</summary>
+    public static PlayerRoomRow Of(CustomRoom r, DateTime utcNow)
+    {
+        if (r.TagType != 4) return new PlayerRoomRow(Private);
+        return new PlayerRoomRow(Public, r.RoomId, string.IsNullOrWhiteSpace(r.Name) ? null : r.Name,
+            r.MatchingType == 2 ? "team" : r.MatchingType == 3 ? "mix" : "solo",
+            r.MemberCount > 0 ? r.MemberCount : r.Members.Count, (int)r.MemberLimit, r.HomeServer,
+            r.ClassIdMin, r.ClassIdMax, r.IsOpenAt(utcNow));
+    }
 }
 
 /// <summary>[2026-12-07] The Client's router port mapping result as sent in presence (see <see cref="PortMapInfo"/> for the cleaned form).</summary>
@@ -165,6 +208,18 @@ public sealed record PlayerListRow(
     /// <summary>[2026-11-22 profiles] Opaque profile key, only for players who share their profile (GET /tag/profile/{key}).</summary>
     [JsonPropertyName("profileKey"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ProfileKey { get; init; }
+
+    /// <summary>[2026-12-08 presence] Idle rows: what the cab is doing ("menu", "offline", "practice"; null = not known).</summary>
+    [JsonPropertyName("activity"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Activity { get; init; }
+
+    /// <summary>[2026-12-08 presence] The custom room this player searches or plays in (null = none).</summary>
+    [JsonPropertyName("room"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PlayerRoomRow? Room { get; init; }
+
+    /// <summary>[2026-12-08 presence] true = between two searches (waiting in practice), still waiting for a match.</summary>
+    [JsonPropertyName("waiting"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Waiting { get; init; }
 }
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
@@ -179,10 +234,23 @@ public sealed record PlayerListReply(
     [property: JsonPropertyName("cacheSeconds")] int CacheSeconds,
     [property: JsonPropertyName("players")] IReadOnlyList<PlayerListRow> Players,
     [property: JsonPropertyName("truncated"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Truncated = false,
-    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null);
+    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null)
+{
+    /// <summary>[2026-12-08 presence] Today's public custom rooms kept by this server (no codes), so a Client can list and join
+    /// them. Null when the server has none or rooms are off. Older Clients ignore it.</summary>
+    [JsonPropertyName("publicRooms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PlayerRoomRow>? PublicRooms { get; init; }
+    /// <summary>[2026-12-08 presence] Listed players in a custom room (searching or playing in one). Older servers omit it.</summary>
+    [JsonPropertyName("inCustom")] public int? InCustom { get; init; }
+    /// <summary>[2026-12-08 presence] Listed players whose Client reports the main menu.</summary>
+    [JsonPropertyName("atMenu")] public int? AtMenu { get; init; }
+}
 
 /// <summary>Live cabinet from the matchmaker queue / recent rooms (internal; not serialized).</summary>
-public readonly record struct LiveCabinet(uint AmId, string State, string WorldName, uint ClassId);
+/// <param name="RoomTag">[2026-12-08 presence] Custom Match room id the cab searches / plays in (0 = not a custom room).</param>
+/// <param name="HeldSince">[2026-12-08 presence] &gt; 0: not in the queue right now, but it searched at this time and is still
+/// waiting for a match (practice between two searches). Display only: /status counts never include it.</param>
+public readonly record struct LiveCabinet(uint AmId, string State, string WorldName, uint ClassId, long RoomTag = 0, double HeldSince = 0);
 
 /// <summary>
 /// [exvs2-lobbies 2026-11-18] In-memory presence (card-in heartbeats) plus the matchmaker's searching / in-match
@@ -256,6 +324,9 @@ public sealed class PlayerPresenceStore
         /// <summary>[2026-12-06 netcode active] Last exe hash / exe check / netcode-active values reported (null = not known).</summary>
         public string? ExeKey;
         public bool? ExeOk, NetActive;
+        /// <summary>[2026-12-08 presence] Last activity word (null = not known) and when it started (this server's clock).</summary>
+        public string? Activity;
+        public double ActivityAt;
         public double At;
     }
 
@@ -319,6 +390,9 @@ public sealed class PlayerPresenceStore
             h.ExeKey = NetcodeGate.CleanKey(report.ExeKey);
             h.ExeOk = report.ExeOk;
             h.NetActive = report.NetActive;
+            // [2026-12-08 presence] every report restates it, so an omitted value clears it
+            h.Activity = PresenceActivity.Clean(report.Activity);
+            h.ActivityAt = h.Activity is null ? 0 : now - Math.Clamp(report.ActivityAgeSeconds ?? 0, 0, 3600);
             h.At = now;
         }
     }
@@ -503,6 +577,7 @@ public sealed class PlayerPresenceStore
         if (maxPlayers <= 0) maxPlayers = DefaultMaxPlayers;
         List<PlayerListRow> rows;
         bool truncated;
+        int inCustom, atMenu;
         var region = ServerRegion();
         lock (_gate)
         {
@@ -516,6 +591,7 @@ public sealed class PlayerPresenceStore
             var inMatch = new List<PlayerListRow>();
             var idle = new List<PlayerListRow>();
 
+            var utc = DateTime.UtcNow;
             foreach (var cab in live)
             {
                 Held? h = null;
@@ -525,9 +601,16 @@ public sealed class PlayerPresenceStore
                     if (cab.AmId != 0) used.Add(cab.AmId);
                     continue;
                 }
+                // [2026-12-08 presence] a held search ends when the Client says the cab went back to the main menu after it
+                if (cab.HeldSince > 0 && h is { Activity: PresenceActivity.Menu } && h.ActivityAt > cab.HeldSince) continue;
                 if (cab.AmId != 0) used.Add(cab.AmId);
                 var row = ToRow(h, cab.State, string.IsNullOrEmpty(cab.WorldName) ? null : cab.WorldName,
-                    cab.ClassId, Measured(cab.AmId, h, now), RowRegion(h, region)) with { ProfileKey = h is null ? null : PKey(cab.AmId, now) };
+                    cab.ClassId, Measured(cab.AmId, h, now), RowRegion(h, region)) with
+                {
+                    ProfileKey = h is null ? null : PKey(cab.AmId, now),
+                    Room = RoomRow(cab.RoomTag, utc),
+                    Waiting = cab.HeldSince > 0 ? true : null,
+                };
                 if (cab.State == "searching") searching.Add(row);
                 else inMatch.Add(row);
             }
@@ -535,19 +618,43 @@ public sealed class PlayerPresenceStore
             foreach (var kv in _byPilot)
             {
                 if (used.Contains(kv.Key) || kv.Value.Hidden) continue;
-                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), RowRegion(kv.Value, region)) with { ProfileKey = PKey(kv.Key, now) });
+                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), RowRegion(kv.Value, region)) with
+                {
+                    ProfileKey = PKey(kv.Key, now),
+                    Activity = kv.Value.Activity,
+                });
             }
 
             var all = new List<PlayerListRow>(searching.Count + inMatch.Count + idle.Count);
             all.AddRange(searching);
             all.AddRange(inMatch);
             all.AddRange(idle);
+            inCustom = all.Count(r => r.Room is not null);
+            atMenu = all.Count(r => r.Activity == PresenceActivity.Menu);
             truncated = all.Count > maxPlayers;
             rows = truncated ? all.Take(maxPlayers).ToList() : all;
         }
 
+        IReadOnlyList<PlayerRoomRow>? pub = null;
+        try { pub = PublicRooms?.Invoke(); } catch (Exception) { pub = null; }
         return new PlayerListReply(MatchmakerStatus.ServiceName, version, counts.Online, counts.Searching,
-            counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated, region);
+            counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated, region)
+        { PublicRooms = pub is { Count: > 0 } ? pub : null, InCustom = inCustom, AtMenu = atMenu };
+    }
+
+    /// <summary>[2026-12-08 presence] Custom room by id (local store, or a copy of another server's room). Set by Program.</summary>
+    public Func<long, CustomRoom?>? RoomLookup { get; set; }
+
+    /// <summary>[2026-12-08 presence] Today's public rooms for the reply. Set by Program (null = none listed).</summary>
+    public Func<IReadOnlyList<PlayerRoomRow>?>? PublicRooms { get; set; }
+
+    private PlayerRoomRow? RoomRow(long roomTag, DateTime utc)
+    {
+        if (roomTag <= 0) return null;
+        CustomRoom? r;
+        try { r = RoomLookup?.Invoke(roomTag); } catch (Exception) { r = null; }
+        // a room this server can't read (another server's, not cached here): a custom room, kind unknown, so treated as private
+        return r is null ? new PlayerRoomRow(PlayerRoomRow.Private) : PlayerRoomRow.Of(r, utc);
     }
 
     private (string Link, int Bars, double? RttMs)? Measured(uint pilot, Held? h, double now)

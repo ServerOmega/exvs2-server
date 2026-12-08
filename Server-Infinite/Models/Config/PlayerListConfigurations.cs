@@ -27,6 +27,14 @@ public class PlayerListConfigurations
     /// <summary>Stop heartbeating a card this many seconds after its last LoadCard / game request.</summary>
     public double IdleAfterSeconds { get; set; } = 600;
 
+    /// <summary>[2026-12-08 presence] A cab waiting for a match in practice is not in the queue between two searches. GET /players
+    /// keeps it listed as searching for this many seconds after its last search (0 = off). Display only: matching and /status
+    /// counts don't change.</summary>
+    public double SearchHoldSeconds { get; set; } = 120;
+
+    /// <summary>[2026-12-08 presence] List today's public custom rooms in GET /players (no codes) so Clients can show and join them.</summary>
+    public bool ListPublicRooms { get; set; } = true;
+
     /// <summary>Hard cap on rows in GET /players (searching, then in a match, then idle).</summary>
     public int MaxPlayers { get; set; } = 200;
 
