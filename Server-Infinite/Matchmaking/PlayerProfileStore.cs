@@ -27,6 +27,39 @@ public sealed class ProfileSummaryIn
     public long? TitleId { get; set; }
     public long? GaugeId { get; set; }
     public List<ProfileResultIn>? Recent { get; set; }
+    /// <summary>[2026-12-08 profile] Current win/loss run, class rate history and most frequent teammate (all optional).</summary>
+    public ProfileStreakIn? Streak { get; set; }
+    public ProfileRatesIn? RateHistory { get; set; }
+    public ProfilePartnerIn? Partner { get; set; }
+}
+
+public sealed class ProfileStreakIn
+{
+    public bool Win { get; set; }
+    public long Count { get; set; }
+}
+
+public sealed class ProfileRatesIn
+{
+    public List<double>? Solo { get; set; }
+    public List<double>? Team { get; set; }
+}
+
+/// <summary>A player named in a shared match or as a partner: display name, suit and the other player's opaque profile key. Never an id or address.</summary>
+public sealed class ProfilePlayerIn
+{
+    public string? Name { get; set; }
+    public long SuitId { get; set; }
+    public bool Cpu { get; set; }
+    public string? Key { get; set; }
+}
+
+public sealed class ProfilePartnerIn
+{
+    public string? Name { get; set; }
+    public string? Key { get; set; }
+    public long Matches { get; set; }
+    public long Wins { get; set; }
 }
 
 public sealed class ProfileClassIn
@@ -40,6 +73,9 @@ public sealed class ProfileSuitIn
 {
     public long Id { get; set; }
     public long Uses { get; set; }
+    /// <summary>[2026-12-08 profile] Optional; kept only when wins + losses equal the battles.</summary>
+    public long? Wins { get; set; }
+    public long? Losses { get; set; }
 }
 
 public sealed class ProfileModeIn
@@ -54,6 +90,10 @@ public sealed class ProfileResultIn
     public string? Mode { get; set; }
     public bool Win { get; set; }
     public long SuitId { get; set; }
+    /// <summary>[2026-12-08 profile] When it was played (unix seconds) and who played it; all optional.</summary>
+    public long? At { get; set; }
+    public ProfilePlayerIn? Mate { get; set; }
+    public List<ProfilePlayerIn>? Foes { get; set; }
 }
 
 /// <summary>
@@ -66,9 +106,11 @@ public sealed class PlayerProfileStore
 {
     public const int MaxProfiles = 4096;
     public const int MaxFavorites = 5;
-    public const int MaxTopSuits = 5;
+    public const int MaxTopSuits = 8;
     public const int MaxModes = 10;
     public const int MaxRecent = 10;
+    public const int MaxFoes = 3;
+    public const int MaxRates = 20;
     public const int MaxTitleChars = 40;
     public const long MaxCount = 10_000_000;
     public const double KeepAfterSeconds = 6 * 3600;
@@ -171,6 +213,34 @@ public sealed class PlayerProfileStore
         foreach (var kv in _byKey.OrderBy(kv => kv.Value.At).Take(Math.Max(0, _byKey.Count - MaxProfiles)).ToList()) { _byKey.Remove(kv.Key); _keyOf.Remove(kv.Value.Pilot); }
     }
 
+    private static JsonObject? PlayerItem(ProfilePlayerIn? x)
+    {
+        if (x is null) return null;
+        var name = CleanText(x.Name);
+        var o = new JsonObject { ["name"] = name, ["suitId"] = PresenceFlair.MsId(x.SuitId) };
+        if (x.Cpu) o["cpu"] = true;
+        if (!x.Cpu && CleanKey(x.Key) is { } k) o["key"] = k;
+        return x.Cpu || name.Length > 0 || o["suitId"]!.GetValue<long>() > 0 ? o : null;
+    }
+
+    private static JsonObject RecentItem(ProfileResultIn r, DateTimeOffset now)
+    {
+        var o = new JsonObject { ["mode"] = CleanMode(r.Mode), ["win"] = r.Win, ["suitId"] = PresenceFlair.MsId(r.SuitId) };
+        // a time in the future (more than an hour ahead) or before 2000 is dropped, never corrected
+        if (r.At is long at && at >= 946_684_800 && at <= now.ToUnixTimeSeconds() + 3600) o["at"] = at;
+        if (PlayerItem(r.Mate) is { } m) o["mate"] = m;
+        var foes = (r.Foes ?? new()).Select(PlayerItem).Where(f => f is not null).Take(MaxFoes).Select(f => (JsonNode)f!).ToArray();
+        if (foes.Length > 0) o["foes"] = new JsonArray(foes);
+        return o;
+    }
+
+    /// <summary>A class rate history: finite numbers in range, the latest <see cref="MaxRates"/>, and only when there are at least three (fewer is no history).</summary>
+    private static List<double> Rates(List<double>? pts)
+    {
+        var ok = (pts ?? new()).Where(d => double.IsFinite(d) && d is >= 0 and <= 100_000).Select(d => Math.Round(d, 2)).TakeLast(MaxRates).ToList();
+        return ok.Count >= 3 ? ok : new List<double>();
+    }
+
     private static long Count0(long v) => v is >= 0 and <= MaxCount ? v : 0;
 
     public static string? CleanMode(string? m)
@@ -206,8 +276,11 @@ public sealed class PlayerProfileStore
     }
 
     /// <summary>The stored (and served) form. Only fields that passed validation; all others are left out.</summary>
-    public static JsonObject Clean(ProfileSummaryIn p, string key)
+    public static JsonObject Clean(ProfileSummaryIn p, string key) => Clean(p, key, DateTimeOffset.UtcNow);
+
+    public static JsonObject Clean(ProfileSummaryIn p, string key, DateTimeOffset nowUtc)
     {
+        var now = nowUtc;
         var o = new JsonObject { ["key"] = key };
         if (p.Level is int lv && lv is > 0 and <= 9999) o["level"] = lv;
         if (p.Prestige is int pr && pr is > 0 and <= 99) o["prestige"] = pr;
@@ -217,7 +290,18 @@ public sealed class PlayerProfileStore
         if (fav.Count > 0) o["favorites"] = new JsonArray(fav.Select(x => (JsonNode)x).ToArray());
         var top = (p.TopSuits ?? new()).Where(s => s is not null).Select(s => (Id: PresenceFlair.MsId(s.Id), Uses: Count0(s.Uses)))
             .Where(s => s.Id > 0 && s.Uses > 0).GroupBy(s => s.Id).Select(g => g.First()).Take(MaxTopSuits).ToList();
-        if (top.Count > 0) o["topSuits"] = new JsonArray(top.Select(s => (JsonNode)new JsonObject { ["id"] = s.Id, ["uses"] = s.Uses }).ToArray());
+        if (top.Count > 0)
+        {
+            var raw = (p.TopSuits ?? new()).Where(s => s is not null).ToList();
+            o["topSuits"] = new JsonArray(top.Select(s =>
+            {
+                var item = new JsonObject { ["id"] = s.Id, ["uses"] = s.Uses };
+                // wins and losses are optional (older card servers don't send them) and must add up to the battles
+                var src = raw.FirstOrDefault(r => PresenceFlair.MsId(r.Id) == s.Id);
+                if (src?.Wins is long w && src.Losses is long l && Count0(w) + Count0(l) == s.Uses) { item["wins"] = Count0(w); item["losses"] = Count0(l); }
+                return (JsonNode)item;
+            }).ToArray());
+        }
         var modes = (p.Modes ?? new()).Where(m => m is not null).Select(m => (Mode: CleanMode(m.Mode), W: Count0(m.Wins), L: Count0(m.Losses)))
             .Where(m => m.Mode is not null && m.W + m.L > 0).GroupBy(m => m.Mode).Select(g => g.First()).Take(MaxModes).ToList();
         if (modes.Count > 0) o["modes"] = new JsonArray(modes.Select(m => (JsonNode)new JsonObject { ["mode"] = m.Mode, ["wins"] = m.W, ["losses"] = m.L }).ToArray());
@@ -225,8 +309,23 @@ public sealed class PlayerProfileStore
         if (p.TitleId is long ti && ti is > 0 and <= PresenceFlair.MaxMsId) o["titleId"] = ti;
         if (p.GaugeId is long gi && gi is > 0 and <= PresenceFlair.MaxMsId) o["gaugeId"] = gi;
         var recent = (p.Recent ?? new()).Where(r => r is not null && CleanMode(r.Mode) is not null).Take(MaxRecent)
-            .Select(r => (JsonNode)new JsonObject { ["mode"] = CleanMode(r.Mode), ["win"] = r.Win, ["suitId"] = PresenceFlair.MsId(r.SuitId) }).ToArray();
+            .Select(r => (JsonNode)RecentItem(r, now)).ToArray();
         if (recent.Length > 0) o["recent"] = new JsonArray(recent);
+        if (p.Streak is { } st && st.Count is > 0 and <= 100_000) o["streak"] = new JsonObject { ["win"] = st.Win, ["count"] = st.Count };
+        var solo = Rates(p.RateHistory?.Solo);
+        var team = Rates(p.RateHistory?.Team);
+        if (solo.Count > 0 || team.Count > 0)
+            o["rateHistory"] = new JsonObject
+            {
+                ["solo"] = new JsonArray(solo.Select(x => (JsonNode)x).ToArray()),
+                ["team"] = new JsonArray(team.Select(x => (JsonNode)x).ToArray()),
+            };
+        if (p.Partner is { } pt && CleanText(pt.Name) is { Length: > 0 } pn && pt.Matches is > 0 and <= 100_000)
+        {
+            var partner = new JsonObject { ["name"] = pn, ["matches"] = pt.Matches, ["wins"] = Math.Clamp(pt.Wins, 0, pt.Matches) };
+            if (CleanKey(pt.Key) is { } pk) partner["key"] = pk;
+            o["partner"] = partner;
+        }
         return o;
     }
 
