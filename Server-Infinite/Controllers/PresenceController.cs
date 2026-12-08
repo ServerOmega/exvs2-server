@@ -69,7 +69,9 @@ public class PresenceController : ControllerBase
             _log?.LogInformation("netcode-check: a player's Client reported exe={Exe} netcode={Net} (exe {Key}; was exe={ExeBefore} netcode={NetBefore}; client {Client})",
                 Word(report.ExeOk), Word(report.NetActive), NetcodeGate.Short(NetcodeGate.CleanKey(report.ExeKey)), Word(exeBefore), Word(netActBefore),
                 BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
-        // [2026-11-22 profiles] share on = store the (validated) summary; off = drop it now.
+        // [2026-11-22 profiles] a (validated) summary in the report is stored.
+        // [2026-12-08] The share flag is ignored too: every profile is shared, so an older Client's shareProfile: false
+        // no longer drops it.
         // [2026-12-07] The Client hide flag is ignored, so a hidden report no longer drops a shared profile.
         _profiles?.Apply(report.PilotId, hidden: false, report.ShareProfile, report.Profile, now);
         var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);

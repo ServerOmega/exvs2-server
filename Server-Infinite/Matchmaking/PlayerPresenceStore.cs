@@ -58,8 +58,8 @@ public sealed class PresenceReport
     /// <summary>[2026-11-21 leave] True = this card is out (cab closed / crashed / card ended). The store drops it at
     /// once so /players and /status stop counting it; no 90 s TTL wait.</summary>
     public bool Leave { get; set; }
-    /// <summary>[2026-11-22 profiles] Optional: "Share my profile with other players". false = drop any shared profile
-    /// now; true = <see cref="Profile"/> is shared; omitted (older card servers) = no change.</summary>
+    /// <summary>[2026-11-22 profiles] Optional: "Share my profile with other players". [2026-12-08] Ignored: every
+    /// profile is shared, so false no longer drops a stored profile. Kept for older Clients that still send it.</summary>
     public bool? ShareProfile { get; set; }
     /// <summary>[2026-11-22 profiles] Optional profile summary (see <see cref="ProfileSummaryIn"/>), only with ShareProfile.</summary>
     public ProfileSummaryIn? Profile { get; set; }

@@ -1077,8 +1077,8 @@ The operator panel (Settings > Connection filter) has the switch and the first f
 
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
 
-Clients may add an optional profile summary to `POST /tag/presence` when the player turned **Share my profile with other
-players** on (Player settings on the Client). Older Clients send neither field; older matchmakers ignore both.
+Clients add an optional profile summary to `POST /tag/presence` (the Client's old **Share my profile with other
+players** switch is retired; every profile is shared). Older Clients send neither field; older matchmakers ignore both.
 
 ```json
 { "pilotId": 1, "name": "…", "shareProfile": true,
@@ -1098,7 +1098,9 @@ players** on (Player settings on the Client). Older Clients send neither field; 
   bidi-format characters removed). Anything out of range is dropped (never clamped into a wrong id).
 - **Stored with presence**, in memory only (nothing on disk). A heartbeat without the fields keeps it; it lasts
   6 hours after the last report so a name in a just-finished match can still be opened; at most 4096 profiles.
-- **Opt-out**: `"shareProfile": false` (or a hidden player) drops it at once.
+- **Opt-out (ignored since 2026-12-08)**: every profile is shared. `"shareProfile": false` from an older Client no
+  longer drops a stored profile (a hidden flag was already ignored since 2026-12-07). A report without a profile is a
+  heartbeat and keeps it.
 - **Served**: `GET /tag/profile/{key}` (card servers only: /tag secret + rate limit) → `{ ok, home: "self"|"peer", profile }`,
   404 when not shared. `GET /players` rows, `GET /tag/room` seats and `GET /tag/friends/{pilotId}` list items carry
   `profileKey` only for players who share (same rule as this endpoint). The friends list does not store the key;
