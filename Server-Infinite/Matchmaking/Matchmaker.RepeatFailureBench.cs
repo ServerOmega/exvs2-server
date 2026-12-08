@@ -16,8 +16,9 @@ namespace ServerInfinite.Matchmaking;
 ///
 /// A benched cab is held out of matching for <see cref="BenchSeconds"/> like a quarantined one: it stays in its queue (waiting
 /// practice in the game, no error), is never put in a room, a CPU-filled room or a federated offer, and a paired team waits with
-/// it. Federated rooms: only local humans are judged (a remote cab has no local history), and a room with a single local human is
-/// never judged, because the culprit could be the remote cab (same rule as the rematch cooldown, which skips remote units).
+/// it. Federated rooms: a room with a single local human is never judged here, because the culprit could be the remote cab. In a
+/// cross-server room hosted here, the remote cabs' runs (failed cross-server rooms hosted here) are counted first, and a local
+/// cab is blamed only when its run is also longer than every remote cab's run in the room ([2026-12-08], see NoteCrossFail).
 /// </summary>
 public sealed partial class Matchmaker
 {
@@ -62,9 +63,10 @@ public sealed partial class Matchmaker
     /// room id, when it was seen to fail, and the local nodes that were in it.</summary>
     private readonly Dictionary<string, (uint Room, double At, HashSet<uint> LocalNodes)> _crossFails = new();
 
-    /// <summary>[2026-12-08] Identity of another server's cab: its home server and its cab serial (node ids are per server).</summary>
-    private static string RemoteCabKey(string home, Client c) =>
-        home + "|" + (string.IsNullOrEmpty(c.PcbSerial) ? "node:" + c.NodeId : c.PcbSerial);
+    /// <summary>[2026-12-08] Identity of another server's cab: its home server, its cab serial and its public address, like
+    /// local cabs (node ids are per server). The serial alone is not enough: on Dec 8 one cab serial was used by a Paris
+    /// player and by two different Taipei players at the same time.</summary>
+    private static string RemoteCabKey(string home, Client c) => home + "|" + StatusKey(c);
 
     /// <summary>[2026-12-08 remote bench] True while one of this remote unit's humans is held out of offers from here.</summary>
     private bool IsRemoteBenched(Unit u, double now) =>
@@ -168,17 +170,21 @@ public sealed partial class Matchmaker
             tr.FailLogged = true;
             Log?.Invoke(RoomFailLine(tr, now));
         }
-        if (BenchOn && !tr.FailJudged && tr.ShortEnds >= 2)
-        {
-            tr.FailJudged = true;
-            JudgeFailedRoom(tr, now);
-        }
-        // [2026-12-08] a cross-server room hosted here failed: two local re-entries, or the only local one
+        // [2026-12-08] a cross-server room hosted here failed: two local re-entries, or the only local one. Its remote cabs'
+        // runs are counted first, so the local cabs are judged against them (Taipei, Dec 8: one Paris cab broke rooms with
+        // changing groups of Taipei players, and the local-only judge benched two Taipei players instead of it).
+        List<(string Key, Client C, BenchState S)>? remotes = null;
         if (tr.Remotes.Count > 0 && !tr.CrossFailNoted && tr.ShortEnds >= Math.Min(2, tr.Humans.Count))
         {
             tr.CrossFailNoted = true;
-            NoteCrossFail(tr, now);
+            remotes = NoteCrossFail(tr, now);
         }
+        if (BenchOn && !tr.FailJudged && tr.ShortEnds >= 2)
+        {
+            tr.FailJudged = true;
+            JudgeFailedRoom(tr, now, remotes?.Select(x => x.S.Run).DefaultIfEmpty(0).Max() ?? 0);
+        }
+        if (remotes is { Count: > 0 }) JudgeRemoteCabs(tr, remotes, now);
     }
 
     private static string HomeShort(string key) { var h = key.Split('|')[0]; return h.Length > 10 ? h[..10] : h; }
@@ -189,23 +195,14 @@ public sealed partial class Matchmaker
     /// only when it is the clear common factor: its run is at least <see cref="BenchStrikes"/> and strictly longer than every
     /// local player's run in the room (theirs end when they play rooms in between) and every other remote cab's run. Only
     /// offers made here are affected: its own server keeps it searching (waiting practice in the game, no CPU fill).</summary>
-    private void NoteCrossFail(RoomTrack tr, double now)
+    private List<(string Key, Client C, BenchState S)>? NoteCrossFail(RoomTrack tr, double now)
     {
         var locals = tr.Humans.Select(h => h.NodeId).ToHashSet();
         foreach (var (key, _) in tr.Remotes) _crossFails[key] = (tr.Room.RoomId, now, locals);
         if (_crossFails.Count > BenchMax)
             foreach (var k in _crossFails.OrderBy(kv => kv.Value.At).Take(_crossFails.Count - BenchMax / 2).Select(kv => kv.Key).ToList())
                 _crossFails.Remove(k);
-        if (!BenchOn || !BenchRemoteCabs) return;
-        // the local players' runs after this room (JudgeFailedRoom counted them when 2+ local cabs were in it; a lone
-        // local cab is not counted there, so use what its run would be)
-        var localMax = 0;
-        foreach (var h in tr.Humans)
-        {
-            var run = _bench.TryGetValue(StatusKey(h), out var ls) && now - ls.LastFail <= BenchWindowSeconds ? ls.Run : 0;
-            if (tr.Humans.Count < 2) run++;
-            localMax = Math.Max(localMax, run);
-        }
+        if (!BenchOn || !BenchRemoteCabs) return null;
         var states = new List<(string Key, Client C, BenchState S)>();
         foreach (var (key, c) in tr.Remotes.GroupBy(x => x.Key).Select(g => g.First()))
         {
@@ -217,7 +214,21 @@ public sealed partial class Matchmaker
             st.LastFail = now;
             states.Add((key, c, st));
         }
-        if (states.Count == 0) return;
+        return states;
+    }
+
+    /// <summary>[2026-12-08] Second half of <see cref="NoteCrossFail"/>, after the local cabs of the room were judged.</summary>
+    private void JudgeRemoteCabs(RoomTrack tr, List<(string Key, Client C, BenchState S)> states, double now)
+    {
+        // the local players' runs after this room (JudgeFailedRoom counted them when 2+ local cabs were in it; a lone
+        // local cab is not counted there, so use what its run would be)
+        var localMax = 0;
+        foreach (var h in tr.Humans)
+        {
+            var run = _bench.TryGetValue(StatusKey(h), out var ls) && now - ls.LastFail <= BenchWindowSeconds ? ls.Run : 0;
+            if (tr.Humans.Count < 2) run++;
+            localMax = Math.Max(localMax, run);
+        }
         var top = states.OrderByDescending(x => x.S.Run).First();
         var otherRemote = states.Where(x => x.Key != top.Key).Select(x => x.S.Run).DefaultIfEmpty(0).Max();
         if (top.S.Benched || top.S.Run < BenchStrikes || top.S.Run <= localMax || top.S.Run <= otherRemote) return;
@@ -255,7 +266,9 @@ public sealed partial class Matchmaker
         return true;
     }
 
-    private void JudgeFailedRoom(RoomTrack tr, double now)
+    /// <param name="remoteMax">[2026-12-08] Longest run of the other servers' cabs in this cross-server room (0 = none or
+    /// not counted): a local cab is blamed only when its own run is longer than that too.</param>
+    private void JudgeFailedRoom(RoomTrack tr, double now, int remoteMax = 0)
     {
         // one entry per cab (a cab can be listed once per node)
         var members = tr.Humans.GroupBy(StatusKey).Select(g => g.First()).ToList();
@@ -280,11 +293,14 @@ public sealed partial class Matchmaker
         else
         {
             var ranked = states.OrderByDescending(x => x.S.Run).ToList();
-            if (ranked[0].S.Run > ranked[1].S.Run)
+            if (ranked[0].S.Run > ranked[1].S.Run && ranked[0].S.Run > remoteMax)
             {
                 culprit = ranked[0].C;
-                basis = $"its run is {ranked[0].S.Run}, every other cab in the room is at {ranked[1].S.Run} or less";
+                basis = $"its run is {ranked[0].S.Run}, every other cab in the room is at {Math.Max(ranked[1].S.Run, remoteMax)} or less";
             }
+            else if (ranked[0].S.Run > ranked[1].S.Run && ranked[0].S.Run >= BenchStrikes)
+                Log?.Invoke($"BENCH skip cab={CabOf(ranked[0].C) ?? "-"} node={ranked[0].C.NodeId} room={tr.Room.RoomId}: its run is " +
+                            $"{ranked[0].S.Run}, but another server's cab in this room is at {remoteMax}; not blamed");
         }
         if (culprit == null) return;
         var cs = _bench[StatusKey(culprit)];

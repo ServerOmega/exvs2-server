@@ -12,7 +12,7 @@ namespace Matchmaking.Tests;
 public class CrossRoomFailureTests
 {
     private const uint Mix = 23;
-    private const uint A = 2001, B = 2002, C = 2003, D = 2004;
+    private const uint A = 2001, B = 2002, C = 2003, D = 2004, E = 2005;
     private const uint X = 9001;          // another server's cab (node id of its home)
     private const string Home = "srv1-zzpeer000000000000";
 
@@ -68,16 +68,20 @@ public class CrossRoomFailureTests
         public void Search(uint node, double at) => Assert.Equal(ErrorCode.Success, Mm.Entry(Entry(node, Apply(node)), at));
 
         /// <summary>The home re-sends its cab's ticket (tickets live ~6 s on the host).</summary>
-        public void Remote(double at) =>
-            Mm.IngestTickets(Home, new[] { new FedTicketIn($"t{++_ticket}", Entry(X, 1), 30, new[] { PlayerConn.Default }, Array.Empty<string>()) }, at, 0);
+        public void Remote(double at, uint node = X, string? serial = null)
+        {
+            var e = Entry(node, 1);
+            if (serial != null) e.Myclient.PcbSerial = serial;
+            Mm.IngestTickets(Home, new[] { new FedTicketIn($"t{++_ticket}", e, 30, new[] { PlayerConn.Default }, Array.Empty<string>()) }, at, 0);
+        }
 
         /// <summary>Three local cabs search, the remote ticket arrives, and the host offers and commits the room.</summary>
-        public Matchmaker.Room? Cross(uint[] locals)
+        public Matchmaker.Room? Cross(uint[] locals, uint remote = X, string? serial = null)
         {
             T += 100;
-            foreach (var n in new[] { A, B, C, D }) Mm.Cancel(n, T);
+            foreach (var n in new[] { A, B, C, D, E }) Mm.Cancel(n, T);
             foreach (var n in locals) Search(n, T);
-            Remote(T);
+            Remote(T, remote, serial);
             Mm.Check(locals[0], T + 0.5);
             var (offers, _) = Mm.TakeProposals();
             if (offers.Count == 0) return null;
@@ -208,5 +212,52 @@ public class CrossRoomFailureTests
             foreach (var n in locals) h.Search(n, t + dt);
         Assert.Equal(12, h.Log.Count(l => l.StartsWith("PAIR-SEARCH reject-reentry")));
         Assert.DoesNotContain(h.Log, l => l.Contains("release-dead-room"));
+    }
+
+    // Taipei, Dec 8 (rooms after the 7:59 PM local restart): one Paris cab and changing groups of Taipei players. The local-only
+    // judge benched two Taipei players (runs 3 vs 2) while the Paris cab, in all four failed rooms, kept being matched.
+    private static void TaipeiRotation(Host h)
+    {
+        h.Fail(new[] { A, B, C });   // X 1; A 1, B 1, C 1
+        h.Fail(new[] { D, B, A });   // X 2; D 1, B 2, A 2
+        h.Fail(new[] { C, E, B });   // X 3; C 2, E 1, B 3: B is not longer than X
+        h.Fail(new[] { D, E, C });   // X 4; D 2, E 2, C 3: X is the clear common factor
+    }
+
+    [Fact]
+    public void Local_cab_is_not_blamed_when_the_remote_cab_failed_more_rooms_here()
+    {
+        var h = new Host();
+        TaipeiRotation(h);
+        Assert.DoesNotContain(h.Log, l => l.StartsWith("BENCH add cab="));
+        Assert.Equal(0, h.Mm.BenchCount);
+        Assert.Contains(h.Log, l => l.StartsWith("BENCH skip") && l.Contains($"node={B} "));
+        Assert.Contains(h.Log, l => l.StartsWith("BENCH skip") && l.Contains($"node={C} "));
+        var add = Assert.Single(h.Log, l => l.StartsWith("BENCH add remote"));
+        Assert.Contains($"node={X} ", add);
+        Assert.Equal(1, h.Mm.RemoteBenchCount);
+        // the remote cab is not offered from here; the local players are not held
+        Assert.Null(h.Cross(new[] { A, B, C }));
+        Assert.DoesNotContain(h.Log.TakeLast(12), l => l.StartsWith("BENCH hold"));
+    }
+
+    [Fact]
+    public void Remote_bench_off_keeps_the_local_only_judge()
+    {
+        var h = new Host();
+        h.Mm.BenchRemoteCabs = false;
+        TaipeiRotation(h);
+        Assert.Contains(h.Log, l => l.StartsWith("BENCH add cab=") && l.Contains($"node={B} "));
+        Assert.Equal(0, h.Mm.RemoteBenchCount);
+    }
+
+    [Fact]
+    public void Another_player_with_the_same_cab_serial_is_not_held_with_the_benched_one()
+    {
+        var h = new Host();
+        TaipeiRotation(h);
+        Assert.Equal(1, h.Mm.RemoteBenchCount);
+        // same home, same cab serial, another public address (Dec 8: one serial was used by three players)
+        Assert.NotNull(h.Cross(new[] { A, B, C }, remote: 9002, serial: $"PCB{X}"));
     }
 }

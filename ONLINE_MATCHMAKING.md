@@ -290,12 +290,18 @@ history every other solo rematch formed 39 s or more after the first re-entry an
 * **Cross-server room failures** (2026-12-08) - `OnlineMatching.BenchRemoteCabs` (default on, needs `BenchSeconds` > 0),
   `CrossRoomReleaseReentries` (default **3**, chosen by the user on Dec 8; 0 = off), and the existing `RematchCooldownSeconds`.
   On the server that hosts a cross-server room, a failed room (two local re-entries within `RoomFailSeconds`, or the only local
-  cab's re-entry) is remembered per other-server cab (its home server plus its cab serial):
+  cab's re-entry) is remembered per other-server cab (its home server, its cab serial and its public address; one cab serial
+  can be shared by several players):
   - *Remote bench*: that cab's run of failed rooms hosted here grows; a room here that it plays through ends it. It is held out of
     offers made here for `BenchSeconds` only when its run is at least `BenchStrikes` and strictly longer than every local
     player's run in the room (theirs end when they play other rooms) and every other remote cab's. Its own server keeps it
     searching (waiting practice, no CPU fill); other hosts may still match it. `BENCH add remote cab=.. node=.. home=.. room=N ..`,
     `BENCH release remote ..`.
+  - *Local cabs judged against the remote ones*: in such a room the remote cabs' runs are counted first, and a local cab is
+    benched only when its run is also longer than every remote cab's run in the room. Otherwise it is not blamed
+    (`BENCH skip cab=.. node=.. room=N: .. another server's cab in this room is at N; not blamed`). Taipei, Dec 8: a Paris
+    cab whose router port stayed closed broke rooms with changing groups of Taipei players; the local-only judge benched two
+    Taipei players for 10 minutes and the Paris cab kept being matched.
   - *Rematch cooldown*: the local and remote players of that room are not put together again until `RematchCooldownSeconds`
     after the failure (`REMATCH-COOLDOWN defer .. failed-cross pairs=[..]`). Solo entries only, as for local rooms.
   - *Dead-room release* (host and home): a cross-server room still loading keeps cabs that search again in the room (as for
