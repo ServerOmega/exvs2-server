@@ -118,6 +118,15 @@ public sealed record PlayerRoomRow(
 {
     public const string Public = "public", Private = "private";
 
+    /// <summary>[2026-12-08 private rooms] A redacted private room: the room id (a handle, not the code), its name if the host set
+    /// one, counts, mode, class range, open. No code, member ids or names. Used for the "privateRooms" list (only for callers that
+    /// ask ?privateRooms=1) and the "privateRoom" field on a player's row (a new field older Clients ignore; "room" stays kind only).</summary>
+    public static PlayerRoomRow Locked(CustomRoom r, DateTime utcNow) =>
+        new(Private, r.RoomId, string.IsNullOrWhiteSpace(r.Name) ? null : r.Name,
+            r.MatchingType == 2 ? "team" : r.MatchingType == 3 ? "mix" : "solo",
+            r.MemberCount > 0 ? r.MemberCount : r.Members.Count, (int)r.MemberLimit, r.HomeServer,
+            r.ClassIdMin, r.ClassIdMax, r.IsOpenAt(utcNow));
+
     /// <summary>The public row for a room: everything for a public room, the kind only for a private one.</summary>
     public static PlayerRoomRow Of(CustomRoom r, DateTime utcNow)
     {
@@ -217,6 +226,12 @@ public sealed record PlayerListRow(
     [JsonPropertyName("room"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PlayerRoomRow? Room { get; init; }
 
+    /// <summary>[2026-12-08 private rooms] The private room this player is in, redacted (room id, name if set, counts, mode,
+    /// class range, open). Separate from <see cref="Room"/> so Clients built before it keep seeing the old "private room" pill.
+    /// Never the code, member ids or names.</summary>
+    [JsonPropertyName("privateRoom"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PlayerRoomRow? PrivateRoom { get; init; }
+
     /// <summary>[2026-12-08 presence] true = between two searches (waiting in practice), still waiting for a match.</summary>
     [JsonPropertyName("waiting"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Waiting { get; init; }
@@ -240,6 +255,10 @@ public sealed record PlayerListReply(
     /// them. Null when the server has none or rooms are off. Older Clients ignore it.</summary>
     [JsonPropertyName("publicRooms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PlayerRoomRow>? PublicRooms { get; init; }
+    /// <summary>[2026-12-08 private rooms] Today's private custom rooms, redacted (room id, name if set, counts, mode, class
+    /// range, open; never the code, member ids or names). Only in replies to GET /players?privateRooms=1.</summary>
+    [JsonPropertyName("privateRooms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PlayerRoomRow>? PrivateRooms { get; init; }
     /// <summary>[2026-12-08 presence] Listed players in a custom room (searching or playing in one). Older servers omit it.</summary>
     [JsonPropertyName("inCustom")] public int? InCustom { get; init; }
     /// <summary>[2026-12-08 presence] Listed players whose Client reports the main menu.</summary>
@@ -609,6 +628,7 @@ public sealed class PlayerPresenceStore
                 {
                     ProfileKey = h is null ? null : PKey(cab.AmId, now),
                     Room = RoomRow(cab.RoomTag, utc),
+                    PrivateRoom = PrivateRow(cab.RoomTag, utc),
                     Waiting = cab.HeldSince > 0 ? true : null,
                 };
                 if (cab.State == "searching") searching.Add(row);
@@ -644,6 +664,28 @@ public sealed class PlayerPresenceStore
 
     /// <summary>[2026-12-08 presence] Custom room by id (local store, or a copy of another server's room). Set by Program.</summary>
     public Func<long, CustomRoom?>? RoomLookup { get; set; }
+
+    /// <summary>[2026-12-08 private rooms] Today's private custom rooms (redacted: no code, member ids or names), sent only when
+    /// the caller asks (?privateRooms=1). Set by Program (null = off).</summary>
+    public Func<IReadOnlyList<PlayerRoomRow>?>? PrivateRooms { get; set; }
+
+    /// <summary>True when the operator turned room listing off (ListPublicRooms): then no private handles on player rows either.</summary>
+    public Func<bool>? RoomsListingOff { get; set; }
+
+    public IReadOnlyList<PlayerRoomRow>? PrivateRoomList()
+    {
+        try { var l = PrivateRooms?.Invoke(); return l is { Count: > 0 } ? l : null; } catch (Exception) { return null; }
+    }
+
+    /// <summary>The redacted private-room row for a player's custom room tag: null unless the tag is a private room (tag type 2)
+    /// this server knows.</summary>
+    public PlayerRoomRow? PrivateRow(long roomTag, DateTime utc)
+    {
+        if (roomTag <= 0 || RoomsListingOff?.Invoke() == true) return null;
+        CustomRoom? r;
+        try { r = RoomLookup?.Invoke(roomTag); } catch (Exception) { r = null; }
+        return r is null || r.TagType != 2 ? null : PlayerRoomRow.Locked(r, utc);
+    }
 
     /// <summary>[2026-12-08 presence] Today's public rooms for the reply. Set by Program (null = none listed).</summary>
     public Func<IReadOnlyList<PlayerRoomRow>?>? PublicRooms { get; set; }

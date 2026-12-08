@@ -155,7 +155,9 @@ public class PresenceModesTests
         var json = JsonSerializer.Serialize(list);
         Assert.DoesNotContain(pub.Code, json);
         Assert.DoesNotContain(priv.Code, json);
-        Assert.DoesNotContain("Secret Club", json);
+        // [2026-12-08 private rooms] the private room's name is now sent only in the separate redacted "privateRoom" field
+        Assert.DoesNotContain("Secret Club", JsonSerializer.Serialize(b.Room));
+        Assert.Equal("Secret Club", b.PrivateRoom?.Name);
     }
 
     [Fact]

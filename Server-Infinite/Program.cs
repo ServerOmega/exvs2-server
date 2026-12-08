@@ -560,6 +560,11 @@ try
         PublicRooms = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.ListPublicRooms
             && sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>() is { } rs
             ? rs.PublicToday().Select(r => ServerInfinite.Matchmaking.PlayerRoomRow.Of(r, DateTime.UtcNow)).ToList() : null,
+        // [2026-12-08 private rooms] only sent when asked (?privateRooms=1); same on/off switch as the public rooms
+        RoomsListingOff = () => !sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.ListPublicRooms,
+        PrivateRooms = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.ListPublicRooms
+            && sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>() is { } rs2
+            ? rs2.PrivateToday().Select(r => ServerInfinite.Matchmaking.PlayerRoomRow.Locked(r, DateTime.UtcNow)).ToList() : null,
     });
     builder.Services.AddSingleton(sp =>
     {

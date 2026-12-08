@@ -525,6 +525,18 @@ public sealed class CustomRoomStore
         }
     }
 
+    /// <summary>[2026-12-08 private rooms] Today's private rooms kept by this server (open now or opening later), oldest first,
+    /// as summaries: no code, member ids or names. Event rooms (tag type 1) aren't listed.</summary>
+    public IReadOnlyList<CustomRoom> PrivateToday(int max = 50)
+    {
+        lock (_gate)
+        {
+            Prune();
+            return _byCode.Values.Where(r => r.TagType == 2).OrderBy(r => r.RoomId).Take(Math.Max(1, max))
+                .Select(r => { var c = Summary(Own(r))!; c.Code = ""; return c; }).ToList();
+        }
+    }
+
     /// <summary>Join a PUBLIC room by its id (a player list's join link). Private rooms answer NotFound: they still need their code.</summary>
     public CustomRoomResult JoinPublic(long roomId, uint pilotId, string? name = null)
     {
