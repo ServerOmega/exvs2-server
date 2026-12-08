@@ -68,6 +68,24 @@ public sealed class FedRooms : ICustomRoomClient
         return r;
     }
 
+    /// <summary>[2026-12-08 presence] Join a PUBLIC room by id (a player list's join link): here when it is ours, else on its home
+    /// (by the id's block) over the signed peer channel. A private room, or a home that isn't one of our peers, answers NotFound.</summary>
+    public async Task<CustomRoomResult> JoinPublicAsync(long roomId, uint pilotId, string? name = null, CancellationToken ct = default)
+    {
+        if (pilotId == 0 || roomId <= 0 || roomId > int.MaxValue) return new(CustomRoomStatus.Invalid, null, "Room and pilot are required.");
+        var block = CustomRoomStore.BlockOfRoom(roomId);
+        if (!_on || block == 0 || block == OwnBlock) return _store.JoinPublic(roomId, pilotId, name);
+        var peer = _node!.PeerByBlock(block);
+        if (peer is null) return new(CustomRoomStatus.NotFound, null, "That room is on a server this one isn't linked with.");
+        var r = await CallResult(peer.ServerId, new JsonObject { ["op"] = "join-public", ["room"] = roomId, ["pilot"] = pilotId, ["name"] = name ?? "" }, ct);
+        if (r.Ok && r.Room != null)
+        {
+            _store.AddRemote(pilotId, peer.ServerId, r.Room);
+            _log?.Invoke($"ROOM-FED join-public id={r.Room.RoomId} pilot={pilotId} home={_node.NameOf(peer.ServerId)}");
+        }
+        return r;
+    }
+
     public async Task<CustomRoomResult> LeaveAsync(string code, uint pilotId, CancellationToken ct = default)
     {
         if (!_on || _store.Get(code) != null) return _store.Leave(code, pilotId);
@@ -214,6 +232,14 @@ public sealed class FedRooms : ICustomRoomClient
                     if (r.Ok) _log?.Invoke($"ROOM-FED {p.Name} pilot={pilot} joined id={r.Room!.RoomId} (members={r.Room.Members.Count}/{r.Room.MemberLimit})");
                     return Result(r);
                 }
+            case "join-public":
+            {
+                var id = U("room");
+                if (Ours(_store.GetById(id)) is not { TagType: 4 }) return Result(new(CustomRoomStatus.NotFound));
+                var r = _store.JoinPublic(id, pilot, (string?)o["name"]);
+                if (r.Ok) _log?.Invoke($"ROOM-FED {p.Name} pilot={pilot} joined public id={id} (members={r.Room!.Members.Count}/{r.Room.MemberLimit})");
+                return Result(r);
+            }
             case "leave":
                 return Ours(_store.Get(code)) == null ? Result(new(CustomRoomStatus.NotFound)) : Result(_store.Leave(code, pilot));
             case "close":

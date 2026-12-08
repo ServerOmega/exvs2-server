@@ -1365,3 +1365,23 @@ still lie; it catches honest setups (a custom exe, a hook that didn't load), not
 Log lines (info): `netcode-check: node=… entry <world> refused: <code>` or `node=… search stopped: <code>`, once per cabinet and reason,
 and `netcode-check: a player's Client reported exe=… netcode=… (exe <8 characters>; was …; client …)` when a value changes and a refusal
 is involved. Cab (node) numbers and the first 8 characters of the exe hash only: no addresses, player ids or card ids.
+
+## Player list presence: activity, custom rooms, waiting between searches (2026-12-08, branch `feat/presence-modes`) — unit tests; not deployed
+
+Display only: nothing here changes matching, the queue or the `/status` counts (Mix Match still needs 4 humans,
+CrossWorldTeamRooms stays off, paired teams never get CPU fill).
+
+- **Waiting between searches.** A cab that waits in practice drops out of the queue between two searches. GET `/players`
+  now keeps it listed as `searching` (same mode and room) with `"waiting": true` for `PlayerList.SearchHoldSeconds`
+  (default 60, 0 = off) after its last search. The hold ends at a match, when the card is out, or when the Client
+  reports `activity: "menu"` after the last search.
+- **Activity.** `POST /tag/presence` may carry `activity` (`menu`, `practice`, `offline`) and `activityAgeSeconds`.
+  Idle rows show it as `activity`. The reply's `atMenu` counts listed players at the main menu.
+- **Custom rooms.** Rows in a custom room carry `room`: a public room has `kind`, `id`, `name`, `mode`, `members`,
+  `limit`, `home`, `classMin`, `classMax`, `open`; a private room is `{"kind":"private"}` only. Room codes are never
+  listed. The reply's `inCustom` counts listed players in a room, and `publicRooms` lists today's public rooms this
+  server keeps (`PlayerList.ListPublicRooms`, default on).
+- **Join a public room by id.** `POST /tag/rooms/join-public {roomId, pilotId, name}` (signed like the other `/tag/rooms`
+  calls). Private rooms answer NotFound. A room kept by another server is forwarded to its home over the room
+  federation (`join-public` op) when the two servers are linked; otherwise NotFound with a plain message.
+- Older Clients ignore every new field; a new Client reading an older server sees none of them and shows rows as before.

@@ -298,6 +298,26 @@ public sealed class RoomFederationTests : IDisposable
     }
 
     [Fact]
+    public async Task JoinPublicById_OnAnotherServer_ForwardsToTheHome_PrivateRoomsRefused()
+    {
+        // [2026-12-08 presence] the player list's join link: a public room by id, no code
+        var (w, la, fr, _) = Three();
+        var pub = la.Store.Create(Pilot(la, 1), "owner", new CustomRoomOptions { Name = "Open", TagType = 4 }).Room!;
+        var priv = la.Store.Create(Pilot(la, 2), "owner2", new CustomRoomOptions { Name = "Closed", TagType = 2 }).Room!;
+        await w.Pump(1);
+        var p = Pilot(fr, 9);
+        var j = await fr.Rooms.JoinPublicAsync(pub.RoomId, p, "Fa");
+        Assert.True(j.Ok, j.Error);
+        Assert.Contains(p, la.Store.Get(pub.Code)!.Members);
+        Assert.Equal(pub.RoomId, Assert.Single(await fr.Rooms.RoomsForAsync(p)).RoomId);
+        Assert.True((await fr.Rooms.RegisterAsync(p, pub.RoomId)).Ok);
+        Assert.Equal(pub.RoomId, fr.Store.FindAnyById(pub.RoomId)!.RoomId);   // the player list on Paris can name it
+        var no = await fr.Rooms.JoinPublicAsync(priv.RoomId, Pilot(fr, 10), "Fb");
+        Assert.Equal(CustomRoomStatus.NotFound, no.Status);
+        Assert.DoesNotContain(Pilot(fr, 10), la.Store.Get(priv.Code)!.Members);
+    }
+
+    [Fact]
     public async Task JoinForwarding_KeepsMaxPlayers_AndOwnerClose()
     {
         var (w, la, fr, tw) = Three();

@@ -439,6 +439,8 @@ try
             InStoreFillAfter = mm.InStoreFillAfterSeconds,
             InStoreMaxFillWait = mm.InStoreMaxFillWaitSeconds,
             OneOnOneWorlds = ServerInfinite.Matchmaking.Matchmaker.ParseWorlds(mm.OneOnOneWorlds),
+            // [2026-12-08 presence] the player list keeps a cab waiting in practice listed as searching between two searches
+            SearchHoldSeconds = Math.Max(0, sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.SearchHoldSeconds),
             CustomRoomFesRule = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.GetById(id)?.FesRuleType,
             // [2026-11-23 room federation] home side: a peer's search for one of our rooms only while the room is open
             FedRoomOpenHere = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.GetById(id) is { } r && r.ExpiresUtc > DateTime.UtcNow,
@@ -560,6 +562,16 @@ try
         ProfileKeyOf = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>().KeyOf,
         RegionCode = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.RegionCode,
         Geo = sp.GetRequiredService<ServerInfinite.PlayerList.IGeoRegionLookup>(),
+        // [2026-12-08 presence] custom rooms on the player list (public rooms with their name and id, private ones by kind only)
+        RoomLookup = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.FindAnyById(id),
+        PublicRooms = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.ListPublicRooms
+            && sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>() is { } rs
+            ? rs.PublicToday().Select(r => ServerInfinite.Matchmaking.PlayerRoomRow.Of(r, DateTime.UtcNow)).ToList() : null,
+        // [2026-12-08 private rooms] only sent when asked (?privateRooms=1); same on/off switch as the public rooms
+        RoomsListingOff = () => !sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.ListPublicRooms,
+        PrivateRooms = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.ListPublicRooms
+            && sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>() is { } rs2
+            ? rs2.PrivateToday().Select(r => ServerInfinite.Matchmaking.PlayerRoomRow.Locked(r, DateTime.UtcNow)).ToList() : null,
     });
     builder.Services.AddSingleton(sp =>
     {

@@ -497,6 +497,60 @@ public sealed class CustomRoomStore
         }
     }
 
+    // ---------------- [2026-12-08 presence] public rooms on the player list ----------------
+
+    /// <summary>A room by id for the player list: this server's own, else a copy of another server's room one of this
+    /// server's pilots joined. Null when not known here.</summary>
+    public CustomRoom? FindAnyById(long roomId)
+    {
+        if (roomId <= 0) return null;
+        if (GetById(roomId) is { } own) return own;
+        lock (_gate)
+        {
+            PruneRemote();
+            var x = _remote.FirstOrDefault(r => r.RoomId == roomId && r.Copy != null);
+            return x?.Copy is { } c ? Clone(c) : null;
+        }
+    }
+
+    /// <summary>Today's public rooms kept by this server (open now or opening later), oldest first, as summaries: no code,
+    /// member ids or names.</summary>
+    public IReadOnlyList<CustomRoom> PublicToday(int max = 50)
+    {
+        lock (_gate)
+        {
+            Prune();
+            return _byCode.Values.Where(r => r.TagType == 4).OrderBy(r => r.RoomId).Take(Math.Max(1, max))
+                .Select(r => Summary(Own(r))!).ToList();
+        }
+    }
+
+    /// <summary>[2026-12-08 private rooms] Today's private rooms kept by this server (open now or opening later), oldest first,
+    /// as summaries: no code, member ids or names. Event rooms (tag type 1) aren't listed.</summary>
+    public IReadOnlyList<CustomRoom> PrivateToday(int max = 50)
+    {
+        lock (_gate)
+        {
+            Prune();
+            return _byCode.Values.Where(r => r.TagType == 2).OrderBy(r => r.RoomId).Take(Math.Max(1, max))
+                .Select(r => { var c = Summary(Own(r))!; c.Code = ""; return c; }).ToList();
+        }
+    }
+
+    /// <summary>Join a PUBLIC room by its id (a player list's join link). Private rooms answer NotFound: they still need their code.</summary>
+    public CustomRoomResult JoinPublic(long roomId, uint pilotId, string? name = null)
+    {
+        string code;
+        lock (_gate)
+        {
+            Prune();
+            var room = _byCode.Values.FirstOrDefault(r => r.RoomId == roomId);
+            if (room == null || room.TagType != 4) return new(CustomRoomStatus.NotFound);
+            code = room.Code;
+        }
+        return Join(code, pilotId, name);
+    }
+
     // ---------------- [room federation] this registry's pilots in rooms kept by other servers ----------------
 
     /// <summary>Remember that <paramref name="pilotId"/> is in another server's room (after the home said Ok).</summary>

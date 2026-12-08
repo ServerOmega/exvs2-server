@@ -185,12 +185,12 @@ public class CurrentRoomTests
     {
         var seats = new[]
         {
-            new SeatExport(7, "srv1-abc", Matchmaker.SeatPilotKey(1, 2), new SeatProfile("Kira", false, 1234, 2, 3, "stable"), Wired(4, "JP")),
+            new SeatExport(7, "srv1-abc", Matchmaker.SeatPilotKey(1, 2), new SeatProfile("Kamille", false, 1234, 2, 3, "stable"), Wired(4, "JP")),
             new SeatExport(8, "srv1-abc", null, new SeatProfile("Secret", true, 99, 4, 1, "unstable"), Wifi()),
         };
         var back = FederationNode.SeatsFrom(FederationNode.SeatsTo(seats))!;
         Assert.Equal(2, back.Count);
-        Assert.Equal("Kira", back[0].Pub!.Name);
+        Assert.Equal("Kamille", back[0].Pub!.Name);
         Assert.Equal(1234u, back[0].Pub!.FavMsId);
         Assert.Equal(4, back[0].Conn.Bars);
         Assert.Equal("JP", back[0].Conn.Region);
