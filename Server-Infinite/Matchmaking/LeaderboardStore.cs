@@ -368,6 +368,65 @@ public sealed class LeaderboardStore
         }
     }
 
+    /// <summary>[2026-12-08 board position] One card's place on one board, by its board key. <see cref="Rank"/> is the
+    /// number the board page shows for it (0 = not on the ranked board: too few matches, or no row here),
+    /// <see cref="Ranked"/> how many cards are on that board, <see cref="ClassId"/> the class the board shows for it.</summary>
+    public sealed class BoardPosition
+    {
+        public int Rank { get; set; }
+        public int Ranked { get; set; }
+        public uint ClassId { get; set; }
+    }
+
+    /// <summary>[2026-12-08 board position] Where the card with board key <paramref name="key"/> stands on the class solo and
+    /// class team boards of this matchmaker. Same candidates, confirmed-match gate, minimum matches and order as
+    /// <see cref="Board"/>, without the row limit, so a place past the page's last row is still found. A key stored under
+    /// two card server ids takes its best place. Read only.</summary>
+    public (BoardPosition Solo, BoardPosition Team) PositionsOf(string key)
+    {
+        var k = (key ?? "").Trim().ToLowerInvariant();
+        lock (_gate)
+        {
+            PruneExpired(UtcNow());
+            return (PositionOn(LeaderboardBoards.ClassSolo, k), PositionOn(LeaderboardBoards.ClassTeam, k));
+        }
+    }
+
+    private BoardPosition PositionOn(string b, string key)
+    {
+        var min = Math.Max(1, MinMatches);
+        var gate = Gate is { Active: true } g ? g : null;
+        var candidates = _rows.Values
+            .Select(r => (Row: r, Stats: Pick(r, b)))
+            .Select(x => (x.Row, Stats: gate is null || x.Stats is null ? x.Stats : gate.Publish(x.Row.ServerId, x.Row.Key, b, x.Stats)))
+            .Where(x => x.Stats != null && x.Stats.Matches >= min)
+            .Select(x => (x.Row, Stats: x.Stats!))
+            .ToList();
+        var ordered = LeaderboardBoards.IsClass(b)
+            ? candidates.OrderByDescending(x => x.Stats.ClassId)
+                .ThenByDescending(x => x.Stats.Rate)
+                .ThenByDescending(x => Wilson(x.Stats.Wins, x.Stats.Matches))
+                .ThenByDescending(x => x.Stats.Matches)
+            : candidates.OrderByDescending(x => Wilson(x.Stats.Wins, x.Stats.Matches))
+                .ThenByDescending(x => x.Stats.Wins)
+                .ThenByDescending(x => x.Stats.Matches);
+        var list = ordered.ThenBy(x => x.Row.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.Row.Key, StringComparer.Ordinal)
+            .ToList();
+        var pos = new BoardPosition { Ranked = list.Count };
+        if (!KeyFormat.IsMatch(key)) return pos;
+        var rank = 0;
+        foreach (var (row, st) in list)
+        {
+            rank++;
+            if (!string.Equals(row.Key, key, StringComparison.Ordinal)) continue;
+            pos.Rank = rank;
+            pos.ClassId = st.ClassId;
+            break;
+        }
+        return pos;
+    }
+
     /// <summary>[2026-12-06 combined board] One stored card's numbers on a board, for a master that merges boards.
     /// <see cref="Pid"/> is <see cref="BoardPid.Of"/> of the card key, never the key. <see cref="Confirmed"/> is what this
     /// matchmaker's own board shows (after the confirmed-match gate), <see cref="Reported"/> is the card's own lifetime total
