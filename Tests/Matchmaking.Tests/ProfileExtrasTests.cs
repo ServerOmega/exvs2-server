@@ -100,13 +100,13 @@ public class ProfileExtrasTests
     public void A_stored_profile_never_holds_ids_or_addresses()
     {
         var o = PlayerProfileStore.Clean(Parse("""
-            {"key":"@@0@@","partner":{"name":"Char","matches":3,"wins":1,"pilotId":123456,"ip":"1.2.3.4"},
+            {"key":"@@0@@","partner":{"name":"Char","matches":3,"wins":1,"pilotId":123456,"ip":"an-address"},
              "recent":[{"mode":"free","win":true,"suitId":1001,"mate":{"name":"Char","pilotId":42,"cardId":7}}]}
             """.Replace("@@0@@", (Key).ToString())), Key, Now);
         var json = o.ToJsonString();
         Assert.DoesNotContain("pilot", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("cardId", json, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("1.2.3.4", json);
+        Assert.DoesNotContain("an-address", json);
     }
 
     [Fact]
