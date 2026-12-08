@@ -1034,6 +1034,47 @@ they need a matchmaker restart.
 Operator UI: Settings → Connection filter and setup step "Connection filter" (restart needed).
 
 
+### Ping-aware pairing (2026-11-29, branch `feature/ping-aware-pairing`)
+
+The ping tiebreak only reorders rooms that are already allowed to form. **Ping-aware pairing** (off by default) can
+*hold a room back* when its estimated worst-pair latency is too high, then relax that cap the longer players wait so
+nobody waits forever. Lockstep plays at the worst connection's speed, so this prefers groupings whose worst pair is
+close, without changing Mix / Class / CPU-fill / CrossWorld rules.
+
+- **Estimate:** a measured P2P sample from a previous match (`POST /tag/room/ping`, optional reporter `pk`; if `pk` is
+  omitted the reporter is inferred when exactly one human seat is missing from the report) if it is still fresh
+  (`PingAwarePeerTtlSeconds`); otherwise A's median RTT to its matchmaker + B's + the server hop — the same fallback as
+  the ping tiebreak. A team counts as its worst member. Room score = worst known pair. Unknown latency never blocks.
+- **Cap (per player):** each search has its own cap. The floor is the greater of `StartMs` and twice that search's
+  own server RTT (so two similarly-far players may meet at once, while a low-ping player still refuses a mixed
+  room), plus `RelaxMsPerSecond × its own wait`, optionally clamped by `MaxMs` (0 = no extra ceiling). A room forms
+  only if the worst pair is at or under every member's cap. A long-waiting player therefore cannot pull a fresh one
+  into a high-ping room. Once a search reaches `MaxWaitSeconds` (default 45, 0 = never), that search no longer
+  constrains the room; they match with whoever else also tolerates (or has dropped) the cap, so nobody waits forever.
+- **Defaults unchanged:** the switch is off. Turning it on with the stock numbers is mild (an 80 ms cap that rises
+  4 ms/s, any pairing allowed after 45 s).
+- **Rules kept:** Mix is still one pool of solos + teams, a match starts only with 4 humans, no 1v1 fallback, players
+  wait in practice; Class paired teams are never matched with solos; `CrossWorldTeamRooms` stays false; a waiting pair
+  never gets a CPU fill because of this filter.
+- Works together with the ping tiebreak: rooms that pass the cap are still ranked by ping bucket, then FIFO.
+- Local RTTs are measured only while the link probes run (`ConnectionFilter.Enabled` + `Probe.Enabled`). Measured P2P
+  samples work even with probes off, once a Client has reported them (with `pk`, or inferable). Older Clients keep
+  working; they just don't seed the peer cache until they send `pk` or a complete-minus-one seat list.
+- Log: `ping-aware: held room [...] (~Xms > Y ms cap, waited Zs)` the first time a grouping is deferred.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `PingAwarePairing` | `false` | hold high-ping rooms, then relax |
+| `PingAwareStartMs` | `80` | 1–1000 in the operator panel |
+| `PingAwareRelaxMsPerSecond` | `4` | 0–100 in the operator panel |
+| `PingAwareMaxMs` | `0` | 0 = no extra ceiling; 0–2000 in the operator panel |
+| `PingAwareMaxWaitSeconds` | `45` | 0 = never drop the cap; 0–3600 in the operator panel |
+| `PingAwarePeerTtlSeconds` | `1800` | server.json only; 0 = do not reuse P2P samples |
+
+The operator panel (Settings > Connection filter) has the switch and the first four numbers; like the rest of
+`ConnectionFilter` they need a matchmaker restart.
+
+
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
 
 Clients may add an optional profile summary to `POST /tag/presence` when the player turned **Share my profile with other

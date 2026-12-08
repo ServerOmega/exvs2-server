@@ -459,6 +459,13 @@ try
             PingTiebreak = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingTiebreak,
             PingTiebreakBucketMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingTiebreakBucketMs,
             PingTiebreakMaxWaitSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingTiebreakMaxWaitSeconds,
+            // [2026-11-29 ping-aware pairing]
+            PingAwarePairing = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwarePairing,
+            PingAwareStartMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwareStartMs,
+            PingAwareRelaxMsPerSecond = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwareRelaxMsPerSecond,
+            PingAwareMaxMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwareMaxMs,
+            PingAwareMaxWaitSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwareMaxWaitSeconds,
+            PingAwarePeerTtlSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwarePeerTtlSeconds,
             ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),
             // [2026-12-06] netcode settings fingerprint from fresh presence: different values never share a match
             // [2026-12-06 netcode active] exe / netcode check reported with each card's presence: a reported false never queues

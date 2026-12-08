@@ -127,6 +127,8 @@ public sealed class OperatorSettingsService
             MaxPairRttMs = c.MaxPairRttMs, Rtt5Ms = c.Bars.Rtt5Ms, Rtt4Ms = c.Bars.Rtt4Ms, Rtt3Ms = c.Bars.Rtt3Ms, Rtt2Ms = c.Bars.Rtt2Ms,
             ProbePort = c.Probe.Port,
             PingTiebreak = c.PingTiebreak, PingTiebreakBucketMs = c.PingTiebreakBucketMs, PingTiebreakMaxWaitSeconds = c.PingTiebreakMaxWaitSeconds,
+            PingAwarePairing = c.PingAwarePairing, PingAwareStartMs = c.PingAwareStartMs, PingAwareRelaxMsPerSecond = c.PingAwareRelaxMsPerSecond,
+            PingAwareMaxMs = c.PingAwareMaxMs, PingAwareMaxWaitSeconds = c.PingAwareMaxWaitSeconds,
         };
     }
 
@@ -139,6 +141,10 @@ public sealed class OperatorSettingsService
         if (c.MaxPairRttMs is < 0 or > 1000) return "Max pair RTT must be 0 (off) to 1000 ms.";
         if (c.PingTiebreakBucketMs is < 1 or > 500) return "Ping tiebreak bucket must be 1 to 500 ms.";
         if (c.PingTiebreakMaxWaitSeconds is < 0 or > 3600) return "Ping tiebreak max wait must be 0 (no cap) to 3600 seconds.";
+        if (c.PingAwareStartMs is < 1 or > 1000) return "Ping-aware first cap must be 1 to 1000 ms.";
+        if (c.PingAwareRelaxMsPerSecond is < 0 or > 100) return "Ping-aware relax rate must be 0 to 100 ms per second.";
+        if (c.PingAwareMaxMs is < 0 or > 2000) return "Ping-aware cap must be 0 (none) to 2000 ms.";
+        if (c.PingAwareMaxWaitSeconds is < 0 or > 3600) return "Ping-aware max wait must be 0 (never drop the cap) to 3600 seconds.";
         if (!(c.Rtt5Ms > 0 && c.Rtt5Ms < c.Rtt4Ms && c.Rtt4Ms < c.Rtt3Ms && c.Rtt3Ms < c.Rtt2Ms && c.Rtt2Ms <= 1000))
             return "Bar RTT limits must go up: 5 bars < 4 bars < 3 bars < 2 bars (at most 1000 ms).";
         return null;
@@ -232,6 +238,11 @@ public sealed class OperatorSettingsService
                 o["PingTiebreak"] = cf.PingTiebreak;
                 o["PingTiebreakBucketMs"] = cf.PingTiebreakBucketMs;
                 o["PingTiebreakMaxWaitSeconds"] = cf.PingTiebreakMaxWaitSeconds;
+                o["PingAwarePairing"] = cf.PingAwarePairing;
+                o["PingAwareStartMs"] = cf.PingAwareStartMs;
+                o["PingAwareRelaxMsPerSecond"] = cf.PingAwareRelaxMsPerSecond;
+                o["PingAwareMaxMs"] = cf.PingAwareMaxMs;
+                o["PingAwareMaxWaitSeconds"] = cf.PingAwareMaxWaitSeconds;
                 var b = ServerJsonStore.Obj(o, "Bars");
                 b["FilterEnabled"] = cf.BarsFilterEnabled;
                 b["ShowOnPlayerList"] = cf.ShowBarsOnPlayerList;

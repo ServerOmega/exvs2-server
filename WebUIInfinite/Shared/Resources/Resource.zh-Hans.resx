@@ -1162,4 +1162,22 @@
   <data name="teamtag_crossserver_blank" xml:space="preserve">
     <value>请输入搭档创建的代码。</value>
   </data>
+  <data name="cf_ping_aware" xml:space="preserve">
+    <value>推迟高延迟对局，随后放宽上限</value>
+  </data>
+  <data name="cf_ping_aware_start" xml:space="preserve">
+    <value>初始上限 (毫秒)</value>
+  </data>
+  <data name="cf_ping_aware_relax" xml:space="preserve">
+    <value>放宽速度 (毫秒/秒)</value>
+  </data>
+  <data name="cf_ping_aware_max" xml:space="preserve">
+    <value>上限 (毫秒，0 = 无)</value>
+  </data>
+  <data name="cf_ping_aware_wait" xml:space="preserve">
+    <value>超时后不限制（秒，0 = 从不）</value>
+  </data>
+  <data name="cf_ping_aware_help" xml:space="preserve">
+    <value>开启后，若房间最差一对的估计延迟（有实测则用 P2P，否则为双方到服务器的延迟加上服务器之间的跳数）高于上限，则暂缓组局。每人有各自的上限，随自己的等待时间上升，等待较久的玩家不会把刚加入的玩家拉进高延迟对局。超过时限后该玩家不再限制组局。默认关闭。不会改变混战/段位规则、CPU 补位或 CrossWorld 组队房间。</value>
+  </data>
 </root>

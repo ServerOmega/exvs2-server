@@ -1887,6 +1887,7 @@ public sealed partial class Matchmaker
                     _cooldownDefers.Add((units, why));
                     continue;
                 }
+                if (!PingAwareAllows(units, now, rttCache)) continue;
 
                 var ping = PingTerm(units, now, rttCache);
                 foreach (var sides in SideSplits(units))

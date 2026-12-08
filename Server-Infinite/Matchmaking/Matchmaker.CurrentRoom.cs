@@ -186,7 +186,7 @@ public sealed partial class Matchmaker
             if (seat is null) continue;
             seat.Home = u.Remote.Home; seat.Foreign = true;
             var am = u.Players[i].BanapassportAmId;
-            if (am != 0) seat.PilotKey = SeatPilotKey(room.RoomId, am);
+            if (am != 0) { seat.AmId = am; seat.PilotKey = SeatPilotKey(room.RoomId, am); }
             seat.Pub = i < u.Remote.Pubs.Length ? u.Remote.Pubs[i] : null;
             seat.Conn = i < u.Remote.Conns.Length ? u.Remote.Conns[i] : PlayerConn.Default;
         }
@@ -338,17 +338,19 @@ public sealed partial class Matchmaker
     /// [2026-11-21 live ping] A Client is reporting P2P RTTs for seats in this room, keyed by the per-room serial
     /// hash (never the raw serial). Unknown keys are ignored. Values last <see cref="LivePingTtl"/> seconds.
     /// </summary>
-    public void NoteRoomPings(uint roomId, IReadOnlyList<(string Sk, int RttMs, int? MaxMs)> seats, double now)
+    public void NoteRoomPings(uint roomId, IReadOnlyList<(string Sk, int RttMs, int? MaxMs)> seats, double now, string? reporterPk = null)
     {
         if (roomId == 0 || seats.Count == 0) return;
         lock (_gate)
         {
             if (!_curRooms.TryGetValue(roomId, out var cr)) return;
+            var reported = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (sk, rtt, max) in seats)
             {
                 if (sk is not { Length: 16 } || !sk.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) continue;
                 var ms = Math.Clamp(rtt, 0, 5000);
                 var mx = max is int m ? Math.Clamp(m, 0, 5000) : (int?)null;
+                reported.Add(sk);
                 foreach (var s in cr.Seats)
                 {
                     if (s.Serial.Length == 0 || SeatSerialKey(cr.RoomId, s.Serial) != sk) continue;
@@ -361,6 +363,27 @@ public sealed partial class Matchmaker
                     var e = new System.Text.Json.Nodes.JsonObject { ["sk"] = sk, ["kind"] = "ping", ["rttMs"] = ms };
                     if (mx is int m2) e["maxRttMs"] = m2;
                     sr.Live[sk + "|p"] = (e, now); sr.LiveDirty = true; sr.At = now;
+                }
+            }
+            // Remember measured P2P samples for later ping-aware pairing (hashed keys, never raw ids).
+            CurSeat? reporter = null;
+            if (reporterPk is { Length: 16 })
+                reporter = cr.Seats.FirstOrDefault(s => s.PilotKey == reporterPk);
+            if (reporter is null)
+            {
+                var missing = cr.Seats.Where(s => s.Human && s.Serial.Length > 0 &&
+                    !reported.Contains(SeatSerialKey(cr.RoomId, s.Serial))).ToList();
+                if (missing.Count == 1) reporter = missing[0];
+            }
+            if (reporter is { AmId: not 0 })
+            {
+                var ra = PeerRttKey(reporter.AmId);
+                foreach (var (sk, rtt, _) in seats)
+                {
+                    if (sk is not { Length: 16 }) continue;
+                    var target = cr.Seats.FirstOrDefault(s => s.Serial.Length > 0 && SeatSerialKey(cr.RoomId, s.Serial) == sk);
+                    if (target is { AmId: not 0 } && target.AmId != reporter.AmId)
+                        RememberPeerRtt(ra, PeerRttKey(target.AmId), rtt, now);
                 }
             }
         }

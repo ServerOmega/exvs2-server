@@ -2356,6 +2356,24 @@
   <data name="cf_ping_tiebreak_help" xml:space="preserve">
     <value>After all-human, same-flag and (ranked) level fairness, rooms with a lower estimated worst pair ping (both players' ping to their server + the server hop) go first; differences inside one step don't count. Unknown ping is neutral. A search that has waited longer than the limit goes back to plain queue order.</value>
   </data>
+  <data name="cf_ping_aware" xml:space="preserve">
+    <value>Hold high-ping rooms, then relax</value>
+  </data>
+  <data name="cf_ping_aware_start" xml:space="preserve">
+    <value>First cap (ms)</value>
+  </data>
+  <data name="cf_ping_aware_relax" xml:space="preserve">
+    <value>Relax by (ms/s)</value>
+  </data>
+  <data name="cf_ping_aware_max" xml:space="preserve">
+    <value>Cap (ms, 0 = none)</value>
+  </data>
+  <data name="cf_ping_aware_wait" xml:space="preserve">
+    <value>Allow any after (s, 0 = never)</value>
+  </data>
+  <data name="cf_ping_aware_help" xml:space="preserve">
+    <value>When on, a room whose worst estimated pair ping (measured P2P if known, otherwise both players' ping to their server + the server hop) is above the cap is held back. Each search has its own cap, starting at the first value and rising with its own wait, so a long-waiting player cannot pull a fresh one into a high-ping room. After the time limit that search no longer constrains the room. Off by default. Does not change Mix / Class rules, CPU fill, or CrossWorld team rooms.</value>
+  </data>
   <data name="cf_pair_rtt" xml:space="preserve">
     <value>Max pair RTT (ms, 0 = off)</value>
   </data>
