@@ -277,8 +277,9 @@ public class OnlineMatchingConfigurations
     public bool BenchRemoteCabs { get; set; } = true;
     /// <summary>[2026-12-08 dead-room release] A cross-server room is let go (its cabs search normally) once every local cab has
     /// searched again this many times while it was still loading, instead of being kept for the whole ~30 s. Taipei, Dec 8:
-    /// rooms whose cabs searched again 1-3 times sometimes still played; every room with 4 failed. 0 = off.</summary>
-    public int CrossRoomReleaseReentries { get; set; } = 4;
+    /// rooms whose cabs searched again 1-2 times usually still played and every room with 4 failed; of the rooms with 3, 1
+    /// played and 3 failed. The user chose 3 on Dec 8. 0 = off.</summary>
+    public int CrossRoomReleaseReentries { get; set; } = 3;
     /// <summary>[2026-12-07] Log one ROOM-FAIL line per failed room with each local cab's game port, the STUN-observed port and
     /// the Client's router port mapping (state words and port numbers only; no IPs). Logging only.</summary>
     public bool LogRoomFailNet { get; set; } = true;

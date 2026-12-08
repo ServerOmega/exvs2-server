@@ -50,7 +50,7 @@ public class CrossRoomFailureTests
         private readonly Dictionary<uint, uint> _apply = new();
         private int _ticket;
 
-        public Host(double bench = 600, int release = 4, double cooldown = 30)
+        public Host(double bench = 600, int release = 3, double cooldown = 30)
         {
             Mm = new Matchmaker(fillAfter: 3, allowPartial: true, softWait: 15, seed: 1)
             {
@@ -117,7 +117,7 @@ public class CrossRoomFailureTests
     {
         var cfg = new OnlineMatchingConfigurations();
         Assert.True(cfg.BenchRemoteCabs);
-        Assert.Equal(4, cfg.CrossRoomReleaseReentries);
+        Assert.Equal(3, cfg.CrossRoomReleaseReentries);
         var mm = new Matchmaker(3, true, 15, 1);
         Assert.False(mm.BenchRemoteCabs);
         Assert.Equal(0, mm.CrossRoomReleaseReentries);
@@ -177,22 +177,22 @@ public class CrossRoomFailureTests
     }
 
     [Fact]
-    public void Room_is_let_go_once_every_local_cab_searched_again_four_times()
+    public void Room_is_let_go_once_every_local_cab_searched_again_three_times()
     {
         var h = new Host(bench: 0);
         var locals = new[] { A, B, C };
         var room = h.Cross(locals);
         Assert.NotNull(room);
         var t = h.T;
-        // three rounds of searching again while loading: kept (some of these rooms still played on Dec 8)
-        foreach (var dt in new[] { 6.0, 13.5, 21.0 })
+        // two rounds of searching again while loading: kept (rooms with 1-2 tries usually still played on Dec 8)
+        foreach (var dt in new[] { 6.0, 13.5 })
             foreach (var n in locals) h.Search(n, t + dt);
-        Assert.Equal(9, h.Log.Count(l => l.StartsWith("PAIR-SEARCH reject-reentry")));
+        Assert.Equal(6, h.Log.Count(l => l.StartsWith("PAIR-SEARCH reject-reentry")));
         Assert.DoesNotContain(h.Log, l => l.Contains("release-dead-room"));
-        // fourth round: the last cab to try again releases the room and searches normally, then the others do too
-        foreach (var n in locals) h.Search(n, t + 26);
+        // third round: the last cab to try again releases the room and searches normally, then the others do too
+        foreach (var n in locals) h.Search(n, t + 21);
         Assert.Single(h.Log.Where(l => l.Contains("release-dead-room")));
-        Assert.Equal(11, h.Log.Count(l => l.StartsWith("PAIR-SEARCH reject-reentry")));
+        Assert.Equal(8, h.Log.Count(l => l.StartsWith("PAIR-SEARCH reject-reentry")));
         foreach (var n in locals.Take(2)) h.Search(n, t + 27);
         Assert.Equal(3, h.Log.Count(l => l.StartsWith("ROOM-END room=" + room!.RoomId)));
     }

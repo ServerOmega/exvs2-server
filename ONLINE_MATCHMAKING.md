@@ -288,7 +288,7 @@ history every other solo rematch formed 39 s or more after the first re-entry an
   same-as-stun|differs-from-stun fetched|never-fetched] ..` per failed room: the game port, the port STUN saw, and what the
   Client's presence `portMap` said (state words and port numbers only; logging only, it never changes matching).
 * **Cross-server room failures** (2026-12-08) - `OnlineMatching.BenchRemoteCabs` (default on, needs `BenchSeconds` > 0),
-  `CrossRoomReleaseReentries` (default **4**, 0 = off), and the existing `RematchCooldownSeconds`.
+  `CrossRoomReleaseReentries` (default **3**, chosen by the user on Dec 8; 0 = off), and the existing `RematchCooldownSeconds`.
   On the server that hosts a cross-server room, a failed room (two local re-entries within `RoomFailSeconds`, or the only local
   cab's re-entry) is remembered per other-server cab (its home server plus its cab serial):
   - *Remote bench*: that cab's run of failed rooms hosted here grows; a room here that it plays through ends it. It is held out of

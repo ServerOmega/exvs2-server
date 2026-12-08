@@ -2770,7 +2770,7 @@ public sealed partial class Matchmaker
 
     /// <summary>[2026-12-08 dead-room release] Number of times every local cab of a cross-server room must search again while
     /// the room is still loading before the room is let go (the cabs search normally again). 0 = off (default here; the config
-    /// default is 4). Taipei, Dec 8: cross-server rooms whose cabs searched again 1-3 times still played in some cases (3 of 4
+    /// default is 3, chosen by the user on Dec 8). Taipei, Dec 8: cross-server rooms whose cabs searched again 1-3 times still played in some cases (3 of 4
     /// rooms with 1-2 tries, 1 of 4 with 3), every room with 4 failed, and those held everyone about 34 s.</summary>
     public int CrossRoomReleaseReentries { get; set; }
 
