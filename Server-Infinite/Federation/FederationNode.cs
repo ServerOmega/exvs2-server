@@ -48,6 +48,11 @@ public sealed class FedPeer
     public bool RefetchDescriptor;
     public double NextSeqHintAt;
     public int DescriptorFails;
+    /// <summary>[2026-12-08 refusing peer] Ticket pushes that got no signed answer in a row (a peer that has not added us
+    /// answers 403, a peer that is down times out). From the third one the peer is asked with backoff, not every tick.</summary>
+    public int PushFails;
+    /// <summary>[2026-12-08 refusing peer] No ticket push to this peer before this time (0 = every tick).</summary>
+    public double NextPushAt;
     public double TokenBucket = 0, TokenAt;
     public int TicketsIn, TicketsOut, Offers, OffersAcked, Commits, Aborts, AuthFailures;
     /// <summary>[2026-11-22 batch] An older peer without /partners and /drop: don't ask again until then.</summary>
@@ -309,6 +314,9 @@ public sealed class FederationNode
 
     private double _nextMasterFetch;
 
+    /// <summary>[2026-12-08 refusing peer] Longest wait between tries at a peer that refuses or does not answer our calls.</summary>
+    public const double RefusingPeerRetrySeconds = 60;
+
     private async Task RefreshDescriptorsAsync(CancellationToken ct)
     {
         var now = _clock();
@@ -326,7 +334,17 @@ public sealed class FederationNode
                 {
                     JsonNode? node = null;
                     try { node = JsonNode.Parse(r.Body); } catch (JsonException) { }
-                    if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null) { p.DescriptorFails = 0; p.RefetchDescriptor = false; continue; }
+                    if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null)
+                    {
+                        p.DescriptorFails = 0;
+                        p.RefetchDescriptor = false;
+                        // [2026-12-08 refusing peer] the descriptor is public, but a peer that has not added us refuses every
+                        // signed call, so LastOutOk never moves and the skip above never applies: without this its
+                        // descriptor was fetched again on every tick (beamMag's servers, Dec 8). A hint or a restart still
+                        // re-reads it at once (HintRefetch resets NextDescriptorAt).
+                        if (now - p.LastOutOk >= 60) p.NextDescriptorAt = now + RefusingPeerRetrySeconds;
+                        continue;
+                    }
                     // 200 but no descriptor of THIS peer: an old build's web app answering any path, or another server
                     fail = "no federation descriptor at that URL (old version, federation off, or another server)";
                     oldBuild = node is not JsonObject;
@@ -450,6 +468,7 @@ public sealed class FederationNode
         // naming a peer's public id can't keep it at 429 (unsigned traffic is limited per source IP by SecurityGuard)
         if (!TakeToken(p)) return FedHttpResult.Of(429, new JsonObject { ["error"] = "slow down" });
         p.LastInOk = _clock();
+        p.NextPushAt = 0;   // [2026-12-08 refusing peer] it signs calls to us now, so it has added us: try it on the next round
         NoteDescSeq(p, headers, "request");
         JsonNode? req;
         try { req = JsonNode.Parse(body); } catch (JsonException) { return Signed(p, nonce, 400, new JsonObject { ["error"] = "bad json" }); }
@@ -999,7 +1018,10 @@ public sealed class FederationNode
             await ForwardClaimsAsync(ct);
         }
         if (!SharedQueues) return;
-        var pushes = Peers.Where(p => p.Enabled && p.Compatible).Select(p => PushAsync(p, ct)).ToList();
+        var now = _clock();
+        // [2026-12-08 refusing peer] a peer in push backoff is skipped, so one that refuses us (403) or hangs until the
+        // request timeout no longer holds up every round for the peers that answer
+        var pushes = Peers.Where(p => p.Enabled && p.Compatible && now >= p.NextPushAt).Select(p => PushAsync(p, ct)).ToList();
         await Task.WhenAll(pushes);
         StartProposals(ct);
         await ResolveReservationsAsync(ct);
@@ -1177,11 +1199,35 @@ public sealed class FederationNode
 
     private async Task PushAsync(FedPeer p, CancellationToken ct)
     {
-        var (ok, body, _) = await CallAsync(p, "/tickets", BuildBatch(p), _cfg.RequestTimeoutMs, ct);
-        if (!ok) return;
+        var (ok, body, err) = await CallAsync(p, "/tickets", BuildBatch(p), _cfg.RequestTimeoutMs, ct);
+        if (!ok)
+        {
+            NotePushFail(p, err);
+            return;
+        }
+        if (p.PushFails >= 3) _log?.Invoke($"federation: {NameOf(p.ServerId)} answers again after {p.PushFails} failed rounds");
+        p.PushFails = 0;
+        p.NextPushAt = 0;
         IngestBatch(p, body);
         if (body?["roomGone"] is JsonArray gone && gone.Count > 0)
             _mm.FedRoomsGone(p.ServerId, gone.Select(x => (string?)x ?? "").Where(x => x.Length is > 0 and <= 64).Take(400));
+    }
+
+    /// <summary>[2026-12-08 refusing peer] Misses while the peer answered in the last PeerDownAfterSeconds don't count. Two
+    /// more misses in a row are retried at once (a lost packet, a restart); from the third
+    /// the peer is asked after 5 s, 10 s, 20 s ... capped at <see cref="RefusingPeerRetrySeconds"/>. It is up again on the
+    /// first signed answer, or as soon as it makes a signed call to us (it has added us).</summary>
+    private void NotePushFail(FedPeer p, string? err)
+    {
+        var now = _clock();
+        // a signed answer lately (even a signed 4xx) means the peer is up and has us: no backoff
+        if (now - p.LastOutOk <= _cfg.PeerDownAfterSeconds) { p.PushFails = 0; return; }
+        p.PushFails++;
+        if (p.PushFails < 3) return;
+        var wait = Math.Min(RefusingPeerRetrySeconds, 5 * Math.Pow(2, Math.Min(6, p.PushFails - 3)));
+        p.NextPushAt = now + wait;
+        if (p.PushFails == 3 || wait >= RefusingPeerRetrySeconds && p.PushFails % 30 == 0)
+            _log?.Invoke($"federation: {NameOf(p.ServerId)} does not take our tickets ({err ?? "no answer"}); next try in {wait:0}s, then at most every {RefusingPeerRetrySeconds:0}s until it answers");
     }
 
     private async Task RunProposalAsync(CrossProposal pr, CancellationToken ct)
