@@ -241,4 +241,23 @@ public class LoneHomeCabBenchTests
         h.Mm.Check(Me, h.T + 1);
         Assert.True(h.Has("BENCH release cab="), string.Join("\n", h.Log.TakeLast(8)));
     }
+
+    [Fact]
+    public void Test_bypass_is_off_by_default()
+    {
+        Assert.False(new OnlineMatchingConfigurations().BenchLoneTestBypass);
+        Assert.False(new Matchmaker(3, true, 15, 1).BenchLoneTestBypass);
+    }
+
+    [Fact]
+    public void Test_bypass_counts_a_mapped_lone_cab_and_ignores_the_tie()
+    {
+        var h = new Home(reported: Map("mapped", "UPnP"));
+        h.Mm.BenchLoneTestBypass = true;
+        h.Fail(P1); h.Fail(P1); h.Fail(P1);          // same three others every time: a tie, and a mapping that worked
+        var add = Assert.Single(h.Log, l => l.StartsWith("BENCH add"));
+        Assert.Contains("BenchLoneHomeCabs", add);
+        Assert.Contains("test bypass", add);
+        Assert.True(h.Has("BENCH test"));
+    }
 }

@@ -281,6 +281,10 @@ public class OnlineMatchingConfigurations
     /// <see cref="BenchWindowSeconds"/>; blamed only when its run is strictly longer than every other human's run in the room
     /// (ties are skipped). Needs <see cref="BenchSeconds"/> &gt; 0. false = off.</summary>
     public bool BenchLoneHomeCabs { get; set; } = true;
+    /// <summary>[2026-12-09 local bench test] TEST ONLY, default off. For a local two-matchmaker test of
+    /// <see cref="BenchLoneHomeCabs"/> with the same few cabs: counts the lone cab even when its port mapping worked or was not
+    /// reported, and ignores the tie rule. Never turn this on for players.</summary>
+    public bool BenchLoneTestBypass { get; set; }
     /// <summary>[2026-12-08 dead-room release] A cross-server room is let go (its cabs search normally) once every local cab has
     /// searched again this many times while it was still loading, instead of being kept for the whole ~30 s. Taipei, Dec 8:
     /// rooms whose cabs searched again 1-2 times usually still played and every room with 4 failed; of the rooms with 3, 1

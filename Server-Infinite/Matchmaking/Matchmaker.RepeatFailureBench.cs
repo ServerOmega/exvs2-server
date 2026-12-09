@@ -53,6 +53,11 @@ public sealed partial class Matchmaker
     /// <summary>Cabs benched by the lone-home rule since start (diagnostics / tests).</summary>
     public int LoneBenchCount { get; private set; }
 
+    /// <summary>[2026-12-09 local bench test] TEST ONLY, default off. For a local two-matchmaker test of the lone-home rule with
+    /// the same few cabs: the lone cab's port mapping is treated as bad even when it worked or was not reported, and the tie
+    /// rule (its run must be strictly longer than every other human's) is not applied. Never turn this on for players.</summary>
+    public bool BenchLoneTestBypass { get; set; }
+
     private sealed class BenchState
     {
         public string Cab = "-";
@@ -384,7 +389,9 @@ public sealed partial class Matchmaker
             ps.LastFail = now;
             peerMax = Math.Max(peerMax, ps.Run);
         }
-        if (!BadPortMap(tr, c, out var pm)) return;   // mapping worked or unknown: not counted, as before this rule
+        var bad = BadPortMap(tr, c, out var pm);
+        if (!bad && BenchLoneTestBypass) { bad = true; pm += " (test bypass)"; }
+        if (!bad) return;   // mapping worked or unknown: not counted, as before this rule
         var st = BenchOf(c);
         if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
         st.Run++;
@@ -392,7 +399,10 @@ public sealed partial class Matchmaker
         Log?.Invoke($"BENCH lone cab={st.Cab} node={st.Node} room={tr.Room.RoomId} {tr.WorldName}: failed cross-server room hosted elsewhere, " +
                     $"this server's cab was the only local human; port mapping {pm}; counted {st.Run}/{BenchStrikes} (BenchLoneHomeCabs)");
         if (st.Benched || st.Run < BenchStrikes) return;
-        if (st.Run <= peerMax)
+        if (st.Run <= peerMax && BenchLoneTestBypass)
+            Log?.Invoke($"BENCH test cab={st.Cab} node={st.Node} room={tr.Room.RoomId}: tie (its run is {st.Run}, another server's cab in this room is at " +
+                        $"{peerMax}) ignored because BenchLoneTestBypass is on (test only)");
+        if (st.Run <= peerMax && !BenchLoneTestBypass)
         {
             Log?.Invoke($"BENCH skip cab={st.Cab} node={st.Node} room={tr.Room.RoomId}: lone cab of this server (port mapping {pm}), its run is " +
                         $"{st.Run}, but another server's cab in this room is at {peerMax}; not blamed");

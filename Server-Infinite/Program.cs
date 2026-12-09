@@ -497,6 +497,7 @@ try
             LogRoomFailNet = mm.LogRoomFailNet,
             BenchRemoteCabs = mm.BenchRemoteCabs,                     // [2026-12-08 remote bench]
             BenchLoneHomeCabs = mm.BenchLoneHomeCabs,                 // [2026-12-09 lone home cab]
+            BenchLoneTestBypass = mm.BenchLoneTestBypass,             // [2026-12-09 local bench test] test only, default off
             CrossRoomReleaseReentries = mm.CrossRoomReleaseReentries, // [2026-12-08 dead-room release]
         };
     });
