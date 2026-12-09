@@ -78,6 +78,9 @@ public class CardServerConfig
     /// <summary>[2026-12-06 netcode active] Refuse cards whose cab runs a modified exe or has no netcode (ONLINE_MATCHMAKING.md "Netcode active check").</summary>
     public NetcodeCheckConfigurations NetcodeCheck { get; set; } = new();
 
+    /// <summary>[2026-12-09 relay fallback] Per-room UDP relay for pairs of cabs that can't connect directly. On by default.</summary>
+    public RelayConfigurations Relay { get; set; } = new();
+
     /// <summary>[exvs2-lobbies 2026-11-19] The relay hub's LM catalog (lms.json) and, optionally, the hub process (docs/LM-HUB.md).</summary>
     public LmHubConfigurations LmHub { get; set; } = new();
 

@@ -1,0 +1,356 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace ServerInfinite.RelayFallback;
+
+using ServerInfinite.Matchmaking;
+
+/// <summary>[2026-12-09 relay fallback] One human seat of a relay room. Addresses are what the cab reported to the
+/// matchmaker (the ones the game dials); they only go into that room's grants, never into logs.</summary>
+public sealed record RelayMember(int Slot, uint NodeId, string GlobalIp, uint GlobalPort, string LocalIp, uint LocalPort, bool Hard, bool Unreachable);
+
+/// <summary>
+/// [2026-12-09 relay fallback] Relay sessions, one per room. The host of a room (this server for a local room, the
+/// hosting server for a cross-server room) owns the session and forwards datagrams; the other servers of a cross-server
+/// room only hand their own cabs the grant the host sent with the commit. Thread safe.
+/// </summary>
+public sealed class RelayHub
+{
+    private readonly byte[] _secret;
+    private readonly object _gate = new();
+    private readonly Dictionary<uint, Room> _rooms = new();
+    private readonly Dictionary<ulong, Room> _bySession = new();
+    private readonly Func<long> _unix;
+
+    public IPEndPoint? Public { get; }
+    public int MaxSessions { get; init; } = 1024;
+    public int SessionMaxSeconds { get; init; } = 1800;
+    public int PacketsPerSecondPerLeg { get; init; } = 250;
+    public int BytesPerSecondPerLeg { get; init; } = 49152;
+    public bool PredictFirst { get; init; } = true;
+    public Action<string>? Log { get; init; }
+    /// <summary>Grants can be handed out for rooms hosted here (a public address is known).</summary>
+    public bool CanHost => Public != null;
+
+    public long Forwarded, Dropped, BadMac;
+
+    public RelayHub(byte[] secret, IPEndPoint? publicEndpoint, Func<long>? unixNow = null)
+    {
+        if (secret.Length < 16) throw new ArgumentException("relay secret too short", nameof(secret));
+        _secret = secret;
+        Public = publicEndpoint;
+        _unix = unixNow ?? (() => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    }
+
+    private sealed class Leg
+    {
+        public IPEndPoint? Ep;
+        public double LastRx;
+        public ulong RxTop, RxWin;
+        public uint TxSeq;
+        public double BucketAt;
+        public double Packets, Bytes;
+        public long Fwd;
+    }
+
+    private sealed class Room
+    {
+        public uint RoomId;
+        public ulong Session;
+        public bool Hosted;
+        public double Created, Expires;
+        public long ExpiresUnix;
+        public string Endpoint = "";
+        public RelayMember[] Members = Array.Empty<RelayMember>();
+        public byte[]?[] Keys = new byte[]?[RelayWire.MaxSlots];
+        public uint[] First = new uint[RelayWire.MaxSlots];
+        public Leg[] Legs = Enumerable.Range(0, RelayWire.MaxSlots).Select(_ => new Leg()).ToArray();
+        public HashSet<(int A, int B)> RelayedPairs = new();
+        public uint Registered;
+    }
+
+    public static byte[] DeriveKey(byte[] secret, ulong session, int slot) =>
+        HMACSHA256.HashData(secret, Encoding.ASCII.GetBytes($"exvs2-relay-v1|{session:x16}|{slot}"))[..16];
+
+    // ---------------- prediction ----------------
+
+    /// <summary>Seat with no usable public address, or a carrier-grade NAT / private address as its public one.</summary>
+    public static bool IsUnreachable(string? globalIp, uint globalPort)
+    {
+        var s = NetDiag.Norm(globalIp);
+        if (globalPort == 0 || !IPAddress.TryParse(s, out var a) || a.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return true;
+        var b = a.GetAddressBytes();
+        return b[0] == 0 || b[0] == 10 || b[0] == 127 || (b[0] == 100 && (b[1] & 0xC0) == 64) || (b[0] == 172 && (b[1] & 0xF0) == 16) ||
+               (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254);
+    }
+
+    /// <summary>Pairs that start on the relay: either seat unreachable, or both behind port-changing NATs. Cabs behind the
+    /// same public address (same LAN) are never relay first.</summary>
+    public static uint FirstMaskFor(RelayMember self, IReadOnlyList<RelayMember> all)
+    {
+        uint m = 0;
+        foreach (var o in all)
+        {
+            if (o.Slot == self.Slot) continue;
+            var sameLan = !self.Unreachable && !o.Unreachable && NetDiag.Norm(self.GlobalIp) == NetDiag.Norm(o.GlobalIp);
+            if (sameLan) continue;
+            if (self.Unreachable || o.Unreachable || (self.Hard && o.Hard)) m |= 1u << o.Slot;
+        }
+        return m;
+    }
+
+    // ---------------- sessions ----------------
+
+    /// <summary>Host side: the relay session of a room (created on first call; later calls return the same).</summary>
+    public bool EnsureHosted(uint roomId, IReadOnlyList<RelayMember> members, double now)
+    {
+        if (!CanHost || members.Count < 2 || members.Any(m => m.Slot < 0 || m.Slot >= RelayWire.MaxSlots)) return false;
+        lock (_gate)
+        {
+            if (_rooms.ContainsKey(roomId)) return true;
+            Evict(now);
+            var r = new Room
+            {
+                RoomId = roomId, Hosted = true, Created = now, Expires = now + SessionMaxSeconds, ExpiresUnix = _unix() + SessionMaxSeconds,
+                Endpoint = $"{Public!.Address}:{Public.Port}", Members = members.OrderBy(m => m.Slot).ToArray(),
+            };
+            do r.Session = BinaryPrimitives.ReadUInt64BigEndian(RandomNumberGenerator.GetBytes(8)); while (r.Session == 0 || _bySession.ContainsKey(r.Session));
+            foreach (var m in r.Members)
+            {
+                r.Keys[m.Slot] = DeriveKey(_secret, r.Session, m.Slot);
+                r.First[m.Slot] = PredictFirst ? FirstMaskFor(m, r.Members) : 0;
+            }
+            _rooms[roomId] = r;
+            _bySession[r.Session] = r;
+            var first = r.Members.Count(m => r.First[m.Slot] != 0);
+            Log?.Invoke($"RELAY session room={roomId} seats={r.Members.Length} relay-first seats={first}");
+            return true;
+        }
+    }
+
+    /// <summary>Host side: what one home of a cross-server room needs for its own seats (their keys only).</summary>
+    public JsonObject? ExportFor(uint roomId, Func<uint, bool> ownNode)
+    {
+        lock (_gate)
+        {
+            if (!_rooms.TryGetValue(roomId, out var r) || !r.Hosted) return null;
+            var seats = new JsonArray();
+            foreach (var m in r.Members)
+            {
+                var s = new JsonObject
+                {
+                    ["slot"] = m.Slot, ["node"] = m.NodeId, ["gip"] = m.GlobalIp, ["gport"] = m.GlobalPort, ["lip"] = m.LocalIp, ["lport"] = m.LocalPort,
+                };
+                if (ownNode(m.NodeId)) { s["key"] = Convert.ToHexString(r.Keys[m.Slot]!).ToLowerInvariant(); s["first"] = r.First[m.Slot]; }
+                seats.Add(s);
+            }
+            return new JsonObject { ["v"] = 1, ["endpoint"] = r.Endpoint, ["session"] = r.Session.ToString("x16"), ["expires"] = r.ExpiresUnix, ["seats"] = seats };
+        }
+    }
+
+    /// <summary>Home side: keep the host's relay info for this room's own seats. Bad or partial info is ignored (direct play).</summary>
+    public bool Adopt(uint roomId, JsonObject o, double now)
+    {
+        if ((int?)o["v"] != 1 || (string?)o["endpoint"] is not { } ep || !IPEndPoint.TryParse(ep, out var iep) ||
+            iep.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork || iep.Port == 0 ||
+            !ulong.TryParse((string?)o["session"], System.Globalization.NumberStyles.HexNumber, null, out var session) || session == 0 ||
+            o["seats"] is not JsonArray arr || arr.Count is < 2 or > RelayWire.MaxSlots)
+            return false;
+        var exp = (long?)o["expires"] ?? 0;
+        var nowU = _unix();
+        if (exp <= nowU) return false;
+        var r = new Room { RoomId = roomId, Session = session, Hosted = false, Created = now, Endpoint = $"{iep.Address}:{iep.Port}" };
+        r.ExpiresUnix = Math.Min(exp, nowU + SessionMaxSeconds);
+        r.Expires = now + (r.ExpiresUnix - nowU);
+        var members = new List<RelayMember>();
+        foreach (var n in arr)
+        {
+            if (n is not JsonObject s || (int?)s["slot"] is not int slot || slot < 0 || slot >= RelayWire.MaxSlots || members.Any(m => m.Slot == slot)) return false;
+            members.Add(new RelayMember(slot, (uint?)s["node"] ?? 0, (string?)s["gip"] ?? "", (uint?)s["gport"] ?? 0, (string?)s["lip"] ?? "", (uint?)s["lport"] ?? 0, false, false));
+            if ((string?)s["key"] is { Length: 32 } k)
+            {
+                try { r.Keys[slot] = Convert.FromHexString(k); } catch (FormatException) { return false; }
+                r.First[slot] = (uint?)s["first"] ?? 0;
+            }
+        }
+        r.Members = members.OrderBy(m => m.Slot).ToArray();
+        lock (_gate)
+        {
+            Evict(now);
+            if (_rooms.TryGetValue(roomId, out var old) && old.Hosted) return false;   // never overwrite our own session
+            _rooms[roomId] = r;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// The grant text a seat's Client writes for its hook (format: the hook's relay_core.c), or null when this room has no
+    /// relay for that seat. Peers without a usable IPv4 address are left out (that pair stays direct).
+    /// </summary>
+    public string? GrantText(uint roomId, uint nodeId, double now)
+    {
+        lock (_gate)
+        {
+            if (!_rooms.TryGetValue(roomId, out var r) || now > r.Expires) return null;
+            var me = r.Members.FirstOrDefault(m => m.NodeId == nodeId);
+            if (me is null || r.Keys[me.Slot] is not { } key) return null;
+            var sb = new StringBuilder();
+            sb.Append("v=1\n").Append("relay=").Append(r.Endpoint).Append('\n')
+              .Append("session=").Append(r.Session.ToString("x16")).Append('\n')
+              .Append("slot=").Append(me.Slot).Append('\n')
+              .Append("key=").Append(Convert.ToHexString(key).ToLowerInvariant()).Append('\n')
+              .Append("expires=").Append(r.ExpiresUnix).Append('\n');
+            var first = Enumerable.Range(0, RelayWire.MaxSlots).Where(i => (r.First[me.Slot] >> i & 1) != 0).ToList();
+            if (first.Count > 0) sb.Append("first=").Append(string.Join(',', first)).Append('\n');
+            foreach (var p in r.Members)
+            {
+                if (p.Slot == me.Slot || !V4(p.GlobalIp, p.GlobalPort, out var g)) continue;
+                sb.Append("peer=").Append(p.Slot).Append(',').Append(p.NodeId).Append(',').Append(g);
+                if (V4(p.LocalIp, p.LocalPort, out var l) && l != g) sb.Append(',').Append(l);
+                sb.Append('\n');
+            }
+            return sb.ToString();
+        }
+    }
+
+    private static bool V4(string? ip, uint port, out string text)
+    {
+        text = "";
+        var s = NetDiag.Norm(ip);
+        if (port is 0 or > 65535 || !IPAddress.TryParse(s, out var a) || a.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork || s is "0.0.0.0") return false;
+        text = $"{a}:{port}";
+        return true;
+    }
+
+    /// <summary>[bench hook] Did this seat's game traffic go through the relay in this room (either direction)?</summary>
+    public bool WasRelayed(uint roomId, uint nodeId)
+    {
+        lock (_gate)
+        {
+            if (!_rooms.TryGetValue(roomId, out var r)) return false;
+            var me = r.Members.FirstOrDefault(m => m.NodeId == nodeId);
+            return me != null && r.RelayedPairs.Any(p => p.A == me.Slot || p.B == me.Slot);
+        }
+    }
+
+    /// <summary>[bench hook] Did traffic between these two seats go through the relay in this room?</summary>
+    public bool PairRelayed(uint roomId, uint nodeA, uint nodeB)
+    {
+        lock (_gate)
+        {
+            if (!_rooms.TryGetValue(roomId, out var r)) return false;
+            var a = r.Members.FirstOrDefault(m => m.NodeId == nodeA); var b = r.Members.FirstOrDefault(m => m.NodeId == nodeB);
+            return a != null && b != null && (r.RelayedPairs.Contains((a.Slot, b.Slot)) || r.RelayedPairs.Contains((b.Slot, a.Slot)));
+        }
+    }
+
+    public int SessionCount { get { lock (_gate) return _rooms.Count; } }
+
+    /// <summary>Drops expired sessions (one log line each, counts only).</summary>
+    public void Sweep(double now)
+    {
+        lock (_gate)
+        {
+            foreach (var r in _rooms.Values.Where(r => now > r.Expires).ToList()) End(r);
+        }
+    }
+
+    private void Evict(double now)
+    {
+        foreach (var r in _rooms.Values.Where(r => now > r.Expires).ToList()) End(r);
+        if (_rooms.Count >= MaxSessions)
+            foreach (var r in _rooms.Values.OrderBy(r => r.Created).Take(_rooms.Count - MaxSessions + 1).ToList()) End(r);
+    }
+
+    private void End(Room r)
+    {
+        _rooms.Remove(r.RoomId);
+        _bySession.Remove(r.Session);
+        if (r.Hosted && Log != null)
+        {
+            var fwd = r.Legs.Sum(l => l.Fwd);
+            var reg = System.Numerics.BitOperations.PopCount(r.Registered);
+            Log($"RELAY end room={r.RoomId} seats={r.Members.Length} registered={reg} relayed pairs={r.RelayedPairs.Count} forwarded={fwd}");
+        }
+    }
+
+    // ---------------- datagrams ----------------
+
+    /// <summary>
+    /// One datagram received on the relay port. Returns the datagrams to send (none for anything that isn't valid,
+    /// fresh, for a live session and inside the rate limits).
+    /// </summary>
+    public List<(byte[] Data, IPEndPoint To)> Handle(ReadOnlySpan<byte> d, IPEndPoint from, double now)
+    {
+        var outQ = new List<(byte[], IPEndPoint)>(1);
+        if (RelayWire.Parse(d) is not { } h || h.Src >= RelayWire.MaxSlots) { Interlocked.Increment(ref Dropped); return outQ; }
+        lock (_gate)
+        {
+            if (!_bySession.TryGetValue(h.Session, out var r) || !r.Hosted || now > r.Expires || r.Keys[h.Src] is not { } kSrc)
+            { Dropped++; return outQ; }
+            if (!RelayWire.Verify(d, kSrc)) { BadMac++; return outQ; }
+            var leg = r.Legs[h.Src];
+            if (!Fresh(leg, h.Seq)) { Dropped++; return outQ; }
+            if (!Admit(leg, d.Length, now)) { Dropped++; return outQ; }
+            leg.LastRx = now;
+            switch (h.Type)
+            {
+                case RelayWire.Hello:
+                case RelayWire.KeepAlive:
+                    leg.Ep = from;   // MAC + fresh seq: this is the seat (a NAT rebinding moves it)
+                    r.Registered |= 1u << h.Src;
+                    Span<byte> mask = stackalloc byte[4];
+                    BinaryPrimitives.WriteUInt32BigEndian(mask, r.Registered);
+                    outQ.Add((RelayWire.Build(h.Type == RelayWire.Hello ? RelayWire.HelloAck : RelayWire.KeepAlive, RelayWire.CtrlSlot, h.Src,
+                        r.Session, ++leg.TxSeq, mask, kSrc), from));
+                    break;
+                case RelayWire.Data:
+                    if (h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kDst || r.Legs[h.Dst].Ep is not { } to) { Dropped++; break; }
+                    leg.Ep = from;
+                    r.Registered |= 1u << h.Src;
+                    var fwd = d.ToArray();
+                    RelayWire.Sign(fwd, kDst);
+                    outQ.Add((fwd, to));
+                    r.RelayedPairs.Add((h.Src, h.Dst));
+                    leg.Fwd++;
+                    Forwarded++;
+                    break;
+                case RelayWire.Bye:
+                    if (leg.Ep != null && leg.Ep.Equals(from)) { leg.Ep = null; r.Registered &= ~(1u << h.Src); }
+                    break;
+                default:
+                    Dropped++;
+                    break;
+            }
+        }
+        return outQ;
+    }
+
+    /// <summary>64-entry replay window per sending seat (seq 0 is never valid).</summary>
+    private static bool Fresh(Leg l, uint seq)
+    {
+        ulong q = seq;
+        if (q == 0) return false;
+        if (q > l.RxTop) { var sh = q - l.RxTop; l.RxWin = sh >= 64 ? 0 : l.RxWin << (int)sh; l.RxWin |= 1; l.RxTop = q; return true; }
+        var back = l.RxTop - q;
+        if (back >= 64 || (l.RxWin >> (int)back & 1) != 0) return false;
+        l.RxWin |= 1UL << (int)back;
+        return true;
+    }
+
+    /// <summary>Token buckets per seat: packets and bytes per second (one second of burst).</summary>
+    private bool Admit(Leg l, int bytes, double now)
+    {
+        if (l.BucketAt == 0) { l.BucketAt = now; l.Packets = PacketsPerSecondPerLeg; l.Bytes = BytesPerSecondPerLeg; }
+        var dt = Math.Max(0, now - l.BucketAt);
+        l.BucketAt = now;
+        l.Packets = Math.Min(PacketsPerSecondPerLeg, l.Packets + dt * PacketsPerSecondPerLeg);
+        l.Bytes = Math.Min(BytesPerSecondPerLeg, l.Bytes + dt * BytesPerSecondPerLeg);
+        if (l.Packets < 1 || l.Bytes < bytes) return false;
+        l.Packets -= 1; l.Bytes -= bytes;
+        return true;
+    }
+}

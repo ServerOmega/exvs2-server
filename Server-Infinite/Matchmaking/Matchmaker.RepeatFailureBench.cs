@@ -164,6 +164,7 @@ public sealed partial class Matchmaker
             return;
         }
         if (!reentry) return;
+        if (BenchIgnoresRelayed(tr.Room.RoomId, node)) return;   // [2026-12-09 relay fallback] relayed: not this cab's failure
         tr.ShortEnds++;
         if (LogRoomFailNet && !tr.FailLogged)
         {

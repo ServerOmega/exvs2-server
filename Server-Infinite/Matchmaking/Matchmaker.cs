@@ -2894,6 +2894,7 @@ public sealed partial class Matchmaker
         EvRoomCreated(u, room);
         TrackRoom(u, room);
         CurNoteLocal(u, room);   // [2026-11-20 current room]
+        RelayNoteRoom(room);    // [2026-12-09 relay fallback]
         foreach (var rc in room.Clients)
             if (Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client))
             {

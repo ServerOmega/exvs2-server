@@ -136,6 +136,9 @@ public static class FedCaps2
     public const string Queues = "fed-queues-v1";
     /// <summary>[2026-11-25] Shares in-store searches (one shop's cabinets on different matchmakers meet in one room).</summary>
     public const string InStore = "fed-instore-v1";
+    /// <summary>[2026-12-09] Per-room UDP relay for cabs that can't connect directly (relay part in /commit; the
+    /// relay-v1 capability). A cross-server room uses the relay only when every server in it says so.</summary>
+    public const string Relay = "fed-relay-v1";
     /// <summary>Master: stores descriptors and gossips them with other masters.</summary>
     public const string Gossip = "fed-gossip-v1";
 }

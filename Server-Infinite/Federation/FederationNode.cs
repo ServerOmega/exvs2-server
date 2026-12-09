@@ -201,6 +201,7 @@ public sealed class FederationNode
         var caps = new List<string> { FedCaps2.Sign };
         if (SharedQueues) caps.Add(FedCaps2.Queues);
         if (SharedQueues && _cfg.SharedInStore) caps.Add(FedCaps2.InStore);
+        if (SharedQueues && _mm.Relay != null) caps.Add(FedCaps2.Relay);   // [2026-12-09 relay fallback]
         return FedDescriptor.Build(_key, _utc().ToUnixTimeSeconds(), _utc(), _cfg.PublicUrl.TrimEnd('/'), _cfg.Name, Version, GameVersion,
             WireBlock, caps, SharedQueues);
     }
@@ -789,6 +790,7 @@ public sealed class FederationNode
         // signs (a match that never happened) into this home's log.
         if (verified != null && took && seats > 0) _watch?.RecordNow(verified);   // [fed-release] on disk before the host hears "taken"
         _mm.CurSetSeats(roomId, p.ServerId, SeatsFrom(o["seats"] as JsonArray));   // [2026-11-20 current room]
+        if (took && seats > 0 && o["relay"] is JsonObject relayPart) _mm.RelayAdopt(roomId, relayPart, _clock());   // [2026-12-09 relay fallback]
         _resolveTries.TryRemove(offer, out _);
         p.Commits++;
         return new JsonObject { ["answers"] = answers };
@@ -1280,6 +1282,8 @@ public sealed class FederationNode
         var record = BuildRecord(pr);
         lock (_records) { _records.Add(record); if (_records.Count > 500) _records.RemoveAt(0); }
         var seats = SeatsTo(_mm.ProposalSeats(pr.OfferId, _clock()));   // [2026-11-20 current room] older homes ignore it
+        // [2026-12-09 relay fallback] only when every home supports it; older homes get no relay part (direct play)
+        var relay = _mm.RelayForCommit(pr, id => Peer(id)?.Descriptor?.Caps.Contains(FedCaps2.Relay) == true, _clock());
         var deadline = _clock() + _cfg.CommitTimeoutMs / 1000.0;
         var pending = homes.ToList();
         var failed = new List<string>();
@@ -1294,6 +1298,7 @@ public sealed class FederationNode
                     ["record"] = record.DeepClone(),
                     ["seats"] = seats.DeepClone(),
                 };
+                if (relay != null && relay.TryGetValue(h!.ServerId, out var rp)) body["relay"] = rp.DeepClone();
                 var left = Math.Max(200, (int)((deadline - _clock()) * 1000));
                 var (ok, reply, err) = await CallAsync(h, "/commit", body, Math.Min(_cfg.RequestTimeoutMs, left), ct);
                 var all = ok && pr.Homes[h.ServerId].All(t => (bool?)reply?["answers"]?[t] == true);

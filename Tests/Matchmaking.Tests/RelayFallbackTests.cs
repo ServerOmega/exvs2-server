@@ -1,0 +1,315 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using Exvs2.Master.Protocol;
+using nue.protocol.mms;
+using ServerInfinite.Federation;
+using ServerInfinite.Matchmaking;
+using ServerInfinite.RelayFallback;
+using Xunit;
+
+namespace Matchmaking.Tests;
+
+/// <summary>[2026-12-09 relay fallback] Relay sessions, the wire format shared with the hook, grants, federation, bench hook.</summary>
+public class RelayFallbackTests
+{
+    private const uint OneOnOne = 20, Mix = 23;
+    private static readonly byte[] Secret = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+    private static PlayerConn Wired() => new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, RttMs = 20 };
+
+    private static RelayHub Hub(int port = 28093, int pps = 250, int bps = 49152) =>
+        new(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), port)) { PacketsPerSecondPerLeg = pps, BytesPerSecondPerLeg = bps };
+
+    private static RelayMember M(int slot, uint node, string gip, uint gport = 50000, bool hard = false) =>
+        new(slot, node, gip, gport, "192.168.1." + (10 + slot), 48000, hard, RelayHub.IsUnreachable(gip, gport));
+
+    private static Dictionary<string, string> Kv(string grant) =>
+        grant.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => !l.StartsWith("peer=")).Select(l => l.Split('=', 2)).ToDictionary(x => x[0], x => x[1]);
+
+    private static byte[] KeyOf(string grant) => Convert.FromHexString(Kv(grant)["key"]);
+    private static ulong SessionOf(string grant) => ulong.Parse(Kv(grant)["session"], System.Globalization.NumberStyles.HexNumber);
+
+    // ---------------- wire format ----------------
+
+    [Fact]
+    public void SipHash_MatchesTheReferenceVectors_SameAsTheHook()
+    {
+        var key = Enumerable.Range(0, 16).Select(i => (byte)i).ToArray();
+        var msg = Enumerable.Range(0, 15).Select(i => (byte)i).ToArray();
+        Assert.Equal(0xa129ca6149be45e5UL, RelayWire.SipHash24(key, msg));
+        Assert.Equal(0x726fdb47dd0e0e31UL, RelayWire.SipHash24(key, Array.Empty<byte>()));
+    }
+
+    [Fact]
+    public void BuildParseVerify_RoundTrip_AndTamperFails()
+    {
+        var k = new byte[16]; k[3] = 7;
+        var d = RelayWire.Build(RelayWire.Data, 1, 2, 0x0123456789abcdefUL, 5, Encoding.ASCII.GetBytes("hello"), k);
+        Assert.Equal(5 + RelayWire.Overhead, d.Length);
+        var h = RelayWire.Parse(d)!.Value;
+        Assert.Equal((RelayWire.Data, 1, 2, 0x0123456789abcdefUL, 5u, 5), (h.Type, h.Src, h.Dst, h.Session, h.Seq, h.PayloadLength));
+        Assert.True(RelayWire.Verify(d, k));
+        d[RelayWire.Header] ^= 1;
+        Assert.False(RelayWire.Verify(d, k));
+        Assert.Null(RelayWire.Parse(new byte[10]));
+        Assert.Null(RelayWire.Parse(new byte[48]));   // a game probe is not a relay datagram
+    }
+
+    // ---------------- prediction ----------------
+
+    [Fact]
+    public void RelayFirst_OnlyForPairsThatCantConnect()
+    {
+        Assert.True(RelayHub.IsUnreachable("100.72.1.2", 50000));    // carrier-grade NAT
+        Assert.True(RelayHub.IsUnreachable("", 0));
+        Assert.True(RelayHub.IsUnreachable("192.168.1.5", 50000));
+        Assert.False(RelayHub.IsUnreachable("203.0.113.5", 50000));
+        var all = new[] { M(0, 1, "203.0.113.1"), M(1, 2, "100.72.1.2"), M(2, 3, "203.0.113.3", hard: true), M(3, 4, "203.0.113.4", hard: true) };
+        Assert.Equal(1u << 1, RelayHub.FirstMaskFor(all[0], all));                          // the CGNAT seat only
+        Assert.Equal((1u << 0) | (1u << 2) | (1u << 3), RelayHub.FirstMaskFor(all[1], all)); // CGNAT: every pair
+        Assert.Equal((1u << 1) | (1u << 3), RelayHub.FirstMaskFor(all[2], all));           // CGNAT + the other port-changing NAT
+        var lan = new[] { M(0, 1, "203.0.113.9", hard: true), M(1, 2, "203.0.113.9", hard: true) };
+        Assert.Equal(0u, RelayHub.FirstMaskFor(lan[0], lan));                               // same public address: LAN, never relay first
+    }
+
+    // ---------------- sessions and forwarding ----------------
+
+    private static (RelayHub H, string G0, string G1) TwoSeatRoom(double now = 10)
+    {
+        var h = Hub();
+        Assert.True(h.EnsureHosted(77, new[] { M(0, 11, "203.0.113.1"), M(1, 12, "203.0.113.2") }, now));
+        return (h, h.GrantText(77, 11, now)!, h.GrantText(77, 12, now)!);
+    }
+
+    [Fact]
+    public void Grant_HasTheHookFormat_OwnKeyOnly_AndPeers()
+    {
+        var (h, g0, g1) = TwoSeatRoom();
+        var kv = Kv(g0);
+        Assert.Equal("1", kv["v"]);
+        Assert.Equal("198.51.100.1:28093", kv["relay"]);
+        Assert.Equal(16, kv["session"].Length);
+        Assert.Equal("0", kv["slot"]);
+        Assert.Equal(32, kv["key"].Length);
+        Assert.Contains("peer=1,12,203.0.113.2:50000,192.168.1.11:48000\n", g0);
+        Assert.DoesNotContain("peer=0,", g0);
+        Assert.NotEqual(Kv(g0)["key"], Kv(g1)["key"]);
+        Assert.Equal(Kv(g0)["session"], Kv(g1)["session"]);
+        Assert.Null(h.GrantText(77, 999, 10));
+        Assert.Null(h.GrantText(78, 11, 10));
+        Assert.True(h.EnsureHosted(77, new[] { M(0, 11, "203.0.113.1"), M(1, 12, "203.0.113.2") }, 11));   // same room: same session
+        Assert.Equal(Kv(g0)["session"], Kv(h.GrantText(77, 11, 11)!)["session"]);
+    }
+
+    [Fact]
+    public void HelloRegisters_AndDataIsForwardedResignedForTheReceiver()
+    {
+        var (h, g0, g1) = TwoSeatRoom();
+        ulong s = SessionOf(g0); byte[] k0 = KeyOf(g0), k1 = KeyOf(g1);
+        var ep0 = new IPEndPoint(IPAddress.Parse("203.0.113.1"), 50000);
+        var ep1 = new IPEndPoint(IPAddress.Parse("100.72.1.2"), 61000);   // the relay sees the CGNAT's port, that's fine
+
+        var ack = Assert.Single(h.Handle(RelayWire.Build(RelayWire.Hello, 0, RelayWire.CtrlSlot, s, 1, default, k0), ep0, 11));
+        Assert.Equal(ep0, ack.To);
+        Assert.True(RelayWire.Verify(ack.Data, k0));
+        var ah = RelayWire.Parse(ack.Data)!.Value;
+        Assert.Equal((RelayWire.HelloAck, (int)RelayWire.CtrlSlot, 0), (ah.Type, ah.Src, ah.Dst));
+        Assert.Equal(1u, BinaryPrimitives.ReadUInt32BigEndian(ack.Data.AsSpan(RelayWire.Header)));   // registered: slot 0
+
+        // seat 1 not registered yet: nothing forwarded
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.Data, 0, 1, s, 2, new byte[] { 0xc4, 1 }, k0), ep0, 11.1));
+        var ack1 = Assert.Single(h.Handle(RelayWire.Build(RelayWire.Hello, 1, RelayWire.CtrlSlot, s, 1, default, k1), ep1, 11.2));
+        Assert.Equal(3u, BinaryPrimitives.ReadUInt32BigEndian(ack1.Data.AsSpan(RelayWire.Header)));
+
+        var data = RelayWire.Build(RelayWire.Data, 0, 1, s, 3, new byte[] { 0xc4, 2, 3 }, k0);
+        var f = Assert.Single(h.Handle(data, ep0, 11.3));
+        Assert.Equal(ep1, f.To);
+        Assert.True(RelayWire.Verify(f.Data, k1));     // re-signed with the receiver's key
+        Assert.False(RelayWire.Verify(f.Data, k0));
+        Assert.Equal(data.AsSpan(0, data.Length - RelayWire.Mac).ToArray(), f.Data.AsSpan(0, f.Data.Length - RelayWire.Mac).ToArray());
+        Assert.True(h.WasRelayed(77, 11) && h.WasRelayed(77, 12) && h.PairRelayed(77, 12, 11));
+
+        Assert.Empty(h.Handle(data, ep0, 11.4));                                                         // replay
+        var forged = RelayWire.Build(RelayWire.Data, 0, 1, s, 9, new byte[] { 1 }, k1);                   // seat 1's key claiming seat 0
+        Assert.Empty(h.Handle(forged, ep0, 11.5));
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.Data, 0, 5, s, 10, new byte[] { 1 }, k0), ep0, 11.6));   // no such seat
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.Data, 0, 1, s ^ 1, 11, new byte[] { 1 }, k0), ep0, 11.7)); // other session
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.Data, 0, 0, s, 12, new byte[] { 1 }, k0), ep0, 11.8));   // to itself
+        Assert.True(h.BadMac >= 1);
+    }
+
+    [Fact]
+    public void RateLimitPerSeat_AndSessionsExpire()
+    {
+        var h = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093)) { PacketsPerSecondPerLeg = 30, SessionMaxSeconds = 120 };
+        Assert.True(h.EnsureHosted(5, new[] { M(0, 1, "203.0.113.1"), M(1, 2, "203.0.113.2") }, 0));
+        string g0 = h.GrantText(5, 1, 0)!, g1 = h.GrantText(5, 2, 0)!;
+        ulong s = SessionOf(g0);
+        var e0 = new IPEndPoint(IPAddress.Parse("203.0.113.1"), 1); var e1 = new IPEndPoint(IPAddress.Parse("203.0.113.2"), 2);
+        h.Handle(RelayWire.Build(RelayWire.Hello, 1, 255, s, 1, default, KeyOf(g1)), e1, 0);
+        var sent = 0;
+        for (uint i = 1; i <= 100; i++) sent += h.Handle(RelayWire.Build(RelayWire.Data, 0, 1, s, i, new byte[] { 1 }, KeyOf(g0)), e0, 0.001 * i).Count;
+        Assert.InRange(sent, 30, 33);
+        Assert.Null(h.GrantText(5, 1, 121));
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.Data, 0, 1, s, 500, new byte[] { 1 }, KeyOf(g0)), e0, 121));
+        h.Sweep(121);
+        Assert.Equal(0, h.SessionCount);
+    }
+
+    [Fact]
+    public void NoPublicAddress_NoSessions()
+    {
+        var h = new RelayHub(Secret, null);
+        Assert.False(h.CanHost);
+        Assert.False(h.EnsureHosted(1, new[] { M(0, 1, "203.0.113.1"), M(1, 2, "203.0.113.2") }, 0));
+    }
+
+    [Fact]
+    public void ExportAndAdopt_GiveTheHomeItsOwnSeatsOnly()
+    {
+        var host = Hub();
+        Assert.True(host.EnsureHosted(9, new[] { M(0, 1, "203.0.113.1"), M(1, 2, "203.0.113.2") }, 0));
+        var part = host.ExportFor(9, node => node == 2)!;
+        Assert.DoesNotContain(Kv(host.GrantText(9, 1, 0)!)["key"], part.ToJsonString());
+        var home = Hub(port: 1);
+        Assert.True(home.Adopt(9, JsonNode.Parse(part.ToJsonString())!.AsObject(), 0));
+        Assert.Null(home.GrantText(9, 1, 0));   // not our seat
+        var g = home.GrantText(9, 2, 0)!;
+        Assert.Equal(host.GrantText(9, 2, 0), g);   // same relay, session and key as the host gave
+        Assert.False(home.Adopt(10, new JsonObject { ["v"] = 1, ["endpoint"] = "not an address" }, 0));
+    }
+
+    // ---------------- matchmaker: local and cross-server rooms ----------------
+
+    [Fact]
+    public void LocalRoom_EachPlayerGetsTheGrantForTheirSeat()
+    {
+        var w = new FedWorld();
+        var relayLog = new List<string>();
+        var la = w.Add("LA", 101, mmTweak: mm => mm.Relay = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093)) { Log = relayLog.Add });
+        w.Start();
+        var a = w.Enter(la, OneOnOne, Wired(), waited: 1);
+        var b = w.Enter(la, OneOnOne, Wired(), waited: 0);
+        var room = w.Room(la, a.Node)!;
+        w.Room(la, b.Node);
+        var ga = la.Mm.RelayGrantFor(a.Am, w.Now())!;
+        var gb = la.Mm.RelayGrantFor(b.Am, w.Now())!;
+        Assert.Equal(room.RoomId, ga.RoomId);
+        Assert.Equal(Matchmaker.SeatSerialKey(room.RoomId, $"PCB{a.Node}"), ga.Sk);
+        Assert.Contains($",{b.Node},", ga.Grant);
+        Assert.Contains($",{a.Node},", gb.Grant);
+        Assert.Equal(Kv(ga.Grant)["session"], Kv(gb.Grant)["session"]);
+        Assert.Null(la.Mm.RelayGrantFor(999, w.Now()));
+        Assert.Contains(relayLog, l => l.StartsWith("RELAY session room="));
+        Assert.DoesNotContain(relayLog, l => l.Contains("203.0.113.") || l.Contains("198.51.100."));   // no addresses in logs
+    }
+
+    [Fact]
+    public void RelayOff_NoGrants()
+    {
+        var w = new FedWorld();
+        var la = w.Add("LA", 101);
+        w.Start();
+        var a = w.Enter(la, OneOnOne, Wired(), waited: 1);
+        w.Enter(la, OneOnOne, Wired(), waited: 0);
+        Assert.NotNull(w.Room(la, a.Node));
+        Assert.Null(la.Mm.RelayGrantFor(a.Am, w.Now()));
+    }
+
+    [Fact]
+    public async Task CrossServerRoom_BothHomesHandOutTheHostsRelay()
+    {
+        var w = new FedWorld();
+        var la = w.Add("la", 101, mmTweak: mm => mm.Relay = Hub(port: 1001));
+        var fr = w.Add("fr", 202, mmTweak: mm => mm.Relay = Hub(port: 2002));
+        w.Start();
+        Assert.Contains(FedCaps2.Relay, la.Node.Descriptor["caps"]!.AsArray().Select(x => (string?)x));
+        var a = w.Enter(la, OneOnOne, Wired());
+        var b = w.Enter(fr, OneOnOne, Wired());
+        await w.Pump(4);
+        var ra = w.Room(la, a.Node); var rb = w.Room(fr, b.Node);
+        Assert.NotNull(ra); Assert.NotNull(rb);
+        var ga = la.Mm.RelayGrantFor(a.Am, w.Now());
+        var gb = fr.Mm.RelayGrantFor(b.Am, w.Now());
+        Assert.NotNull(ga); Assert.NotNull(gb);
+        Assert.Equal(Kv(ga!.Grant)["session"], Kv(gb!.Grant)["session"]);
+        Assert.Equal(Kv(ga.Grant)["relay"], Kv(gb.Grant)["relay"]);   // the host's relay for both
+        var host = w.Servers.Single(s => s.Mm.FedCounters().Committed == 1);
+        Assert.EndsWith(host == la ? ":1001" : ":2002", Kv(ga.Grant)["relay"]);
+        Assert.NotEqual(Kv(ga.Grant)["key"], Kv(gb.Grant)["key"]);
+    }
+
+    [Fact]
+    public async Task CrossServerRoom_AHomeWithoutRelay_PlaysDirect()
+    {
+        var w = new FedWorld();
+        var la = w.Add("la", 101, mmTweak: mm => mm.Relay = Hub(port: 1001));
+        var fr = w.Add("fr", 202);   // older server / relay off: no fed-relay-v1
+        w.Start();
+        var a = w.Enter(la, OneOnOne, Wired());
+        var b = w.Enter(fr, OneOnOne, Wired());
+        await w.Pump(4);
+        Assert.NotNull(w.Room(la, a.Node)); Assert.NotNull(w.Room(fr, b.Node));
+        Assert.Null(la.Mm.RelayGrantFor(a.Am, w.Now()));
+        Assert.Null(fr.Mm.RelayGrantFor(b.Am, w.Now()));
+    }
+
+    // ---------------- bench hook ----------------
+
+    private static Request.EntryMatching Entry(uint node, uint apply)
+    {
+        var c = new Client
+        {
+            NodeId = node, PcbSerial = $"PCB{node}", LocId = "JPN0JPN1", PrefCode = 1, GlobalIpaddress = $"203.0.113.{node % 250}",
+            LocalIpaddress = $"192.168.1.{node % 250}", LocalPort = 48000, GlobalPort = 48000,
+            NatMappingType = NatMappingType.NmEndpointIndependent, NatFilteringType = NatFilteringType.NfEndpointIndependent
+        };
+        c.Properties.Add(new Client.Property { PropertyId = 0, PropertyValue = "Y" });
+        var e = new Request.EntryMatching
+        {
+            ApplyId = apply, Myclient = c, MatchingTimeout = 150, SeqNum = 1, CreateRoomFlag = 1,
+            Myplayer = new Player { BanapassportAmId = node },
+            World = new World { MuchaGameId = "GIB1", Version = 106547, WorldId = Mix }
+        };
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 1, parameter = 0 });
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 2, parameter = 0 });
+        e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 4, parameter = 3 });
+        return e;
+    }
+
+    private static int BenchAddsAfterThreeFailedRooms(Func<uint, uint, bool>? relayed)
+    {
+        var log = new List<string>();
+        var mm = new Matchmaker(fillAfter: 3, allowPartial: true, softWait: 15, seed: 1)
+        {
+            StaleAfter = 1e6, MaxFillWait = 3, InStoreFillAfter = 3, InStoreMaxFillWait = 3, NoCpuPartner = true, RoomEndLog = true,
+            BenchSeconds = 600, BenchStrikes = 3, BenchWindowSeconds = 1800, RoomFailSeconds = 60, Log = log.Add, RelayedInRoom = relayed,
+        };
+        const uint X = 1001;
+        var others = new[] { new uint[] { 1002, 1003, 1004 }, new uint[] { 1002, 1005, 1006 }, new uint[] { 1003, 1005, 1007 } };
+        var apply = new Dictionary<uint, uint>();
+        uint Apply(uint n) => apply[n] = apply.GetValueOrDefault(n) + 1;
+        double t = 100;
+        foreach (var o in others)
+        {
+            var nodes = new[] { X }.Concat(o).ToArray();
+            t += 100;
+            foreach (var n in new uint[] { X, 1002, 1003, 1004, 1005, 1006, 1007 }) mm.Cancel(n, t);
+            foreach (var n in nodes) Assert.Equal(ErrorCode.Success, mm.Entry(Entry(n, Apply(n)), t));
+            Assert.NotNull(mm.Check(nodes[0], t + 0.5).Room);
+            foreach (var n in nodes) mm.Check(n, t + 1);
+            t += 35;
+            mm.Entry(Entry(nodes[0], Apply(nodes[0])), t);
+            mm.Entry(Entry(nodes[1], Apply(nodes[1])), t + 1);
+        }
+        return log.Count(l => l.StartsWith("BENCH add "));
+    }
+
+    [Fact]
+    public void Bench_IgnoresShortRoomsOfACabThatWasRelayed()
+    {
+        Assert.Equal(1, BenchAddsAfterThreeFailedRooms(null));                         // as before: the common cab is benched
+        Assert.Equal(0, BenchAddsAfterThreeFailedRooms((_, node) => node == 1001));    // its traffic was relayed: not its failure
+    }
+}
