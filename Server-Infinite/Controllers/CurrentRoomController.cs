@@ -29,7 +29,11 @@ public class CurrentRoomController : ControllerBase
             return BadRequest();
         var room = _mm.CurrentRoomOf(id, Now());
         Response.Headers.CacheControl = "no-store";
-        return room is null ? Ok(new { inRoom = false }) : Ok(new { inRoom = true, room });
+        if (room is null) return Ok(new { inRoom = false });
+        // [2026-12-09 relay fallback] the asking card's own relay grant rides along (no extra request); older Clients ignore it
+        var relay = _mm.RelayGrantFor(id, Now());
+        return relay is null ? Ok(new { inRoom = true, room })
+            : Ok(new { inRoom = true, room, relay = new { roomId = relay.RoomId, sk = relay.Sk, grant = relay.Grant } });
     }
 
     /// <summary>

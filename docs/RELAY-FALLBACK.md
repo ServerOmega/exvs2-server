@@ -9,8 +9,9 @@ traffic through it. Everyone else stays direct, so ping is unchanged for them.
 
 1. A room forms. The server hosting the room creates a relay session for it with a random session id and one key per
    seat (derived from `relay-secret.bin`).
-2. Each card's Client asks `GET /tag/relay/{pilotId}` (same `/tag` secret and card proof as `/tag/room`) and writes the
-   grant into that cab's game folder (`xinput-hook-relay.txt`).
+2. Each card's Client gets its seat's grant with the room view it already polls (`GET /tag/room/{pilotId}`, field
+   `relay`; also on its own at `GET /tag/relay/{pilotId}`, same `/tag` secret and card proof) and writes it into that
+   cab's game folder (`xinput-hook-relay.txt`). It removes the file when the room is over.
 3. The cab's hook registers with the relay from the game's own UDP socket and keeps every pair direct. A pair moves to
    the relay when its direct path fails, when the grant marks it "relay first" (predicted: CGNAT address, no public
    address, or both seats behind port-changing NATs), or when the other cab already relays to it. The relay must list

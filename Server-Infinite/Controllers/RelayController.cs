@@ -7,7 +7,8 @@ namespace ServerInfinite.Controllers;
 /// [2026-12-09 relay fallback] GET /tag/relay/{pilotId}: the relay grant for this card's seat in its current room, for
 /// that card's own Client (same /tag secret and card proof rules as /tag/room). The Client writes the grant into the
 /// cab's game folder (the seat's per-room serial key <c>sk</c> says which cab) and the hook uses it only for a pair of
-/// cabs that can't reach each other directly. 404 = this matchmaker has no relay (Clients play direct and ask less often).
+/// cabs that can't reach each other directly. 404 = this matchmaker has no relay. The same grant also rides along on
+/// GET /tag/room/{pilotId} (field <c>relay</c>), which is what the Client uses, so it costs no extra request.
 /// </summary>
 [ApiController]
 [Route("tag/relay")]
