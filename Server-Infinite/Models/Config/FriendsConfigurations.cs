@@ -70,4 +70,11 @@ public sealed class SharedFriendsConfigurations
     public bool AllowHttpLoopback { get; set; }
     public int MaxIdentities { get; set; } = 20_000;
     public int MaxLiveProofs { get; set; } = 20_000;
+    /// <summary>Authority: only reviewed, offline-seeded identities may act. Never enroll an unknown card by first claim.</summary>
+    public bool RequireSeededIdentities { get; set; } = true;
+    /// <summary>Gateway: optional outage-only list snapshot lifetime, 0 (off) to 300 seconds. Never used for blocked IDs.</summary>
+    public int ReadCacheSeconds { get; set; }
+    /// <summary>Gateway cache bounds, including payloads; evicted entries are unavailable rather than empty.</summary>
+    public int ReadCacheEntries { get; set; } = 200;
+    public int ReadCacheBytes { get; set; } = 4 * 1024 * 1024;
 }
