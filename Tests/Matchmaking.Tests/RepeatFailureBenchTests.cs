@@ -115,7 +115,7 @@ public class RepeatFailureBenchTests
         Assert.Equal(0, mm.BenchSeconds);
         Assert.False(mm.LogRoomFailNet);
         var cfg = new OnlineMatchingConfigurations();
-        Assert.Equal(600, cfg.BenchSeconds);
+        Assert.Equal(15, cfg.BenchSeconds);
         Assert.Equal(3, cfg.BenchStrikes);
         Assert.Equal(60, cfg.RoomFailSeconds);
         Assert.Equal(1800, cfg.BenchWindowSeconds);
@@ -249,6 +249,33 @@ public class RepeatFailureBenchTests
         var rel = Assert.Single(s.Log, l => l.StartsWith("BENCH release "));
         Assert.Contains($"cab={CabOfNode(X)} node={X} ", rel);
         Assert.Contains("reason=expired", rel);
+    }
+
+    [Fact]
+    public void A_15_second_hold_keeps_the_benched_cab_out_for_15s_and_releases_it_after()
+    {
+        var (s, log) = Start(bench: 15);
+        s.Fail(new[] { X, A, B, C });
+        s.Fail(new[] { X, A, D, E });   // X and A are tied at 2
+        s.Fail(new[] { X, B, D, F });   // X is at 3: benched (the third failed room is judged at s.T, when the cabs re-enter)
+        Assert.Contains("held out of matching for 15s", Assert.Single(Adds(log)));
+        var benchedAt = s.T;
+        foreach (var n in new[] { A, B, C, D, E, F }) s.Mm.Cancel(n, benchedAt + 1);
+
+        // still held 14 s later: X waits, the other three do not get it
+        s.Mm.Entry(Entry(X, s.Apply(X), Mix), benchedAt + 2);
+        foreach (var n in new[] { A, B, C }) s.Mm.Entry(Entry(n, s.Apply(n), Mix), benchedAt + 2);
+        Assert.Null(s.Mm.Check(X, benchedAt + 14).Room);
+        Assert.Contains(log, l => l.StartsWith("BENCH hold ") && l.Contains($"node={X} "));
+        Assert.DoesNotContain(log, l => l.StartsWith("BENCH release "));
+
+        // released 15 s after the bench began, and matched like everyone else
+        var room = s.Mm.Check(X, benchedAt + 15.5).Room ?? s.Mm.Check(A, benchedAt + 16).Room;
+        Assert.NotNull(room);
+        Assert.Equal(4, room!.Humans);
+        var rel = Assert.Single(log, l => l.StartsWith("BENCH release "));
+        Assert.Contains($"node={X} ", rel);
+        Assert.Contains("reason=expired after 15s", rel);
     }
 
     [Fact]
