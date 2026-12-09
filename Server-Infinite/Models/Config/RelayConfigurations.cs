@@ -27,6 +27,16 @@ public class RelayConfigurations
     /// <summary>Per cab per room: datagrams per second and bytes per second the relay forwards.</summary>
     public int PacketsPerSecondPerLeg { get; set; } = 250;
     public int BytesPerSecondPerLeg { get; set; } = 49152;
+    /// <summary>Coordinate hole punches for cabs whose hook has HolePunch=1: before a pair goes to the relay, both cabs
+    /// get a shared start time and each other's outside address and punch at the same moment. Cabs without it are not affected.</summary>
+    public bool HolePunch { get; set; } = true;
+    /// <summary>Second UDP port where cabs send one probe, so the relay can see whether a cab's router changes the outside
+    /// port per destination and by what step (open it for UDP too). 0 = no probe port (punches still work, without port guessing).</summary>
+    public int ProbePort { get; set; } = 28094;
+    /// <summary>How many predicted ports a cab tries for a peer whose router changes ports (0-32).</summary>
+    public int PunchSprayPorts { get; set; } = 16;
+    /// <summary>Both cabs punch this long after the relay's go (ms), so the go reaches both first.</summary>
+    public int PunchDelayMs { get; set; } = 150;
     /// <summary>One line per relay session when it ends (seats and counts only).</summary>
     public bool LogSessions { get; set; } = true;
 }

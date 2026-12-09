@@ -37,6 +37,23 @@ Old servers (no `/tag/relay`), old Clients and old hooks all mean direct play.
 | `MaxSessions` | `1024` | Oldest sessions are dropped beyond this. |
 | `PacketsPerSecondPerLeg` / `BytesPerSecondPerLeg` | `250` / `49152` | Per seat forwarding limits. |
 | `LogSessions` | `true` | One line per session start and end (room id, seat counts; no addresses). |
+| `HolePunch` | `true` | Coordinate hole punches for cabs whose hook has `HolePunch=1` (others are not affected). |
+| `ProbePort` | `28094` | Second UDP port (never answers) where cabs send one probe so the relay sees whether their router changes ports. Open it for UDP too. 0 = none (punches without port guessing). |
+| `PunchSprayPorts` | `16` | Predicted ports a cab tries for a peer whose router changes ports (0-32). |
+| `PunchDelayMs` | `150` | Both cabs punch this long after the relay's go. |
+
+## Hole punch (hook `HolePunch=1`)
+
+Per pair the order is direct, then a coordinated hole punch (at most about 1 s), then the relay. When a pair would go
+to the relay and both cabs said they can punch, the cab sends `PUNCH_REQ`; the relay sends `PUNCH_GO` to both cabs (at
+most 2 per pair per room, 3 s apart) with a shared start, the other cab's outside address as the relay sees it, its
+port step (from the probe port) and a per-pair key hidden with a pad from each cab's own key. Both cabs then send small
+signed punch datagrams to each other from the game socket at the same moment, plus up to `PunchSprayPorts` predicted
+ports for a router that changes ports. The punch datagrams never reach the game. No answer: the relay, as before.
+
+It helps a port-changing router paired with an ordinary home router, and carrier-grade NAT that keeps one outside port
+for every destination. It rarely helps two port-changing routers, and it doesn't help carrier-grade NAT or routers that
+pick random ports when the other side also filters by port; those pairs stay on the relay.
 
 ## Repeat-failure bench
 

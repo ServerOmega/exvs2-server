@@ -31,6 +31,15 @@ public sealed class RelayHub
     public int PacketsPerSecondPerLeg { get; init; } = 250;
     public int BytesPerSecondPerLeg { get; init; } = 49152;
     public bool PredictFirst { get; init; } = true;
+    /// <summary>Coordinate hole punches (Relay.HolePunch) for cabs that say they can.</summary>
+    public bool PunchEnabled { get; init; } = true;
+    /// <summary>Probe port told to cabs (0 = none).</summary>
+    public int ProbePort { get; init; }
+    public int SprayPorts { get; init; } = 16;
+    public int PunchDelayMs { get; init; } = 150;
+    /// <summary>Punch tries per pair per room, and the least time between two.</summary>
+    public const int MaxPunchesPerPair = 2;
+    public const double PunchEverySeconds = 3;
     public Action<string>? Log { get; init; }
     /// <summary>Grants can be handed out for rooms hosted here (a public address is known).</summary>
     public bool CanHost => Public != null;
@@ -54,6 +63,8 @@ public sealed class RelayHub
         public double BucketAt;
         public double Packets, Bytes;
         public long Fwd;
+        public bool CanPunch;
+        public IPEndPoint? ProbeEp;
     }
 
     private sealed class Room
@@ -70,6 +81,8 @@ public sealed class RelayHub
         public Leg[] Legs = Enumerable.Range(0, RelayWire.MaxSlots).Select(_ => new Leg()).ToArray();
         public HashSet<(int A, int B)> RelayedPairs = new();
         public uint Registered;
+        public Dictionary<(int, int), (double At, int Count)> PunchTries = new();
+        public int Punches;
     }
 
     public static byte[] DeriveKey(byte[] secret, ulong session, int slot) =>
@@ -273,7 +286,7 @@ public sealed class RelayHub
         {
             var fwd = r.Legs.Sum(l => l.Fwd);
             var reg = System.Numerics.BitOperations.PopCount(r.Registered);
-            Log($"RELAY end room={r.RoomId} seats={r.Members.Length} registered={reg} relayed pairs={r.RelayedPairs.Count} forwarded={fwd}");
+            Log($"RELAY end room={r.RoomId} seats={r.Members.Length} registered={reg} relayed pairs={r.RelayedPairs.Count} forwarded={fwd} punches={r.Punches}");
         }
     }
 
@@ -302,10 +315,28 @@ public sealed class RelayHub
                 case RelayWire.KeepAlive:
                     leg.Ep = from;   // MAC + fresh seq: this is the seat (a NAT rebinding moves it)
                     r.Registered |= 1u << h.Src;
-                    Span<byte> mask = stackalloc byte[4];
-                    BinaryPrimitives.WriteUInt32BigEndian(mask, r.Registered);
+                    leg.CanPunch = h.PayloadLength >= 1 && (d[RelayWire.Header] & 1) != 0;   // older hooks send no flags
+                    // registered | relay flags (bit 0: punches) | probe port | seats that can punch (older hooks read the first 4 bytes)
+                    Span<byte> ans = stackalloc byte[11];
+                    BinaryPrimitives.WriteUInt32BigEndian(ans, r.Registered);
+                    ans[4] = (byte)(PunchEnabled ? 1 : 0);
+                    BinaryPrimitives.WriteUInt16BigEndian(ans[5..], (ushort)(PunchEnabled ? ProbePort : 0));
+                    BinaryPrimitives.WriteUInt32BigEndian(ans[7..], PunchEnabled ? PunchMask(r) : 0);
                     outQ.Add((RelayWire.Build(h.Type == RelayWire.Hello ? RelayWire.HelloAck : RelayWire.KeepAlive, RelayWire.CtrlSlot, h.Src,
-                        r.Session, ++leg.TxSeq, mask, kSrc), from));
+                        r.Session, ++leg.TxSeq, ans, kSrc), from));
+                    break;
+                case RelayWire.PunchReq:
+                    leg.Ep = from;
+                    if (!PunchEnabled || h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kPeer || r.Legs[h.Dst] is not { Ep: not null } pl ||
+                        !leg.CanPunch || !pl.CanPunch) { Dropped++; break; }
+                    var pair = (Math.Min(h.Src, h.Dst), Math.Max(h.Src, h.Dst));
+                    if (r.PunchTries.TryGetValue(pair, out var tr) && (tr.Count >= MaxPunchesPerPair || now - tr.At < PunchEverySeconds)) break;   // one go answers both cabs' requests
+                    r.PunchTries[pair] = (now, tr.Count + 1);
+                    r.Punches++;
+                    var goId = BinaryPrimitives.ReadUInt32BigEndian(RandomNumberGenerator.GetBytes(4)) | 1;
+                    var kPair = HMACSHA256.HashData(_secret, Encoding.ASCII.GetBytes($"exvs2-punch-v1|{r.Session:x16}|{pair.Item1}|{pair.Item2}|{goId:x8}"))[..16];
+                    outQ.Add((Go(r, h.Src, h.Dst, goId, kPair, kSrc), leg.Ep));
+                    outQ.Add((Go(r, h.Dst, h.Src, goId, kPair, kPeer), pl.Ep));
                     break;
                 case RelayWire.Data:
                     if (h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kDst || r.Legs[h.Dst].Ep is not { } to) { Dropped++; break; }
@@ -327,6 +358,59 @@ public sealed class RelayHub
             }
         }
         return outQ;
+    }
+
+    private static uint PunchMask(Room r)
+    {
+        uint m = 0;
+        for (var i = 0; i < RelayWire.MaxSlots; i++) if (r.Legs[i].CanPunch && r.Legs[i].Ep != null) m |= 1u << i;
+        return m;
+    }
+
+    /// <summary>How the router of a seat picks outside ports, from its main and probe ports: 0 = keeps the port (or
+    /// unknown / random: no guessing), +-1 for small steps (other traffic may sit between the two), else the step up to 64.</summary>
+    public static int PortStep(IPEndPoint? main, IPEndPoint? probe)
+    {
+        if (main is null || probe is null || !main.Address.Equals(probe.Address)) return 0;
+        var raw = probe.Port - main.Port;
+        if (raw == 0 || raw is > 64 or < -64) return 0;
+        return raw is >= -3 and <= 3 ? Math.Sign(raw) : raw;
+    }
+
+    /// <summary>PUNCH_GO for seat <paramref name="to"/> about seat <paramref name="peer"/>, signed with and pair key hidden for <paramref name="kTo"/>.</summary>
+    private byte[] Go(Room r, int to, int peer, uint goId, byte[] kPair, byte[] kTo)
+    {
+        var pl = r.Legs[peer];
+        var step = PortStep(pl.Ep, pl.ProbeEp);
+        var p = new byte[RelayWire.GoLength];
+        p[0] = (byte)peer;
+        BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(2), (ushort)PunchDelayMs);
+        pl.Ep!.Address.TryWriteBytes(p.AsSpan(4, 4), out _);
+        BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(8), (ushort)pl.Ep.Port);
+        BinaryPrimitives.WriteInt16BigEndian(p.AsSpan(10), (short)step);
+        p[12] = (byte)(step != 0 ? SprayPorts : 0);
+        BinaryPrimitives.WriteUInt32BigEndian(p.AsSpan(14), goId);
+        var d = RelayWire.Build(RelayWire.PunchGo, RelayWire.CtrlSlot, to, r.Session, ++r.Legs[to].TxSeq, p, kTo);
+        var pad = RelayWire.GoPad(kTo, d);
+        for (var i = 0; i < 16; i++) d[RelayWire.Header + 18 + i] = (byte)(kPair[i] ^ pad[i]);
+        RelayWire.Sign(d, kTo);
+        return d;
+    }
+
+    /// <summary>A datagram on the probe port: a valid PROBE from a registered seat records the outside address it came
+    /// from. Never answered (so the port can't be used to bounce traffic).</summary>
+    public bool HandleProbe(ReadOnlySpan<byte> d, IPEndPoint from, double now)
+    {
+        if (RelayWire.Parse(d) is not { Type: RelayWire.Probe } h || h.Src >= RelayWire.MaxSlots) { Interlocked.Increment(ref Dropped); return false; }
+        lock (_gate)
+        {
+            if (!_bySession.TryGetValue(h.Session, out var r) || !r.Hosted || now > r.Expires || r.Keys[h.Src] is not { } k) { Dropped++; return false; }
+            if (!RelayWire.Verify(d, k)) { BadMac++; return false; }
+            var leg = r.Legs[h.Src];
+            if (!Fresh(leg, h.Seq) || !Admit(leg, d.Length, now)) { Dropped++; return false; }
+            leg.ProbeEp = from;
+            return true;
+        }
     }
 
     /// <summary>64-entry replay window per sending seat (seq 0 is never valid).</summary>

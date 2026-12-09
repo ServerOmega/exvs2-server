@@ -16,6 +16,12 @@ public static class RelayWire
     public const byte Magic = 0xE5, Version = 1, CtrlSlot = 0xFF;
     public const int Header = 16, Mac = 8, Overhead = Header + Mac, MaxSlots = 8, MaxDatagram = 4096;
     public const int Hello = 1, HelloAck = 2, Data = 3, KeepAlive = 4, Bye = 5, Err = 6;
+    /// <summary>Hole punch (the hook's HolePunch=1): PUNCH / PUNCH_ACK go cab to cab, signed with a pair key; PUNCH_REQ
+    /// asks the relay to coordinate one; PUNCH_GO tells both cabs when and where; PROBE goes to the probe port.</summary>
+    public const int Punch = 7, PunchAck = 8, PunchReq = 9, PunchGo = 10, Probe = 11;
+    /// <summary>PUNCH_GO payload: peer slot | flags | u16 delay ms | u32 peer ip | u16 peer port | i16 port step | u8 spray |
+    /// u8 0 | u32 go id | 16-byte pair key XOR pad.</summary>
+    public const int GoLength = 34;
 
     public readonly record struct Head(int Type, int Src, int Dst, ulong Session, uint Seq, int PayloadLength);
 
@@ -42,6 +48,18 @@ public static class RelayWire
         payload.CopyTo(d.AsSpan(Header));
         Sign(d, key);
         return d;
+    }
+
+    /// <summary>The pad that hides the pair key in PUNCH_GO: SipHash(receiver key, header || "pk0") || SipHash(.., "pk1"),
+    /// big endian (the hook's go_pad).</summary>
+    public static byte[] GoPad(ReadOnlySpan<byte> key, ReadOnlySpan<byte> header)
+    {
+        Span<byte> m = stackalloc byte[Header + 3];
+        header[..Header].CopyTo(m); m[Header] = (byte)'p'; m[Header + 1] = (byte)'k';
+        var pad = new byte[16];
+        m[Header + 2] = (byte)'0'; BinaryPrimitives.WriteUInt64BigEndian(pad, SipHash24(key, m));
+        m[Header + 2] = (byte)'1'; BinaryPrimitives.WriteUInt64BigEndian(pad.AsSpan(8), SipHash24(key, m));
+        return pad;
     }
 
     /// <summary>SipHash-2-4, 64-bit tag (reference algorithm; key = 16 bytes, read little endian like the reference).</summary>

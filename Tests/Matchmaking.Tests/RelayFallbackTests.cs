@@ -312,4 +312,96 @@ public class RelayFallbackTests
         Assert.Equal(1, BenchAddsAfterThreeFailedRooms(null));                         // as before: the common cab is benched
         Assert.Equal(0, BenchAddsAfterThreeFailedRooms((_, node) => node == 1001));    // its traffic was relayed: not its failure
     }
+
+    // ---------------- hole punch ----------------
+
+    [Fact]
+    public void GoPad_MatchesTheHook()
+    {
+        var key = Enumerable.Range(0, 16).Select(i => (byte)i).ToArray();
+        var hdr = Enumerable.Range(0, 16).Select(i => (byte)(0x40 + i)).ToArray();
+        Assert.Equal("b03136661366ab7cfd8979ec649167cf", Convert.ToHexString(RelayWire.GoPad(key, hdr)).ToLowerInvariant());   // printed by the hook's go_pad
+    }
+
+    [Fact]
+    public void PortStep_FromTheMainAndProbePorts()
+    {
+        IPEndPoint E(string ip, int port) => new(IPAddress.Parse(ip), port);
+        Assert.Equal(0, RelayHub.PortStep(E("203.0.113.1", 50000), E("203.0.113.1", 50000)));   // keeps its port
+        Assert.Equal(1, RelayHub.PortStep(E("203.0.113.1", 50000), E("203.0.113.1", 50001)));
+        Assert.Equal(1, RelayHub.PortStep(E("203.0.113.1", 50000), E("203.0.113.1", 50003)));   // small: other traffic in between
+        Assert.Equal(-1, RelayHub.PortStep(E("203.0.113.1", 50000), E("203.0.113.1", 49998)));
+        Assert.Equal(8, RelayHub.PortStep(E("203.0.113.1", 50000), E("203.0.113.1", 50008)));
+        Assert.Equal(0, RelayHub.PortStep(E("203.0.113.1", 50000), E("203.0.113.1", 61234)));   // random: no guessing
+        Assert.Equal(0, RelayHub.PortStep(E("203.0.113.1", 50000), E("203.0.113.9", 50001)));   // another outside address
+        Assert.Equal(0, RelayHub.PortStep(E("203.0.113.1", 50000), null));
+    }
+
+    private static (RelayHub H, ulong S, byte[] K0, byte[] K1) PunchRoom(bool punch = true)
+    {
+        var h = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093)) { ProbePort = 28094, PunchEnabled = punch };
+        Assert.True(h.EnsureHosted(77, new[] { M(0, 11, "203.0.113.1"), M(1, 12, "203.0.113.2") }, 10));
+        var g0 = h.GrantText(77, 11, 10)!; var g1 = h.GrantText(77, 12, 10)!;
+        return (h, SessionOf(g0), KeyOf(g0), KeyOf(g1));
+    }
+
+    [Fact]
+    public void Punch_RelayAnswersWithFlags_ProbeGivesTheStep_AndOneGoReachesBothCabs()
+    {
+        var (h, s, k0, k1) = PunchRoom();
+        var ep0 = new IPEndPoint(IPAddress.Parse("203.0.113.1"), 50000);
+        var ep1 = new IPEndPoint(IPAddress.Parse("203.0.113.2"), 31002);
+        h.Handle(RelayWire.Build(RelayWire.Hello, 0, RelayWire.CtrlSlot, s, 1, new byte[] { 1 }, k0), ep0, 11);
+        var ack = Assert.Single(h.Handle(RelayWire.Build(RelayWire.Hello, 1, RelayWire.CtrlSlot, s, 1, new byte[] { 1 }, k1), ep1, 11));
+        var a = ack.Data.AsSpan(RelayWire.Header);
+        Assert.Equal(11, ack.Data.Length - RelayWire.Overhead);
+        Assert.Equal(3u, BinaryPrimitives.ReadUInt32BigEndian(a));       // registered
+        Assert.Equal(1, a[4]);                                            // the relay coordinates punches
+        Assert.Equal(28094, BinaryPrimitives.ReadUInt16BigEndian(a[5..]));
+        Assert.Equal(3u, BinaryPrimitives.ReadUInt32BigEndian(a[7..]));   // both can punch
+        // seat 1's router changes ports: its probe comes from the next port
+        Assert.True(h.HandleProbe(RelayWire.Build(RelayWire.Probe, 1, RelayWire.CtrlSlot, s, 2, default, k1), new IPEndPoint(ep1.Address, 31003), 11.1));
+        Assert.False(h.HandleProbe(RelayWire.Build(RelayWire.Probe, 1, RelayWire.CtrlSlot, s, 3, default, k0), new IPEndPoint(ep1.Address, 31009), 11.1));   // wrong key
+        var gos = h.Handle(RelayWire.Build(RelayWire.PunchReq, 0, 1, s, 2, default, k0), ep0, 11.2);
+        Assert.Equal(2, gos.Count);
+        var to0 = gos.Single(g => g.To.Equals(ep0)).Data; var to1 = gos.Single(g => g.To.Equals(ep1)).Data;
+        Assert.True(RelayWire.Verify(to0, k0)); Assert.True(RelayWire.Verify(to1, k1));
+        Assert.Equal(RelayWire.PunchGo, RelayWire.Parse(to0)!.Value.Type);
+        Assert.Equal(RelayWire.GoLength, to0.Length - RelayWire.Overhead);
+        byte[] Pair(byte[] d, byte[] k) { var pad = RelayWire.GoPad(k, d); return Enumerable.Range(0, 16).Select(i => (byte)(d[RelayWire.Header + 18 + i] ^ pad[i])).ToArray(); }
+        Assert.Equal(Pair(to0, k0), Pair(to1, k1));                       // both cabs get the same pair key
+        Assert.NotEqual(Pair(to0, k0), to0.AsSpan(RelayWire.Header + 18, 16).ToArray());   // not in the clear
+        var p0 = to0.AsSpan(RelayWire.Header); var p1 = to1.AsSpan(RelayWire.Header);
+        Assert.Equal(1, p0[0]);                                           // about seat 1
+        Assert.Equal(150, BinaryPrimitives.ReadUInt16BigEndian(p0[2..]));
+        Assert.Equal(ep1.Address.GetAddressBytes(), p0.Slice(4, 4).ToArray());
+        Assert.Equal(31002, BinaryPrimitives.ReadUInt16BigEndian(p0[8..]));
+        Assert.Equal(1, BinaryPrimitives.ReadInt16BigEndian(p0[10..]));    // port step +1
+        Assert.Equal(16, p0[12]);                                          // spray
+        Assert.Equal(0, p1[0]);
+        Assert.Equal(50000, BinaryPrimitives.ReadUInt16BigEndian(p1[8..]));
+        Assert.Equal(0, BinaryPrimitives.ReadInt16BigEndian(p1[10..]));    // seat 0: no probe, no guessing
+        Assert.Equal(0, p1[12]);
+        Assert.Equal(BinaryPrimitives.ReadUInt32BigEndian(p0[14..]), BinaryPrimitives.ReadUInt32BigEndian(p1[14..]));
+        // the other cab's request right after: already answered; a third try later is refused too (2 per pair)
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.PunchReq, 1, 0, s, 4, default, k1), ep1, 11.3));
+        Assert.Equal(2, h.Handle(RelayWire.Build(RelayWire.PunchReq, 1, 0, s, 5, default, k1), ep1, 15).Count);
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.PunchReq, 1, 0, s, 6, default, k1), ep1, 20));
+    }
+
+    [Fact]
+    public void Punch_NeedsBothCabsAndTheRelaySetting()
+    {
+        var (h, s, k0, k1) = PunchRoom();
+        var ep0 = new IPEndPoint(IPAddress.Parse("203.0.113.1"), 50000); var ep1 = new IPEndPoint(IPAddress.Parse("203.0.113.2"), 50000);
+        h.Handle(RelayWire.Build(RelayWire.Hello, 0, RelayWire.CtrlSlot, s, 1, new byte[] { 1 }, k0), ep0, 11);
+        var ack = Assert.Single(h.Handle(RelayWire.Build(RelayWire.Hello, 1, RelayWire.CtrlSlot, s, 1, default, k1), ep1, 11));   // older hook: no flags
+        Assert.Equal(1u, BinaryPrimitives.ReadUInt32BigEndian(ack.Data.AsSpan(RelayWire.Header + 7)));   // only seat 0 can punch
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.PunchReq, 0, 1, s, 2, default, k0), ep0, 11.1));
+        var (off, s2, a0, a1) = PunchRoom(punch: false);
+        var ack2 = Assert.Single(off.Handle(RelayWire.Build(RelayWire.Hello, 0, RelayWire.CtrlSlot, s2, 1, new byte[] { 1 }, a0), ep0, 11));
+        Assert.Equal(0, ack2.Data[RelayWire.Header + 4]);                 // Relay.HolePunch off: cabs go straight to the relay
+        off.Handle(RelayWire.Build(RelayWire.Hello, 1, RelayWire.CtrlSlot, s2, 1, new byte[] { 1 }, a1), ep1, 11);
+        Assert.Empty(off.Handle(RelayWire.Build(RelayWire.PunchReq, 0, 1, s2, 2, default, a0), ep0, 11.1));
+    }
 }

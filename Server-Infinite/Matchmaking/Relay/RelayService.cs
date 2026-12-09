@@ -62,7 +62,42 @@ public sealed class RelayService : BackgroundService
             MaxSessions = Math.Max(16, r.MaxSessions), SessionMaxSeconds = Math.Clamp(r.SessionMaxSeconds, 120, 7200),
             PacketsPerSecondPerLeg = Math.Max(30, r.PacketsPerSecondPerLeg), BytesPerSecondPerLeg = Math.Max(8192, r.BytesPerSecondPerLeg),
             PredictFirst = r.RelayFirstPrediction, Log = r.LogSessions ? log : null,
+            PunchEnabled = r.HolePunch, ProbePort = r.HolePunch && r.ProbePort is > 0 and < 65536 && r.ProbePort != r.Port ? r.ProbePort : 0,
+            SprayPorts = Math.Clamp(r.PunchSprayPorts, 0, 32), PunchDelayMs = Math.Clamp(r.PunchDelayMs, 50, 600),
         };
+    }
+
+    private UdpClient? Bind(int port, out string error)
+    {
+        error = "";
+        try
+        {
+            var bind = IPAddress.TryParse(_cfg.BindIp?.Trim(), out var b) ? b : IPAddress.Any;
+            var s = new UdpClient(AddressFamily.InterNetwork);
+            if (OperatingSystem.IsWindows())
+            {
+                const int SIO_UDP_CONNRESET = -1744830452;   // ignore ICMP port-unreachable resets
+                s.Client.IOControl(SIO_UDP_CONNRESET, new byte[] { 0 }, null);
+            }
+            s.Client.Bind(new IPEndPoint(bind, port));
+            return s;
+        }
+        catch (Exception e) { error = e.Message; return null; }
+    }
+
+    /// <summary>The probe port only records where a cab's probe came from (see <see cref="RelayHub.HandleProbe"/>).</summary>
+    private async Task ProbeLoop(UdpClient sock, CancellationToken ct)
+    {
+        using (sock)
+            while (!ct.IsCancellationRequested)
+            {
+                UdpReceiveResult r;
+                try { r = await sock.ReceiveAsync(ct); }
+                catch (OperationCanceledException) { break; }
+                catch (SocketException) { continue; }
+                try { _hub!.HandleProbe(r.Buffer, r.RemoteEndPoint, Now()); }
+                catch (Exception e) { _log.LogDebug("Relay: bad probe ({Error})", e.GetType().Name); }
+            }
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -70,24 +105,23 @@ public sealed class RelayService : BackgroundService
         if (_hub is null || !_cfg.Enabled) return;
         if (!_hub.CanHost)
             _log.LogWarning("Relay: no public IPv4 address (set Relay.PublicIp or OnlineMatching.StunHost to an IP); rooms here play direct only");
-        UdpClient sock;
-        try
+        var sock = Bind(_cfg.Port, out var err);
+        if (sock is null)
         {
-            var bind = IPAddress.TryParse(_cfg.BindIp?.Trim(), out var b) ? b : IPAddress.Any;
-            sock = new UdpClient(AddressFamily.InterNetwork);
-            if (OperatingSystem.IsWindows())
-            {
-                const int SIO_UDP_CONNRESET = -1744830452;   // ignore ICMP port-unreachable resets
-                sock.Client.IOControl(SIO_UDP_CONNRESET, new byte[] { 0 }, null);
-            }
-            sock.Client.Bind(new IPEndPoint(bind, _cfg.Port));
-        }
-        catch (Exception e)
-        {
-            _log.LogError("Relay: could not bind UDP {Port}: {Error}; rooms here play direct only", _cfg.Port, e.Message);
+            _log.LogError("Relay: could not bind UDP {Port}: {Error}; rooms here play direct only", _cfg.Port, err);
             return;
         }
         _log.LogInformation("Relay on UDP {Port} (open it for UDP in the firewall; without it every pair plays direct)", _cfg.Port);
+        if (_hub.ProbePort > 0)
+        {
+            var probe = Bind(_hub.ProbePort, out var perr);
+            if (probe is null) _log.LogWarning("Relay: could not bind the probe port UDP {Port}: {Error}; hole punches go without port guessing", _hub.ProbePort, perr);
+            else
+            {
+                _log.LogInformation("Relay probe port UDP {Port} (open it for UDP too; it never answers)", _hub.ProbePort);
+                _ = Task.Run(() => ProbeLoop(probe, ct), ct);
+            }
+        }
         var sweepAt = Now() + 30;
         using (sock)
         {
