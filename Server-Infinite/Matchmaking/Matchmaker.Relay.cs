@@ -106,12 +106,19 @@ public sealed partial class Matchmaker
         catch (Exception) { return (null, false); }
     }
 
+    /// <summary>Is this seat on the relay according to the cabs' own reports (the seat is a reporting cab, or a peer one of them reaches
+    /// through the relay)? Works for rooms whose relay another server hosts, which this server's hub can't see.</summary>
+    private static bool RelayReported((HashSet<string> Sks, HashSet<int> Slots) reports, string? sk, int? slot) =>
+        (sk is not null && reports.Sks.Contains(sk)) || (slot is int sl && reports.Slots.Contains(sl));
+
     /// <summary>Call under _gate: is this local card's seat in its current room using the relay right now?</summary>
     private bool UsesRelayNow(uint pilotId, double now)
     {
         if (pilotId == 0 || !_curByAm.TryGetValue(pilotId, out var roomId) || !_curRooms.TryGetValue(roomId, out var cr)) return false;
         var seat = cr.Seats.FirstOrDefault(s => s.AmId == pilotId && !s.Foreign && s.Human);
-        return seat is not null && RelaySeatInfo(roomId, seat.NodeId, now).Relayed;
+        if (seat is null) return false;
+        var (slot, hub) = RelaySeatInfo(roomId, seat.NodeId, now);
+        return hub || RelayReported(RelayReports(roomId, now), seat.Serial.Length > 0 ? SeatSerialKey(roomId, seat.Serial) : null, slot);
     }
 
     /// <summary>

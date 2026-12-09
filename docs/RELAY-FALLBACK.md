@@ -68,6 +68,22 @@ see this; for a room whose relay is hosted by another server, nothing is sent (a
 
 Both fields are left out when not true, so older Clients and peers ignore them. They are flags only: no addresses, keys or ids.
 
+### Cabs' own relay reports (works across servers)
+
+A server can only see the relay traffic it carries itself. So each Client also reports what its cabs' hooks say, in the
+`self` list of `POST /tag/room/ping`: `{ "sk": <the cab's seat key>, "kind": "relay", "slots": [<relay slots of the peers it
+reaches through the relay>] }`. An empty list clears the report at once; otherwise it counts for 10 seconds
+(`RelayReportTtl`), so a Client sends it about once a second. The reporting cab and the peers named by `slots` show as
+`relayed`, in the room view and on `/players`, on every server of the room.
+
+- Only seats homed on the receiving server are accepted from its own Clients. A claim about another server's seat, or about a
+  key that isn't a seat of the room, is ignored.
+- Other servers of the room get the reports with the rest of the room's live data. A peer may speak for its own seats (or any
+  seat when it is the room's host, which passes on the other homes' reports), never for a seat homed on the receiving
+  server.
+- The wire stays additive: an older server drops the unknown kind, an older Client never sends it, and nothing is sent when no
+  cab has a relay grant.
+
 ## Repeat-failure bench
 
 A short room whose cab's traffic went through the relay says nothing about that cab's own connection, so the bench

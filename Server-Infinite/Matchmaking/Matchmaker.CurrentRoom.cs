@@ -308,6 +308,7 @@ public sealed partial class Matchmaker
             if (PartnerRoomView(pilotId, cr?.At, now) is { } pv) return pv;
             if (cr is null) return null;
             var seats = new List<CurrentSeatView>();
+            var relayReports = RelayReports(cr.RoomId, now);   // [2026-12-09 relay indicator]
             foreach (var s in cr.Seats.OrderBy(s => s.Group).ThenBy(s => cr.Seats.IndexOf(s)))
             {
                 if (!s.Human) { seats.Add(new CurrentSeatView(s.Group, false, true, "cpu", null, null, false, null, 0, "unknown", "unknown", 0, 0, 0, null, null)); continue; }
@@ -326,6 +327,7 @@ public sealed partial class Matchmaker
                 { gamePing = rms; gameMax = I(rp["maxRttMs"], 0, 5000); }
                 int? serverRtt = hidden ? null : (conn.RttMs is double rr && rr is >= 0 and <= 5000 ? (int)Math.Round(rr) : null);
                 var (relaySlot, relayed) = RelaySeatInfo(cr.RoomId, s.NodeId, now);
+                relayed |= RelayReported(relayReports, sk, relaySlot);
                 seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
                     hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
                     hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Shown),

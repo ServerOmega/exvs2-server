@@ -52,7 +52,7 @@ public class CurrentRoomController : ControllerBase
             seats.Add((s.Sk, s.RttMs, s.MaxRttMs));
         }
         // [2026-12-06 room data] "self": the reporting Client's own cabs' live delay / stalls (older Clients send none)
-        var self = (body.Self ?? new List<JsonObject>()).Take(8).ToList();
+        var self = (body.Self ?? new List<JsonObject>()).Take(16).ToList();
         if (seats.Count == 0 && self.Count == 0) return BadRequest();
         if (seats.Count > 0) _mm.NoteRoomPings(body.RoomId, seats, Now(), body.Pk);
         if (self.Count > 0) _mm.NoteRoomLive(body.RoomId, self, Now());

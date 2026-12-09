@@ -137,4 +137,144 @@ public class RelayIndicatorTests
         var list = new PlayerPresenceStore().Build(la.Mm.GetStatusCounts(w.Now()), la.Mm.GetLiveCabinets(w.Now()), w.Now(), 90, 200, "test", 5, DateTime.UtcNow);
         Assert.DoesNotContain("relayed", JsonSerializer.Serialize(list));
     }
+
+    // ---------------- cabs' own relay reports ----------------
+
+    private static JsonObject Rep(string sk, params int[] slots) =>
+        new() { ["sk"] = sk, ["kind"] = "relay", ["slots"] = new JsonArray(slots.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()) };
+
+    private static async Task<(FedWorld W, FedServer La, FedServer Fr, uint A, uint B, uint Room, CurrentSeatView SeatA, CurrentSeatView SeatB)> TwoHomes()
+    {
+        var w = new FedWorld();
+        var la = w.Add("la", 101, mmTweak: mm => mm.Relay = Hub());
+        var fr = w.Add("fr", 202, mmTweak: mm => mm.Relay = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.2"), 28093)));
+        w.Start();
+        var a = w.Enter(la, OneOnOne, Wired());
+        var b = w.Enter(fr, OneOnOne, Wired());
+        await w.Pump(4);
+        var room = w.Room(la, a.Node)!;
+        Assert.NotNull(w.Room(fr, b.Node));
+        var v = la.Mm.CurrentRoomOf(a.Am, w.Now())!;
+        var sa = Assert.Single(v.Seats, s => s.You);
+        var sb = Assert.Single(v.Seats, s => !s.You);
+        return (w, la, fr, a.Am, b.Am, room.RoomId, sa, sb);
+    }
+
+    [Fact]
+    public void ACabsReport_MarksItAndItsRelayedPeer_ExpiresAfterTenSeconds_AndAnEmptyOneClearsAtOnce()
+    {
+        var w = new FedWorld();
+        var la = w.Add("LA", 101, mmTweak: mm => mm.Relay = Hub());
+        w.Start();
+        var a = w.Enter(la, OneOnOne, Wired(), waited: 1);
+        var b = w.Enter(la, OneOnOne, Wired(), waited: 0);
+        var room = w.Room(la, a.Node)!;
+        w.Room(la, b.Node);
+        var v0 = la.Mm.CurrentRoomOf(a.Am, w.Now())!;
+        var seatA = Assert.Single(v0.Seats, s => s.You); var seatB = Assert.Single(v0.Seats, s => !s.You);
+        Assert.All(v0.Seats, s => Assert.False(s.Relayed));
+
+        // A's Client: "this cab reaches the seat in slot B through the relay"
+        la.Mm.NoteRoomLive(room.RoomId, new[] { Rep(seatA.SerialKey!, seatB.RelaySlot!.Value) }, w.Now());
+        var v1 = la.Mm.CurrentRoomOf(b.Am, w.Now())!;
+        Assert.All(v1.Seats, s => Assert.True(s.Relayed));
+        var store = new PlayerPresenceStore();
+        var list = store.Build(la.Mm.GetStatusCounts(w.Now()), la.Mm.GetLiveCabinets(w.Now()), w.Now(), 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.All(list.Players.Where(p => p.State == "inMatch"), p => Assert.True(p.Relayed));
+
+        // a report is good for the freshness window only
+        w.Offset += 9;
+        Assert.All(la.Mm.CurrentRoomOf(a.Am, w.Now())!.Seats, s => Assert.True(s.Relayed));
+        w.Offset += 2;
+        Assert.All(la.Mm.CurrentRoomOf(a.Am, w.Now())!.Seats, s => Assert.False(s.Relayed));
+
+        // a new report, then an empty one: the peer is direct again right away
+        la.Mm.NoteRoomLive(room.RoomId, new[] { Rep(seatA.SerialKey!, seatB.RelaySlot.Value) }, w.Now());
+        Assert.All(la.Mm.CurrentRoomOf(a.Am, w.Now())!.Seats, s => Assert.True(s.Relayed));
+        la.Mm.NoteRoomLive(room.RoomId, new[] { Rep(seatA.SerialKey!) }, w.Now());
+        Assert.All(la.Mm.CurrentRoomOf(a.Am, w.Now())!.Seats, s => Assert.False(s.Relayed));
+        var list2 = store.Build(la.Mm.GetStatusCounts(w.Now()), la.Mm.GetLiveCabinets(w.Now()), w.Now(), 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.All(list2.Players, p => Assert.Null(p.Relayed));
+    }
+
+    [Fact]
+    public async Task ASpoofedReport_AboutASeatTheReporterDoesntOwn_IsIgnored()
+    {
+        var (w, la, fr, a, b, room, seatA, seatB) = await TwoHomes();
+        var skA = seatA.SerialKey!; var skB = seatB.SerialKey!;
+        var slotA = seatA.RelaySlot!.Value; var slotB = seatB.RelaySlot!.Value;
+
+        // LA's Client claims B's cab (homed on the other server), and a key that isn't a seat at all: both dropped
+        la.Mm.NoteRoomLive(room, new[] { Rep(skB, slotA), Rep("0123456789abcdef", slotA), Rep("zz", slotA) }, w.Now());
+        // the other server's Client claims A's cab (homed on LA)
+        fr.Mm.NoteRoomLive(room, new[] { Rep(skA, slotB) }, w.Now());
+        await w.Pump(3);
+        Assert.All(la.Mm.CurrentRoomOf(a, w.Now())!.Seats, s => Assert.False(s.Relayed));
+        Assert.All(fr.Mm.CurrentRoomOf(b, w.Now())!.Seats, s => Assert.False(s.Relayed));
+
+        // a peer server may not speak for a seat homed here either
+        Assert.True(la.Mm.ApplyPeerRoomData(fr.Mm.FedSelfId!, 0, room, Array.Empty<string>(), Array.Empty<JsonObject>(), new[] { Rep(skA, slotB) }, w.Now()));
+        Assert.All(la.Mm.CurrentRoomOf(a, w.Now())!.Seats, s => Assert.False(s.Relayed));
+        // nor may a stranger server send room data at all
+        Assert.False(la.Mm.ApplyPeerRoomData("nobody", 0, room, Array.Empty<string>(), Array.Empty<JsonObject>(), new[] { Rep(skB, slotA) }, w.Now()));
+    }
+
+    [Fact]
+    public async Task ACrossServerRoom_ShowsTheChipOnBothServers_ForCabsReportedByTheirOwnHome()
+    {
+        var (w, la, fr, a, b, room, seatA, seatB) = await TwoHomes();
+        // B's Client (on the other server) says B reaches A (slot of A) through the relay
+        fr.Mm.NoteRoomLive(room, new[] { Rep(seatB.SerialKey!, seatA.RelaySlot!.Value) }, w.Now());
+        await w.Pump(3);
+        var onLa = la.Mm.CurrentRoomOf(a, w.Now())!;
+        Assert.All(onLa.Seats, s => Assert.True(s.Relayed));      // LA never saw B's traffic itself, yet shows both
+        var onFr = fr.Mm.CurrentRoomOf(b, w.Now())!;
+        Assert.All(onFr.Seats, s => Assert.True(s.Relayed));
+        // and LA's player list marks its own player in that match
+        var store = new PlayerPresenceStore();
+        var list = store.Build(la.Mm.GetStatusCounts(w.Now()), la.Mm.GetLiveCabinets(w.Now()), w.Now(), 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.True(Assert.Single(list.Players, p => p.State == "inMatch").Relayed);
+
+        // the mark follows the same freshness window on the server that never had the report directly
+        w.Offset += 12;
+        Assert.All(la.Mm.CurrentRoomOf(a, w.Now())!.Seats, s => Assert.False(s.Relayed));
+    }
+
+    [Fact]
+    public async Task OlderPeersAndCleanups_NoRelayReportsMeansNothingNewOnTheWire()
+    {
+        // a relay report is cleaned to slot numbers only; junk is dropped
+        var c = Matchmaker.CleanSharedLive(new JsonObject
+        {
+            ["sk"] = "0123456789abcdef", ["kind"] = "relay", ["ip"] = "198.51.100.9", ["serial"] = "X",
+            ["slots"] = new JsonArray(3, 3, 1, 9, -1, "x", 2.5, 7),
+        })!;
+        Assert.Equal("[1,3,7]", c["slots"]!.ToJsonString());
+        Assert.Null(c["ip"]); Assert.Null(c["serial"]);
+        Assert.Equal("[]", Matchmaker.CleanSharedLive(new JsonObject { ["sk"] = "0123456789abcdef", ["kind"] = "relay" })!["slots"]!.ToJsonString());
+        Assert.Null(Matchmaker.CleanSharedLive(new JsonObject { ["kind"] = "relay", ["slots"] = new JsonArray(1) }));        // no seat key
+        // older numbers and pings are cleaned as before
+        Assert.Equal(5, (int)Matchmaker.CleanSharedLive(new JsonObject { ["sk"] = "0123456789abcdef", ["delay"] = 5 })!["delay"]!);
+        Assert.NotNull(Matchmaker.CleanSharedLive(new JsonObject { ["sk"] = "0123456789abcdef", ["kind"] = "ping", ["rttMs"] = 30 }));
+
+        // two servers, one with a Client that sends no relay data (an older Client): nothing is marked and nothing new is sent
+        var (w, la, fr, a, b, room, seatA, seatB) = await TwoHomes();
+        fr.Mm.NoteRoomLive(room, new[] { new JsonObject { ["sk"] = seatB.SerialKey!, ["delay"] = 4, ["stallFrames"] = 2 } }, w.Now());
+        await w.Pump(3);
+        var v = la.Mm.CurrentRoomOf(a, w.Now())!;
+        Assert.All(v.Seats, s => Assert.False(s.Relayed));
+        Assert.Equal(4, (int)Assert.Single(v.Seats, s => !s.You).Live!["delay"]!);   // the older live numbers still arrive
+        Assert.DoesNotContain("\"relayed\"", System.Text.Json.JsonSerializer.Serialize(v));
+
+        // a relay entry reaching a relay-less server (older, or relay off) is kept harmlessly and marks nobody
+        var noRelay = new FedWorld();
+        var x = noRelay.Add("X", 505);
+        noRelay.Start();
+        var p1 = noRelay.Enter(x, OneOnOne, Wired(), waited: 1); var p2 = noRelay.Enter(x, OneOnOne, Wired(), waited: 0);
+        var r2 = noRelay.Room(x, p1.Node)!; noRelay.Room(x, p2.Node);
+        var s1 = Assert.Single(x.Mm.CurrentRoomOf(p1.Am, noRelay.Now())!.Seats, s => s.You);
+        x.Mm.NoteRoomLive(r2.RoomId, new[] { Rep(s1.SerialKey!, 0, 1) }, noRelay.Now());
+        Assert.All(x.Mm.CurrentRoomOf(p1.Am, noRelay.Now())!.Seats.Where(s => s.You), s => Assert.True(s.Relayed));   // the reporting cab itself
+        Assert.All(x.Mm.CurrentRoomOf(p1.Am, noRelay.Now())!.Seats.Where(s => !s.You), s => Assert.False(s.Relayed)); // no slots known without a relay session
+    }
 }
