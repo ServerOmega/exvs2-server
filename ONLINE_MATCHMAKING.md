@@ -270,7 +270,7 @@ history every other solo rematch formed 39 s or more after the first re-entry an
   `ROOM-SUMMARY room=N .. spread=Ns ends: node:reason@+Ns(fetch ..) ..` (earliest first). A cab that comes back ~100 s
   after its match while the others come back ~180 s+ or never is the one that dropped. The MMS protocol carries no
   UDPHP / RTT result (that goes to the card server's CheckCommunication), so these lines are what the matchmaker sees.
-* **Repeat-failure bench** (2026-12-07) - `OnlineMatching.BenchSeconds` (default **600**, 0 = off), `BenchStrikes` (**3**),
+* **Repeat-failure bench** (2026-12-07) - `OnlineMatching.BenchSeconds` (default **15**, 0 = off; it was 600 until 2026-12-09, when the user chose 15 so players are not kept waiting), `BenchStrikes` (**3**),
   `BenchWindowSeconds` (**1800**), `RoomFailSeconds` (**60**, 0 = off), `LogRoomFailNet` (default on).
   One cab that cannot reach its peers breaks every room it is put in, and the other players lose ~35 s each time and meet it
   again. A room is *failed* when two of its local humans re-enter within `RoomFailSeconds` of the match. Every local human of a
@@ -282,7 +282,7 @@ history every other solo rematch formed 39 s or more after the first re-entry an
   game), is never put in a room, a CPU-filled room or a federated offer, and a paired team waits with it. Federation: the local
   bench judges only local humans, and a room with a single local human is never judged for them (the culprit could be the remote
   cab). Log lines (IPs masked): `BENCH add cab=.. node=.. ip=a.b.x.x room=N <world>: 3 failed rooms in a row ..`,
-  `BENCH hold cab=.. node=.. answer=WAIT left=Ns`, `BENCH release cab=.. node=.. reason=expired after 600s`.
+  `BENCH hold cab=.. node=.. answer=WAIT left=Ns`, `BENCH release cab=.. node=.. reason=expired after 15s`.
   `LogRoomFailNet`: one `ROOM-FAIL room=N <world> humans=n first re-entry +Ns after the match: [node=.. cab=.. game-port=48010
   stun-port=48010 kept|remapped|missing nat=a/b portmap=<state>[/UPnP|PCP|NAT-PMP] router-port=<n>|closed|no-entry
   same-as-stun|differs-from-stun fetched|never-fetched] ..` per failed room: the game port, the port STUN saw, and what the
@@ -313,7 +313,7 @@ history every other solo rematch formed 39 s or more after the first re-entry an
     `BENCH lone cab=.. node=.. room=N <world>: failed cross-server room hosted elsewhere, this server's cab was the only local
     human; port mapping shared/UPnP; counted 2/3 (BenchLoneHomeCabs)`, `BENCH add cab=.. .. lone cab of this server in
     cross-server rooms hosted elsewhere with port mapping .. (BenchLoneHomeCabs), its run is 3, every other cab in the room is at
-    1 or less; held out of matching for 600s ..`, `BENCH skip cab=.. node=.. room=N: lone cab of this server (port mapping ..),
+    1 or less; held out of matching for 15s ..`, `BENCH skip cab=.. node=.. room=N: lone cab of this server (port mapping ..),
     its run is 3, but another server's cab in this room is at 3; not blamed`. No protocol change: it uses only what the home
     server already has (its own cab, the room roster and the Client's presence report). Matching rules are untouched.
   - *Rematch cooldown*: the local and remote players of that room are not put together again until `RematchCooldownSeconds`
