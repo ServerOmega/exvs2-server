@@ -140,7 +140,13 @@ public class FriendsController : ControllerBase
             return StatusCode(503, new { ok = false, error = "friends-authority-required", message = "Shared friends routing is unavailable; no local action was performed." });
         if (HttpContext.Items[PilotProof.VerifiedItem] is not Dictionary<uint, string> proofs || !proofs.TryGetValue(pilot, out var card))
             return StatusCode(403, new { ok = false, error = "friends-proof-required", message = "A verified card proof is required." });
-        try { return Ok(_authority.Execute(pilot, card, Request.Headers[PilotProof.Header].ToString(), action)); }
+        try
+        {
+            var proof = Request.Headers[PilotProof.Header].ToString();
+            return Ok(HttpMethods.IsGet(Request.Method)
+                ? _authority.Read(pilot, card, proof, action)
+                : _authority.Execute(pilot, card, proof, action));
+        }
         catch (SharedFriendsException ex)
         {
             return StatusCode(ex.Status, new { ok = false, error = ex.Error, message = ex.Message });

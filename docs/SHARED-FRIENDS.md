@@ -9,7 +9,8 @@ The master listing service does not become an owner of cards or friends.
 
 `Friends.Shared.Mode` defaults to `off`. Existing clients, native card-server friends,
 local files, authentication, team creation and matchmaking keep their old behavior.
-No existing `friends.json` is imported, combined, deleted or overwritten.
+No existing `friends.json` is automatically imported, combined, deleted or overwritten.
+An explicit offline review/apply tool can prepare a **new** seeded authority artifact below.
 
 In shared mode, proof-capable Clients keep their regional `/tag` URL and key.
 Gateways forward the original method, path, query and exact signed JSON bytes,
@@ -28,6 +29,14 @@ Client pilot IDs are not necessarily `ServerId * 1,000,000 + localCardId`.
 Names, hub accounts, first-seen IDs and matching numbers are not identity migration.
 No aliases are inferred. **Authenticated identity reconciliation and reviewed
 historical data migration are prerequisites to enabling participation.**
+`RequireSeededIdentities` defaults to true: an unknown card/pilot receives
+`403 friends-identity-unseeded`, not a first-use claim. Reviewed ownership is checked
+before the regional-key store can bind or claim the ID, including attempts to squat
+a seeded ID through another `/tag` action. An explicitly configured false retains
+the old first-use enrollment behavior for legacy/test setups; it is not suitable
+for an unreviewed migration or protection against first-claim squatting.
+Friend request/bulk targets must also be enrolled in seeded-only mode; targeting
+an unknown numeric ID cannot create a future ambiguous contact or block.
 
 Tag teams remain regional. Shared mode does not auto-create teams, expose regional
 profile keys, or claim a regional team exists. `deleteTagTeams: true` fails with
@@ -55,6 +64,10 @@ real server addresses, keys or enabled peers in the repository.
 | `MaxIdentities` | Authority identity cap, 1..200000, default 20000; full returns 503 |
 | `MaxLiveProofs` | Durable replay-barrier cap, 1..200000, default 20000; full returns 503, never clears live barriers |
 | `AllowHttpLoopback` | Tests only: permit HTTP to a loopback origin; public HTTP remains forbidden |
+| `RequireSeededIdentities` | Authority: true by default; only reviewed offline-seeded card/ID pairs can act |
+| `ReadCacheSeconds` | Gateway: 0 (off) by default; opt-in outage-only list snapshot lifetime, maximum 300 seconds |
+| `ReadCacheEntries` | Gateway: maximum private in-memory snapshots, 1..2000, default 200 |
+| `ReadCacheBytes` | Gateway: payload byte budget, 1024..67108864, default 4194304 |
 
 Select an authority host and owner with participating operators before deployment.
 It can be a separate service; it is not automatically whichever server appears first
@@ -71,6 +84,15 @@ the keys of regional Clients. Registration alone does not grant friends access.
 The allowlist is checked before a caller can claim or bind a pilot.
 Issuance/revocation uses existing operator-owned tag-key tooling; this PR does not
 perform it. Review the existing tag-key permissions for that separate service too.
+
+**Per-key pilot cap:** existing `OnlineTag.MaxPilotClaimsPerKey` defaults to 500 for
+untrusted server-id-0 keys. Check expected pilots per gateway and the separate
+`MaxPilotClaims`, `MaxIdentities`, and `MaxPilotsPerCard` limits before enrollment;
+a capped key must not be "fixed" by trusting it or assigning a fake native prefix.
+The pilot-claim cap applies to first claims; the existing proof-bound card-movement
+path can transfer an established claim between keys, so it is not a hard aggregate
+card count. Seeding friend ownership does not automatically change any tag-key caps,
+keys, prefixes, claims, or proof-binding configuration.
 
 Keep the authority key in protected local configuration or
 `CardServerConfig__Friends__Shared__AuthorityKey`, never source control.
@@ -114,12 +136,20 @@ to replace the Client's regional key. Authority rate limiting is
 `429 friends-authority-busy`, preserving `Retry-After` when supplied.
 
 There is **no automatic mutation retry, replication, merging, durable gateway queue,
-or local fallback**. Gateway forwarding is one bounded attempt; redirects are not
+or local mutation fallback**. Gateway forwarding is one bounded attempt; redirects are not
 followed, request bodies are bounded by the existing proof limit (256 KiB), and
 authority responses are capped at 1 MiB. Forwarded requests reaching another gateway
 fail with 508 instead of looping.
 
-An authority applies each operation to an isolated in-memory candidate, persists
+An authority keeps its working friend graph and identity lookup in memory. An
+already-enrolled read queries that graph directly: it does not deserialize/clone
+the entire snapshot, append a durable read receipt, or rewrite/fsync the authority
+file. Expired pending requests are pruned from the in-memory view; the next mutation
+persists the updated graph. Read proofs still pass normal signature/nonce and
+ownership checks; a replayed read cannot change consent. Mutations retain durable
+replay barriers across restart.
+
+An authority applies each mutation to an isolated in-memory candidate, persists
 relationships, card bindings and replay barriers in one flushed atomic replacement,
 then publishes it. A storage failure returns 503 without committing the candidate.
 Reusing a signed proof is rejected, including after an authority restart.
@@ -135,18 +165,127 @@ choosing a new action. Replaying a captured request after remove/block cannot
 resurrect the old relationship. This is not a promise of exactly-once delivery for
 arbitrary newly signed resubmissions or unsigned native outboxes.
 
+## Offline reviewed initial seed
+
+The CLI operates on **trusted, frozen local copies**, not remote hosts. It does not
+collect contacts or credentials, call operator APIs, or decide which source is
+authoritative. Operators must establish provenance and freeze all participating
+writers before exporting consistent friends and accepted proof-binding snapshots.
+An imported `pilotBindings` entry means an already accepted public-card binding,
+not a self-asserted pilot claim; this tool does not reverify historical signatures.
+Never manufacture bindings from names, access codes, shared secrets, or first-use
+claims. Sources lacking proven identity for either endpoint are reported and refused.
+
+Create a private manifest (paths relative to it), e.g.:
+
+```json
+{
+  "version": 1,
+  "sources": [
+    { "friendsFile": "region-a-friends.json", "bindingsFile": "region-a-tag-keys.json" },
+    { "friendsFile": "region-b-friends.json", "bindingsFile": "region-b-tag-keys.json" }
+  ]
+}
+```
+
+`friendsFile` is the existing version-1 friends snapshot. `bindingsFile` is a trusted
+snapshot with the existing `pilotBindings` object (`pilot ID -> {passId,boundUtc}`).
+Private files may be reduced offline to the needed schema by their owner; never
+check source exports, reports, contact IDs, keys, or proof-binding hashes into git
+or paste them into PRs. Each input is limited to 32 MiB, total 128 MiB / 100 sources.
+
+```text
+Server-Infinite friends-import review MANIFEST REPORT
+Server-Infinite friends-import apply MANIFEST NEW_STATE REVIEW_SHA256
+```
+
+Review writes a **new private conflict report** and prints aggregate counts plus
+a SHA-256 fingerprint of the manifest and all input bytes. Apply re-reads those
+inputs, requires that fingerprint and zero conflicts, flushes a new seed, then
+atomically publishes it with no overwrite. Inputs, existing authority files, and
+existing reports cannot be overwritten by these commands. A changed input requires
+a new review. The output is not installed or activated by this tool.
+
+Reports distinguish pilot/card collisions, one card with divergent IDs, missing
+accepted bindings, conflicting request direction/state, block/link conflicts and
+overlapping-owner history disagreements. Entire edge/block sets, including **absent
+edges**, must agree when a proven player occurs in multiple regional snapshots:
+an old contact cannot silently reappear just because another region still has it.
+Reciprocal pending records remain a conflict, never synthesized mutual consent.
+Regional tag-team codes are discarded, not transferred to the authority.
+
+Resolve conflicts explicitly in separately reviewed offline source copies using
+authenticated ownership and consent/removal evidence, then review again. There is
+no force/last-writer-wins switch, silent block override, live import, or incremental
+merge into a running authority. The tool cannot infer deletions from regions that
+never recorded an identity, nor prove that an operator supplied the latest history.
+An absence of reported conflicts is not proof of export authenticity or completeness.
+Archive reviewed inputs/report/seed privately with the operators' migration decision.
+Only install after a coordinated maintenance cutover and after prior signed requests'
+valid clock window has elapsed; initial seeds do not import old replay journals.
+
+## Optional outage-only read snapshots
+
+With `ReadCacheSeconds > 0`, a gateway can retain successful list pages privately in
+bounded memory. Only list `GET /tag/friends/{pilot}` pages qualify; blocked-ID
+`/{pilot}/blocked` replies, mutations, capabilities, auth/conflict/rate-limit failures,
+TLS refusal, malformed/oversized responses and all other APIs never fall back.
+Normal successful replies are unchanged.
+
+A genuine transport outage or timeout retains HTTP 502/504 and the original
+`ok:false`, `error`, `message` and may add:
+
+```text
+stale: true
+readOnly: true
+cachedAtUtc: UTC ISO timestamp
+cacheAgeSeconds: integer >= 0
+cacheMaxAgeSeconds: integer 1..300
+cachedFor: { pilotId, tab, page, pageSize, q, sort, dir }
+cachedPage: original successful FriendPage
+```
+
+`cachedFor` describes requested MVC arguments, not the clamped/result page.
+Missing query defaults are tab `"friends"`, page 1, pageSize 25, other strings `""`.
+The cache key includes verified card identity, pilot/path/all query arguments,
+local caller-key ID and authority/config/credential generation. No card key or
+binding digest is exposed in the response. HTTP responses use `no-store`/`no-cache`.
+Cache age is measured with a monotonic clock and memory does not survive restart.
+
+Every local mutation attempt invalidates all gateway snapshots. A generation
+barrier prevents an older in-flight read from repopulating them after that attempt.
+Security/conflict/rate failures also invalidate snapshots. A companion Client must
+validate the complete error envelope and current card/registry/request context,
+show outage and as-of information, disable every mutation control and skip NG,
+profile and enrichment writes. Old Clients safely remain in the explicit error
+path rather than treating stale content as authoritative or a successful empty list.
+
+**No cross-gateway invalidation guarantee during an outage:** another gateway may
+have removed or blocked a contact after this snapshot. The warning/read-only state
+and short TTL are intentional; cached contacts never authorize a write, matching
+decision, block enforcement or ownership claim. Refresh successfully before acting.
+
 ## Rollout boundary
 
 Before any activation: review authority ownership, explicit six-region participation
 and key permissions, reconcile authenticated pilot identity collisions, preserve and
 review all existing histories (especially pending consent, removals and blocks),
 prepare an audited migration/backup and restore plan, and update Client error/copy
-handling. No automatic import is provided: naively unioning pending requests can
+handling. Only explicit offline reviewed seeding is provided: naively unioning pending requests can
 fabricate mutual consent and unioning old state can resurrect removed relationships.
 Do not enable a new empty authority and call it preservation of existing lists.
 
 Synthetic tests exercise six loopback gateways, card proof/ownership isolation,
 request/accept/list, remove/block/unblock, replay after restart, failed commit,
 gateway outage/timeout/oversized response, and unchanged shared-off behavior.
+Follow-up cases cover seed conflicts/input-change refusal, no-overwrite publication,
+ownership before first claim, no authority snapshot writes on repeated reads,
+cache principal/query/config partitioning, expiry/bounds, failed mutation invalidation,
+late-response generation barriers, and exclusions for TLS/auth/block-ID replies.
 Live cards, contacts, operator credentials, deployment and real matching are not
 part of this change's validation.
+
+A separately hosted service on a mutually trusted host and nightly backups are
+reasonable operator proposals, not infrastructure provisioned or scheduled by this
+change. Choose the owner/host, protected backups/restore verification and a six-region
+maintenance day together; no date, paid hosting or production action is implied.

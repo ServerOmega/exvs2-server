@@ -8,6 +8,11 @@ using ServerInfinite.Middlewares;
 using ServerInfinite.Models.Config;
 using ServerInfinite.Persistence;
 
+if (args.Length > 0 && args[0] == "friends-import")
+{
+    Environment.Exit(ServerInfinite.Operator.SharedFriendsImport.Run(args[1..], Console.Out));
+}
+
 // [2026-11-22 tag keys] `Server-Infinite tag-keys …` manages card server keys / invite codes and exits (docs/TAG-KEYS.md).
 if (args.Length > 0 && args[0] == "tag-keys")
 {
@@ -311,6 +316,7 @@ try
     builder.Services.AddHttpClient("shared-friends").ConfigurePrimaryHttpMessageHandler(() =>
         new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
     builder.Services.AddSingleton<ServerInfinite.Common.Friends.SharedFriendAuthority>();
+    builder.Services.AddSingleton<ServerInfinite.Common.Friends.SharedFriendReadCache>();
     builder.Services.AddScoped<ServerInfinite.Handlers.UI.Friends.FriendsUiService>();
     builder.Services.AddSingleton<ServerInfinite.Matchmaking.IFriendClient>(sp =>
     {

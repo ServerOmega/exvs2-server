@@ -18,6 +18,11 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
     public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
         var cfg = options.Value;
+        if (SharedFriends.Active(cfg) && context.HttpContext.Request.Path.StartsWithSegments("/tag/friends"))
+        {
+            context.HttpContext.Response.Headers.CacheControl = "no-store";
+            context.HttpContext.Response.Headers.Pragma = "no-cache";
+        }
         if (cfg.Friends.Shared.Mode == "authority" && context.HttpContext.Request.Path.StartsWithSegments("/tag/friends") &&
             (context.HttpContext.Items[TagCaller.ItemKey] is not TagCaller { Key: { Trusted: false, ServerId: 0 } key } ||
                 !cfg.Friends.Shared.GatewayKeyIds.Contains(key.Id, StringComparer.Ordinal)))
@@ -27,7 +32,9 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
                 message = "Use an explicitly allowed restricted server-id-0 gateway key on this authority." }) { StatusCode = 403 };
             return;
         }
-        await next();
+        var executed = await next();
+        if (cfg.Friends.Shared.Mode == "gateway" && executed.Result is ObjectResult { StatusCode: 401 or 403 or 409 or 429 })
+            context.HttpContext.RequestServices.GetRequiredService<SharedFriendReadCache>().Invalidate();
     }
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
@@ -39,6 +46,8 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
             return;
         }
         var http = context.HttpContext;
+        var cache = http.RequestServices.GetRequiredService<SharedFriendReadCache>();
+        if (!HttpMethods.IsGet(http.Request.Method)) cache.Invalidate();
         if (context.ActionDescriptor.RouteValues.TryGetValue("action", out var action) && action == nameof(FriendsController.Capabilities))
         {
             await next();
@@ -48,6 +57,7 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
         if (pilots.Count != 1 || http.Items[PilotProof.VerifiedItem] is not Dictionary<uint, string> proofs ||
             !proofs.ContainsKey(pilots[0]) || http.Request.Headers[PilotProof.Header].ToString().Contains(','))
         {
+            cache.Invalidate();
             Refuse(context, 403, "friends-proof-required", "Shared friends requires a valid card proof for the acting pilot. Unsigned native calls are not supported.");
             return;
         }
@@ -58,6 +68,21 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
         }
         if (cfg.Friends.Shared.Mode == "authority")
         {
+            if (cfg.Friends.Shared.RequireSeededIdentities)
+            {
+                var authority = http.RequestServices.GetRequiredService<SharedFriendAuthority>();
+                var targets = context.ActionArguments.Values.SelectMany(value => value switch
+                {
+                    FriendsController.RequestBody request => new[] { request.ToPilotId },
+                    FriendsController.BulkBody bulk => bulk.Others ?? Array.Empty<uint>(),
+                    _ => Array.Empty<uint>(),
+                });
+                if (targets.Any(pilot => pilot != 0 && !authority.IsSeeded(pilot)))
+                {
+                    Refuse(context, 403, "friends-identity-unseeded", "A target pilot is not enrolled. Ask the operators to review an offline identity import.");
+                    return;
+                }
+            }
             await next();
             return;
         }
@@ -65,6 +90,22 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
         {
             Refuse(context, 508, "friends-forwarding-loop", "The configured friends destination is another gateway, not an authority.");
             return;
+        }
+
+        var isRead = HttpMethods.IsGet(http.Request.Method);
+        var generation = cache.Generation;
+        var key = cache.Key(proofs[pilots[0]],
+            (http.Items[TagCaller.ItemKey] as TagCaller)?.Key?.Id ?? "legacy",
+            http.Request.Path + http.Request.QueryString);
+        CachedFriendsQuery? query = null;
+        if (isRead && action == nameof(FriendsController.List))
+        {
+            string Text(string name, string fallback = "") =>
+                context.ActionArguments.TryGetValue(name, out var value) ? value as string ?? fallback : fallback;
+            int Number(string name, int fallback) =>
+                context.ActionArguments.TryGetValue(name, out var value) && value is int n ? n : fallback;
+            query = new(pilots[0], Text("tab", "friends"), Number("page", 1),
+                Number("pageSize", 25), Text("q"), Text("sort"), Text("dir"));
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
@@ -87,6 +128,7 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
             }
             var client = clients.CreateClient("shared-friends");
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode) cache.Invalidate();
             var media = response.Content.Headers.ContentType?.MediaType;
             if ((int)response.StatusCode is 401 or 403 && media != "application/json")
             {
@@ -107,6 +149,15 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
             using var json = JsonDocument.Parse(bytes);
             if (json.RootElement.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
                 throw new InvalidDataException("The friends authority returned an empty or invalid result.");
+            if (query is not null && response.IsSuccessStatusCode)
+            {
+                if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                    !json.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array ||
+                    items.GetArrayLength() > FriendQuery.MaxPageSize ||
+                    !json.RootElement.TryGetProperty("counts", out var counts) || counts.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("The friends authority returned an invalid list page.");
+                cache.Store(key, generation, query, bytes);
+            }
             foreach (var header in new[] { "X-Tag-Key", "Retry-After", "Date" })
                 if (response.Headers.TryGetValues(header, out var values))
                     http.Response.Headers[header] = values.ToArray();
@@ -118,12 +169,19 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
         catch (OperationCanceledException) when (!http.RequestAborted.IsCancellationRequested)
         {
             log.LogWarning("Shared friends authority timed out; no local action or retry was performed.");
-            Refuse(context, 504, "friends-authority-timeout", "The shared friends authority timed out. Refresh the list before choosing another action; the outcome may be unknown.");
+            Refuse(context, 504, "friends-authority-timeout", "The shared friends authority timed out. Refresh the list before choosing another action; the outcome may be unknown.",
+                query is not null ? cache.Find(key, generation) : null);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException)
         {
             log.LogWarning("Shared friends authority failed ({Failure}); no local action or retry was performed.", ex.GetType().Name);
-            Refuse(context, 502, "friends-authority-unavailable", "The shared friends authority could not be reached or returned an invalid response. Refresh before choosing another action; the outcome may be unknown.");
+            // Only transport failure permits a snapshot: malformed/oversized/protocol responses never do.
+            Refuse(context, 502, "friends-authority-unavailable", "The shared friends authority could not be reached or returned an invalid response. Refresh before choosing another action; the outcome may be unknown.",
+                query is not null && ex is HttpRequestException failure &&
+                    failure.HttpRequestError is HttpRequestError.Unknown or HttpRequestError.ConnectionError or
+                        HttpRequestError.NameResolutionError or HttpRequestError.ResponseEnded &&
+                    failure.InnerException is not System.Security.Authentication.AuthenticationException
+                    ? cache.Find(key, generation) : null);
         }
     }
 
@@ -140,6 +198,10 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
         return buffer.ToArray();
     }
 
-    private static void Refuse(ActionExecutingContext context, int status, string error, string message) =>
-        context.Result = new ObjectResult(new { ok = false, error, message }) { StatusCode = status };
+    private static void Refuse(ActionExecutingContext context, int status, string error, string message, CachedFriendsRead? cached = null)
+    {
+        context.Result = new ObjectResult(cached is null ? (object)new { ok = false, error, message } :
+            new { ok = false, error, message, stale = true, readOnly = true, cached.CachedAtUtc, cached.CacheAgeSeconds,
+                cached.CacheMaxAgeSeconds, cached.CachedFor, cached.CachedPage }) { StatusCode = status };
+    }
 }
