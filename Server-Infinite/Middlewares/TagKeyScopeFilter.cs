@@ -86,6 +86,7 @@ public sealed class TagKeyScopeFilter : IActionFilter
             if (!OldRules(context, caller, p)) return;
             if (proved is not null) _keys.Bind(p, proved);   // first proof binds (cap per card: then the old rules stay)
         }
+        http.Items[PilotProof.VerifiedItem] = proofs;
     }
 
     /// <summary>The pre-2026-11-24 rules for one pilot (plus the claim caps and the server-id-0 prefix rule).</summary>

@@ -411,6 +411,10 @@ Config: `CardServerConfig.Security` and `CardServerConfig.OnlineTag` in `Configu
 
 ## Friends and block lists (2026-11-15) — fake cabinets + one live capture
 
+Optional proof-preserving friends sharing across independent matchmakers is described in
+[Shared friends](docs/SHARED-FRIENDS.md). It is off by default and requires reviewed identity/data
+migration and explicit operator-selected authority/gateway permissions before participation.
+
 **What the game sends.** Results screen → hold Start → フレンド申請 (friend request) or NG sends RegisterOption (306)
 from the requester's cabinet only: `mobile_user_id` = sender's wire pilot id, `friend_pilot_id` = partner's wire pilot
 id (may be on another card server), `ng_pilot_id` = a player to block. Live capture 2026-11-15 10:52 PT:

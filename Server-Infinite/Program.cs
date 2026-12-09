@@ -69,6 +69,7 @@ try
     builder.Services.AddOptions<CardServerConfig>()
         .Bind(builder.Configuration.GetSection(CardServerConfig.CARD_SERVER_SECTION))
         .ValidateMiniValidation()
+        .Validate(ServerInfinite.Common.Friends.SharedFriends.Valid, "Invalid Friends.Shared configuration. See docs/SHARED-FRIENDS.md.")
         .ValidateOnStart();
 
     // Add services to the container.
@@ -91,6 +92,7 @@ try
             o.Filters.Add<ServerInfinite.Middlewares.ProtobufExceptionFilter>();
             // [2026-11-22 tag keys] per-card-server keys only act for their own players
             o.Filters.Add<ServerInfinite.Middlewares.TagKeyScopeFilter>();
+            o.Filters.Add<ServerInfinite.Middlewares.SharedFriendsFilter>(order: 1);
         })
         .AddProtoBufNet();
 
@@ -306,10 +308,15 @@ try
         };
     });
     builder.Services.AddHttpClient("friends");
+    builder.Services.AddHttpClient("shared-friends").ConfigurePrimaryHttpMessageHandler(() =>
+        new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+    builder.Services.AddSingleton<ServerInfinite.Common.Friends.SharedFriendAuthority>();
     builder.Services.AddScoped<ServerInfinite.Handlers.UI.Friends.FriendsUiService>();
     builder.Services.AddSingleton<ServerInfinite.Matchmaking.IFriendClient>(sp =>
     {
         var cfg = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        if (ServerInfinite.Common.Friends.SharedFriends.Active(cfg))
+            return new ServerInfinite.Common.Friends.ProofRequiredFriendClient();
         var url = ServerInfinite.Matchmaking.TagInviteUrl.Resolve(cfg.OnlineTag.InviteUrl, cfg.OnlineMatching.MatchUrl);
         if (string.IsNullOrEmpty(url))
             return new ServerInfinite.Matchmaking.InProcessFriendClient(sp.GetRequiredService<ServerInfinite.Matchmaking.FriendStore>());
