@@ -3189,7 +3189,7 @@ public sealed partial class Matchmaker
             {
                 if (searching.ContainsKey(kv.Key)) continue;
                 var meta = _statusMeta.TryGetValue(kv.Key, out var m) ? m : default;
-                list.Add(new LiveCabinet(meta.AmId, "inMatch", meta.World ?? "", meta.ClassId, InMatchRoomTag(kv.Key)));
+                list.Add(new LiveCabinet(meta.AmId, "inMatch", meta.World ?? "", meta.ClassId, InMatchRoomTag(kv.Key), Relayed: UsesRelayNow(meta.AmId, now)));
             }
             AddHeldSearches(list, searching, now);   // [2026-12-08 presence]
             return list;

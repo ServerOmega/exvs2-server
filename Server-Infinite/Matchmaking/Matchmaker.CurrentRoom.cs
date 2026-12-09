@@ -54,6 +54,16 @@ public sealed record CurrentSeatView(
     [JsonPropertyName("firstDrop"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FirstDrop { get; init; }
 
+    /// <summary>[relay indicator] This seat's game data goes through the server relay right now (only sent when true, and
+    /// only by the server that carries the room's relay; absent = direct or unknown). Older Clients ignore it.</summary>
+    [JsonPropertyName("relayed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Relayed { get; init; }
+
+    /// <summary>[relay indicator] The seat's slot in the room's relay session, 0-based (the hook's relay state names seats
+    /// as slot + 1). Lets a Client match its own cab's relay state to seats. Absent when the room has no relay here.</summary>
+    [JsonPropertyName("relaySlot"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RelaySlot { get; init; }
+
     /// <summary>[2026-12-06 room data] The post-match report this player's own Client shared (whitelisted; left out when
     /// none). Lets every other Client of the room show the player's full battle and network numbers.</summary>
     [JsonPropertyName("shared"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -315,6 +325,7 @@ public sealed partial class Matchmaker
                 if (SharedLiveOf(cr.RoomId, sk, now, ping: true) is { } rp && I(rp["rttMs"], 0, 5000) is int rms && (gamePing is null || rms > gamePing))
                 { gamePing = rms; gameMax = I(rp["maxRttMs"], 0, 5000); }
                 int? serverRtt = hidden ? null : (conn.RttMs is double rr && rr is >= 0 and <= 5000 ? (int)Math.Round(rr) : null);
+                var (relaySlot, relayed) = RelaySeatInfo(cr.RoomId, s.NodeId, now);
                 seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
                     hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
                     hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Shown),
@@ -323,6 +334,7 @@ public sealed partial class Matchmaker
                     hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
                     s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt, s.Dropped)
                 {
+                    Relayed = relayed, RelaySlot = relaySlot,
                     ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == cr.FirstDropPk,
                     Shared = SharedReportOf(cr.RoomId, s.PilotKey), Live = SharedLiveOf(cr.RoomId, sk, now),
                 });

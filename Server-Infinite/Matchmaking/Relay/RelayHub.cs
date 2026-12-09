@@ -98,6 +98,8 @@ public sealed class RelayHub
         public uint[] First = new uint[RelayWire.MaxSlots];
         public Leg[] Legs = Enumerable.Range(0, RelayWire.MaxSlots).Select(_ => new Leg()).ToArray();
         public HashSet<(int A, int B)> RelayedPairs = new();
+        /// <summary>When (relay clock) game data last went through the relay for each directed pair.</summary>
+        public Dictionary<(int From, int To), double> RelayedAt = new();
         public uint Registered;
         public Dictionary<(int, int), (double At, int Count)> PunchTries = new();
         public int Punches;
@@ -269,6 +271,36 @@ public sealed class RelayHub
         }
     }
 
+    /// <summary>A seat counts as "on the relay" while game data to or from it went through the relay this recently (s).</summary>
+    public const double RelayedLiveSeconds = 10;
+
+    /// <summary>[relay indicator] The seat's slot in this room's relay session (hosted here or adopted from the host), or null.</summary>
+    public int? SlotOf(uint roomId, uint nodeId)
+    {
+        lock (_gate)
+        {
+            if (!_rooms.TryGetValue(roomId, out var r)) return null;
+            var m = r.Members.FirstOrDefault(x => x.NodeId == nodeId);
+            return m?.Slot;
+        }
+    }
+
+    /// <summary>
+    /// [relay indicator] Is this seat using the relay right now (game data to or from it went through the relay within
+    /// <see cref="RelayedLiveSeconds"/>)? Null = this server can't tell: the room's relay is hosted elsewhere, or there is
+    /// no relay session for it. False = this server carries the room's relay and the seat has none (direct).
+    /// </summary>
+    public bool? SeatUsesRelay(uint roomId, uint nodeId, double now)
+    {
+        lock (_gate)
+        {
+            if (!_rooms.TryGetValue(roomId, out var r) || !r.Hosted) return null;
+            var me = r.Members.FirstOrDefault(m => m.NodeId == nodeId);
+            if (me is null) return null;
+            return r.RelayedAt.Any(kv => (kv.Key.From == me.Slot || kv.Key.To == me.Slot) && now - kv.Value <= RelayedLiveSeconds && now >= kv.Value);
+        }
+    }
+
     /// <summary>[bench hook] Did traffic between these two seats go through the relay in this room?</summary>
     public bool PairRelayed(uint roomId, uint nodeA, uint nodeB)
     {
@@ -370,6 +402,7 @@ public sealed class RelayHub
                     RelayWire.Sign(fwd, kDst);
                     outQ.Add((fwd, to));
                     r.RelayedPairs.Add((h.Src, h.Dst));
+                    r.RelayedAt[(h.Src, h.Dst)] = now;
                     leg.Fwd++;
                     Forwarded++;
                     break;

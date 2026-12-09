@@ -232,6 +232,11 @@ public sealed record PlayerListRow(
     [JsonPropertyName("privateRoom"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PlayerRoomRow? PrivateRoom { get; init; }
 
+    /// <summary>[relay indicator] true = this player's game data goes through the server relay in the current match. Only sent
+    /// when true, and only by the server that carries the match's relay (absent = direct or unknown). Older Clients ignore it.</summary>
+    [JsonPropertyName("relayed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Relayed { get; init; }
+
     /// <summary>[2026-12-08 presence] true = between two searches (waiting in practice), still waiting for a match.</summary>
     [JsonPropertyName("waiting"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Waiting { get; init; }
@@ -270,7 +275,7 @@ public sealed record PlayerListReply(
 /// <param name="RoomTag">[2026-12-08 presence] Custom Match room id the cab searches / plays in (0 = not a custom room).</param>
 /// <param name="HeldSince">[2026-12-08 presence] &gt; 0: not in the queue right now, but it searched at this time and is still
 /// waiting for a match (practice between two searches). Display only: /status counts never include it.</param>
-public readonly record struct LiveCabinet(uint AmId, string State, string WorldName, uint ClassId, long RoomTag = 0, double HeldSince = 0);
+public readonly record struct LiveCabinet(uint AmId, string State, string WorldName, uint ClassId, long RoomTag = 0, double HeldSince = 0, bool Relayed = false);
 
 /// <summary>
 /// [exvs2-lobbies 2026-11-18] In-memory presence (card-in heartbeats) plus the matchmaker's searching / in-match
@@ -631,6 +636,7 @@ public sealed class PlayerPresenceStore
                     Room = RoomRow(cab.RoomTag, utc),
                     PrivateRoom = PrivateRow(cab.RoomTag, utc),
                     Waiting = cab.HeldSince > 0 ? true : null,
+                    Relayed = cab.Relayed ? true : null,
                 };
                 if (cab.State == "searching") searching.Add(row);
                 else inMatch.Add(row);

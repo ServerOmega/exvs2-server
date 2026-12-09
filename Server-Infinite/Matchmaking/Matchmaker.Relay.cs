@@ -92,6 +92,29 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>
+    /// [relay indicator] The seat's slot in the room's relay session (the number the hook's relay state file counts from,
+    /// plus one) and whether the seat is using the relay right now, as far as this server can tell. Slot null = no relay
+    /// session here; Relayed false when unknown or direct. Never throws.
+    /// </summary>
+    public (int? Slot, bool Relayed) RelaySeatInfo(uint roomId, uint nodeId, double now)
+    {
+        try
+        {
+            if (Relay is not { } hub || roomId == 0) return (null, false);
+            return (hub.SlotOf(roomId, nodeId), hub.SeatUsesRelay(roomId, nodeId, now) == true);
+        }
+        catch (Exception) { return (null, false); }
+    }
+
+    /// <summary>Call under _gate: is this local card's seat in its current room using the relay right now?</summary>
+    private bool UsesRelayNow(uint pilotId, double now)
+    {
+        if (pilotId == 0 || !_curByAm.TryGetValue(pilotId, out var roomId) || !_curRooms.TryGetValue(roomId, out var cr)) return false;
+        var seat = cr.Seats.FirstOrDefault(s => s.AmId == pilotId && !s.Foreign && s.Human);
+        return seat is not null && RelaySeatInfo(roomId, seat.NodeId, now).Relayed;
+    }
+
+    /// <summary>
     /// [bench hook] True when this cab's traffic in this room went through the relay: a short room then says nothing
     /// about the cab's own connection, so the repeat-failure bench doesn't count it.
     /// </summary>

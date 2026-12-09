@@ -55,6 +55,19 @@ It helps a port-changing router paired with an ordinary home router, and carrier
 for every destination. It rarely helps two port-changing routers, and it doesn't help carrier-grade NAT or routers that
 pick random ports when the other side also filters by port; those pairs stay on the relay.
 
+## Showing who is on the relay
+
+A seat counts as "on the relay" while game data to or from it went through the relay within the last 10 seconds, so the
+mark clears by itself once the pair goes direct or the match is over. Only the server that carries the room's relay can
+see this; for a room whose relay is hosted by another server, nothing is sent (absent means direct or unknown, never "no").
+
+- `GET /tag/room/{pilotId}`: each human seat may carry `relayed: true` and `relaySlot` (0-based slot in the room's relay
+  session; the hook's relay state names seats `slot + 1`). `relaySlot` is also sent for a room whose relay another server
+  hosts, so a Client can match its own cab's relay state to seats.
+- `GET /players`: a row may carry `relayed: true` while that player's seat in the current match uses the relay.
+
+Both fields are left out when not true, so older Clients and peers ignore them. They are flags only: no addresses, keys or ids.
+
 ## Repeat-failure bench
 
 A short room whose cab's traffic went through the relay says nothing about that cab's own connection, so the bench
