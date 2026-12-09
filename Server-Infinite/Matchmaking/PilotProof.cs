@@ -26,6 +26,7 @@ public static class PilotProof
 {
     public const string Header = "X-Pilot-Proof";
     public const string BodyHashItem = "exvs2.bodySha256";
+    internal const string VerifiedItem = "exvs2.verifiedPilotProofs";
     public const string Scheme = "exvs2-tag-pilot-v1";
     /// <summary>Bodies up to this size are hashed for the proof (bigger requests can't carry one).</summary>
     public const int MaxBodyBytes = 256 * 1024;

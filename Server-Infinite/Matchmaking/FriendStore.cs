@@ -685,6 +685,48 @@ public sealed class FriendStore
         File.Move(tmp, _path, overwrite: true);
     }
 
+    internal string ExportState()
+    {
+        lock (_gate)
+            return JsonSerializer.Serialize(new Snapshot
+            {
+                Links = _links.Values.SelectMany(m => m.Values).Distinct().ToList(),
+                Blocks = _blocks.Values.SelectMany(m => m.Values).ToList(),
+                Names = new Dictionary<uint, string>(_names),
+            }, JsonOpts);
+    }
+
+    internal static FriendStore FromState(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        foreach (var field in new[] { "version", "links", "blocks", "names" })
+            if (!document.RootElement.TryGetProperty(field, out _))
+                throw new JsonException("Incomplete friends snapshot.");
+        var snapshot = JsonSerializer.Deserialize<Snapshot>(json, JsonOpts)
+            ?? throw new JsonException("Missing friends snapshot.");
+        if (snapshot.Version != 1 || snapshot.Links is null || snapshot.Blocks is null || snapshot.Names is null)
+            throw new JsonException("Unsupported friends snapshot.");
+        var store = new FriendStore();
+        var pairs = new HashSet<(uint, uint)>();
+        foreach (var link in snapshot.Links)
+        {
+            if (link.A == 0 || link.A >= link.B || !pairs.Add((link.A, link.B)) ||
+                !Enum.IsDefined(link.State) || (link.RequestedBy != link.A && link.RequestedBy != link.B))
+                throw new JsonException("Conflicting friends links.");
+            store.AddLink(link);
+        }
+        pairs.Clear();
+        foreach (var block in snapshot.Blocks)
+        {
+            if (block.By == 0 || block.Target == 0 || block.By == block.Target ||
+                !pairs.Add((block.By, block.Target)) || store.GetLink(block.By, block.Target) is not null)
+                throw new JsonException("Conflicting friends blocks.");
+            store.AddBlock(block);
+        }
+        foreach (var (pilot, name) in snapshot.Names) store._names.Add(pilot, name);
+        return store;
+    }
+
     private sealed class Snapshot
     {
         public int Version { get; set; } = 1;
