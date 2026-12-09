@@ -394,6 +394,9 @@ try
             mm.SoftAttributeWaitSeconds, mm.ShuffleSeed)
         {
             Invites = invites,
+            // [2026-12-09 relay fallback] per-room UDP relay (Relay.*, on by default)
+            Relay = ServerInfinite.RelayFallback.RelayService.Create(cfg, builder.Environment.ContentRootPath,
+                message => logger.LogInformation("{Message}", message), message => logger.LogWarning("{Message}", message)),
             FirstRoomId = ServerInfinite.Matchmaking.Matchmaker.LocalRoomSeed(DateTimeOffset.UtcNow.ToUnixTimeSeconds()),   // [fed-release]
             Log = message => logger.LogInformation("{Message}", message),
             Warn = message => logger.LogWarning("{Message}", message),
@@ -439,6 +442,8 @@ try
             InStoreFillAfter = mm.InStoreFillAfterSeconds,
             InStoreMaxFillWait = mm.InStoreMaxFillWaitSeconds,
             OneOnOneWorlds = ServerInfinite.Matchmaking.Matchmaker.ParseWorlds(mm.OneOnOneWorlds),
+            // [2026-12-08 presence] the player list keeps a cab waiting in practice listed as searching between two searches
+            SearchHoldSeconds = Math.Max(0, sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.SearchHoldSeconds),
             CustomRoomFesRule = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.GetById(id)?.FesRuleType,
             // [2026-11-23 room federation] home side: a peer's search for one of our rooms only while the room is open
             FedRoomOpenHere = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.GetById(id) is { } r && r.ExpiresUtc > DateTime.UtcNow,
@@ -495,6 +500,9 @@ try
             LogRoomFailNet = mm.LogRoomFailNet,
             BenchRemoteCabs = mm.BenchRemoteCabs,                     // [2026-12-08 remote bench]
             CrossRoomReleaseReentries = mm.CrossRoomReleaseReentries, // [2026-12-08 dead-room release]
+            ReleaseRoomOnReentry = mm.ReleaseRoomOnReentry,           // [2026-12-09 fast room fail]
+            DeadSeatReports = mm.DeadSeatReports,
+            DeadSeatBenchReporters = mm.DeadSeatBenchReporters,
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*
@@ -560,6 +568,16 @@ try
         ProfileKeyOf = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>().KeyOf,
         RegionCode = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.RegionCode,
         Geo = sp.GetRequiredService<ServerInfinite.PlayerList.IGeoRegionLookup>(),
+        // [2026-12-08 presence] custom rooms on the player list (public rooms with their name and id, private ones by kind only)
+        RoomLookup = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.FindAnyById(id),
+        PublicRooms = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.ListPublicRooms
+            && sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>() is { } rs
+            ? rs.PublicToday().Select(r => ServerInfinite.Matchmaking.PlayerRoomRow.Of(r, DateTime.UtcNow)).ToList() : null,
+        // [2026-12-08 private rooms] only sent when asked (?privateRooms=1); same on/off switch as the public rooms
+        RoomsListingOff = () => !sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.ListPublicRooms,
+        PrivateRooms = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.ListPublicRooms
+            && sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>() is { } rs2
+            ? rs2.PrivateToday().Select(r => ServerInfinite.Matchmaking.PlayerRoomRow.Locked(r, DateTime.UtcNow)).ToList() : null,
     });
     builder.Services.AddSingleton(sp =>
     {
@@ -645,6 +663,9 @@ try
         Enabled = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.OnlineMatching.LogPostMatchTraffic
     });
     builder.Services.AddHostedService<ServerInfinite.Matchmaking.BuiltinStunServer>();
+    builder.Services.AddHostedService(sp => new ServerInfinite.RelayFallback.RelayService(
+        sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>().Relay, sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Relay,
+        sp.GetRequiredService<ILogger<ServerInfinite.RelayFallback.RelayService>>()));
     // [2026-11-27 plan §6] identity for signed replies (same file as the federation identity)
     builder.Services.AddSingleton(sp =>
     {
@@ -774,9 +795,15 @@ try
         var fedNode = app.Services.GetRequiredService<ServerInfinite.Federation.FederationNode>();
         var pub = app.Services.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>();
         pub.FedDescriptorSource = () => fedNode.Descriptor;
+        pub.FedLinksSource = () => fedNode.LinkedPeerIds();   // [2026-12-08 cross-match links]
         pub.FedExtraCaps = () => !fedNode.SharedQueues ? new[] { Exvs2.Master.Protocol.FedCaps2.Sign }
             : config.Federation.SharedInStore ? new[] { Exvs2.Master.Protocol.FedCaps2.Sign, Exvs2.Master.Protocol.FedCaps2.Queues, Exvs2.Master.Protocol.FedCaps2.InStore }
             : new[] { Exvs2.Master.Protocol.FedCaps2.Sign, Exvs2.Master.Protocol.FedCaps2.Queues };
+        if (fedNode.SharedQueues && app.Services.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>().Relay != null)
+        {
+            var baseCaps = pub.FedExtraCaps;
+            pub.FedExtraCaps = () => baseCaps!().Append(Exvs2.Master.Protocol.FedCaps2.Relay);   // [2026-12-09 relay fallback]
+        }
         Log.Information("Federation: ServerId={Id} SharedQueues={Queues} CrossAfter={After}s Peers={Peers} PublicUrl={Url}",
             fedNode.SelfId, fedNode.SharedQueues, config.Federation.CrossServerAfterSeconds, config.Federation.Peers.Count,
             string.IsNullOrEmpty(config.Federation.PublicUrl) ? "-" : "set");

@@ -18,7 +18,9 @@ public sealed record MatchmakerStatusReply(
     // [exvs2-lobbies 2026-11-17] this run's id (start time, base36): card servers build the shared match id from it
     [property: JsonPropertyName("boot"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Boot = null,
     // [2026-11-20 status] this server's region tag (docs/REGIONS.md), the same as /players and the master list; left out when unset
-    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null);
+    [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null,
+    // [2026-11-28] human cabinets in the Class (ranked) partner-recruit queue (world 22). Always present (0 when none).
+    [property: JsonPropertyName("searchingClassPartner")] int SearchingClassPartner = 0);
 
 /// <summary>
 /// [exvs2-lobbies 2026-11-16] Builds <see cref="MatchmakerStatusReply"/> from the matchmaker at most once per
@@ -76,7 +78,8 @@ public sealed class MatchmakerStatus
             var c = _counts(now);
             var at = _utcNow();
             _cached = new MatchmakerStatusReply(ServiceName, _version, c.Online, c.Searching, c.InMatch, c.Matches,
-                new DateTime(at.Ticks - at.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc), _cacheSeconds, Boot, Region());
+                new DateTime(at.Ticks - at.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc), _cacheSeconds, Boot, Region(),
+                c.SearchingClassPartner);
             _cachedAt = now;
             return _cached;
         }

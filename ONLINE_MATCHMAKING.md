@@ -308,6 +308,14 @@ history every other solo rematch formed 39 s or more after the first re-entry an
     local 4-human rooms) until every local cab of it has searched again `CrossRoomReleaseReentries` times; then it is let go and
     they search normally (`PAIR-SEARCH release-dead-room room=N ..`). Taipei, Dec 8: rooms whose cabs searched again 1-3 times
     sometimes still played; every room with 4 failed.
+  - *Fast room fail* (2026-12-09): a solo cab that fetched a loading local 4-human room and searches again is not handed that
+    room again; the room is let go and it searches normally (`ReleaseRoomOnReentry`, default on;
+    `PAIR-SEARCH release-room-on-reentry room=N ..`). Team re-entries keep the room (Nov 26 class-team case) and cross-server
+    rooms keep `CrossRoomReleaseReentries`. Before the battle, a hook that cannot hear a seat sends a signed DEAD to the room's
+    relay (RelayWire type 12, payload u32 dead seat mask + u8 reason, answered with the mask taken). The room is dropped at
+    once (`ROOM-DEAD room=N ..`; cabs that never fetched it search again) and once `DeadSeatBenchReporters` (default 2)
+    different seats named the same seat, that cab is benched for `BenchSeconds` (`BENCH add .. could not hear it before the
+    match`). `DeadSeatReports` (default on) turns the reports off.
   Mix Match still needs 4 humans; no CPU fill and no short-handed rooms come from any of this.
 
 ## SoftWait and full 4-human rooms (v12, 2026-11-15)
@@ -1077,8 +1085,8 @@ The operator panel (Settings > Connection filter) has the switch and the first f
 
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
 
-Clients may add an optional profile summary to `POST /tag/presence` when the player turned **Share my profile with other
-players** on (Player settings on the Client). Older Clients send neither field; older matchmakers ignore both.
+Clients add an optional profile summary to `POST /tag/presence` (the Client's old **Share my profile with other
+players** switch is retired; every profile is shared). Older Clients send neither field; older matchmakers ignore both.
 
 ```json
 { "pilotId": 1, "name": "…", "shareProfile": true,
@@ -1098,7 +1106,9 @@ players** on (Player settings on the Client). Older Clients send neither field; 
   bidi-format characters removed). Anything out of range is dropped (never clamped into a wrong id).
 - **Stored with presence**, in memory only (nothing on disk). A heartbeat without the fields keeps it; it lasts
   6 hours after the last report so a name in a just-finished match can still be opened; at most 4096 profiles.
-- **Opt-out**: `"shareProfile": false` (or a hidden player) drops it at once.
+- **Opt-out (ignored since 2026-12-08)**: every profile is shared. `"shareProfile": false` from an older Client no
+  longer drops a stored profile (a hidden flag was already ignored since 2026-12-07). A report without a profile is a
+  heartbeat and keeps it.
 - **Served**: `GET /tag/profile/{key}` (card servers only: /tag secret + rate limit) → `{ ok, home: "self"|"peer", profile }`,
   404 when not shared. `GET /players` rows, `GET /tag/room` seats and `GET /tag/friends/{pilotId}` list items carry
   `profileKey` only for players who share (same rule as this endpoint). The friends list does not store the key;
@@ -1150,11 +1160,13 @@ who have a card in (reported by their card server) or who are searching / in a m
 `GET /status` on the matchmaker returns totals only, for launchers and status pages:
 
 ```json
-{"service":"exvs2-matchmaking","version":"0.6.0-dev","online":16,"searching":14,"inMatch":2,"matches":1,
- "updatedAt":"2026-11-17T00:06:39Z","cacheSeconds":5}
+{"service":"exvs2-matchmaking","version":"0.6.0-dev","online":16,"searching":14,"searchingClassPartner":2,
+ "inMatch":2,"matches":1,"updatedAt":"2026-11-17T00:06:39Z","cacheSeconds":5}
 ```
 
-* `searching`: human cabinets in the queue now. `inMatch`: cabinets placed in a room in the last
+* `searching`: human cabinets in the queue now. `searchingClassPartner`: of those, human cabinets in the Class
+  (ranked) partner-recruit queue (world 22, in-game Find a partner in Class match). Older matchmakers omit the field.
+  `inMatch`: cabinets placed in a room in the last
   `InMatchWindowSeconds` (480) that have not searched again. `matches`: rooms with at least one of those cabinets.
   `online`: cabinets that searched, polled or were matched in the last `OnlineWindowSeconds` (600), plus the two
   above. A cabinet is counted by pcb serial + public IP, so a restart on a new node id is not counted twice.
@@ -1365,3 +1377,23 @@ still lie; it catches honest setups (a custom exe, a hook that didn't load), not
 Log lines (info): `netcode-check: node=… entry <world> refused: <code>` or `node=… search stopped: <code>`, once per cabinet and reason,
 and `netcode-check: a player's Client reported exe=… netcode=… (exe <8 characters>; was …; client …)` when a value changes and a refusal
 is involved. Cab (node) numbers and the first 8 characters of the exe hash only: no addresses, player ids or card ids.
+
+## Player list presence: activity, custom rooms, waiting between searches (2026-12-08, branch `feat/presence-modes`) — unit tests; not deployed
+
+Display only: nothing here changes matching, the queue or the `/status` counts (Mix Match still needs 4 humans,
+CrossWorldTeamRooms stays off, paired teams never get CPU fill).
+
+- **Waiting between searches.** A cab that waits in practice drops out of the queue between two searches. GET `/players`
+  now keeps it listed as `searching` (same mode and room) with `"waiting": true` for `PlayerList.SearchHoldSeconds`
+  (default 60, 0 = off) after its last search. The hold ends at a match, when the card is out, or when the Client
+  reports `activity: "menu"` after the last search.
+- **Activity.** `POST /tag/presence` may carry `activity` (`menu`, `practice`, `offline`) and `activityAgeSeconds`.
+  Idle rows show it as `activity`. The reply's `atMenu` counts listed players at the main menu.
+- **Custom rooms.** Rows in a custom room carry `room`: a public room has `kind`, `id`, `name`, `mode`, `members`,
+  `limit`, `home`, `classMin`, `classMax`, `open`; a private room is `{"kind":"private"}` only. Room codes are never
+  listed. The reply's `inCustom` counts listed players in a room, and `publicRooms` lists today's public rooms this
+  server keeps (`PlayerList.ListPublicRooms`, default on).
+- **Join a public room by id.** `POST /tag/rooms/join-public {roomId, pilotId, name}` (signed like the other `/tag/rooms`
+  calls). Private rooms answer NotFound. A room kept by another server is forwarded to its home over the room
+  federation (`join-public` op) when the two servers are linked; otherwise NotFound with a plain message.
+- Older Clients ignore every new field; a new Client reading an older server sees none of them and shows rows as before.

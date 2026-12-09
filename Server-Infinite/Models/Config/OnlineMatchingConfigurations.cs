@@ -284,6 +284,15 @@ public class OnlineMatchingConfigurations
     /// rooms whose cabs searched again 1-2 times usually still played and every room with 4 failed; of the rooms with 3, 1
     /// played and 3 failed. The user chose 3 on Dec 8. 0 = off.</summary>
     public int CrossRoomReleaseReentries { get; set; } = 3;
+    /// <summary>[2026-12-09 fast room fail] A solo cab that fetched a loading local 4-human room and then searches again is not
+    /// handed that room again: the room is let go and the cab searches normally. Team re-entries keep the room.</summary>
+    public bool ReleaseRoomOnReentry { get; set; } = true;
+    /// <summary>[2026-12-09 fast room fail] Act on the hooks' "can't hear this seat" reports sent through the relay before the
+    /// battle: the room is dropped at once. Needs the relay on.</summary>
+    public bool DeadSeatReports { get; set; } = true;
+    /// <summary>[2026-12-09 fast room fail] Different cabs of one room that must report the same seat before that cab is benched
+    /// for <see cref="BenchSeconds"/>. 0 = reports never bench (the room is still dropped).</summary>
+    public int DeadSeatBenchReporters { get; set; } = 2;
     /// <summary>[2026-12-07] Log one ROOM-FAIL line per failed room with each local cab's game port, the STUN-observed port and
     /// the Client's router port mapping (state words and port numbers only; no IPs). Logging only.</summary>
     public bool LogRoomFailNet { get; set; } = true;

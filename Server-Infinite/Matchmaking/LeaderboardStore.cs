@@ -368,6 +368,65 @@ public sealed class LeaderboardStore
         }
     }
 
+    /// <summary>[2026-12-08 board position] One card's place on one board, by its board key. <see cref="Rank"/> is the
+    /// number the board page shows for it (0 = not on the ranked board: too few matches, or no row here),
+    /// <see cref="Ranked"/> how many cards are on that board, <see cref="ClassId"/> the class the board shows for it.</summary>
+    public sealed class BoardPosition
+    {
+        public int Rank { get; set; }
+        public int Ranked { get; set; }
+        public uint ClassId { get; set; }
+    }
+
+    /// <summary>[2026-12-08 board position] Where the card with board key <paramref name="key"/> stands on the class solo and
+    /// class team boards of this matchmaker. Same candidates, confirmed-match gate, minimum matches and order as
+    /// <see cref="Board"/>, without the row limit, so a place past the page's last row is still found. A key stored under
+    /// two card server ids takes its best place. Read only.</summary>
+    public (BoardPosition Solo, BoardPosition Team) PositionsOf(string key)
+    {
+        var k = (key ?? "").Trim().ToLowerInvariant();
+        lock (_gate)
+        {
+            PruneExpired(UtcNow());
+            return (PositionOn(LeaderboardBoards.ClassSolo, k), PositionOn(LeaderboardBoards.ClassTeam, k));
+        }
+    }
+
+    private BoardPosition PositionOn(string b, string key)
+    {
+        var min = Math.Max(1, MinMatches);
+        var gate = Gate is { Active: true } g ? g : null;
+        var candidates = _rows.Values
+            .Select(r => (Row: r, Stats: Pick(r, b)))
+            .Select(x => (x.Row, Stats: gate is null || x.Stats is null ? x.Stats : gate.Publish(x.Row.ServerId, x.Row.Key, b, x.Stats)))
+            .Where(x => x.Stats != null && x.Stats.Matches >= min)
+            .Select(x => (x.Row, Stats: x.Stats!))
+            .ToList();
+        var ordered = LeaderboardBoards.IsClass(b)
+            ? candidates.OrderByDescending(x => x.Stats.ClassId)
+                .ThenByDescending(x => x.Stats.Rate)
+                .ThenByDescending(x => Wilson(x.Stats.Wins, x.Stats.Matches))
+                .ThenByDescending(x => x.Stats.Matches)
+            : candidates.OrderByDescending(x => Wilson(x.Stats.Wins, x.Stats.Matches))
+                .ThenByDescending(x => x.Stats.Wins)
+                .ThenByDescending(x => x.Stats.Matches);
+        var list = ordered.ThenBy(x => x.Row.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.Row.Key, StringComparer.Ordinal)
+            .ToList();
+        var pos = new BoardPosition { Ranked = list.Count };
+        if (!KeyFormat.IsMatch(key)) return pos;
+        var rank = 0;
+        foreach (var (row, st) in list)
+        {
+            rank++;
+            if (!string.Equals(row.Key, key, StringComparison.Ordinal)) continue;
+            pos.Rank = rank;
+            pos.ClassId = st.ClassId;
+            break;
+        }
+        return pos;
+    }
+
     /// <summary>[2026-12-06 combined board] One stored card's numbers on a board, for a master that merges boards.
     /// <see cref="Pid"/> is <see cref="BoardPid.Of"/> of the card key, never the key. <see cref="Confirmed"/> is what this
     /// matchmaker's own board shows (after the confirmed-match gate), <see cref="Reported"/> is the card's own lifetime total
@@ -392,6 +451,17 @@ public sealed class LeaderboardStore
             var gate = Gate is { Active: true } g ? g : null;
             var list = new List<AggregatorRow>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            // [2026-12-08 board names] The name and hidden flag belong to the card, not to one board: a snapshot stored here names
+            // the card on every board, even one where the snapshot has no numbers (a card that played class here and Mix on the
+            // server that hosted the room). Before, such a card reached the master with no name and showed as "Hidden pilot".
+            var identity = new Dictionary<string, (string? Name, bool Hidden)>(StringComparer.Ordinal);
+            foreach (var r in _rows.Values)
+            {
+                var pid = BoardPid.Of(r.Key);
+                var name = r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name;
+                if (!identity.TryGetValue(pid, out var id)) identity[pid] = (name, r.Hidden);
+                else identity[pid] = (id.Hidden || r.Hidden ? null : id.Name ?? name, id.Hidden || r.Hidden);
+            }
             foreach (var r in _rows.Values)
             {
                 if (Pick(r, b) is not { } raw) continue;
@@ -404,7 +474,8 @@ public sealed class LeaderboardStore
                 }
                 var pid = BoardPid.Of(r.Key);
                 if (!seen.Add(pid)) continue;
-                list.Add(new AggregatorRow(pid, r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name, r.Hidden, shown, raw));
+                var id = identity[pid];
+                list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, shown, raw));
             }
             if (gate is not null)
             {
@@ -423,7 +494,22 @@ public sealed class LeaderboardStore
                     };
                 }
                 foreach (var (pid, st) in extra.OrderBy(x => x.Key, StringComparer.Ordinal))
-                    list.Add(new AggregatorRow(pid, null, false, st, null));
+                {
+                    // the snapshot here has no numbers on this board, but it still names the card (Reported stays null: no card
+                    // total for this board here, so the master doesn't cap the sum with it)
+                    var id = identity.GetValueOrDefault(pid);
+                    list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, st, null));
+                    seen.Add(pid);
+                }
+            }
+            // [2026-12-08 board names] a snapshot here with no numbers on this board and no confirmed match here: send the name
+            // (and hidden flag) alone, so the master can name the card when another server confirmed its matches on this board.
+            // Confirmed 0 and Reported null: it adds nothing to any total.
+            foreach (var (pid, id) in identity.OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                if (seen.Contains(pid) || (id.Name is null && !id.Hidden)) continue;
+                list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, new LeaderboardStats(), null));
+                seen.Add(pid);
             }
             return list;
         }

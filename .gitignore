@@ -34,3 +34,5 @@ Thumbs.db
 /Data/geoip-regions.txt
 **/dbip-country-lite-*.csv
 **/dbip-country-lite-*.csv.gz
+# [2026-12-09 relay fallback] relay key secret (never commit)
+**/relay-secret.bin

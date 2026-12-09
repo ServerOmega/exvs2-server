@@ -29,7 +29,11 @@ public class CurrentRoomController : ControllerBase
             return BadRequest();
         var room = _mm.CurrentRoomOf(id, Now());
         Response.Headers.CacheControl = "no-store";
-        return room is null ? Ok(new { inRoom = false }) : Ok(new { inRoom = true, room });
+        if (room is null) return Ok(new { inRoom = false });
+        // [2026-12-09 relay fallback] the asking card's own relay grant rides along (no extra request); older Clients ignore it
+        var relay = _mm.RelayGrantFor(id, Now());
+        return relay is null ? Ok(new { inRoom = true, room })
+            : Ok(new { inRoom = true, room, relay = new { roomId = relay.RoomId, sk = relay.Sk, grant = relay.Grant } });
     }
 
     /// <summary>
@@ -48,7 +52,7 @@ public class CurrentRoomController : ControllerBase
             seats.Add((s.Sk, s.RttMs, s.MaxRttMs));
         }
         // [2026-12-06 room data] "self": the reporting Client's own cabs' live delay / stalls (older Clients send none)
-        var self = (body.Self ?? new List<JsonObject>()).Take(8).ToList();
+        var self = (body.Self ?? new List<JsonObject>()).Take(16).ToList();
         if (seats.Count == 0 && self.Count == 0) return BadRequest();
         if (seats.Count > 0) _mm.NoteRoomPings(body.RoomId, seats, Now(), body.Pk);
         if (self.Count > 0) _mm.NoteRoomLive(body.RoomId, self, Now());

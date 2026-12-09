@@ -950,6 +950,8 @@ public sealed partial class Matchmaker
         public readonly Dictionary<uint, int> HeldReentries = new();
         /// <summary>[2026-12-08 dead-room release] every local cab gave up on it: it is no longer kept as loading.</summary>
         public bool Released;
+        /// <summary>[2026-12-09 fast room fail] A DEAD report dropped this room.</summary>
+        public bool DeadNoted;
     }
     private readonly Dictionary<uint, RoomTrack> _rooms = new();
     /// <summary>Room ids that have been returned by at least one CheckMatching (independent of RoomEndLog).</summary>
@@ -1300,6 +1302,7 @@ public sealed partial class Matchmaker
                 return ErrorCode.ErrMatchCondition;
             }
             foreach (var c in t.Humans) StatusContact(c, now, searching: true, amId: AmOf(t, c), world: t.WorldName, classId: ClassOf(t));
+            foreach (var c in t.Humans) NoteSearchSeen(c, now, AmOf(t, c), t.WorldName, ClassOf(t), RoomTagOf(t));   // [2026-12-08 presence]
             CurEndForSearch(t);   // [2026-11-20 current room] searching again: the last room is over
             foreach (var n in t.NodeIds)
             {
@@ -2734,6 +2737,7 @@ public sealed partial class Matchmaker
         if (!_byNode.TryGetValue(e.Myclient.NodeId, out var cur) || cur.Room == null) return false;
         if (RoomIsTornDown(cur.Room) || !FourHumanStillLoading(cur.Room, now)) return false;
         var room = cur.Room;
+        if (ReleaseOnReentry(room, incoming, e.Myclient.NodeId, now)) return false;   // [2026-12-09 fast room fail]
         if (CrossRoomGivenUp(room, e.Myclient.NodeId, now)) return false;
         cur.LastSeen = now;
         if (cur.SeenByNode != null) cur.SeenByNode[e.Myclient.NodeId] = now;
@@ -2759,7 +2763,7 @@ public sealed partial class Matchmaker
     private bool FourHumanStillLoading(Room room, double now)
     {
         if (room.Humans < 4) return false;
-        if (room.FedOffer != null && _rooms.TryGetValue(room.RoomId, out var rel) && rel.Released) return false;   // [2026-12-08]
+        if (_rooms.TryGetValue(room.RoomId, out var rel) && rel.Released) return false;   // [2026-12-08] cross-server, [2026-12-09] any room
         if (room.Clients.Any(rc => !Unit.IsHuman(rc.Client))) return false;
         var dwell = PairPracticeDwellSeconds > 0 ? PairPracticeDwellSeconds : 30;
         var young = now - room.At < dwell;
@@ -2893,6 +2897,7 @@ public sealed partial class Matchmaker
         EvRoomCreated(u, room);
         TrackRoom(u, room);
         CurNoteLocal(u, room);   // [2026-11-20 current room]
+        RelayNoteRoom(room);    // [2026-12-09 relay fallback]
         foreach (var rc in room.Clients)
             if (Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client))
             {
@@ -2908,6 +2913,7 @@ public sealed partial class Matchmaker
                             if (ReferenceEquals(h, rc.Client) || h.NodeId == rc.Client.NodeId)
                             { am = AmOf(unit, h); if (ClassOf(unit) != 0) cls = ClassOf(unit); }
                 _statusMeta[key] = (am, u.WorldName, cls);
+                NoteSearchMatched(key, RoomTagOf(u));   // [2026-12-08 presence] a match ends the search hold
             }
         foreach (var rc in room.Clients)
             if (Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client)) _lastSideByNode[rc.Client.NodeId] = (room.RoomId, rc.GroupId, room.At);
@@ -3118,7 +3124,7 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>[exvs2-lobbies 2026-11-16] Totals for the public GET /status (no ids of any kind).</summary>
-    public readonly record struct StatusCounts(int Online, int Searching, int InMatch, int Matches);
+    public readonly record struct StatusCounts(int Online, int Searching, int InMatch, int Matches, int SearchingClassPartner = 0);
 
     private static string StatusKey(Client c) =>
         (string.IsNullOrEmpty(c.PcbSerial) ? "node:" + c.NodeId : c.PcbSerial) + "|" + NetDiag.Norm(c.GlobalIpaddress);
@@ -3170,7 +3176,10 @@ public sealed partial class Matchmaker
             foreach (var u in _queue)
                 if (u.Room == null)
                     foreach (var c in u.Humans)
-                        searching[StatusKey(c)] = new LiveCabinet(AmOf(u, c), "searching", u.WorldName, ClassOf(u));
+                    {
+                        searching[StatusKey(c)] = new LiveCabinet(AmOf(u, c), "searching", u.WorldName, ClassOf(u), RoomTagOf(u));
+                        NoteSearchSeen(c, now, AmOf(u, c), u.WorldName, ClassOf(u), RoomTagOf(u));
+                    }
             StatusPrune(now, new HashSet<string>(searching.Keys));
             foreach (var k in _statusInMatch.Where(kv => now - kv.Value.At > inMatchWindow).Select(kv => kv.Key).ToList())
                 _statusInMatch.Remove(k);
@@ -3180,8 +3189,9 @@ public sealed partial class Matchmaker
             {
                 if (searching.ContainsKey(kv.Key)) continue;
                 var meta = _statusMeta.TryGetValue(kv.Key, out var m) ? m : default;
-                list.Add(new LiveCabinet(meta.AmId, "inMatch", meta.World ?? "", meta.ClassId));
+                list.Add(new LiveCabinet(meta.AmId, "inMatch", meta.World ?? "", meta.ClassId, InMatchRoomTag(kv.Key), Relayed: UsesRelayNow(meta.AmId, now)));
             }
+            AddHeldSearches(list, searching, now);   // [2026-12-08 presence]
             return list;
         }
     }
@@ -3302,8 +3312,10 @@ public sealed partial class Matchmaker
     /// [exvs2-lobbies 2026-11-16] Cabinet totals for GET /status. Searching = human cabinets in the queue right now;
     /// in match = cabinets placed in a room within <paramref name="inMatchWindow"/> seconds that have not searched
     /// again; online = cabinets that searched, polled or were matched within <paramref name="onlineWindow"/> seconds
-    /// (plus the two above). Matches = rooms with at least one cabinet still counted in match. Estimates: a cabinet
-    /// in menus or practice does not talk to the matchmaker.
+    /// (plus the two above). Matches = rooms with at least one cabinet still counted in match.
+    /// SearchingClassPartner = human cabinets in the Class (ranked) partner-recruit queue (world 22, in-game Find a
+    /// partner in Class match); they are also in Searching. Estimates: a cabinet in menus or practice does not talk
+    /// to the matchmaker.
     /// </summary>
     public StatusCounts GetStatusCounts(double now, double onlineWindow = 600, double inMatchWindow = 480)
     {
@@ -3311,9 +3323,14 @@ public sealed partial class Matchmaker
         {
             Sweep(now);
             var searching = new HashSet<string>();
+            var classPartner = 0;
             foreach (var u in _queue)
                 if (u.Room == null)
-                    foreach (var c in u.Humans) searching.Add(StatusKey(c));
+                    foreach (var c in u.Humans)
+                    {
+                        searching.Add(StatusKey(c));
+                        if (u.World == RankedRecruitWorld) classPartner++;
+                    }
             StatusPrune(now, searching);
             foreach (var k in _statusInMatch.Where(kv => now - kv.Value.At > inMatchWindow).Select(kv => kv.Key).ToList())
                 _statusInMatch.Remove(k);
@@ -3326,7 +3343,7 @@ public sealed partial class Matchmaker
             foreach (var kv in _statusSeen)
                 if (now - kv.Value <= onlineWindow) online.Add(kv.Key);
             foreach (var kv in inMatch) online.Add(kv.Key);
-            return new StatusCounts(online.Count, searching.Count, inMatch.Count, inMatch.Select(kv => kv.Value.Room).Distinct().Count());
+            return new StatusCounts(online.Count, searching.Count, inMatch.Count, inMatch.Select(kv => kv.Value.Room).Distinct().Count(), classPartner);
         }
     }
 

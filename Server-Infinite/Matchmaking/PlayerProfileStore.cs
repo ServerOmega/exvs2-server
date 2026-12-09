@@ -139,15 +139,17 @@ public sealed class PlayerProfileStore
     }
 
     /// <summary>
-    /// Apply a presence report: share == false drops this pilot's profile; share == true with a valid profile stores it;
-    /// share null (older card servers) leaves things as they are. The hidden flag is ignored (the Client hide switch is retired).
+    /// Apply a presence report: a valid profile stores it; a report without a profile (a heartbeat) leaves things as
+    /// they are. [2026-12-08] The share flag is ignored (the Client's "Share my profile with other players" switch is
+    /// retired): an older Client that sends share == false no longer drops a stored profile. The hidden flag is ignored
+    /// too (the Client hide switch is retired). A profile with a malformed key is still dropped.
     /// </summary>
     public void Apply(uint pilotId, bool hidden, bool? share, ProfileSummaryIn? profile, double now)
     {
         _ = hidden;
+        _ = share;
         if (pilotId == 0) return;
-        if (share is null && profile is null) { Touch(pilotId, now); return; }
-        if (share == false || profile is null) { Drop(pilotId); return; }
+        if (profile is null) { Touch(pilotId, now); return; }
         var key = CleanKey(profile.Key);
         if (key is null) { Drop(pilotId); return; }
         var clean = Clean(profile, key);
@@ -176,7 +178,7 @@ public sealed class PlayerProfileStore
             if (_keyOf.TryGetValue(pilotId, out var k) && _byKey.TryGetValue(k, out var e)) e.At = now;
     }
 
-    /// <summary>The player opted out (or hid): forget the profile now.</summary>
+    /// <summary>Forget this pilot's profile now (a report carried a malformed profile key).</summary>
     public void Drop(uint pilotId)
     {
         lock (_gate)

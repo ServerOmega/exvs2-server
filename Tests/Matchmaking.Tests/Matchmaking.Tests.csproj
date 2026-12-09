@@ -9,6 +9,9 @@
   <ItemGroup>
     <Compile Include="..\..\Server-Infinite\Matchmaking\*.cs" Exclude="..\..\Server-Infinite\Matchmaking\BuiltinStunServer.cs" Link="Matchmaking\%(Filename)%(Extension)" />
     <Compile Include="..\..\MasterServer\Protocol\RegionCodes.cs" Link="Matchmaking\RegionCodes.cs" />
+    <!-- [2026-12-09 relay fallback] relay sessions and wire format (the UDP service itself needs the web host) -->
+    <Compile Include="..\..\Server-Infinite\Matchmaking\Relay\RelayWire.cs" Link="Matchmaking\Relay\RelayWire.cs" />
+    <Compile Include="..\..\Server-Infinite\Matchmaking\Relay\RelayHub.cs" Link="Matchmaking\Relay\RelayHub.cs" />
     <!-- [2026-12-06 combined board] MasterSigning: the signed GET /fed/v1/board feed (Matchmaking/MasterBoardFeed.cs) -->
     <Compile Include="..\..\MasterServer\Protocol\MasterProtocol.cs" Link="Matchmaking\MasterProtocol.cs" />
     <!-- [2026-11-24 security audit H1] Matchmaking/PilotProof.cs uses the card key helpers -->
