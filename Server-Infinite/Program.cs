@@ -496,6 +496,7 @@ try
             RoomFailSeconds = mm.RoomFailSeconds,
             LogRoomFailNet = mm.LogRoomFailNet,
             BenchRemoteCabs = mm.BenchRemoteCabs,                     // [2026-12-08 remote bench]
+            BenchLoneHomeCabs = mm.BenchLoneHomeCabs,                 // [2026-12-09 lone home cab]
             CrossRoomReleaseReentries = mm.CrossRoomReleaseReentries, // [2026-12-08 dead-room release]
         };
     });

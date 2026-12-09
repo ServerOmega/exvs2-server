@@ -946,6 +946,10 @@ public sealed partial class Matchmaker
         public readonly List<(string Key, Client C)> Remotes = new();
         /// <summary>[2026-12-08 remote bench] The failed cross-server room was noted (remote runs, rematch cooldown).</summary>
         public bool CrossFailNoted;
+        /// <summary>[2026-12-09 lone home cab] This server is the HOME of a cross-server room hosted elsewhere.</summary>
+        public bool HomeCross;
+        /// <summary>[2026-12-09 lone home cab] Home side: (cab key, client) of every other server's human in this room.</summary>
+        public readonly List<(string Key, Client C)> Peers = new();
         /// <summary>[2026-12-08 dead-room release] local node -> searches refused while this cross-server room was loading.</summary>
         public readonly Dictionary<uint, int> HeldReentries = new();
         /// <summary>[2026-12-08 dead-room release] every local cab gave up on it: it is no longer kept as loading.</summary>
@@ -2227,6 +2231,14 @@ public sealed partial class Matchmaker
             Room = room, WorldName = u.WorldName,
             Humans = room.Clients.Where(rc => Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client)).Select(rc => rc.Client).ToList(),
         };
+        // [2026-12-09 lone home cab] home side of a room hosted elsewhere: remember the other servers' humans (cab keys only)
+        if (room.FedOffer != null && room.ForeignHome == null)
+        {
+            _rooms[room.RoomId].HomeCross = true;
+            foreach (var rc in room.Clients)
+                if (Unit.IsHuman(rc.Client) && room.IsForeign(rc.Client))
+                    _rooms[room.RoomId].Peers.Add((StatusKey(rc.Client), rc.Client));
+        }
         // [2026-12-08 remote bench] host side: remember who the other servers' players were (home + cab)
         if (room.ForeignHome is { } fh)
             foreach (var rc in room.Clients)

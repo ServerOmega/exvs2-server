@@ -275,6 +275,12 @@ public class OnlineMatchingConfigurations
     /// the common factor of failed cross-server rooms hosted here (same strikes and hold time as the bench; its own server
     /// keeps it searching). Needs <see cref="BenchSeconds"/> &gt; 0.</summary>
     public bool BenchRemoteCabs { get; set; } = true;
+    /// <summary>[2026-12-09 lone home cab] On a cab's home server, count a quick re-entry in a cross-server room hosted elsewhere
+    /// (this server's cab is the only local human in it) as a failed room for that cab, but only when the Client reported its
+    /// router port mapping as failed or shared/CGNAT. Same <see cref="BenchStrikes"/>, <see cref="BenchSeconds"/> and
+    /// <see cref="BenchWindowSeconds"/>; blamed only when its run is strictly longer than every other human's run in the room
+    /// (ties are skipped). Needs <see cref="BenchSeconds"/> &gt; 0. false = off.</summary>
+    public bool BenchLoneHomeCabs { get; set; } = true;
     /// <summary>[2026-12-08 dead-room release] A cross-server room is let go (its cabs search normally) once every local cab has
     /// searched again this many times while it was still loading, instead of being kept for the whole ~30 s. Taipei, Dec 8:
     /// rooms whose cabs searched again 1-2 times usually still played and every room with 4 failed; of the rooms with 3, 1

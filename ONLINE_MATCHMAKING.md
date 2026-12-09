@@ -302,6 +302,20 @@ history every other solo rematch formed 39 s or more after the first re-entry an
     (`BENCH skip cab=.. node=.. room=N: .. another server's cab in this room is at N; not blamed`). Taipei, Dec 8: a Paris
     cab whose router port stayed closed broke rooms with changing groups of Taipei players; the local-only judge benched two
     Taipei players for 10 minutes and the Paris cab kept being matched.
+  - *Lone home cab* (2026-12-09, `OnlineMatching.BenchLoneHomeCabs`, default on, needs `BenchSeconds` > 0; false = off): on a
+    cab's HOME server, a cross-server room hosted elsewhere where this server's cab is the only local human was never judged
+    (the culprit could be a remote cab). Now a quick re-entry (within `RoomFailSeconds`) counts as a failed room for that cab, but
+    only when its Client reported the router port mapping as `failed` or `shared` (CGNAT), or `partial` with this cab's port
+    closed; no report, `mapped` and `working` are never counted. Same `BenchStrikes`, `BenchSeconds` and `BenchWindowSeconds`, same
+    run as the local bench (a room played through ends it). The other servers' humans in those rooms get a run too, kept on this
+    server only for the tie rule: the cab is benched only when its run is strictly longer than every other human's run in the
+    room; equal runs (the same players failing together) are skipped until their histories differ. Log lines:
+    `BENCH lone cab=.. node=.. room=N <world>: failed cross-server room hosted elsewhere, this server's cab was the only local
+    human; port mapping shared/UPnP; counted 2/3 (BenchLoneHomeCabs)`, `BENCH add cab=.. .. lone cab of this server in
+    cross-server rooms hosted elsewhere with port mapping .. (BenchLoneHomeCabs), its run is 3, every other cab in the room is at
+    1 or less; held out of matching for 600s ..`, `BENCH skip cab=.. node=.. room=N: lone cab of this server (port mapping ..),
+    its run is 3, but another server's cab in this room is at 3; not blamed`. No protocol change: it uses only what the home
+    server already has (its own cab, the room roster and the Client's presence report). Matching rules are untouched.
   - *Rematch cooldown*: the local and remote players of that room are not put together again until `RematchCooldownSeconds`
     after the failure (`REMATCH-COOLDOWN defer .. failed-cross pairs=[..]`). Solo entries only, as for local rooms.
   - *Dead-room release* (host and home): a cross-server room still loading keeps cabs that search again in the room (as for

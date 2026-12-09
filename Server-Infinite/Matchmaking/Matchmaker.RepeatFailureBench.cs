@@ -44,6 +44,15 @@ public sealed partial class Matchmaker
     /// <summary>Other servers' cabs held out of offers since start (diagnostics / tests).</summary>
     public int RemoteBenchCount { get; private set; }
 
+    /// <summary>[2026-12-09 lone home cab] On this cab's home server: a quick re-entry in a cross-server room hosted elsewhere, where
+    /// this server's cab is the only local human, counts as a failed room for that cab, but only when its Client reported the router
+    /// port mapping as failed or shared/CGNAT. Same strikes, hold and window as the bench; blamed only when its run is strictly
+    /// longer than every other human's run in the room (ties are skipped). Needs <see cref="BenchSeconds"/> &gt; 0. Off by default
+    /// here; the config default is on.</summary>
+    public bool BenchLoneHomeCabs { get; set; }
+    /// <summary>Cabs benched by the lone-home rule since start (diagnostics / tests).</summary>
+    public int LoneBenchCount { get; private set; }
+
     private sealed class BenchState
     {
         public string Cab = "-";
@@ -59,6 +68,9 @@ public sealed partial class Matchmaker
     private readonly Dictionary<string, BenchState> _bench = new();
     /// <summary>[2026-12-08 remote bench] key "home|cab" -> run of failed cross-server rooms hosted here.</summary>
     private readonly Dictionary<string, BenchState> _remoteBench = new();
+    /// <summary>[2026-12-09 lone home cab] key "cab" (serial|public address) -> run of failed cross-server rooms hosted elsewhere
+    /// that this server was home to, for the other servers' humans in them. Only the tie rule reads it; they are never benched here.</summary>
+    private readonly Dictionary<string, BenchState> _lonePeers = new();
     /// <summary>[2026-12-08 rematch cooldown] key "home|cab" -> the last failed cross-server room hosted here with that cab:
     /// room id, when it was seen to fail, and the local nodes that were in it.</summary>
     private readonly Dictionary<string, (uint Room, double At, HashSet<uint> LocalNodes)> _crossFails = new();
@@ -114,7 +126,7 @@ public sealed partial class Matchmaker
     /// <summary>Release expired benches and forget old runs. Call under <c>_gate</c> on every sweep.</summary>
     private void ExpireBench(double now)
     {
-        if (_bench.Count == 0 && _remoteBench.Count == 0 && _crossFails.Count == 0) return;
+        if (_bench.Count == 0 && _remoteBench.Count == 0 && _crossFails.Count == 0 && _lonePeers.Count == 0) return;
         foreach (var (key, st) in _bench.ToList())
         {
             if (st.Benched && now >= st.Until)
@@ -137,6 +149,11 @@ public sealed partial class Matchmaker
         }
         foreach (var k in _crossFails.Where(kv => now - kv.Value.At > Math.Max(RematchCooldownSeconds, 60) * 4).Select(kv => kv.Key).ToList())
             _crossFails.Remove(k);
+        foreach (var (key, st) in _lonePeers.ToList())
+            if (st.Run == 0 || now - st.LastFail > BenchWindowSeconds) _lonePeers.Remove(key);
+        if (_lonePeers.Count > BenchMax)
+            foreach (var k in _lonePeers.OrderBy(kv => kv.Value.LastFail).Take(_lonePeers.Count - BenchMax / 2).Select(kv => kv.Key).ToList())
+                _lonePeers.Remove(k);
         if (_bench.Count > BenchMax)
             foreach (var k in _bench.Where(kv => !kv.Value.Benched).OrderBy(kv => kv.Value.LastFail).Take(_bench.Count - BenchMax / 2).Select(kv => kv.Key).ToList())
                 _bench.Remove(k);
@@ -161,6 +178,10 @@ public sealed partial class Matchmaker
             if (BenchOn && played && !tr.CrossFailNoted)
                 foreach (var (key, _) in tr.Remotes)
                     if (_remoteBench.TryGetValue(key, out var rs) && !rs.Benched) rs.Run = 0;
+            // [2026-12-09 lone home cab] a cross-server room hosted elsewhere that our cab played through: the others' runs end too
+            if (BenchOn && BenchLoneHomeCabs && played && tr.HomeCross && !tr.FailJudged)
+                foreach (var (key, _) in tr.Peers)
+                    if (_lonePeers.TryGetValue(key, out var ps)) ps.Run = 0;
             return;
         }
         if (!reentry) return;
@@ -183,6 +204,12 @@ public sealed partial class Matchmaker
         {
             tr.FailJudged = true;
             JudgeFailedRoom(tr, now, remotes?.Select(x => x.S.Run).DefaultIfEmpty(0).Max() ?? 0);
+        }
+        // [2026-12-09 lone home cab] hosted elsewhere and our cab is the only local human: the local judge never sees it
+        if (BenchOn && BenchLoneHomeCabs && !tr.FailJudged && tr.HomeCross && tr.Humans.Count == 1)
+        {
+            tr.FailJudged = true;
+            JudgeLoneHomeCab(tr, now);
         }
         if (remotes is { Count: > 0 }) JudgeRemoteCabs(tr, remotes, now);
     }
@@ -311,6 +338,74 @@ public sealed partial class Matchmaker
         Log?.Invoke($"BENCH add cab={cs.Cab} node={cs.Node} ip={cs.Ip} room={tr.Room.RoomId} {tr.WorldName}: {cs.Run} failed rooms in a row " +
                     $"(each ended within {RoomFailSeconds:0}s of the match), {basis}; held out of matching for {BenchSeconds:0}s " +
                     "(stays in waiting practice, no CPU fill, its team waits)");
+    }
+
+    /// <summary>[2026-12-09 lone home cab] The Client's router port mapping of this cab, as reported in presence: true when it
+    /// failed or the router's public address is shared/CGNAT (state "failed" or "shared", or "partial" with this cab's port closed).
+    /// No report, a stale report, "mapped" and "working" are not bad. <paramref name="word"/> is the state word for the log.</summary>
+    private bool BadPortMap(RoomTrack tr, Client c, out string word)
+    {
+        word = "none";
+        if (PortMapOf == null || !tr.AmByNode.TryGetValue(c.NodeId, out var am) || am == 0) return false;
+        PortMapInfo? info = null;
+        try { info = PortMapOf(am); } catch (Exception) { return false; }
+        if (info == null) return false;
+        var via = info.Via != null ? "/" + info.Via : "";
+        word = info.State + via;
+        switch (info.State)
+        {
+            case "failed":
+            case "shared":
+                return true;
+            case "partial":
+                var p = info.Ports.FirstOrDefault(x => x.Port == (int)c.LocalPort);
+                return p.Port != 0 && !p.Mapped;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>[2026-12-09 lone home cab] A cross-server room hosted elsewhere failed and this server's cab was its only local
+    /// human, so the local judge could not compare it with anyone. The other servers' humans in the room get a run too (kept here
+    /// for the tie rule only). The cab itself is counted only when its port mapping failed or is shared/CGNAT, and benched only
+    /// when its run is at least <see cref="BenchStrikes"/> and strictly longer than every other human's run in the room; equal
+    /// runs mean the same players keep failing together, and nobody is blamed until their histories differ.</summary>
+    private void JudgeLoneHomeCab(RoomTrack tr, double now)
+    {
+        var c = tr.Humans[0];
+        var peerMax = 0;
+        foreach (var (key, pc) in tr.Peers.GroupBy(x => x.Key).Select(g => g.First()))
+        {
+            if (!_lonePeers.TryGetValue(key, out var ps)) _lonePeers[key] = ps = new BenchState();
+            ps.Cab = CabOf(pc) ?? "-";
+            ps.Node = pc.NodeId;
+            if (ps.Run > 0 && now - ps.LastFail > BenchWindowSeconds) ps.Run = 0;
+            ps.Run++;
+            ps.LastFail = now;
+            peerMax = Math.Max(peerMax, ps.Run);
+        }
+        if (!BadPortMap(tr, c, out var pm)) return;   // mapping worked or unknown: not counted, as before this rule
+        var st = BenchOf(c);
+        if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
+        st.Run++;
+        st.LastFail = now;
+        Log?.Invoke($"BENCH lone cab={st.Cab} node={st.Node} room={tr.Room.RoomId} {tr.WorldName}: failed cross-server room hosted elsewhere, " +
+                    $"this server's cab was the only local human; port mapping {pm}; counted {st.Run}/{BenchStrikes} (BenchLoneHomeCabs)");
+        if (st.Benched || st.Run < BenchStrikes) return;
+        if (st.Run <= peerMax)
+        {
+            Log?.Invoke($"BENCH skip cab={st.Cab} node={st.Node} room={tr.Room.RoomId}: lone cab of this server (port mapping {pm}), its run is " +
+                        $"{st.Run}, but another server's cab in this room is at {peerMax}; not blamed");
+            return;
+        }
+        st.Benched = true;
+        st.Until = now + BenchSeconds;
+        BenchCount++;
+        LoneBenchCount++;
+        Log?.Invoke($"BENCH add cab={st.Cab} node={st.Node} ip={st.Ip} room={tr.Room.RoomId} {tr.WorldName}: {st.Run} failed rooms in a row " +
+                    $"(each ended within {RoomFailSeconds:0}s of the match), lone cab of this server in cross-server rooms hosted elsewhere with " +
+                    $"port mapping {pm} (BenchLoneHomeCabs), its run is {st.Run}, every other cab in the room is at {peerMax} or less; " +
+                    $"held out of matching for {BenchSeconds:0}s (stays in waiting practice, no CPU fill, its team waits)");
     }
 
     /// <summary>ROOM-FAIL: one line per failed room, one block per local cab: its game port, the port STUN saw, and what the Client's
