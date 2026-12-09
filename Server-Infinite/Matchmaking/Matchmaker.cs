@@ -950,6 +950,8 @@ public sealed partial class Matchmaker
         public readonly Dictionary<uint, int> HeldReentries = new();
         /// <summary>[2026-12-08 dead-room release] every local cab gave up on it: it is no longer kept as loading.</summary>
         public bool Released;
+        /// <summary>[2026-12-09 fast room fail] A DEAD report dropped this room.</summary>
+        public bool DeadNoted;
     }
     private readonly Dictionary<uint, RoomTrack> _rooms = new();
     /// <summary>Room ids that have been returned by at least one CheckMatching (independent of RoomEndLog).</summary>
@@ -2735,6 +2737,7 @@ public sealed partial class Matchmaker
         if (!_byNode.TryGetValue(e.Myclient.NodeId, out var cur) || cur.Room == null) return false;
         if (RoomIsTornDown(cur.Room) || !FourHumanStillLoading(cur.Room, now)) return false;
         var room = cur.Room;
+        if (ReleaseOnReentry(room, incoming, e.Myclient.NodeId, now)) return false;   // [2026-12-09 fast room fail]
         if (CrossRoomGivenUp(room, e.Myclient.NodeId, now)) return false;
         cur.LastSeen = now;
         if (cur.SeenByNode != null) cur.SeenByNode[e.Myclient.NodeId] = now;
@@ -2760,7 +2763,7 @@ public sealed partial class Matchmaker
     private bool FourHumanStillLoading(Room room, double now)
     {
         if (room.Humans < 4) return false;
-        if (room.FedOffer != null && _rooms.TryGetValue(room.RoomId, out var rel) && rel.Released) return false;   // [2026-12-08]
+        if (_rooms.TryGetValue(room.RoomId, out var rel) && rel.Released) return false;   // [2026-12-08] cross-server, [2026-12-09] any room
         if (room.Clients.Any(rc => !Unit.IsHuman(rc.Client))) return false;
         var dwell = PairPracticeDwellSeconds > 0 ? PairPracticeDwellSeconds : 30;
         var young = now - room.At < dwell;

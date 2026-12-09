@@ -12,6 +12,10 @@ using ServerInfinite.Matchmaking;
 /// matchmaker (the ones the game dials); they only go into that room's grants, never into logs.</summary>
 public sealed record RelayMember(int Slot, uint NodeId, string GlobalIp, uint GlobalPort, string LocalIp, uint LocalPort, bool Hard, bool Unreachable);
 
+/// <summary>[2026-12-09 fast room fail] A seat (<paramref name="ReporterSlot"/>) of a hosted room cannot hear these seats before the
+/// battle; Reporters = how many different seats of the room have named that seat so far.</summary>
+public sealed record RelayDeadReport(uint RoomId, int ReporterSlot, IReadOnlyList<(int Slot, int Reporters)> Dead, int Reason);
+
 /// <summary>
 /// [2026-12-09 relay fallback] Relay sessions, one per room. The host of a room (this server for a local room, the
 /// hosting server for a cross-server room) owns the session and forwards datagrams; the other servers of a cross-server
@@ -41,6 +45,9 @@ public sealed class RelayHub
     public const int MaxPunchesPerPair = 2;
     public const double PunchEverySeconds = 3;
     public Action<string>? Log { get; init; }
+    /// <summary>[2026-12-09 fast room fail] A seat of a hosted room reported seats it cannot hear (new reports only). Called
+    /// outside the relay lock, on the relay thread.</summary>
+    public Action<RelayDeadReport>? DeadSeats { get; set; }
     /// <summary>Grants can be handed out for rooms hosted here (a public address is known).</summary>
     public bool CanHost => Public != null;
 
@@ -83,6 +90,8 @@ public sealed class RelayHub
         public uint Registered;
         public Dictionary<(int, int), (double At, int Count)> PunchTries = new();
         public int Punches;
+        /// <summary>[fast room fail] dead seat -> mask of the seats that reported it.</summary>
+        public uint[] DeadBy = new uint[RelayWire.MaxSlots];
     }
 
     public static byte[] DeriveKey(byte[] secret, ulong session, int slot) =>
@@ -299,6 +308,7 @@ public sealed class RelayHub
     public List<(byte[] Data, IPEndPoint To)> Handle(ReadOnlySpan<byte> d, IPEndPoint from, double now)
     {
         var outQ = new List<(byte[], IPEndPoint)>(1);
+        RelayDeadReport? dead = null;
         if (RelayWire.Parse(d) is not { } h || h.Src >= RelayWire.MaxSlots) { Interlocked.Increment(ref Dropped); return outQ; }
         lock (_gate)
         {
@@ -349,6 +359,28 @@ public sealed class RelayHub
                     leg.Fwd++;
                     Forwarded++;
                     break;
+                case RelayWire.Dead:
+                    if (h.PayloadLength < RelayWire.DeadLength) { Dropped++; break; }
+                    leg.Ep = from;
+                    uint seats = 0;
+                    foreach (var m in r.Members) seats |= 1u << m.Slot;
+                    var mask = BinaryPrimitives.ReadUInt32BigEndian(d.Slice(RelayWire.Header, 4)) & seats & ~(1u << h.Src);
+                    Span<byte> took = stackalloc byte[4];
+                    BinaryPrimitives.WriteUInt32BigEndian(took, mask);
+                    outQ.Add((RelayWire.Build(RelayWire.Dead, RelayWire.CtrlSlot, h.Src, r.Session, ++leg.TxSeq, took, kSrc), from));
+                    var fresh = new List<(int Slot, int Reporters)>();
+                    for (var s = 0; s < RelayWire.MaxSlots; s++)
+                    {
+                        if ((mask & (1u << s)) == 0 || (r.DeadBy[s] & (1u << h.Src)) != 0) continue;
+                        r.DeadBy[s] |= 1u << h.Src;
+                        fresh.Add((s, System.Numerics.BitOperations.PopCount(r.DeadBy[s])));
+                    }
+                    if (fresh.Count == 0) break;
+                    var reason = d[RelayWire.Header + 4];
+                    Log?.Invoke($"RELAY dead room={r.RoomId} from seat {h.Src} seats=[{string.Join(",", fresh.Select(f => $"{f.Slot}x{f.Reporters}"))}] " +
+                                $"reason={RelayWire.DeadReasonText(reason)}");
+                    dead = new RelayDeadReport(r.RoomId, h.Src, fresh, reason);
+                    break;
                 case RelayWire.Bye:
                     if (leg.Ep != null && leg.Ep.Equals(from)) { leg.Ep = null; r.Registered &= ~(1u << h.Src); }
                     break;
@@ -357,6 +389,8 @@ public sealed class RelayHub
                     break;
             }
         }
+        if (dead != null && DeadSeats is { } cb)
+            try { cb(dead); } catch (Exception) { }
         return outQ;
     }
 

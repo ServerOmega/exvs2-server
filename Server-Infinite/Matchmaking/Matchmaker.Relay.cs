@@ -16,7 +16,16 @@ public sealed record RelayGrant(uint RoomId, string Sk, string Grant);
 public sealed partial class Matchmaker
 {
     /// <summary>Null = relay off (no grants, the descriptor doesn't advertise it).</summary>
-    public RelayHub? Relay { get; set; }
+    public RelayHub? Relay
+    {
+        get => _relay;
+        set
+        {
+            _relay = value;
+            if (value != null) value.DeadSeats = rep => ReportDeadSeats(rep, RelayClock());   // [2026-12-09 fast room fail]
+        }
+    }
+    private RelayHub? _relay;
 
     /// <summary>The human seats of a room in room order; slot = index among the room's clients.</summary>
     public static List<RelayMember> RelayMembers(IReadOnlyList<RoomClient> clients)

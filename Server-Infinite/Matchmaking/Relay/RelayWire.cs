@@ -23,6 +23,18 @@ public static class RelayWire
     /// u8 0 | u32 go id | 16-byte pair key XOR pad.</summary>
     public const int GoLength = 34;
 
+    /// <summary>[2026-12-09 fast room fail] DEAD: before the battle starts, a cab tells the relay which seats of its room it
+    /// cannot hear (seat to relay only, signed with its own key). Payload: u32 dead seat mask | u8 reason. The relay answers
+    /// with a DEAD back (u32 mask it took) so the hook stops repeating it.</summary>
+    public const int Dead = 12, DeadLength = 5;
+    /// <summary>DEAD reasons (the hook's RL_DEAD_*): relayed but silent, went silent, dropped by the relay, test silence.</summary>
+    public const int DeadRelaySilent = 1, DeadWentSilent = 2, DeadRelayDropped = 3, DeadTest = 9;
+    public static string DeadReasonText(int r) => r switch
+    {
+        DeadRelaySilent => "relayed-silent", DeadWentSilent => "went-silent", DeadRelayDropped => "relay-dropped", DeadTest => "test-silence",
+        _ => $"r{r}",
+    };
+
     public readonly record struct Head(int Type, int Src, int Dst, ulong Session, uint Seq, int PayloadLength);
 
     /// <summary>Header fields of a datagram that looks like a relay datagram (MAC not checked yet), or null.</summary>

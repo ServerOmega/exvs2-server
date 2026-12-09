@@ -308,6 +308,14 @@ history every other solo rematch formed 39 s or more after the first re-entry an
     local 4-human rooms) until every local cab of it has searched again `CrossRoomReleaseReentries` times; then it is let go and
     they search normally (`PAIR-SEARCH release-dead-room room=N ..`). Taipei, Dec 8: rooms whose cabs searched again 1-3 times
     sometimes still played; every room with 4 failed.
+  - *Fast room fail* (2026-12-09): a solo cab that fetched a loading local 4-human room and searches again is not handed that
+    room again; the room is let go and it searches normally (`ReleaseRoomOnReentry`, default on;
+    `PAIR-SEARCH release-room-on-reentry room=N ..`). Team re-entries keep the room (Nov 26 class-team case) and cross-server
+    rooms keep `CrossRoomReleaseReentries`. Before the battle, a hook that cannot hear a seat sends a signed DEAD to the room's
+    relay (RelayWire type 12, payload u32 dead seat mask + u8 reason, answered with the mask taken). The room is dropped at
+    once (`ROOM-DEAD room=N ..`; cabs that never fetched it search again) and once `DeadSeatBenchReporters` (default 2)
+    different seats named the same seat, that cab is benched for `BenchSeconds` (`BENCH add .. could not hear it before the
+    match`). `DeadSeatReports` (default on) turns the reports off.
   Mix Match still needs 4 humans; no CPU fill and no short-handed rooms come from any of this.
 
 ## SoftWait and full 4-human rooms (v12, 2026-11-15)
