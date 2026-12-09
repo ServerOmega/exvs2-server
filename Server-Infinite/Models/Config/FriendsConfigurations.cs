@@ -9,6 +9,9 @@ namespace ServerInfinite.Models.Config;
 /// </summary>
 public class FriendsConfigurations
 {
+    /// <summary>Optional proof-preserving friends authority, independent of room/tag federation. Off by default.</summary>
+    public SharedFriendsConfigurations Shared { get; set; } = new();
+
     /// <summary>Handle RegisterOption (306) and serve the Friends page. false = upstream behaviour (306 is
     /// "Unhandled case" unless PostMatchStubs is on) and the Friends API answers 404.</summary>
     public bool Enabled { get; set; } = true;
@@ -47,4 +50,24 @@ public class FriendsConfigurations
     /// <summary>Card server: after a saved versus result, send the partner / foes ids to the matchmaker so friends'
     /// "last played" follows real matches (POST /tag/friends/played, background, best effort).</summary>
     public bool TrackLastPlayed { get; set; } = true;
+}
+
+public sealed class SharedFriendsConfigurations
+{
+    /// <summary>off | gateway | authority. Activation requires reviewed identity/data migration; see docs/SHARED-FRIENDS.md.</summary>
+    public string Mode { get; set; } = "off";
+    /// <summary>Gateway only: HTTPS origin of the explicitly chosen authority (no path, query or credentials).</summary>
+    public string AuthorityUrl { get; set; } = "";
+    /// <summary>A separately issued, restricted server-id-0 /tag key on the authority, never the regional shared secret.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string AuthorityKey { get; set; } = "";
+    /// <summary>Authority only: separate state; existing regional Friends.StateFile is never imported or overwritten.</summary>
+    public string StateFile { get; set; } = "shared_friends.json";
+    /// <summary>Authority only: explicitly allowed IDs of separately issued restricted gateway keys. Empty grants nothing.</summary>
+    public List<string> GatewayKeyIds { get; set; } = new();
+    public int TimeoutMs { get; set; } = 5000;
+    /// <summary>Tests/private loopback only. Public deployment requires HTTPS.</summary>
+    public bool AllowHttpLoopback { get; set; }
+    public int MaxIdentities { get; set; } = 20_000;
+    public int MaxLiveProofs { get; set; } = 20_000;
 }
