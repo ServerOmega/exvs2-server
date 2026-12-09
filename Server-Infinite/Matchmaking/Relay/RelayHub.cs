@@ -28,8 +28,15 @@ public sealed class RelayHub
     public IPEndPoint? Public { get; }
     public int MaxSessions { get; init; } = 1024;
     public int SessionMaxSeconds { get; init; } = 1800;
-    public int PacketsPerSecondPerLeg { get; init; } = 250;
-    public int BytesPerSecondPerLeg { get; init; } = 49152;
+    /// <summary>Forwarding budget per sending seat AND per destination seat (a seat that relays to three peers has three
+    /// budgets, so a room's traffic no longer shares one bucket): datagrams and bytes per second, one second of burst.</summary>
+    public int PacketsPerSecondPerLeg { get; init; } = 300;
+    public int BytesPerSecondPerLeg { get; init; } = 98304;
+    /// <summary>Control datagrams (HELLO, KEEPALIVE, punch requests, probes, BYE) never draw on a peer's budget; they have
+    /// their own small one per seat.</summary>
+    public const int ControlPacketsPerSecond = 50, ControlBytesPerSecond = 8192;
+    /// <summary>Least time between two "throttled" warnings for the same seat of a room (s).</summary>
+    public const double ThrottleLogEverySeconds = 10;
     public bool PredictFirst { get; init; } = true;
     /// <summary>Coordinate hole punches (Relay.HolePunch) for cabs that say they can.</summary>
     public bool PunchEnabled { get; init; } = true;
@@ -54,15 +61,19 @@ public sealed class RelayHub
         _unix = unixNow ?? (() => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     }
 
+    private sealed class Bucket { public double At, Packets, Bytes; }
+
     private sealed class Leg
     {
         public IPEndPoint? Ep;
         public double LastRx;
         public ulong RxTop, RxWin;
         public uint TxSeq;
-        public double BucketAt;
-        public double Packets, Bytes;
-        public long Fwd;
+        /// <summary>One bucket per destination seat; the last one is the seat's control budget.</summary>
+        public readonly Bucket[] Budget = Enumerable.Range(0, RelayWire.MaxSlots + 1).Select(_ => new Bucket()).ToArray();
+        public long Fwd, Drops, Throttled;
+        public double LastThrottleLog = double.NegativeInfinity;
+        public long ThrottledAtLastLog;
         public bool CanPunch;
         public IPEndPoint? ProbeEp;
     }
@@ -286,7 +297,10 @@ public sealed class RelayHub
         {
             var fwd = r.Legs.Sum(l => l.Fwd);
             var reg = System.Numerics.BitOperations.PopCount(r.Registered);
-            Log($"RELAY end room={r.RoomId} seats={r.Members.Length} registered={reg} relayed pairs={r.RelayedPairs.Count} forwarded={fwd} punches={r.Punches}");
+            var drops = r.Legs.Select((l, i) => (l, i)).Where(x => x.l.Drops > 0).Select(x => $"{x.i}:{x.l.Drops}");
+            var thr = r.Legs.Sum(l => l.Throttled);
+            Log($"RELAY end room={r.RoomId} seats={r.Members.Length} registered={reg} relayed pairs={r.RelayedPairs.Count} forwarded={fwd} punches={r.Punches} dropped={r.Legs.Sum(l => l.Drops)} throttled={thr}" +
+                (r.Legs.Any(l => l.Drops > 0) ? $" dropped-by-seat={string.Join(',', drops)}" : ""));
         }
     }
 
@@ -306,8 +320,8 @@ public sealed class RelayHub
             { Dropped++; return outQ; }
             if (!RelayWire.Verify(d, kSrc)) { BadMac++; return outQ; }
             var leg = r.Legs[h.Src];
-            if (!Fresh(leg, h.Seq)) { Dropped++; return outQ; }
-            if (!Admit(leg, d.Length, now)) { Dropped++; return outQ; }
+            if (!Fresh(leg, h.Seq)) { Dropped++; leg.Drops++; return outQ; }
+            if (!Admit(r, leg, h.Src, h.Type, h.Dst, d.Length, now)) { Dropped++; return outQ; }
             leg.LastRx = now;
             switch (h.Type)
             {
@@ -328,7 +342,7 @@ public sealed class RelayHub
                 case RelayWire.PunchReq:
                     leg.Ep = from;
                     if (!PunchEnabled || h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kPeer || r.Legs[h.Dst] is not { Ep: not null } pl ||
-                        !leg.CanPunch || !pl.CanPunch) { Dropped++; break; }
+                        !leg.CanPunch || !pl.CanPunch) { Dropped++; leg.Drops++; break; }
                     var pair = (Math.Min(h.Src, h.Dst), Math.Max(h.Src, h.Dst));
                     if (r.PunchTries.TryGetValue(pair, out var tr) && (tr.Count >= MaxPunchesPerPair || now - tr.At < PunchEverySeconds)) break;   // one go answers both cabs' requests
                     r.PunchTries[pair] = (now, tr.Count + 1);
@@ -339,7 +353,7 @@ public sealed class RelayHub
                     outQ.Add((Go(r, h.Dst, h.Src, goId, kPair, kPeer), pl.Ep));
                     break;
                 case RelayWire.Data:
-                    if (h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kDst || r.Legs[h.Dst].Ep is not { } to) { Dropped++; break; }
+                    if (h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kDst || r.Legs[h.Dst].Ep is not { } to) { Dropped++; leg.Drops++; break; }
                     leg.Ep = from;
                     r.Registered |= 1u << h.Src;
                     var fwd = d.ToArray();
@@ -353,7 +367,7 @@ public sealed class RelayHub
                     if (leg.Ep != null && leg.Ep.Equals(from)) { leg.Ep = null; r.Registered &= ~(1u << h.Src); }
                     break;
                 default:
-                    Dropped++;
+                    Dropped++; leg.Drops++;
                     break;
             }
         }
@@ -407,7 +421,7 @@ public sealed class RelayHub
             if (!_bySession.TryGetValue(h.Session, out var r) || !r.Hosted || now > r.Expires || r.Keys[h.Src] is not { } k) { Dropped++; return false; }
             if (!RelayWire.Verify(d, k)) { BadMac++; return false; }
             var leg = r.Legs[h.Src];
-            if (!Fresh(leg, h.Seq) || !Admit(leg, d.Length, now)) { Dropped++; return false; }
+            if (!Fresh(leg, h.Seq) || !Admit(r, leg, h.Src, h.Type, h.Dst, d.Length, now)) { Dropped++; return false; }
             leg.ProbeEp = from;
             return true;
         }
@@ -425,16 +439,34 @@ public sealed class RelayHub
         return true;
     }
 
-    /// <summary>Token buckets per seat: packets and bytes per second (one second of burst).</summary>
-    private bool Admit(Leg l, int bytes, double now)
+    /// <summary>
+    /// Token buckets: datagrams and bytes per second (one second of burst) per sending seat and per destination seat, so a
+    /// seat that relays to several peers is not squeezed into one budget. Control datagrams use the seat's own small control
+    /// bucket and never take budget from game data. Over-budget datagrams are counted per seat; the first one in a while
+    /// logs one throttled warning (room and seat only).
+    /// </summary>
+    private bool Admit(Room r, Leg l, int src, int type, int dst, int bytes, double now)
     {
-        if (l.BucketAt == 0) { l.BucketAt = now; l.Packets = PacketsPerSecondPerLeg; l.Bytes = BytesPerSecondPerLeg; }
-        var dt = Math.Max(0, now - l.BucketAt);
-        l.BucketAt = now;
-        l.Packets = Math.Min(PacketsPerSecondPerLeg, l.Packets + dt * PacketsPerSecondPerLeg);
-        l.Bytes = Math.Min(BytesPerSecondPerLeg, l.Bytes + dt * BytesPerSecondPerLeg);
-        if (l.Packets < 1 || l.Bytes < bytes) return false;
-        l.Packets -= 1; l.Bytes -= bytes;
+        var data = type == RelayWire.Data && dst < RelayWire.MaxSlots;
+        var b = l.Budget[data ? dst : RelayWire.MaxSlots];
+        var pps = data ? PacketsPerSecondPerLeg : ControlPacketsPerSecond;
+        var bps = data ? BytesPerSecondPerLeg : ControlBytesPerSecond;
+        if (b.At == 0) { b.At = now; b.Packets = pps; b.Bytes = bps; }
+        var dt = Math.Max(0, now - b.At);
+        b.At = now;
+        b.Packets = Math.Min(pps, b.Packets + dt * pps);
+        b.Bytes = Math.Min(bps, b.Bytes + dt * bps);
+        if (b.Packets < 1 || b.Bytes < bytes)
+        {
+            l.Drops++; l.Throttled++;
+            if (Log != null && r.Hosted && now - l.LastThrottleLog >= ThrottleLogEverySeconds)
+            {
+                Log($"RELAY throttled room={r.RoomId} seat={src} {(data ? "to=" + dst : "control")} dropped={l.Throttled - l.ThrottledAtLastLog} (over the per-peer budget of {PacketsPerSecondPerLeg} pkt/s, {BytesPerSecondPerLeg} B/s)");
+                l.LastThrottleLog = now; l.ThrottledAtLastLog = l.Throttled;
+            }
+            return false;
+        }
+        b.Packets -= 1; b.Bytes -= bytes;
         return true;
     }
 }

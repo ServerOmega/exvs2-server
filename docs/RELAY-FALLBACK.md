@@ -35,7 +35,7 @@ Old servers (no `/tag/relay`), old Clients and old hooks all mean direct play.
 | `RelayFirstPrediction` | `true` | Start predicted pairs on the relay at once. |
 | `SessionMaxSeconds` | `1800` | A session ends this long after its room formed. |
 | `MaxSessions` | `1024` | Oldest sessions are dropped beyond this. |
-| `PacketsPerSecondPerLeg` / `BytesPerSecondPerLeg` | `250` / `49152` | Per seat forwarding limits. |
+| `PacketsPerSecondPerLeg` / `BytesPerSecondPerLeg` | `300` / `98304` | Forwarding limits per sending seat **and per peer it relays to** (a seat that relays to three peers has three budgets). HELLO, KEEPALIVE, punch requests and probes use a separate small control budget and never take game-data budget. Over-budget datagrams are counted; the log shows one `RELAY throttled room=… seat=…` warning per seat at most every 10 s, and the `RELAY end` line carries `dropped=` and `throttled=`. |
 | `LogSessions` | `true` | One line per session start and end (room id, seat counts; no addresses). |
 | `HolePunch` | `true` | Coordinate hole punches for cabs whose hook has `HolePunch=1` (others are not affected). |
 | `ProbePort` | `28094` | Second UDP port (never answers) where cabs send one probe so the relay sees whether their router changes ports. Open it for UDP too. 0 = none (punches without port guessing). |

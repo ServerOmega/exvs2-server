@@ -24,9 +24,10 @@ public class RelayConfigurations
     /// <summary>A room's relay session ends this long after the room formed (s).</summary>
     public int SessionMaxSeconds { get; set; } = 1800;
     public int MaxSessions { get; set; } = 1024;
-    /// <summary>Per cab per room: datagrams per second and bytes per second the relay forwards.</summary>
-    public int PacketsPerSecondPerLeg { get; set; } = 250;
-    public int BytesPerSecondPerLeg { get; set; } = 49152;
+    /// <summary>Per cab, per peer it relays to, per room: datagrams per second and bytes per second the relay forwards
+    /// (a cab that relays to three peers gets three budgets). Control datagrams have a separate small budget.</summary>
+    public int PacketsPerSecondPerLeg { get; set; } = 300;
+    public int BytesPerSecondPerLeg { get; set; } = 98304;
     /// <summary>Coordinate hole punches for cabs whose hook has HolePunch=1: before a pair goes to the relay, both cabs
     /// get a shared start time and each other's outside address and punch at the same moment. Cabs without it are not affected.</summary>
     public bool HolePunch { get; set; } = true;
