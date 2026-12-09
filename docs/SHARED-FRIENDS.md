@@ -140,7 +140,7 @@ arbitrary newly signed resubmissions or unsigned native outboxes.
 Before any activation: review authority ownership, explicit six-region participation
 and key permissions, reconcile authenticated pilot identity collisions, preserve and
 review all existing histories (especially pending consent, removals and blocks),
-prepare an audited migration/backup and rollback plan, and update Client error/copy
+prepare an audited migration/backup and restore plan, and update Client error/copy
 handling. No automatic import is provided: naively unioning pending requests can
 fabricate mutual consent and unioning old state can resurrect removed relationships.
 Do not enable a new empty authority and call it preservation of existing lists.
