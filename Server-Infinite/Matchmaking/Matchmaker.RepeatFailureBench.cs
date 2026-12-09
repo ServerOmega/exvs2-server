@@ -22,7 +22,7 @@ namespace ServerInfinite.Matchmaking;
 /// </summary>
 public sealed partial class Matchmaker
 {
-    /// <summary>Seconds a cab that keeps breaking rooms is held out of matching. 0 = off (default here; the config default is 600).</summary>
+    /// <summary>Seconds a cab that keeps breaking rooms is held out of matching. 0 = off (default here; the config default is 15).</summary>
     public double BenchSeconds { get; set; }
     /// <summary>Failed rooms in a row before a cab can be benched.</summary>
     public int BenchStrikes { get; set; } = 3;
