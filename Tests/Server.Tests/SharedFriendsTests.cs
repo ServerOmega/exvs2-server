@@ -7,6 +7,11 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -15,6 +20,7 @@ using ServerInfinite.Controllers;
 using ServerInfinite.Matchmaking;
 using ServerInfinite.Middlewares;
 using ServerInfinite.Models.Config;
+using ServerInfinite.HubPass;
 using Xunit;
 
 namespace Server.Tests;
@@ -59,6 +65,7 @@ public sealed class SharedFriendsTests : IAsyncLifetime
         cfg.OnlineTag.TagKeyStateFile = Path.Combine(_dir, name + "-keys.json");
         cfg.Friends.StateFile = Path.Combine(_dir, name + "-legacy.json");
         cfg.Friends.Shared.Mode = mode;
+        cfg.Friends.Shared.RequireSeededIdentities = false;
         cfg.Friends.Shared.StateFile = Path.Combine(_dir, name + "-shared.json");
         cfg.Friends.Shared.AllowHttpLoopback = true;
         return cfg;
@@ -69,7 +76,9 @@ public sealed class SharedFriendsTests : IAsyncLifetime
         keys ??= new TagKeyStore(cfg.OnlineTag.TagKeyStateFile);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
-            EnvironmentName = "Testing", ContentRootPath = _dir, ApplicationName = typeof(FriendsController).Assembly.FullName,
+            EnvironmentName = "Testing",
+            ContentRootPath = _dir,
+            ApplicationName = typeof(FriendsController).Assembly.FullName,
         });
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -79,6 +88,7 @@ public sealed class SharedFriendsTests : IAsyncLifetime
         var local = new FriendStore(cfg.Friends.StateFile) { AutoTagTeam = false };
         builder.Services.AddSingleton(local);
         builder.Services.AddSingleton<SharedFriendAuthority>();
+        builder.Services.AddSingleton<SharedFriendReadCache>();
         builder.Services.AddHttpClient("shared-friends").ConfigurePrimaryHttpMessageHandler(() =>
             authorityTransport ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
         builder.Services.AddControllers(o =>
@@ -230,7 +240,7 @@ public sealed class SharedFriendsTests : IAsyncLifetime
         Assert.Equal("friends-proof-required", await Error(await authority.Http.SendAsync(unsigned), HttpStatusCode.Forbidden));
         await Ok(await Send(authority, good.Key!, path, Sign(card, A, path, new { fromPilotId = A, toPilotId = B })));
         var wrongCard = await Send(authority, good.Key!, path, Sign(thief, A, path, new { fromPilotId = A, toPilotId = B }));
-        Assert.Equal("pilot-proof-mismatch", await Error(wrongCard, HttpStatusCode.Forbidden));
+        Assert.Equal("friends-identity-conflict", await Error(wrongCard, HttpStatusCode.Conflict));
         var divergent = await Send(authority, good.Key!, path, Sign(card, A + 10, path, new { fromPilotId = A + 10, toPilotId = B }));
         Assert.Equal("friends-identity-diverged", await Error(divergent, HttpStatusCode.Conflict));
         var body = Sign(card, A, path, new { fromPilotId = A, toPilotId = B });
@@ -413,5 +423,225 @@ public sealed class SharedFriendsTests : IAsyncLifetime
             cfg.Friends.Shared.StateFile = cfg.Friends.StateFile.ToUpperInvariant();
             Assert.False(SharedFriends.Valid(cfg));
         }
+    }
+
+    [Fact]
+    public async Task SeededOwnershipIsCheckedBeforeFirstClaimAndRepeatedReadsNeverRewriteAuthorityState()
+    {
+        var cfg = Config("seeded", "authority");
+        cfg.Friends.Shared.RequireSeededIdentities = true;
+        var keys = new TagKeyStore(cfg.OnlineTag.TagKeyStateFile);
+        var gateway = Key(keys, "approved");
+        cfg.Friends.Shared.GatewayKeyIds.Add(gateway.Record!.Id);
+        using var card = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var thief = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var pass = HubPassCrypto.PassId(card.ExportSubjectPublicKeyInfo());
+        SharedFriendAuthority.WriteSeed(cfg.Friends.Shared.StateFile, new FriendStore().ExportState(), new() { [A] = pass });
+        var authority = await Start(cfg, keys);
+        var path = "/tag/friends/" + A;
+        Assert.Equal("friends-identity-conflict", await Error(
+            await Send(authority, gateway.Key!, path, Sign(thief, A, path), false), HttpStatusCode.Conflict));
+        Assert.Null(keys.BindingOf(A));
+        var otherRoute = "/tag/presence";
+        var signed = Sign(thief, A, otherRoute, new { pilotId = A });
+        var http = new DefaultHttpContext { RequestServices = authority.App.Services };
+        http.Items[TagCaller.ItemKey] = new TagCaller(gateway.Record);
+        http.Items[PilotProof.BodyHashItem] = PilotProof.BodyHash(signed.Body);
+        http.Request.Method = "POST";
+        http.Request.Path = otherRoute;
+        http.Request.Headers[PilotProof.Header] = signed.Proof;
+        var actionContext = new ActionContext(http, new RouteData(), new ActionDescriptor());
+        var attempt = new ActionExecutingContext(actionContext, new List<IFilterMetadata>(),
+            new Dictionary<string, object?> { ["pilotId"] = A }, new object());
+        new TagKeyScopeFilter(keys, Options.Create(cfg)).OnActionExecuting(attempt);
+        Assert.Equal(409, Assert.IsType<ObjectResult>(attempt.Result).StatusCode);
+        Assert.Null(keys.BindingOf(A));
+        var unseededProof = Sign(thief, B, otherRoute, new { pilotId = B });
+        http.Items[PilotProof.BodyHashItem] = PilotProof.BodyHash(unseededProof.Body);
+        http.Request.Headers[PilotProof.Header] = unseededProof.Proof;
+        var unknownAttempt = new ActionExecutingContext(actionContext, new List<IFilterMetadata>(),
+            new Dictionary<string, object?> { ["pilotId"] = B }, new object());
+        new TagKeyScopeFilter(keys, Options.Create(cfg)).OnActionExecuting(unknownAttempt);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(unknownAttempt.Result).StatusCode);
+        Assert.Null(keys.BindingOf(B));
+        var missing = "/tag/friends/" + B;
+        Assert.Equal("friends-identity-unseeded", await Error(
+            await Send(authority, gateway.Key!, missing, Sign(thief, B, missing), false), HttpStatusCode.Forbidden));
+        Assert.Null(keys.BindingOf(B));
+        var snapshot = File.ReadAllBytes(cfg.Friends.Shared.StateFile);
+        Directory.CreateDirectory(cfg.Friends.Shared.StateFile + ".tmp");
+        for (var i = 0; i < 3; i++)
+            Assert.Equal(0, (await Ok(await Send(authority, gateway.Key!, path, Sign(card, A, path), false))).GetProperty("total").GetInt32());
+        Assert.Equal(snapshot, File.ReadAllBytes(cfg.Friends.Shared.StateFile));
+        Assert.Equal(pass, keys.BindingOf(A));
+        var mutation = "/tag/friends/request";
+        Assert.Equal("friends-identity-unseeded", await Error(
+            await Send(authority, gateway.Key!, mutation, Sign(card, A, mutation, new { fromPilotId = A, toPilotId = B })),
+            HttpStatusCode.Forbidden));
+        Assert.Equal(snapshot, File.ReadAllBytes(cfg.Friends.Shared.StateFile));
+    }
+
+    private sealed class ToggleTransport : HttpMessageHandler
+    {
+        public int Status { get; set; } = 200;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (Status == 0) throw new HttpRequestException("synthetic outage");
+            if (Status == -1) throw new HttpRequestException("synthetic TLS refusal",
+                new System.Security.Authentication.AuthenticationException());
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)Status)
+            {
+                Content = JsonContent.Create(Status == 200 ? (object)new FriendPage
+                {
+                    Total = 1,
+                    Tab = "incoming",
+                    Items = new() { new FriendEntry { PilotId = B, Name = "Synthetic" } },
+                } : new { ok = false, error = "friends-identity-conflict", message = "Synthetic refusal" }, options: Json),
+            });
+        }
+    }
+
+    [Fact]
+    public async Task CachedPagesAreOutageOnlyReadOnlyBoundToIdentityQueryAndAuthorityAndInvalidatedByMutations()
+    {
+        var cfg = Config("cache", "gateway");
+        cfg.Friends.Shared.AuthorityUrl = "https://friends.example.invalid";
+        cfg.Friends.Shared.AuthorityKey = "tk1.synthetic";
+        cfg.Friends.Shared.ReadCacheSeconds = 120;
+        var transport = new ToggleTransport();
+        var gateway = await Start(cfg, authorityTransport: transport);
+        var key = Key(gateway.Keys, "client").Key!;
+        using var card = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var path = "/tag/friends/" + A;
+        var query = "?tab=incoming&page=3&pageSize=10&q=Synthetic";
+        async Task<HttpResponseMessage> List(string suffix = "") =>
+            await Send(gateway, key, path + suffix, Sign(card, A, path), false);
+        await Ok(await List(query));
+        transport.Status = 0;
+        var outage = await List(query);
+        Assert.Equal(HttpStatusCode.BadGateway, outage.StatusCode);
+        Assert.True(outage.Headers.CacheControl!.NoStore);
+        var cached = await outage.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(cached.GetProperty("ok").GetBoolean());
+        Assert.True(cached.GetProperty("stale").GetBoolean());
+        Assert.True(cached.GetProperty("readOnly").GetBoolean());
+        Assert.Equal(120, cached.GetProperty("cacheMaxAgeSeconds").GetInt32());
+        Assert.Equal(3, cached.GetProperty("cachedFor").GetProperty("page").GetInt32());
+        Assert.Equal(A, cached.GetProperty("cachedFor").GetProperty("pilotId").GetUInt32());
+        Assert.Equal(B, cached.GetProperty("cachedPage").GetProperty("items")[0].GetProperty("pilotId").GetUInt32());
+        var otherKey = Key(gateway.Keys, "second-client").Key!;
+        var otherCaller = await Send(gateway, otherKey, path + query, Sign(card, A, path), false);
+        Assert.False((await otherCaller.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("cachedPage", out _));
+        var otherPilotPath = "/tag/friends/" + B;
+        var otherPilot = await Send(gateway, key, otherPilotPath + query, Sign(card, B, otherPilotPath), false);
+        Assert.False((await otherPilot.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("cachedPage", out _));
+        var differentQuery = await (await List("?tab=friends")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(differentQuery.TryGetProperty("cachedPage", out _));
+        cfg.Friends.Shared.AuthorityKey = "tk1.rotated-synthetic";
+        Assert.False((await (await List(query)).Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("cachedPage", out _));
+        cfg.Friends.Shared.AuthorityKey = "tk1.synthetic";
+        transport.Status = -1;
+        Assert.False((await (await List(query)).Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("cachedPage", out _));
+        transport.Status = 403;
+        Assert.False((await (await List(query)).Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("cachedPage", out _));
+        transport.Status = 0;
+        Assert.False((await (await List(query)).Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("cachedPage", out _));
+        transport.Status = 200;
+        await Ok(await List(query));
+        transport.Status = 0;
+        var mutation = "/tag/friends/remove";
+        Assert.Equal(HttpStatusCode.BadGateway, (await Send(gateway, key, mutation,
+            Sign(card, A, mutation, new { pilotId = A, others = new[] { B } }))).StatusCode);
+        Assert.False((await (await List(query)).Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("cachedPage", out _));
+        var blockedPath = path + "/blocked";
+        var blocked = await Send(gateway, key, blockedPath, Sign(card, A, blockedPath), false);
+        Assert.False((await blocked.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("cachedPage", out _));
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        public long Seconds { get; set; }
+        public override long TimestampFrequency => 1;
+        public override long GetTimestamp() => Seconds;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddSeconds(Seconds);
+    }
+
+    [Fact]
+    public void ReadCacheBoundsTtlAndGenerationPreventExpiredOrLatePreMutationRefills()
+    {
+        var cfg = Config("cache-bounds", "gateway");
+        cfg.Friends.Shared.ReadCacheSeconds = 10;
+        cfg.Friends.Shared.ReadCacheEntries = 1;
+        cfg.Friends.Shared.ReadCacheBytes = 1024;
+        var clock = new TestClock();
+        var cache = new SharedFriendReadCache(Options.Create(cfg), clock);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new FriendPage(), Json);
+        var query = new CachedFriendsQuery(A, "friends", 1, 25, "", "", "");
+        var generation = cache.Generation;
+        cache.Store("one", generation, query, bytes);
+        Assert.NotNull(cache.Find("one", generation));
+        clock.Seconds = 11;
+        Assert.Null(cache.Find("one", generation));
+        cache.Store("one", generation, query, bytes);
+        cache.Store("two", generation, query, bytes);
+        Assert.Null(cache.Find("one", generation));
+        Assert.NotNull(cache.Find("two", generation));
+        cache.Invalidate();
+        cache.Store("late-old-read", generation, query, bytes);
+        Assert.Null(cache.Find("late-old-read", cache.Generation));
+        cache.Store("oversized", cache.Generation, query, new byte[1025]);
+        Assert.Null(cache.Find("oversized", cache.Generation));
+    }
+
+    [Fact]
+    public void PerCardReplayCapSurvivesRestartReservesSpaceForOtherCardsAndNeverEvictsLiveBarriers()
+    {
+        var cfg = Config("fairness", "authority");
+        cfg.Friends.Shared.MaxLiveProofsPerCard = 2;
+        cfg.Friends.Shared.MaxLiveProofs = 4;
+        var authority = new SharedFriendAuthority(Options.Create(cfg));
+        const string card = "aaaaaaaaaaaaaaaaaaaaaa", other = "bbbbbbbbbbbbbbbbbbbbbb";
+        authority.Execute(A, card, "v1.a.b.c.first.sig", s => s.Request(A, "A", B));
+        authority.Execute(A, card, "v1.a.b.c.second.sig", s => s.Block(A, B));
+        var saturated = Assert.Throws<SharedFriendsException>(() =>
+            authority.Execute(A, card, "v1.a.b.c.third.sig", s => s.Unblock(A, B)));
+        Assert.Equal("friends-card-proof-limit", saturated.Error);
+        Assert.Equal(503, saturated.Status);
+        Assert.Single((IReadOnlyList<uint>)authority.Read(A, card, "", s => s.BlockedIds(A)));
+        var restarted = new SharedFriendAuthority(Options.Create(cfg));
+        Assert.Equal("friends-card-proof-limit", Assert.Throws<SharedFriendsException>(() =>
+            restarted.Execute(A, card, "v1.a.b.c.another.sig", s => s.Unblock(A, B))).Error);
+        restarted.Execute(B, other, "v1.a.b.c.other-first.sig", s => s.Request(B, "B", A));
+        Assert.Equal("friends-proof-replayed", Assert.Throws<SharedFriendsException>(() =>
+            restarted.Execute(A, card, "v1.a.b.c.first.sig", s => s.Request(A, "A", B))).Error);
+        restarted.Execute(B, other, "v1.a.b.c.other-second.sig", s => s.Request(B, "B", A));
+        Assert.Equal("friends-proof-limit", Assert.Throws<SharedFriendsException>(() =>
+            restarted.Execute(B + 1, "cccccccccccccccccccccc", "v1.a.b.c.new-card.sig", s => s.Request(B + 1, "C", A))).Error);
+        Assert.Equal("friends-card-proof-limit", Assert.Throws<SharedFriendsException>(() =>
+            restarted.Execute(A, card, "v1.a.b.c.still-full.sig", s => s.Unblock(A, B))).Error);
+
+        var snapshot = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(cfg.Friends.Shared.StateFile))!;
+        foreach (var key in snapshot["proofs"]!.AsObject().Select(p => p.Key).ToArray())
+            snapshot["proofs"]![key] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 1;
+        File.WriteAllText(cfg.Friends.Shared.StateFile, snapshot.ToJsonString());
+        var expired = new SharedFriendAuthority(Options.Create(cfg));
+        expired.Execute(A, card, "v1.a.b.c.new-after-expiry.sig", s => s.Unblock(A, B));
+        Assert.Empty((IReadOnlyList<uint>)expired.Read(A, card, "", s => s.BlockedIds(A)));
+    }
+
+    [Fact]
+    public void SharedModeRequiresCardReplayLimitStrictlyBelowGlobalPool()
+    {
+        var cfg = Config("cap-validation", "gateway");
+        cfg.Friends.Shared.AuthorityUrl = "https://friends.example.invalid";
+        cfg.Friends.Shared.AuthorityKey = "tk1.synthetic";
+        Assert.True(SharedFriends.Valid(cfg));
+        cfg.Friends.Shared.MaxLiveProofsPerCard = cfg.Friends.Shared.MaxLiveProofs;
+        Assert.False(SharedFriends.Valid(cfg));
+        cfg.Friends.Shared.MaxLiveProofs = 2;
+        cfg.Friends.Shared.MaxLiveProofsPerCard = 1;
+        Assert.True(SharedFriends.Valid(cfg));
+        cfg.Friends.Shared.MaxLiveProofsPerCard = 0;
+        Assert.False(SharedFriends.Valid(cfg));
     }
 }

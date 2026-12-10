@@ -21,6 +21,8 @@ public sealed class TagKeyScopeFilter : IActionFilter
     private readonly int _skew;
     private readonly bool _zeroIdOutOfPrefixes;
     private readonly NonceCache _nonces;
+    private readonly bool _sharedAuthority;
+    private readonly bool _seededOnly;
 
     public TagKeyScopeFilter(TagKeyStore? keys = null, Microsoft.Extensions.Options.IOptions<ServerInfinite.Models.Config.CardServerConfig>? options = null,
         NonceCache? nonces = null)
@@ -32,6 +34,8 @@ public sealed class TagKeyScopeFilter : IActionFilter
         _skew = Math.Clamp(t?.PilotProofMaxSkewSeconds ?? 300, 30, 3600);
         _zeroIdOutOfPrefixes = t?.ZeroIdKeysStayOutOfServerPrefixes ?? false;
         _nonces = nonces ?? new NonceCache();
+        _sharedAuthority = options?.Value.Friends.Shared.Mode == "authority";
+        _seededOnly = options?.Value.Friends.Shared.RequireSeededIdentities ?? true;
     }
 
     /// <summary>Test aid.</summary>
@@ -63,6 +67,28 @@ public sealed class TagKeyScopeFilter : IActionFilter
         {
             string? bound = _proofMode == PilotProofMode.Off ? null : _keys.BindingOf(p);
             proofs.TryGetValue(p, out var proved);
+            if (_sharedAuthority)
+            {
+                try
+                {
+                    var authority = http.RequestServices.GetRequiredService<ServerInfinite.Common.Friends.SharedFriendAuthority>();
+                    // Seed ownership also protects against squatting via another /tag action before first friends use.
+                    if (_seededOnly || context.Controller is ServerInfinite.Controllers.FriendsController || authority.IsSeeded(p))
+                    {
+                        if (proved is null)
+                        {
+                            Refuse(context, "friends-proof-required", "This seeded pilot requires its card proof.", "proof-required");
+                            return;
+                        }
+                        authority.ValidateIdentity(p, proved);
+                    }
+                }
+                catch (ServerInfinite.Common.Friends.SharedFriendsException ex)
+                {
+                    Refuse(context, ex.Error, ex.Message, "pilot-claimed", ex.Status);
+                    return;
+                }
+            }
             if (bound is not null)
             {
                 if (proved is null)
