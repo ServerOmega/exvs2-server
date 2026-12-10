@@ -22,6 +22,7 @@ public sealed class TagKeyScopeFilter : IActionFilter
     private readonly bool _zeroIdOutOfPrefixes;
     private readonly NonceCache _nonces;
     private readonly bool _sharedAuthority;
+    private readonly bool _seededOnly;
 
     public TagKeyScopeFilter(TagKeyStore? keys = null, Microsoft.Extensions.Options.IOptions<ServerInfinite.Models.Config.CardServerConfig>? options = null,
         NonceCache? nonces = null)
@@ -34,6 +35,7 @@ public sealed class TagKeyScopeFilter : IActionFilter
         _zeroIdOutOfPrefixes = t?.ZeroIdKeysStayOutOfServerPrefixes ?? false;
         _nonces = nonces ?? new NonceCache();
         _sharedAuthority = options?.Value.Friends.Shared.Mode == "authority";
+        _seededOnly = options?.Value.Friends.Shared.RequireSeededIdentities ?? true;
     }
 
     /// <summary>Test aid.</summary>
@@ -71,7 +73,7 @@ public sealed class TagKeyScopeFilter : IActionFilter
                 {
                     var authority = http.RequestServices.GetRequiredService<ServerInfinite.Common.Friends.SharedFriendAuthority>();
                     // Seed ownership also protects against squatting via another /tag action before first friends use.
-                    if (context.Controller is ServerInfinite.Controllers.FriendsController || authority.IsSeeded(p))
+                    if (_seededOnly || context.Controller is ServerInfinite.Controllers.FriendsController || authority.IsSeeded(p))
                     {
                         if (proved is null)
                         {

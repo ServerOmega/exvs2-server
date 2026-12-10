@@ -456,6 +456,14 @@ public sealed class SharedFriendsTests : IAsyncLifetime
         new TagKeyScopeFilter(keys, Options.Create(cfg)).OnActionExecuting(attempt);
         Assert.Equal(409, Assert.IsType<ObjectResult>(attempt.Result).StatusCode);
         Assert.Null(keys.BindingOf(A));
+        var unseededProof = Sign(thief, B, otherRoute, new { pilotId = B });
+        http.Items[PilotProof.BodyHashItem] = PilotProof.BodyHash(unseededProof.Body);
+        http.Request.Headers[PilotProof.Header] = unseededProof.Proof;
+        var unknownAttempt = new ActionExecutingContext(actionContext, new List<IFilterMetadata>(),
+            new Dictionary<string, object?> { ["pilotId"] = B }, new object());
+        new TagKeyScopeFilter(keys, Options.Create(cfg)).OnActionExecuting(unknownAttempt);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(unknownAttempt.Result).StatusCode);
+        Assert.Null(keys.BindingOf(B));
         var missing = "/tag/friends/" + B;
         Assert.Equal("friends-identity-unseeded", await Error(
             await Send(authority, gateway.Key!, missing, Sign(thief, B, missing), false), HttpStatusCode.Forbidden));
@@ -583,5 +591,57 @@ public sealed class SharedFriendsTests : IAsyncLifetime
         Assert.Null(cache.Find("late-old-read", cache.Generation));
         cache.Store("oversized", cache.Generation, query, new byte[1025]);
         Assert.Null(cache.Find("oversized", cache.Generation));
+    }
+
+    [Fact]
+    public void PerCardReplayCapSurvivesRestartReservesSpaceForOtherCardsAndNeverEvictsLiveBarriers()
+    {
+        var cfg = Config("fairness", "authority");
+        cfg.Friends.Shared.MaxLiveProofsPerCard = 2;
+        cfg.Friends.Shared.MaxLiveProofs = 4;
+        var authority = new SharedFriendAuthority(Options.Create(cfg));
+        const string card = "aaaaaaaaaaaaaaaaaaaaaa", other = "bbbbbbbbbbbbbbbbbbbbbb";
+        authority.Execute(A, card, "v1.a.b.c.first.sig", s => s.Request(A, "A", B));
+        authority.Execute(A, card, "v1.a.b.c.second.sig", s => s.Block(A, B));
+        var saturated = Assert.Throws<SharedFriendsException>(() =>
+            authority.Execute(A, card, "v1.a.b.c.third.sig", s => s.Unblock(A, B)));
+        Assert.Equal("friends-card-proof-limit", saturated.Error);
+        Assert.Equal(503, saturated.Status);
+        Assert.Single((IReadOnlyList<uint>)authority.Read(A, card, "", s => s.BlockedIds(A)));
+        var restarted = new SharedFriendAuthority(Options.Create(cfg));
+        Assert.Equal("friends-card-proof-limit", Assert.Throws<SharedFriendsException>(() =>
+            restarted.Execute(A, card, "v1.a.b.c.another.sig", s => s.Unblock(A, B))).Error);
+        restarted.Execute(B, other, "v1.a.b.c.other-first.sig", s => s.Request(B, "B", A));
+        Assert.Equal("friends-proof-replayed", Assert.Throws<SharedFriendsException>(() =>
+            restarted.Execute(A, card, "v1.a.b.c.first.sig", s => s.Request(A, "A", B))).Error);
+        restarted.Execute(B, other, "v1.a.b.c.other-second.sig", s => s.Request(B, "B", A));
+        Assert.Equal("friends-proof-limit", Assert.Throws<SharedFriendsException>(() =>
+            restarted.Execute(B + 1, "cccccccccccccccccccccc", "v1.a.b.c.new-card.sig", s => s.Request(B + 1, "C", A))).Error);
+        Assert.Equal("friends-card-proof-limit", Assert.Throws<SharedFriendsException>(() =>
+            restarted.Execute(A, card, "v1.a.b.c.still-full.sig", s => s.Unblock(A, B))).Error);
+
+        var snapshot = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(cfg.Friends.Shared.StateFile))!;
+        foreach (var key in snapshot["proofs"]!.AsObject().Select(p => p.Key).ToArray())
+            snapshot["proofs"]![key] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 1;
+        File.WriteAllText(cfg.Friends.Shared.StateFile, snapshot.ToJsonString());
+        var expired = new SharedFriendAuthority(Options.Create(cfg));
+        expired.Execute(A, card, "v1.a.b.c.new-after-expiry.sig", s => s.Unblock(A, B));
+        Assert.Empty((IReadOnlyList<uint>)expired.Read(A, card, "", s => s.BlockedIds(A)));
+    }
+
+    [Fact]
+    public void SharedModeRequiresCardReplayLimitStrictlyBelowGlobalPool()
+    {
+        var cfg = Config("cap-validation", "gateway");
+        cfg.Friends.Shared.AuthorityUrl = "https://friends.example.invalid";
+        cfg.Friends.Shared.AuthorityKey = "tk1.synthetic";
+        Assert.True(SharedFriends.Valid(cfg));
+        cfg.Friends.Shared.MaxLiveProofsPerCard = cfg.Friends.Shared.MaxLiveProofs;
+        Assert.False(SharedFriends.Valid(cfg));
+        cfg.Friends.Shared.MaxLiveProofs = 2;
+        cfg.Friends.Shared.MaxLiveProofsPerCard = 1;
+        Assert.True(SharedFriends.Valid(cfg));
+        cfg.Friends.Shared.MaxLiveProofsPerCard = 0;
+        Assert.False(SharedFriends.Valid(cfg));
     }
 }
