@@ -72,6 +72,8 @@ public sealed class CrossProposal
     public HashSet<string> NoShowTickets = new();
     /// <summary>[2026-12-10 relay support] "ticket/seat": the no-show seats (index among that ticket's clients) whose hook has no relay support.</summary>
     public HashSet<string> NoRelaySeats = new();
+    /// <summary>[2026-12-10 team partner] "ticket/seat": the no-show seats (index among that ticket's clients), so a team's leader is not struck for its partner.</summary>
+    public HashSet<string> NoShowSeats = new();
 }
 
 public enum ReserveAnswer { Ack, Gone, Matched, Reserved }
@@ -315,7 +317,7 @@ public sealed partial class Matchmaker
 
     private bool FedEligibleLocal(Unit u, double now) =>
         u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
-        !IsQuarantinedUnit(u, now) && !Lagging(u, now) && u.Clients.All(Unit.IsHuman) &&
+        !IsQuarantinedUnit(u, now) && !Lagging(u, now) && !TeamCrossHeld(u, now) && u.Clients.All(Unit.IsHuman) &&
         (FedRoomUnit(u, now) || FedInStoreUnit(u) ||
          ((IsSplitHomeTeam(u) || now - u.Created >= CrossAfterSeconds) &&
           !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&
@@ -848,14 +850,14 @@ public sealed partial class Matchmaker
     /// even if our cab fetched the room.</param>
     /// <param name="noShow">this ticket's seat is the one that never showed up.</param>
     public void AbortTicket(string ticketId, string offerId, string hostId, double now, bool roomDead = false, bool noShow = false,
-        IReadOnlyCollection<int>? noRelaySeats = null)
+        IReadOnlyCollection<int>? noRelaySeats = null, IReadOnlyCollection<int>? noShowSeats = null)
     {
         lock (_gate)
         {
             if (_homeCommits.TryGetValue((offerId, ticketId), out var c))
             {
                 var u2 = _exported.TryGetValue(c.Ticket, out var x) ? x : null;
-                if (roomDead && u2 != null && HomeRoomDead(u2, c.Room, noShow, now, noRelaySeats))
+                if (roomDead && u2 != null && HomeRoomDead(u2, c.Room, noShow, now, noRelaySeats, noShowSeats))
                 {
                     _homeCommits.Remove((offerId, ticketId));
                     TryMatch(now);

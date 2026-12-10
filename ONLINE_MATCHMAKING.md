@@ -1426,3 +1426,11 @@ CrossWorldTeamRooms stays off, paired teams never get CPU fill).
 - **Presence reply** (`POST /tag/presence`, both return paths): optional `teamUp: { state }` (`partner_not_searching`,
   `partner_in_team_up`, `partner_other_mode`, `paired`) while the card's unit is a team-up pair, and
   `updateNeeded: { reason: "relay_unsupported" }`. Words only; older Clients ignore both.
+- **Team partners judged on their own seat:** a team partner never polls or fetches, so the relay rule judges it by its own registration:
+  when the leader's seat and at least one other seat registered and the partner's seat did not, the room is dropped as a no-show and only
+  the partner's seat is struck (the leader is not). The host names the seat in the room-abort message (extra field `noshowseats`, a list
+  of `ticket/seat`); an older host sends none and all humans of the ticket are struck as before. The relay rule's time is `NoShowRelaySeconds`.
+- **Paired teams are not bounced between servers** (`TeamCrossHoldSeconds`, default 30 in config, 0 = off): a team of two or more humans
+  whose room was dropped as a no-show, or whose room failed (left within `RoomFailSeconds`), is kept off other servers for that long. The
+  memory is per cab (serial + public address) on the team's home server. It stops exporting, hosting and reserving the team in cross-server
+  rooms only. The team still matches on its own server at once and keeps searching, so nobody waits longer. Log line: `TEAM-HOLD`.

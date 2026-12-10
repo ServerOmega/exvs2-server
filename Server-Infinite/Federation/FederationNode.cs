@@ -803,11 +803,14 @@ public sealed class FederationNode
         var dead = o["dead"] is JsonValue dv && dv.TryGetValue<long>(out var dl) && dl > 0 ? (uint)dl : 0u;
         var noShow = (o["noshow"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToHashSet() ?? new HashSet<string>();
         // [2026-12-10 relay support] "norelay" = "ticket/seat" strings: the no-show seats whose hook has no relay support (older hosts never send it)
+        // [2026-12-10 team partner] "noshowseats" = "ticket/seat" strings: the seats that did not show up (older hosts never send it)
+        var noShowSeats = (o["noshowseats"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToList() ?? new List<string>();
         var noRelay = (o["norelay"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToList() ?? new List<string>();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
         {
             var seats = noRelay.Where(x => x.StartsWith(t + "/", StringComparison.Ordinal)).Select(x => int.TryParse(x[(t.Length + 1)..], out var i) ? i : -1).Where(i => i >= 0).Take(4).ToList();
-            _mm.AbortTicket(t, offer, p.ServerId, _clock(), roomDead: dead != 0, noShow: noShow.Contains(t), noRelaySeats: seats);
+            var named = noShowSeats.Where(x => x.StartsWith(t + "/", StringComparison.Ordinal)).Select(x => int.TryParse(x[(t.Length + 1)..], out var i) ? i : -1).Where(i => i >= 0).Take(4).ToList();
+            _mm.AbortTicket(t, offer, p.ServerId, _clock(), roomDead: dead != 0, noShow: noShow.Contains(t), noRelaySeats: seats, noShowSeats: named);
         }
         _resolveTries.TryRemove(offer, out _);
         p.Aborts++;
@@ -1357,6 +1360,8 @@ public sealed class FederationNode
                 body["noshow"] = new JsonArray(kv.Value.Where(pr.NoShowTickets.Contains).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
                 var nr = pr.NoRelaySeats.Where(x => kv.Value.Any(t => x.StartsWith(t + "/", StringComparison.Ordinal))).ToList();
                 if (nr.Count > 0) body["norelay"] = new JsonArray(nr.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+                var ns = pr.NoShowSeats.Where(x => kv.Value.Any(t => x.StartsWith(t + "/", StringComparison.Ordinal))).ToList();
+                if (ns.Count > 0) body["noshowseats"] = new JsonArray(ns.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
             }
             for (var i = 0; i < 3; i++)
             {

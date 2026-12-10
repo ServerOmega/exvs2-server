@@ -64,6 +64,14 @@ public sealed partial class Matchmaker
         if (units.Any(u => u.CustomRoomId > 0)) { tr.NoShowDone = true; return; }
         int SlotOf(Client c) { for (var i = 0; i < room.Clients.Count; i++) if (ReferenceEquals(room.Clients[i].Client, c)) return i; return -1; }
         bool Reg(int slot) => mask is uint m && slot >= 0 && (m & (1u << slot)) != 0;
+        // [2026-12-10 team partner] the room seat of the leader of the team this seat belongs to (-1 = the seat is no team partner).
+        // A team partner never polls or fetches here (only its leader does), so its own relay registration is the only per-seat sign.
+        int LeaderSlotOf(Client c)
+        {
+            var tu = units.FirstOrDefault(x => x.Clients.Any(y => ReferenceEquals(y, c))) ?? prop?.Remote.FirstOrDefault(x => x.Clients.Any(y => ReferenceEquals(y, c)));
+            if (tu == null || tu.Clients.Count < 2 || ReferenceEquals(tu.Clients[0], c)) return -1;
+            return SlotOf(tu.Clients[0]);
+        }
         // [2026-12-10 relay support] the seats that registered speak the relay: never "no relay support" (also clears an old mark)
         if (mask != null && RelayUnsupportedRememberSeconds > 0)
             for (var i = 0; i < room.Clients.Count; i++)
@@ -95,6 +103,7 @@ public sealed partial class Matchmaker
         // ---- relay rule ----
         var absentRemote = new List<Client>();
         var noRelay = new List<Client>();   // [2026-12-10 relay support] absent because its hook has no relay support
+        var partnerNoShow = false;           // [2026-12-10 team partner] a team partner whose leader's seat registered but its own did not
         if (absentUnits.Count == 0 && hub != null && mask != null && NoShowRelaySeconds > 0 &&
             age >= NoShowRelaySeconds && age <= NoShowRelaySeconds + NoShowJudgeWindowSeconds)
         {
@@ -106,12 +115,11 @@ public sealed partial class Matchmaker
                 var key = RelayCabKey(tr, c);
                 var used = hub.HasEverRegistered(c.NodeId) || (key != null && _relayCapable.Contains(key));
                 if (used) { if (others < 2) continue; }
-                else
-                {
-                    // a hook that never used the relay is judged only when every other seat registered: then it is the one without relay support
-                    if (RelayUnsupportedRememberSeconds <= 0 || key == null || others < seats.Count - 1) continue;
-                    noRelay.Add(c);
-                }
+                else if (RelayUnsupportedRememberSeconds > 0 && key != null && others >= seats.Count - 1)
+                    noRelay.Add(c);   // a hook that never used the relay, while every other seat registered: it has no relay support
+                else if (LeaderSlotOf(c) is var ls && ls >= 0 && Reg(ls) && others >= 2)
+                    partnerNoShow = true;   // a team partner is judged on its own seat: its leader's seat registered and it did not
+                else continue;
                 if (room.IsForeign(c)) absentRemote.Add(c);
                 else if (units.FirstOrDefault(u => u.Humans.Any(h => ReferenceEquals(h, c))) is { } u && !absentUnits.Contains(u)) absentUnits.Add(u);
                 absentNodes.Add(c.NodeId);
@@ -119,6 +127,8 @@ public sealed partial class Matchmaker
             if (absentNodes.Count > 0)
                 why = noRelay.Count > 0
                     ? $"never reached the relay {age:0.#}s after the room was made (its hook has no relay support as far as this server can tell; every other seat did)"
+                    : partnerNoShow
+                    ? $"a team partner's seat never reached the relay {age:0.#}s after the room was made (its leader's seat and {mask.Value.ToString("b4").Count(ch => ch == '1')} seats in all did)"
                     : $"never reached the relay {age:0.#}s after the room was made (its hook has used the relay before; {mask.Value.ToString("b4").Count(ch => ch == '1')} other seats did)";
         }
         if (absentNodes.Count == 0) { if (age > Math.Max(NoShowSeatSeconds, NoShowRelaySeconds)) tr.NoShowDone = true; return; }
@@ -147,6 +157,9 @@ public sealed partial class Matchmaker
             prop.NoRelaySeats = noRelay == null ? new HashSet<string>()
                 : prop.Remote.Where(u => u.Remote != null).SelectMany(u => u.Clients.Select((c, i) => (u, c, i)))
                     .Where(x => noRelay.Contains(x.c)).Select(x => $"{x.u.Remote!.TicketId}/{x.i}").ToHashSet();
+            // [2026-12-10 team partner] which seat of a ticket (index among the ticket's clients) did not show up: its home strikes that seat only
+            prop.NoShowSeats = prop.Remote.Where(u => u.Remote != null).SelectMany(u => u.Clients.Select((c, i) => (u, c, i)))
+                .Where(x => absentRemote.Contains(x.c)).Select(x => $"{x.u.Remote!.TicketId}/{x.i}").ToHashSet();
             _yieldAborts.Enqueue(prop);
         }
         if (noRelay != null)
@@ -169,6 +182,8 @@ public sealed partial class Matchmaker
             if (room.IsForeign(c)) NoteRemoteNoShow(tr, c, now);
             else NoteNoShowStrike(c, roomId, tr.WorldName, now);
         }
+        // [2026-12-10 team hold] a paired team whose seat did not show up is not sent to other servers for a short time (it still matches here)
+        foreach (var tu in absentUnits) NoteTeamFail(tu, now, $"its seat never showed up in room {roomId}");
         ForgetDeadRoomState(room);
         foreach (var u in units)
         {
@@ -249,14 +264,23 @@ public sealed partial class Matchmaker
 
     /// <summary>Home side of a cross-server room, from the host's abort message that names the room dead: release this server's
     /// seat (the no-show seat searches again held back, the others go first). False when there is nothing of ours to release.</summary>
-    private bool HomeRoomDead(Unit? u, Room room, bool noShow, double now, IReadOnlyCollection<int>? noRelaySeats = null)
+    private bool HomeRoomDead(Unit? u, Room room, bool noShow, double now, IReadOnlyCollection<int>? noRelaySeats = null,
+        IReadOnlyCollection<int>? noShowSeats = null)
     {
         if (u == null || u.Room == null || u.Room.RoomId != room.RoomId) return false;
         NoShowRoomCount++;
         Log?.Invoke($"NO-SHOW room={room.RoomId} (home): the host dropped the room{(noShow ? "; this seat is the one that did not show up" : "")}");
         ForgetDeadRoomState(room);
         // [2026-12-10] our cab was the one that did not show up: a failed room for it here too (held after repeated no-shows)
-        if (noShow) foreach (var c in u.Humans) NoteNoShowStrike(c, room.RoomId, u.WorldName, now);
+        // [2026-12-10 team partner] the host names the seat(s) of this ticket that did not show up: only those cabs are struck (a team's
+        // leader that showed up is not blamed); an older host names none, then every human of the ticket is struck as before
+        if (noShow)
+        {
+            var named = noShowSeats?.Where(i => i >= 0 && i < u.Clients.Count && Unit.IsHuman(u.Clients[i])).ToList();
+            if (named is { Count: > 0 }) foreach (var i in named) NoteNoShowStrike(u.Clients[i], room.RoomId, u.WorldName, now);
+            else foreach (var c in u.Humans) NoteNoShowStrike(c, room.RoomId, u.WorldName, now);
+            NoteTeamFail(u, now, $"its seat never showed up in room {room.RoomId}");   // [2026-12-10 team hold]
+        }
         // [2026-12-10 relay support] the host says this seat's hook has no relay support: its Client is told (only that seat's card)
         if (noShow && noRelaySeats != null)
             foreach (var i in noRelaySeats)

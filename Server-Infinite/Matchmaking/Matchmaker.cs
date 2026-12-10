@@ -2249,7 +2249,11 @@ public sealed partial class Matchmaker
             if (_reentryByNode.TryGetValue(n, out var re) && re.Room == last.Room) continue;
             _reentryByNode[n] = (last.Room, now);
             _roomFirstReentry.TryAdd(last.Room, now);
+            _rooms.TryGetValue(last.Room, out var failTrack);
             RoomEnd(last.Room, n, now, $"reentry {t.WorldName} apply={t.ApplyId}{(t.IsTeam ? $" team=[{string.Join(",", t.NodeIds)}]" : "")}");
+            // [2026-12-10 team hold] a paired team that left a room that failed (re-entries within RoomFailSeconds) is not sent to other servers for a short time
+            if (failTrack != null && t.IsTeam && RoomFailSeconds > 0 && failTrack.ShortEnds >= 2 && now - failTrack.Room.At <= RoomFailSeconds)
+                NoteTeamFail(t, now, $"room {last.Room} failed");
         }
         if (_reentryByNode.Count > LastRoomMax)
             foreach (var k in _reentryByNode.OrderBy(kv => kv.Value.At).Take(_reentryByNode.Count - LastRoomMax).Select(kv => kv.Key).ToList())

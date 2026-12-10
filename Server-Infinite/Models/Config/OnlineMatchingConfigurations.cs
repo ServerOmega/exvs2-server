@@ -314,6 +314,10 @@ public class OnlineMatchingConfigurations
     /// strike, it is kept out of cross-server rooms and rooms with a relay-first pair for this many seconds, and its Client is told
     /// (presence reply <c>updateNeeded</c>). It ends when the hook registers at a relay or its hook build changes. 0 = off.</summary>
     public double RelayUnsupportedRememberSeconds { get; set; } = 900;
+    /// <summary>[2026-12-10 team hold] A paired team whose room did not start (its seat never showed up, or the room failed) is not sent
+    /// to other servers for this many seconds. It still matches on its own server at once and keeps searching: no CPU fill, no long wait.
+    /// The memory is per cab (serial + public address). 0 = off.</summary>
+    public double TeamCrossHoldSeconds { get; set; } = 30;
     /// <summary>[2026-12-07] Log one ROOM-FAIL line per failed room with each local cab's game port, the STUN-observed port and
     /// the Client's router port mapping (state words and port numbers only; no IPs). Logging only.</summary>
     public bool LogRoomFailNet { get; set; } = true;

@@ -507,6 +507,7 @@ try
             NoShowSeatSeconds = mm.NoShowSeatSeconds,                 // [2026-12-10 no-show seat]
             NoShowRelaySeconds = mm.NoShowRelaySeconds,
             RelayUnsupportedRememberSeconds = mm.RelayUnsupportedRememberSeconds,   // [2026-12-10 relay support]
+            TeamCrossHoldSeconds = mm.TeamCrossHoldSeconds,                         // [2026-12-10 team hold]
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*
