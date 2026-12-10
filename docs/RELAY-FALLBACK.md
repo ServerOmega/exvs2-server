@@ -41,6 +41,19 @@ Old servers (no `/tag/relay`), old Clients and old hooks all mean direct play.
 | `ProbePort` | `28094` | Second UDP port (never answers) where cabs send one probe so the relay sees whether their router changes ports. Open it for UDP too. 0 = none (punches without port guessing). |
 | `PunchSprayPorts` | `16` | Predicted ports a cab tries for a peer whose router changes ports (0-32). |
 | `PunchDelayMs` | `150` | Both cabs punch this long after the relay's go. |
+| `Ipv6Signal` | `true` | Pass IPv6 candidates between the cabs of a room whose hooks have `Ipv6Direct=1` (others are not affected). The server needs no IPv6 address. |
+
+## IPv6 direct (hook `Ipv6Direct=1`)
+
+A cab with a usable global IPv6 address (not Teredo or 6to4) opens a second, IPv6 socket in the game process on the
+same port number and adds that address to its HELLO / KEEPALIVE (flags bit 1, 16-byte address, port, and a mask of
+the V6_GO messages it already holds). When two cabs of a room both have one, the relay sends each a V6_GO (type 13)
+with the other's IPv6 address, a shared start and a pair key (hidden the same way as in PUNCH_GO). Both cabs then
+send signed checks to each other over IPv6; once a check is answered, the game's datagrams for that player go over
+IPv6, still shown to the game as coming from the IPv4 address it dials. If IPv6 goes quiet, the pair falls back to
+IPv4 direct, hole punch or relay exactly as before. No ports need opening (both sides send first, which opens home
+firewalls), and the game itself keeps using IPv4. The relay never logs addresses; the session end line counts
+`v6seats` and `v6pairs`.
 
 ## Hole punch (hook `HolePunch=1`)
 

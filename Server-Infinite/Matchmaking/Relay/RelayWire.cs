@@ -27,6 +27,17 @@ public static class RelayWire
     /// cannot hear (seat to relay only, signed with its own key). Payload: u32 dead seat mask | u8 reason. The relay answers
     /// with a DEAD back (u32 mask it took) so the hook stops repeating it.</summary>
     public const int Dead = 12, DeadLength = 5;
+
+    /// <summary>[2026-12-10 IPv6 direct] A cab whose hook has Ipv6Direct=1 and a usable global IPv6 address adds it to its
+    /// HELLO / KEEPALIVE payload: u8 flags (bit 0 = can punch, bit 1 = IPv6 candidate follows) | 16-byte IPv6 address |
+    /// u16 port | u32 mask of the seats whose V6_GO it already holds (Hello6Length bytes in all). Older hooks send 0 or
+    /// 1 byte and older relays read only the first byte, so either side can be older.</summary>
+    public const int FlagCanPunch = 1, FlagHasV6 = 2, Hello6Length = 23;
+    /// <summary>V6_GO (relay to cab, signed with the receiver's key): both seats of a pair have an IPv6 candidate, so they
+    /// check the IPv6 path to each other at the same moment. Payload: peer slot | flags (0) | u16 delay ms |
+    /// 16-byte peer IPv6 address | u16 peer port | u32 go id | 16-byte pair key XOR pad (same pad as PUNCH_GO).
+    /// The cabs then send the existing signed PUNCH / PUNCH_ACK to each other over IPv6 with that pair key.</summary>
+    public const int V6Go = 13, V6GoLength = 42;
     /// <summary>DEAD reasons (the hook's RL_DEAD_*): relayed but silent, went silent, dropped by the relay, test silence.</summary>
     public const int DeadRelaySilent = 1, DeadWentSilent = 2, DeadRelayDropped = 3, DeadTest = 9;
     public static string DeadReasonText(int r) => r switch

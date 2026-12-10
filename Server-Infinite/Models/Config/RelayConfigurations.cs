@@ -38,6 +38,10 @@ public class RelayConfigurations
     public int PunchSprayPorts { get; set; } = 16;
     /// <summary>Both cabs punch this long after the relay's go (ms), so the go reaches both first.</summary>
     public int PunchDelayMs { get; set; } = 150;
+    /// <summary>[2026-12-10] Hand IPv6 candidates between cabs of a room whose hooks have Ipv6Direct=1 (over the relay's
+    /// own control channel; the server itself needs no IPv6). When both cabs of a pair have working IPv6 they carry the
+    /// game straight to each other over it; otherwise nothing changes. Cabs without it are not affected.</summary>
+    public bool Ipv6Signal { get; set; } = true;
     /// <summary>One line per relay session when it ends (seats and counts only).</summary>
     public bool LogSessions { get; set; } = true;
 }

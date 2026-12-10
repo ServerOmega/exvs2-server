@@ -64,6 +64,7 @@ public sealed class RelayService : BackgroundService
             PredictFirst = r.RelayFirstPrediction, Log = r.LogSessions ? log : null,
             PunchEnabled = r.HolePunch, ProbePort = r.HolePunch && r.ProbePort is > 0 and < 65536 && r.ProbePort != r.Port ? r.ProbePort : 0,
             SprayPorts = Math.Clamp(r.PunchSprayPorts, 0, 32), PunchDelayMs = Math.Clamp(r.PunchDelayMs, 50, 600),
+            Ipv6Signal = r.Ipv6Signal,
         };
     }
 

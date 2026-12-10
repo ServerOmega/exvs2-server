@@ -51,6 +51,8 @@ public sealed class RelayHub
     /// <summary>Punch tries per pair per room, and the least time between two.</summary>
     public const int MaxPunchesPerPair = 2;
     public const double PunchEverySeconds = 3;
+    /// <summary>[2026-12-10] Relay.Ipv6Signal: pass IPv6 candidates between the cabs of a room (V6_GO).</summary>
+    public bool Ipv6Signal { get; init; } = true;
     public Action<string>? Log { get; init; }
     /// <summary>[2026-12-09 fast room fail] A seat of a hosted room reported seats it cannot hear (new reports only). Called
     /// outside the relay lock, on the relay thread.</summary>
@@ -83,6 +85,10 @@ public sealed class RelayHub
         public long ThrottledAtLastLog;
         public bool CanPunch;
         public IPEndPoint? ProbeEp;
+        /// <summary>[IPv6 direct] the seat's IPv6 candidate (16 bytes + port; null = none) and the seats whose V6_GO it holds.</summary>
+        public byte[]? V6;
+        public ushort V6Port;
+        public uint V6Have;
     }
 
     private sealed class Room
@@ -103,6 +109,9 @@ public sealed class RelayHub
         public uint Registered;
         public Dictionary<(int, int), (double At, int Count)> PunchTries = new();
         public int Punches;
+        /// <summary>[IPv6 direct] seats that ever sent a candidate, and pairs that got a V6_GO.</summary>
+        public uint V6Seats;
+        public HashSet<(int A, int B)> V6Pairs = new();
         /// <summary>[fast room fail] dead seat -> mask of the seats that reported it.</summary>
         public uint[] DeadBy = new uint[RelayWire.MaxSlots];
     }
@@ -372,7 +381,7 @@ public sealed class RelayHub
             var reg = System.Numerics.BitOperations.PopCount(r.Registered);
             var drops = r.Legs.Select((l, i) => (l, i)).Where(x => x.l.Drops > 0).Select(x => $"{x.i}:{x.l.Drops}");
             var thr = r.Legs.Sum(l => l.Throttled);
-            Log($"RELAY end room={r.RoomId} seats={r.Members.Length} registered={reg} relayed pairs={r.RelayedPairs.Count} forwarded={fwd} punches={r.Punches} dropped={r.Legs.Sum(l => l.Drops)} throttled={thr}" +
+            Log($"RELAY end room={r.RoomId} seats={r.Members.Length} registered={reg} relayed pairs={r.RelayedPairs.Count} forwarded={fwd} punches={r.Punches} v6seats={System.Numerics.BitOperations.PopCount(r.V6Seats)} v6pairs={r.V6Pairs.Count} dropped={r.Legs.Sum(l => l.Drops)} throttled={thr}" +
                 (r.Legs.Any(l => l.Drops > 0) ? $" dropped-by-seat={string.Join(',', drops)}" : ""));
         }
     }
@@ -413,6 +422,7 @@ public sealed class RelayHub
                     BinaryPrimitives.WriteUInt32BigEndian(ans[7..], PunchEnabled ? PunchMask(r) : 0);
                     outQ.Add((RelayWire.Build(h.Type == RelayWire.Hello ? RelayWire.HelloAck : RelayWire.KeepAlive, RelayWire.CtrlSlot, h.Src,
                         r.Session, ++leg.TxSeq, ans, kSrc), from));
+                    if (Ipv6Signal) V6Exchange(r, h.Src, d.Slice(RelayWire.Header, h.PayloadLength), outQ);
                     break;
                 case RelayWire.PunchReq:
                     leg.Ep = from;
@@ -463,7 +473,7 @@ public sealed class RelayHub
                     dead = new RelayDeadReport(r.RoomId, h.Src, fresh, reason);
                     break;
                 case RelayWire.Bye:
-                    if (leg.Ep != null && leg.Ep.Equals(from)) { leg.Ep = null; r.Registered &= ~(1u << h.Src); }
+                    if (leg.Ep != null && leg.Ep.Equals(from)) { leg.Ep = null; leg.V6 = null; leg.V6Have = 0; r.Registered &= ~(1u << h.Src); }
                     break;
                 default:
                     Dropped++; leg.Drops++;
@@ -473,6 +483,66 @@ public sealed class RelayHub
         if (dead != null && DeadSeats is { } cb)
             try { cb(dead); } catch (Exception) { }
         return outQ;
+    }
+
+    /// <summary>[2026-12-10 IPv6 direct] Global unicast (2000::/3), not Teredo (2001::/32), 6to4 (2002::/16) or the
+    /// documentation prefix (2001:db8::/32). Only such addresses are passed between cabs.</summary>
+    public static bool IsGlobalV6(ReadOnlySpan<byte> a)
+    {
+        if (a.Length != 16 || (a[0] & 0xE0) != 0x20) return false;
+        if (a[0] == 0x20 && a[1] == 0x01 && a[2] == 0x00 && a[3] == 0x00) return false;   // Teredo
+        if (a[0] == 0x20 && a[1] == 0x02) return false;                                    // 6to4
+        if (a[0] == 0x20 && a[1] == 0x01 && a[2] == 0x0d && a[3] == 0xb8) return false;   // documentation
+        return true;
+    }
+
+    /// <summary>[IPv6 direct] A registration from seat <paramref name="src"/> (payload <paramref name="p"/>): record its
+    /// candidate; send it a V6_GO for every other seat with a candidate that it does not hold yet, and when its candidate
+    /// is new or changed, send every such seat a V6_GO about it, so both cabs of a pair start at about the same time.
+    /// Addresses are never logged.</summary>
+    private void V6Exchange(Room r, int src, ReadOnlySpan<byte> p, List<(byte[], IPEndPoint)> outQ)
+    {
+        var leg = r.Legs[src];
+        if (p.Length < RelayWire.Hello6Length || (p[0] & RelayWire.FlagHasV6) == 0 || !IsGlobalV6(p.Slice(1, 16)) ||
+            BinaryPrimitives.ReadUInt16BigEndian(p[17..]) == 0)
+        {
+            leg.V6 = null; leg.V6Port = 0; leg.V6Have = 0;   // an older hook, Ipv6Direct=0, or no usable IPv6 now
+            return;
+        }
+        var addr = p.Slice(1, 16).ToArray();
+        var port = BinaryPrimitives.ReadUInt16BigEndian(p[17..]);
+        var changed = leg.V6 is null || !leg.V6.AsSpan().SequenceEqual(addr) || leg.V6Port != port;
+        leg.V6 = addr; leg.V6Port = port;
+        leg.V6Have = BinaryPrimitives.ReadUInt32BigEndian(p[19..]);
+        r.V6Seats |= 1u << src;
+        for (var o = 0; o < RelayWire.MaxSlots; o++)
+        {
+            if (o == src || r.Legs[o] is not { V6: not null, Ep: not null } ol || r.Keys[o] is not { } kO || r.Keys[src] is not { } kS) continue;
+            if (changed || (leg.V6Have & (1u << o)) == 0) outQ.Add((V6GoFor(r, src, o, kS), leg.Ep!));
+            if (changed) outQ.Add((V6GoFor(r, o, src, kO), ol.Ep!));
+            r.V6Pairs.Add((Math.Min(src, o), Math.Max(src, o)));
+        }
+    }
+
+    /// <summary>[IPv6 direct] V6_GO for seat <paramref name="to"/> about seat <paramref name="peer"/>. The go id and pair key
+    /// depend only on the session and the pair, so a repeated V6_GO is the same check, not a new one.</summary>
+    private byte[] V6GoFor(Room r, int to, int peer, byte[] kTo)
+    {
+        int a = Math.Min(to, peer), b = Math.Max(to, peer);
+        var mat = HMACSHA256.HashData(_secret, Encoding.ASCII.GetBytes($"exvs2-v6-v1|{r.Session:x16}|{a}|{b}"));
+        var goId = BinaryPrimitives.ReadUInt32BigEndian(mat.AsSpan(16)) | 1;
+        var pl = r.Legs[peer];
+        var p = new byte[RelayWire.V6GoLength];
+        p[0] = (byte)peer;
+        BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(2), (ushort)PunchDelayMs);
+        pl.V6!.CopyTo(p.AsSpan(4));
+        BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(20), pl.V6Port);
+        BinaryPrimitives.WriteUInt32BigEndian(p.AsSpan(22), goId);
+        var d = RelayWire.Build(RelayWire.V6Go, RelayWire.CtrlSlot, to, r.Session, ++r.Legs[to].TxSeq, p, kTo);
+        var pad = RelayWire.GoPad(kTo, d);
+        for (var i = 0; i < 16; i++) d[RelayWire.Header + 26 + i] = (byte)(mat[i] ^ pad[i]);
+        RelayWire.Sign(d, kTo);
+        return d;
     }
 
     private static uint PunchMask(Room r)
