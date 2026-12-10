@@ -284,6 +284,12 @@ public class OnlineMatchingConfigurations
     /// rooms whose cabs searched again 1-2 times usually still played and every room with 4 failed; of the rooms with 3, 1
     /// played and 3 failed. The user chose 3 on Dec 8. 0 = off.</summary>
     public int CrossRoomReleaseReentries { get; set; } = 3;
+    /// <summary>[2026-12-10 cross-server rooms] Count a failed room for the repeat-failure bench, the remote bench and the failed
+    /// cross-server rematch cooldown even when its traffic went through the relay (the blame rules are unchanged: only the clear
+    /// common factor of several failed rooms is held). Off = the Dec 9 behavior, where a relayed seat's quick re-entry was not
+    /// counted at all; with the relay on for every room that turned the bench and the cooldown off on servers that host
+    /// cross-server rooms.</summary>
+    public bool BenchCountsRelayedRooms { get; set; } = true;
     /// <summary>[2026-12-09 fast room fail] A solo cab that fetched a loading local 4-human room and then searches again is not
     /// handed that room again: the room is let go and the cab searches normally. Team re-entries keep the room.</summary>
     public bool ReleaseRoomOnReentry { get; set; } = true;

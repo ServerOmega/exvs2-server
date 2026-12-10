@@ -500,6 +500,7 @@ try
             LogRoomFailNet = mm.LogRoomFailNet,
             BenchRemoteCabs = mm.BenchRemoteCabs,                     // [2026-12-08 remote bench]
             CrossRoomReleaseReentries = mm.CrossRoomReleaseReentries, // [2026-12-08 dead-room release]
+            BenchCountsRelayedRooms = mm.BenchCountsRelayedRooms,     // [2026-12-10 cross-server rooms]
             ReleaseRoomOnReentry = mm.ReleaseRoomOnReentry,           // [2026-12-09 fast room fail]
             DeadSeatReports = mm.DeadSeatReports,
             DeadSeatBenchReporters = mm.DeadSeatBenchReporters,

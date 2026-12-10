@@ -957,6 +957,9 @@ public sealed partial class Matchmaker
         public bool DeadNoted;
         /// <summary>[2026-12-10 no-show seat] The room was judged (dropped for an absent seat, or all seats showed up).</summary>
         public bool NoShowDone;
+        /// <summary>[2026-12-10 cross-server rooms] Host side: this room's only local cab had its run counted (judged against the
+        /// other servers' cabs).</summary>
+        public bool LoneCounted;
     }
     private readonly Dictionary<uint, RoomTrack> _rooms = new();
     /// <summary>Room ids that have been returned by at least one CheckMatching (independent of RoomEndLog).</summary>
@@ -2749,7 +2752,7 @@ public sealed partial class Matchmaker
         if (RoomIsTornDown(cur.Room) || !FourHumanStillLoading(cur.Room, now)) return false;
         var room = cur.Room;
         if (ReleaseOnReentry(room, incoming, e.Myclient.NodeId, now)) return false;   // [2026-12-09 fast room fail]
-        if (CrossRoomGivenUp(room, e.Myclient.NodeId, now)) return false;
+        if (CrossRoomGivenUp(room, cur, e.Myclient.NodeId, now)) return false;
         cur.LastSeen = now;
         if (cur.SeenByNode != null) cur.SeenByNode[e.Myclient.NodeId] = now;
         var prev = cur.ApplyId;
@@ -2790,12 +2793,17 @@ public sealed partial class Matchmaker
     /// rooms with 1-2 tries, 1 of 4 with 3), every room with 4 failed, and those held everyone about 34 s.</summary>
     public int CrossRoomReleaseReentries { get; set; }
 
-    /// <summary>Count this refused search; true when every local cab of this cross-server room has now given up on it.</summary>
-    private bool CrossRoomGivenUp(Room room, uint node, double now)
+    /// <summary>Count this refused search; true when every local cab of this cross-server room has now given up on it.
+    /// [2026-12-10 cross-server rooms] A search counts for every cab of the unit that sent it: a class team is searched for by
+    /// its leader only and the partner cab never polls, so counting nodes one by one never let a room with a local team go
+    /// (Dec 10: one cross-server room was let go by one home at +24 s, while the host kept its team and its solo until +42 s and
+    /// +65 s, although both had searched again four times).</summary>
+    private bool CrossRoomGivenUp(Room room, Unit unit, uint node, double now)
     {
         if (room.FedOffer == null || CrossRoomReleaseReentries <= 0 || !_rooms.TryGetValue(room.RoomId, out var tr)) return false;
         if (tr.Released) return true;
-        tr.HeldReentries[node] = tr.HeldReentries.GetValueOrDefault(node) + 1;
+        foreach (var n in unit.NodeIds.Append(node).Distinct())
+            tr.HeldReentries[n] = tr.HeldReentries.GetValueOrDefault(n) + 1;
         if (tr.Humans.Count == 0 || !tr.Humans.All(h => tr.HeldReentries.GetValueOrDefault(h.NodeId) >= CrossRoomReleaseReentries))
             return false;
         tr.Released = true;

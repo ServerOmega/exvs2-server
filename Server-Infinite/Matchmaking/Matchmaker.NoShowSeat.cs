@@ -129,6 +129,12 @@ public sealed partial class Matchmaker
                 .Select(u => u.Remote!.TicketId).ToHashSet();
             _yieldAborts.Enqueue(prop);
         }
+        // [2026-12-10] the absent seat's cab: a failed room for it (a no-show again and again is held like a repeat failure)
+        foreach (var c in room.Clients.Select(rc => rc.Client).Where(c => Unit.IsHuman(c) && absentNodes.Contains(c.NodeId)).Distinct())
+        {
+            if (room.IsForeign(c)) NoteRemoteNoShow(tr, c, now);
+            else NoteNoShowStrike(c, roomId, tr.WorldName, now);
+        }
         ForgetDeadRoomState(room);
         foreach (var u in units)
         {
@@ -215,6 +221,8 @@ public sealed partial class Matchmaker
         NoShowRoomCount++;
         Log?.Invoke($"NO-SHOW room={room.RoomId} (home): the host dropped the room{(noShow ? "; this seat is the one that did not show up" : "")}");
         ForgetDeadRoomState(room);
+        // [2026-12-10] our cab was the one that did not show up: a failed room for it here too (held after repeated no-shows)
+        if (noShow) foreach (var c in u.Humans) NoteNoShowStrike(c, room.RoomId, u.WorldName, now);
         if (noShow) RequeueNoShowUnit(u, now);
         else ReleaseDeadRoomUnit(u, now, keepQueued: false);
         return true;

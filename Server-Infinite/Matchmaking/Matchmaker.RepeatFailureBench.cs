@@ -44,6 +44,15 @@ public sealed partial class Matchmaker
     /// <summary>Other servers' cabs held out of offers since start (diagnostics / tests).</summary>
     public int RemoteBenchCount { get; private set; }
 
+    /// <summary>[2026-12-10 cross-server rooms] A room that failed is a failed room even when its traffic went through the relay:
+    /// the room failure log, the runs, the bench and the failed cross-server rematch cooldown count it. The blame rules are
+    /// unchanged (only the clear common factor of several failed rooms is held). Off here (tests); the config default is on.
+    /// With it off (the Dec 9 behavior) a re-entry from a relayed seat is not counted at all, and with the relay on for every
+    /// room the bench and the cooldown stopped working on the server that hosts cross-server rooms: on Dec 10 (4:00-8:05 AM
+    /// PT) one US cab failed about 30 cross-server rooms in a row with the same players and was matched with them again each
+    /// time, with no ROOM-FAIL, no bench and no cooldown on its host.</summary>
+    public bool BenchCountsRelayedRooms { get; set; }
+
     private sealed class BenchState
     {
         public string Cab = "-";
@@ -60,8 +69,9 @@ public sealed partial class Matchmaker
     /// <summary>[2026-12-08 remote bench] key "home|cab" -> run of failed cross-server rooms hosted here.</summary>
     private readonly Dictionary<string, BenchState> _remoteBench = new();
     /// <summary>[2026-12-08 rematch cooldown] key "home|cab" -> the last failed cross-server room hosted here with that cab:
-    /// room id, when it was seen to fail, and the local nodes that were in it.</summary>
-    private readonly Dictionary<string, (uint Room, double At, HashSet<uint> LocalNodes)> _crossFails = new();
+    /// room id, when it was seen to fail, the local nodes that were in it and ([2026-12-10]) those local cabs' keys, so a cab
+    /// that comes back with a new node id (a new credit) is still recognized.</summary>
+    private readonly Dictionary<string, (uint Room, double At, HashSet<uint> LocalNodes, HashSet<string> LocalCabs)> _crossFails = new();
 
     /// <summary>[2026-12-08] Identity of another server's cab: its home server, its cab serial and its public address, like
     /// local cabs (node ids are per server). The serial alone is not enough: on Dec 8 one cab serial was used by a Paris
@@ -164,7 +174,8 @@ public sealed partial class Matchmaker
             return;
         }
         if (!reentry) return;
-        if (BenchIgnoresRelayed(tr.Room.RoomId, node)) return;   // [2026-12-09 relay fallback] relayed: not this cab's failure
+        // [2026-12-09 relay fallback] relayed: not this cab's failure; [2026-12-10] unless relayed rooms count (config default)
+        if (!BenchCountsRelayedRooms && BenchIgnoresRelayed(tr.Room.RoomId, node)) return;
         tr.ShortEnds++;
         if (LogRoomFailNet && !tr.FailLogged)
         {
@@ -180,13 +191,17 @@ public sealed partial class Matchmaker
             tr.CrossFailNoted = true;
             remotes = NoteCrossFail(tr, now);
         }
-        if (BenchOn && !tr.FailJudged && tr.ShortEnds >= 2)
+        // [2026-12-10] a cross-server room hosted here with one local cab: that cab is judged too (against the other servers' cabs)
+        if (BenchOn && !tr.FailJudged && (tr.ShortEnds >= 2 || (remotes is { Count: > 0 } && LoneLocalCab(tr))))
         {
             tr.FailJudged = true;
             JudgeFailedRoom(tr, now, remotes?.Select(x => x.S.Run).DefaultIfEmpty(0).Max() ?? 0);
         }
         if (remotes is { Count: > 0 }) JudgeRemoteCabs(tr, remotes, now);
     }
+
+    /// <summary>[2026-12-10] Host side: the room's local humans are one cab.</summary>
+    private static bool LoneLocalCab(RoomTrack tr) => tr.Humans.Count > 0 && tr.Humans.Select(StatusKey).Distinct().Count() == 1;
 
     private static string HomeShort(string key) { var h = key.Split('|')[0]; return h.Length > 10 ? h[..10] : h; }
 
@@ -199,7 +214,8 @@ public sealed partial class Matchmaker
     private List<(string Key, Client C, BenchState S)>? NoteCrossFail(RoomTrack tr, double now)
     {
         var locals = tr.Humans.Select(h => h.NodeId).ToHashSet();
-        foreach (var (key, _) in tr.Remotes) _crossFails[key] = (tr.Room.RoomId, now, locals);
+        var cabs = tr.Humans.Select(StatusKey).ToHashSet();
+        foreach (var (key, _) in tr.Remotes) _crossFails[key] = (tr.Room.RoomId, now, locals, cabs);
         if (_crossFails.Count > BenchMax)
             foreach (var k in _crossFails.OrderBy(kv => kv.Value.At).Take(_crossFails.Count - BenchMax / 2).Select(kv => kv.Key).ToList())
                 _crossFails.Remove(k);
@@ -227,7 +243,7 @@ public sealed partial class Matchmaker
         foreach (var h in tr.Humans)
         {
             var run = _bench.TryGetValue(StatusKey(h), out var ls) && now - ls.LastFail <= BenchWindowSeconds ? ls.Run : 0;
-            if (tr.Humans.Count < 2) run++;
+            if (tr.Humans.Count < 2 && !tr.LoneCounted) run++;
             localMax = Math.Max(localMax, run);
         }
         var top = states.OrderByDescending(x => x.S.Run).First();
@@ -256,8 +272,9 @@ public sealed partial class Matchmaker
                 var left = RematchCooldownSeconds - (now - f.At);
                 if (left <= 0) continue;
                 foreach (var l in units.Where(u => u.Remote == null))
-                    foreach (var n in l.NodeIds.Where(f.LocalNodes.Contains))
+                    foreach (var h in l.Humans.Where(h => f.LocalNodes.Contains(h.NodeId) || f.LocalCabs.Contains(StatusKey(h))))
                     {
+                        var n = h.NodeId;
                         pairs.Add($"{n}+{c.NodeId}@{HomeShort(r.Remote.Home)}");
                         if (left > worst) { worst = left; room = f.Room; }
                     }
@@ -273,6 +290,11 @@ public sealed partial class Matchmaker
     {
         // one entry per cab (a cab can be listed once per node)
         var members = tr.Humans.GroupBy(StatusKey).Select(g => g.First()).ToList();
+        if (members.Count == 1 && tr.CrossFailNoted && tr.Remotes.Count > 0 && BenchRemoteCabs)
+        {
+            JudgeLoneLocalCab(tr, members[0], now, remoteMax);
+            return;
+        }
         if (members.Count < 2) return;   // the culprit could be a remote cab: nothing to compare, nobody counted
         var states = new List<(Client C, BenchState S)>();
         foreach (var c in members)
@@ -312,6 +334,77 @@ public sealed partial class Matchmaker
         Log?.Invoke($"BENCH add cab={cs.Cab} node={cs.Node} ip={cs.Ip} room={tr.Room.RoomId} {tr.WorldName}: {cs.Run} failed rooms in a row " +
                     $"(each ended within {RoomFailSeconds:0}s of the match), {basis}; held out of matching for {BenchSeconds:0}s " +
                     "(stays in waiting practice, no CPU fill, its team waits)");
+    }
+
+    /// <summary>[2026-12-10 cross-server rooms] Host side, a failed cross-server room whose only local human is this cab. Its run
+    /// grows like a remote cab's, and it is held only when it is the clear common factor: its run is at least
+    /// <see cref="BenchStrikes"/> and longer than the run of every other server's cab in the room (those were counted first).
+    /// Before, a lone local cab was never judged, so a host server could not hold its own cab that failed every cross-server
+    /// room it was in (Dec 10, 4:00-8:05 AM PT: two US cabs were in 41 cross-server rooms with players from Asia and Europe,
+    /// 1 played).</summary>
+    private void JudgeLoneLocalCab(RoomTrack tr, Client c, double now, int remoteMax)
+    {
+        var st = BenchOf(c);
+        if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
+        st.Run++;
+        st.LastFail = now;
+        tr.LoneCounted = true;
+        if (st.Benched || st.Run < BenchStrikes) return;
+        if (st.Run <= remoteMax)
+        {
+            Log?.Invoke($"BENCH skip cab={st.Cab} node={st.Node} room={tr.Room.RoomId}: its run is {st.Run}, but another server's cab " +
+                        $"in this room is at {remoteMax}; not blamed");
+            return;
+        }
+        st.Benched = true;
+        st.Until = now + BenchSeconds;
+        BenchCount++;
+        Log?.Invoke($"BENCH add cab={st.Cab} node={st.Node} ip={st.Ip} room={tr.Room.RoomId} {tr.WorldName}: {st.Run} failed rooms in a row " +
+                    $"(each ended within {RoomFailSeconds:0}s of the match), the only cab here in cross-server rooms whose other servers' " +
+                    $"cabs are at {remoteMax} or less; held out of matching for {BenchSeconds:0}s (stays in waiting practice, no CPU fill, its team waits)");
+    }
+
+    /// <summary>[2026-12-10 cross-server rooms] A seat that never showed up (NO-SHOW) is a failed room for that cab, and the
+    /// blame is certain (it is named by the relay or by its missing fetch), so its run grows and it is held after
+    /// <see cref="BenchStrikes"/> in a row like any repeat failure. Before, only the room was dropped and the cab was matched
+    /// again as soon as it polled (one server, Dec 10, 7:33-7:59 AM PT: one cab was the no-show seat of 12 rooms in 26 minutes and
+    /// was never held; each time three players lost ~20 s). Local cabs only; see <see cref="NoteRemoteNoShow"/>.</summary>
+    private void NoteNoShowStrike(Client c, uint roomId, string world, double now)
+    {
+        if (!BenchOn || !Unit.IsHuman(c)) return;
+        var st = BenchOf(c);
+        if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
+        st.Run++;
+        st.LastFail = now;
+        if (st.Benched || st.Run < BenchStrikes) return;
+        st.Benched = true;
+        st.Until = now + BenchSeconds;
+        BenchCount++;
+        Log?.Invoke($"BENCH add cab={st.Cab} node={st.Node} ip={st.Ip} room={roomId} {world}: {st.Run} failed rooms in a row, the last " +
+                    $"one because this seat never showed up; held out of matching for {BenchSeconds:0}s (stays in waiting practice, no CPU fill, its team waits)");
+    }
+
+    /// <summary>[2026-12-10] Host side of <see cref="NoteNoShowStrike"/>: another server's cab that never showed up in a room hosted
+    /// here. Its run of failed rooms here grows; after <see cref="BenchStrikes"/> it is not offered from here for
+    /// <see cref="BenchSeconds"/> (its own server keeps it searching).</summary>
+    private void NoteRemoteNoShow(RoomTrack tr, Client c, double now)
+    {
+        if (!BenchOn || !BenchRemoteCabs) return;
+        var key = tr.Remotes.FirstOrDefault(x => ReferenceEquals(x.C, c)).Key;
+        if (key == null) return;
+        if (!_remoteBench.TryGetValue(key, out var st)) _remoteBench[key] = st = new BenchState();
+        st.Cab = CabOf(c) ?? "-";
+        st.Node = c.NodeId;
+        if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
+        st.Run++;
+        st.LastFail = now;
+        if (st.Benched || st.Run < BenchStrikes) return;
+        st.Benched = true;
+        st.Until = now + BenchSeconds;
+        RemoteBenchCount++;
+        Log?.Invoke($"BENCH add remote cab={st.Cab} node={st.Node} home={HomeShort(key)} room={tr.Room.RoomId} {tr.WorldName}: " +
+                    $"{st.Run} failed cross-server rooms in a row hosted here, the last one because this seat never showed up; " +
+                    $"not offered from here for {BenchSeconds:0}s (its own server keeps it searching, no CPU fill)");
     }
 
     /// <summary>ROOM-FAIL: one line per failed room, one block per local cab: its game port, the port STUN saw, and what the Client's
