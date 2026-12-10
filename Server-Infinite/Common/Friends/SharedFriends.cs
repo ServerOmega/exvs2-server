@@ -19,7 +19,9 @@ public static class SharedFriends
         if (s.Mode is not ("gateway" or "authority") || !cfg.Friends.Enabled ||
             PilotProof.ParseMode(cfg.OnlineTag.PilotProof) == PilotProofMode.Off ||
             s.TimeoutMs is < 100 or > 30_000 || s.MaxIdentities is < 1 or > 200_000 ||
-            s.MaxLiveProofs is < 1 or > 200_000 || s.ReadCacheSeconds is < 0 or > 300 ||
+            s.MaxLiveProofs is < 2 or > 200_000 || s.MaxLiveProofsPerCard is < 1 or > 10_000 ||
+            s.MaxLiveProofsPerCard >= s.MaxLiveProofs ||
+            s.ReadCacheSeconds is < 0 or > 300 ||
             s.ReadCacheEntries is < 1 or > 2000 || s.ReadCacheBytes is < 1024 or > 64 * 1024 * 1024) return false;
         if (s.Mode == "authority")
             return string.IsNullOrEmpty(s.AuthorityUrl) && string.IsNullOrEmpty(s.AuthorityKey) &&
@@ -93,6 +95,8 @@ public sealed class SharedFriendAuthority
             var receipt = card + "|" + proof.Trim().Split('.')[4];
             if (receipts.ContainsKey(receipt))
                 throw new SharedFriendsException("friends-proof-replayed", "This signed operation was already consumed. Refresh the list before making a new choice.");
+            if (receipts.Keys.Count(key => key.StartsWith(card + "|", StringComparison.Ordinal)) >= _cfg.Friends.Shared.MaxLiveProofsPerCard)
+                throw new SharedFriendsException("friends-card-proof-limit", "This card has reached its live action limit. Wait for the proof window to expire and refresh before choosing another action.", 503);
             if (receipts.Count >= _cfg.Friends.Shared.MaxLiveProofs)
                 throw new SharedFriendsException("friends-proof-limit", "The friends authority is busy; refresh later.", 503);
             var skew = Math.Clamp(_cfg.OnlineTag.PilotProofMaxSkewSeconds, 30, 3600);
@@ -164,10 +168,32 @@ public sealed class SharedFriendAuthority
         return store;
     }
 
-    internal static void WriteSeed(string path, string friends, Dictionary<uint, string> identities)
+    internal static (string Friends, Dictionary<uint, string> Identities) InspectSeed(string json)
+    {
+        var state = JsonSerializer.Deserialize<State>(json, Json) ?? throw new JsonException("Missing authority state.");
+        if (state.Version != 1 || state.Identities is null || state.Proofs is null)
+            throw new JsonException("Invalid authority state.");
+        _ = FriendStore.FromState(state.Friends);
+        if (state.Identities.Any(p => p.Key == 0 || !ServerInfinite.HubPass.HubPassCrypto.IsPassId(p.Value)) ||
+            state.Identities.Values.Distinct(StringComparer.Ordinal).Count() != state.Identities.Count)
+            throw new JsonException("Conflicting authority identities.");
+        return (state.Friends, state.Identities);
+    }
+
+    internal static void WriteSeed(string path, string friends, Dictionary<uint, string> identities, string? existingState = null)
     {
         _ = FriendStore.FromState(friends);
-        var state = new State { Friends = friends, Identities = identities };
+        var state = existingState is null ? new State() :
+            JsonSerializer.Deserialize<State>(existingState, Json) ?? throw new JsonException("Missing authority state.");
+        if (existingState is not null)
+        {
+            var existing = InspectSeed(existingState);
+            if (existing.Friends != friends || existing.Identities.Any(p =>
+                !identities.TryGetValue(p.Key, out var card) || card != p.Value))
+                throw new InvalidDataException("Incremental enrollment cannot modify existing identities or friends.");
+        }
+        state.Friends = friends;
+        state.Identities = identities;
         // A seed is a new offline artifact, never an update/merge of a live authority.
         var tmp = path + ".seed-" + Guid.NewGuid().ToString("N") + ".tmp";
         try

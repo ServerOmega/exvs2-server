@@ -70,6 +70,8 @@ public sealed class SharedFriendsConfigurations
     public bool AllowHttpLoopback { get; set; }
     public int MaxIdentities { get; set; } = 20_000;
     public int MaxLiveProofs { get; set; } = 20_000;
+    /// <summary>Authority: live mutation replay barriers per proven card; never evict a valid barrier to make space.</summary>
+    public int MaxLiveProofsPerCard { get; set; } = 100;
     /// <summary>Authority: only reviewed, offline-seeded identities may act. Never enroll an unknown card by first claim.</summary>
     public bool RequireSeededIdentities { get; set; } = true;
     /// <summary>Gateway: optional outage-only list snapshot lifetime, 0 (off) to 300 seconds. Never used for blocked IDs.</summary>

@@ -32,7 +32,9 @@ historical data migration are prerequisites to enabling participation.**
 `RequireSeededIdentities` defaults to true: an unknown card/pilot receives
 `403 friends-identity-unseeded`, not a first-use claim. Reviewed ownership is checked
 before the regional-key store can bind or claim the ID, including attempts to squat
-a seeded ID through another `/tag` action. An explicitly configured false retains
+an ID through another `/tag` action on the authority. Seeded-only mode rejects
+unknown acting IDs on those routes too, so another API cannot squat a future enrollment.
+An explicitly configured false retains
 the old first-use enrollment behavior for legacy/test setups; it is not suitable
 for an unreviewed migration or protection against first-claim squatting.
 Friend request/bulk targets must also be enrolled in seeded-only mode; targeting
@@ -62,7 +64,8 @@ real server addresses, keys or enabled peers in the repository.
 | `StateFile` | Authority only: separate durable snapshot, default `shared_friends.json`, never the local `Friends.StateFile` |
 | `TimeoutMs` | One gateway attempt, 100..30000 ms, default 5000 |
 | `MaxIdentities` | Authority identity cap, 1..200000, default 20000; full returns 503 |
-| `MaxLiveProofs` | Durable replay-barrier cap, 1..200000, default 20000; full returns 503, never clears live barriers |
+| `MaxLiveProofs` | Durable replay-barrier cap, 2..200000, default 20000; full returns 503, never clears live barriers |
+| `MaxLiveProofsPerCard` | Live mutation barriers per proven card, 1..10000, default 100; must be below the global cap |
 | `AllowHttpLoopback` | Tests only: permit HTTP to a loopback origin; public HTTP remains forbidden |
 | `RequireSeededIdentities` | Authority: true by default; only reviewed offline-seeded card/ID pairs can act |
 | `ReadCacheSeconds` | Gateway: 0 (off) by default; opt-in outage-only list snapshot lifetime, maximum 300 seconds |
@@ -156,6 +159,15 @@ Reusing a signed proof is rejected, including after an authority restart.
 Replay barriers use the verified card identity and signed nonce, not a mutable
 gateway header or a malleable signature's bytes, and persist for the full valid
 clock window.
+Before allocating a new barrier, the authority checks that card's live barriers
+against `MaxLiveProofsPerCard`, returning `503 friends-card-proof-limit` when full.
+The cap follows the proven card, not the gateway key; switching gateways does not
+reset it. Replayed proofs are still identified as replays, and neither the card
+nor global cap evicts a still-valid barrier. Live counts are derived from the durable
+barrier journal, so restart does not reset a card's budget. Expired barriers release
+space naturally. This bounds one card's share, not Sybil identities or a group of
+cards acting together; the global cap, seeded enrollment and existing rate limits
+remain in effect. Operators must set the per-card cap below `MaxLiveProofs`.
 
 The existing Client has no stable logical mutation ID; a newly signed manual
 submission is a **new user intent**, not a proven retry of an earlier operation.
@@ -216,13 +228,86 @@ Regional tag-team codes are discarded, not transferred to the authority.
 
 Resolve conflicts explicitly in separately reviewed offline source copies using
 authenticated ownership and consent/removal evidence, then review again. There is
-no force/last-writer-wins switch, silent block override, live import, or incremental
-merge into a running authority. The tool cannot infer deletions from regions that
+no force/last-writer-wins switch, silent block override or live import.
+The tool cannot infer deletions from regions that
 never recorded an identity, nor prove that an operator supplied the latest history.
 An absence of reported conflicts is not proof of export authenticity or completeness.
 Archive reviewed inputs/report/seed privately with the operators' migration decision.
 Only install after a coordinated maintenance cutover and after prior signed requests'
 valid clock window has elapsed; initial seeds do not import old replay journals.
+
+### Incremental reviewed identity enrollment
+
+New players do not require reinitializing the authority. Stop its writer and take a
+consistent private copy of its **current authority snapshot**, then reference it
+with `existingAuthorityFile` in the same manifest. Source friends snapshots must
+be empty version-1 graphs (including empty `names`); their `bindingsFile` contains
+operator-verified, already accepted bindings for the new players. Review and apply
+use the same commands and a new output path:
+
+```json
+{
+  "version": 1,
+  "existingAuthorityFile": "authority-frozen.json",
+  "sources": [
+    { "friendsFile": "empty-friends.json", "bindingsFile": "new-accepted-bindings.json" }
+  ]
+}
+```
+
+The report includes existing and total identity counts. Apply verifies the reviewed
+fingerprint of **both the existing authority and every new input**, refuses pilot/card
+rebinding or aliases, and publishes a new artifact with only the nonconflicting
+identities added. The exact existing friends payload, names, requests, friendships,
+blocks and full replay journal (including still-live barriers) are preserved; no
+new regional friends data or region-resolution options are allowed in this mode.
+It is not a relationship-history update or an enrollment-by-first-claim API.
+
+The existing authority and its tag-key files are never overwritten by the command.
+Keep the authority writer stopped through review, apply and installation; install
+the reviewed new artifact using operator-controlled backup/replace procedures and
+restart. Do not copy a live snapshot, allow intervening writes, and later install
+an older result: the CLI cannot lock a remote/running process across an operator's
+cutover. A changed base requires a new review. This PR provides no hot reload,
+production enrollment, new-card proof acquisition, file installation or scheduling.
+
+### Explicit initial-seed region-list selection
+
+For disagreements between authentic **initial regional** histories, operators may
+add `keepRegionLists` to the manifest. Each entry selects the zero-based source
+index whose complete list should be kept for one proven pilot, with a nonempty
+review reason:
+
+```json
+{
+  "version": 1,
+  "sources": [
+    { "friendsFile": "region-a-friends.json", "bindingsFile": "region-a-bindings.json" },
+    { "friendsFile": "region-b-friends.json", "bindingsFile": "region-b-bindings.json" }
+  ],
+  "keepRegionLists": [
+    { "pilotId": 1000001, "source": 0, "reason": "Operators reviewed ownership, consent and removals; keep region A." }
+  ]
+}
+```
+
+IDs in this example are synthetic. Selections must name a pilot proven in that
+source; duplicates, invalid source indices and missing reasons are refused.
+Every owner whose overlapping history disagrees needs an explicit selection. Where
+both endpoint owners select histories, their choice for the pair must agree on
+absence, friendship vs pending, and pending direction; disagreement remains a
+conflict. A pending record is copied as pending and can never become mutual by
+combining opposite requests. An accepted friendship must already exist in the
+selected snapshot, not be synthesized.
+
+The private report records `resolutions` (including reason/source/pilot) and
+`reviewedConflicts` alongside all remaining blocking conflicts; the fingerprint
+includes the selections and original input bytes. **Blocks from every source are
+always retained**. A selection cannot drop a block, override a conflicting card
+binding or create a selected link across a block. Choose a history without that link
+to retain the block, or resolve it through a separately evidenced offline process.
+There is no implicit unblock, identity override, canonicalization or reciprocal-consent
+shortcut, and no region-list selection is accepted during incremental enrollment.
 
 ## Optional outage-only read snapshots
 
@@ -282,6 +367,10 @@ Follow-up cases cover seed conflicts/input-change refusal, no-overwrite publicat
 ownership before first claim, no authority snapshot writes on repeated reads,
 cache principal/query/config partitioning, expiry/bounds, failed mutation invalidation,
 late-response generation barriers, and exclusions for TLS/auth/block-ID replies.
+Newest review cases also cover incremental identity-only enrollment with unchanged
+friends/replay state across restart, changed-base/rebinding/graph-update refusal,
+audited region selection and conflicting endpoint choices, block retention, per-card
+and global replay boundaries, no live-barrier eviction, and expiry releasing quota.
 Live cards, contacts, operator credentials, deployment and real matching are not
 part of this change's validation.
 
