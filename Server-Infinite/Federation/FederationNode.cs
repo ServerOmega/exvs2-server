@@ -802,8 +802,13 @@ public sealed class FederationNode
         // [2026-12-10 no-show seat] "dead" = the room id the host dropped after the commit; "noshow" = the tickets whose seat never showed up
         var dead = o["dead"] is JsonValue dv && dv.TryGetValue<long>(out var dl) && dl > 0 ? (uint)dl : 0u;
         var noShow = (o["noshow"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToHashSet() ?? new HashSet<string>();
+        // [2026-12-10 relay support] "norelay" = "ticket/seat" strings: the no-show seats whose hook has no relay support (older hosts never send it)
+        var noRelay = (o["norelay"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToList() ?? new List<string>();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
-            _mm.AbortTicket(t, offer, p.ServerId, _clock(), roomDead: dead != 0, noShow: noShow.Contains(t));
+        {
+            var seats = noRelay.Where(x => x.StartsWith(t + "/", StringComparison.Ordinal)).Select(x => int.TryParse(x[(t.Length + 1)..], out var i) ? i : -1).Where(i => i >= 0).Take(4).ToList();
+            _mm.AbortTicket(t, offer, p.ServerId, _clock(), roomDead: dead != 0, noShow: noShow.Contains(t), noRelaySeats: seats);
+        }
         _resolveTries.TryRemove(offer, out _);
         p.Aborts++;
         return new JsonObject { ["ok"] = true };
@@ -1350,6 +1355,8 @@ public sealed class FederationNode
                 // [2026-12-10 no-show seat] the room was dropped after the commit; older homes ignore both fields
                 body["dead"] = pr.RoomId;
                 body["noshow"] = new JsonArray(kv.Value.Where(pr.NoShowTickets.Contains).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+                var nr = pr.NoRelaySeats.Where(x => kv.Value.Any(t => x.StartsWith(t + "/", StringComparison.Ordinal))).ToList();
+                if (nr.Count > 0) body["norelay"] = new JsonArray(nr.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
             }
             for (var i = 0; i < 3; i++)
             {

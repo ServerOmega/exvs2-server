@@ -309,6 +309,11 @@ public class OnlineMatchingConfigurations
     /// judged by this server's relay, after this many seconds, only when its hook has used the relay before and at least two other
     /// seats of the room have registered. A hook that never used the relay is never judged this way. 0 = off.</summary>
     public double NoShowRelaySeconds { get; set; } = 20;
+    /// <summary>[2026-12-10 relay support] A seat that never registered at the relay while every other seat of its room did has a hook
+    /// without relay support: its room is dropped by the relay rule (above, even though that hook never used the relay), it gets a
+    /// strike, it is kept out of cross-server rooms and rooms with a relay-first pair for this many seconds, and its Client is told
+    /// (presence reply <c>updateNeeded</c>). It ends when the hook registers at a relay or its hook build changes. 0 = off.</summary>
+    public double RelayUnsupportedRememberSeconds { get; set; } = 900;
     /// <summary>[2026-12-07] Log one ROOM-FAIL line per failed room with each local cab's game port, the STUN-observed port and
     /// the Client's router port mapping (state words and port numbers only; no IPs). Logging only.</summary>
     public bool LogRoomFailNet { get; set; } = true;

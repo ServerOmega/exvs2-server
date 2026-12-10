@@ -1407,3 +1407,22 @@ CrossWorldTeamRooms stays off, paired teams never get CPU fill).
   calls). Private rooms answer NotFound. A room kept by another server is forwarded to its home over the room
   federation (`join-public` op) when the two servers are linked; otherwise NotFound with a plain message.
 - Older Clients ignore every new field; a new Client reading an older server sees none of them and shows rows as before.
+
+## Cross-server room fixes (2026-12-10, branch `fix/cross-server-rooms-20261210`): unit tests; not deployed
+
+- **Failed relayed rooms count** (`BenchCountsRelayedRooms`, default true): a failed room is a failed room even when its traffic went
+  through the relay: ROOM-FAIL, runs, the bench and the failed cross-server rematch cooldown count it on the server that hosts the room.
+  A lone local cab in a failed cross-server room is judged against the other servers' cabs (benched only when its run is the longest).
+  The cooldown also recognizes a local cab by serial + address, so a new credit (new node id) no longer clears it.
+- **No-show strikes:** a seat that never showed up (NO-SHOW) is a failed room for that cab, on its home and on the host; three in a row
+  hold it for `BenchSeconds` (15 s). Playing a room in between resets the run.
+- **Teams in cross-server rooms** are let go once every node of the team has re-entered `CrossRoomReleaseReentries` times.
+- **Pair rooms** (2 humans, online tag / Find a Partner) are no failed rooms: no ROOM-FAIL, run, bench or cooldown.
+- **Relay support** (`RelayUnsupportedRememberSeconds`, default 900, 0 = off): a seat that never registered at the room's relay while
+  every other seat did has a hook without relay support. Its room is dropped by the relay rule and it gets a strike. For that time it is
+  not put into a cross-server room or a room with a pair the relay would carry from the start; it still plays rooms where everybody
+  reaches everybody directly. It ends when the hook registers at a relay, its hook build changes or the time is up. Other servers learn
+  it through the room-abort message (extra field `norelay`, older servers ignore it).
+- **Presence reply** (`POST /tag/presence`, both return paths): optional `teamUp: { state }` (`partner_not_searching`,
+  `partner_in_team_up`, `partner_other_mode`, `paired`) while the card's unit is a team-up pair, and
+  `updateNeeded: { reason: "relay_unsupported" }`. Words only; older Clients ignore both.

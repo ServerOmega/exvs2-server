@@ -156,6 +156,10 @@ public sealed partial class Matchmaker
     private void BenchNoteEnd(RoomTrack tr, uint node, double now, string reason)
     {
         if (RoomFailSeconds <= 0) return;
+        // [2026-12-10] a 2-human online-tag pairing room (Find a Partner / Team Up wait) is not a match: the pair leaves it as soon as it
+        // finds opponents, so a short stay there is normal. It is no failed room (no ROOM-FAIL, no run, no bench, no cooldown) and
+        // a long one does not end a run either. Seen on Dec 10: 15 of 18 pair rooms were logged as failed.
+        if (IsPairPracticeRoom(tr.Room)) return;
         var kind = reason.Split(' ')[0];
         var since = now - tr.Room.At;
         var client = tr.Humans.FirstOrDefault(h => h.NodeId == node);

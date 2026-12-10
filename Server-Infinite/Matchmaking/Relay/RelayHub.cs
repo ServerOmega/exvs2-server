@@ -130,11 +130,16 @@ public sealed class RelayHub
         foreach (var o in all)
         {
             if (o.Slot == self.Slot) continue;
-            var sameLan = !self.Unreachable && !o.Unreachable && NetDiag.Norm(self.GlobalIp) == NetDiag.Norm(o.GlobalIp);
-            if (sameLan) continue;
-            if (self.Unreachable || o.Unreachable || (self.Hard && o.Hard)) m |= 1u << o.Slot;
+            if (PairNeedsRelay(self, o)) m |= 1u << o.Slot;
         }
         return m;
+    }
+
+    /// <summary>[2026-12-10] Would this pair start on the relay (see <see cref="FirstMaskFor"/>)?</summary>
+    public static bool PairNeedsRelay(RelayMember a, RelayMember b)
+    {
+        var sameLan = !a.Unreachable && !b.Unreachable && NetDiag.Norm(a.GlobalIp) == NetDiag.Norm(b.GlobalIp);
+        return !sameLan && (a.Unreachable || b.Unreachable || (a.Hard && b.Hard));
     }
 
     // ---------------- sessions ----------------

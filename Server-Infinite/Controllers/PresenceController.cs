@@ -82,10 +82,10 @@ public class PresenceController : ControllerBase
             ? new { state = "ok", reason = (string?)null, message = (string?)null }
             : new { state = "refused", reason = (string?)NetcodeGate.Code(gate), message = (string?)NetcodeGate.Message(gate) };
         // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
-        if (_conn is null || !_conn.Options.Enabled) return Ok(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false } });
+        if (_conn is null || !_conn.Options.Enabled) return Reply(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false } }, report.PilotId, now);
         var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
         var o = _conn.Options.Probe;
-        return Ok(new
+        return Reply(new
         {
             ok = true,
             playerRegion,
@@ -107,6 +107,29 @@ public class PresenceController : ControllerBase
             search = _mm?.SearchState(report.PilotId, now) is { } s
                 ? new { waitedSeconds = s.Waited, level = s.Level, steps = s.Steps, nextStepSeconds = Next(s.Waited) }
                 : null,
-        });
+        }, report.PilotId, now);
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// [2026-12-10 team-up status] Both reply paths: the body plus the two optional top-level words the Client shows as one line, each only
+    /// when it applies (older Clients ignore them): <c>teamUp: { state }</c> (partner_not_searching / partner_in_team_up /
+    /// partner_other_mode / paired; only while the card's unit is a team-up pair, see <see cref="Matchmaker.TeamUpState"/>) and
+    /// <c>updateNeeded: { reason: "relay_unsupported" }</c> (the card's cab has no relay support and is kept out of rooms that need it).
+    /// Words only: no ids, codes or addresses.
+    /// </summary>
+    private IActionResult Reply(object body, uint pilotId, double now)
+    {
+        string? team = null;
+        var update = false;
+        try { team = _mm?.TeamUpState(pilotId, now); update = _mm?.UpdateNeeded(pilotId, now) == true; }
+        catch (Exception) { /* a status line must never break presence */ }
+        if (team == null && !update) return Ok(body);
+        var node = System.Text.Json.JsonSerializer.SerializeToNode(body, WebJson) as System.Text.Json.Nodes.JsonObject;
+        if (node == null) return Ok(body);
+        if (team != null) node["teamUp"] = new System.Text.Json.Nodes.JsonObject { ["state"] = team };
+        if (update) node["updateNeeded"] = new System.Text.Json.Nodes.JsonObject { ["reason"] = "relay_unsupported" };
+        return Ok(node);
     }
 }

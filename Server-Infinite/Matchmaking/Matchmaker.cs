@@ -1157,6 +1157,49 @@ public sealed partial class Matchmaker
         return partners;
     }
 
+    /// <summary>[2026-12-10 team-up status] What a card's team-up search is waiting for, for the presence reply (words only; no ids, codes or
+    /// addresses). Built from the same facts as <see cref="LogPartnerWait"/>: null = nothing to say (not in a team-up search, or no partner named).
+    /// "partner_not_searching" (the partner is in no queue), "partner_in_team_up" (this card searches another mode, e.g. a custom room's tag
+    /// search, while the partner is in Team Up), "partner_other_mode" (the partner is queued but cannot pair), "paired" (the pair room formed).</summary>
+    public string? TeamUpState(uint pilotId, double now)
+    {
+        if (pilotId == 0) return null;
+        lock (_gate)
+        {
+            // a unit that was put into a room has left the queue (it is still known by its nodes)
+            var u = _queue.FirstOrDefault(x => x.AmIds.Contains(pilotId)) ?? _byNode.Values.FirstOrDefault(x => x.Room != null && x.AmIds.Contains(pilotId));
+            if (u == null) return null;
+            var inTeamUp = u.Pair && u.World == OnlineTagWorld;
+            if (u.Room != null)
+                return inTeamUp && !RoomIsTornDown(u.Room) && IsPairPracticeRoom(u.Room) ? "paired" : null;
+            List<uint> partners;
+            if (inTeamUp) partners = ExpectedPartners(u, out _);
+            else
+            {
+                // a tag search in another mode: the partner comes from this card's own tag codes (never a pair key)
+                var codes = LookupTagCodes(pilotId);
+                if (codes.Length == 0) return null;
+                var probe = new Unit { TagCodes = codes };
+                probe.Players.Add(new Player { BanapassportAmId = pilotId });
+                partners = ExpectedPartners(probe, out _);
+            }
+            string? best = null;
+            int Rank(string? w) => w switch { "partner_in_team_up" => 3, "partner_other_mode" => 2, "partner_not_searching" => 1, _ => 0 };
+            foreach (var p in partners)
+            {
+                var other = _queue.FirstOrDefault(x => !ReferenceEquals(x, u) && x.Room == null && x.AmIds.Contains(p));
+                string? w;
+                if (other == null) w = "partner_not_searching";
+                else if (inTeamUp) w = "partner_other_mode";   // queued, but cannot pair (TAG-WAIT)
+                else if (other.Pair && other.World == OnlineTagWorld) w = "partner_in_team_up";
+                else if (other.World == u.World && other.Key == u.Key) w = null;   // the same search: they meet there
+                else w = "partner_other_mode";
+                if (Rank(w) > Rank(best)) best = w;
+            }
+            return best;
+        }
+    }
+
     /// <summary>One diagnostics line for a world-5 search that has waited <see cref="PartnerWaitLogAfter"/> s (holds _gate).</summary>
     private void LogPartnerWait(Unit t, double now)
     {
@@ -1807,6 +1850,7 @@ public sealed partial class Matchmaker
         if (!NetcodeAllowed(a, b)) return false;                         // [2026-12-06] different delay settings
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
         if (!HookLockAllowed(a, b)) return false;                        // [2026-12-05] different hook builds never share a room (off by default)
+        if (!RelayCapAllowed(a, b, now)) return false;                   // [2026-12-10] a cab with no relay support stays out of rooms that need the relay
         if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) return false;   // connection filter (both sides must allow)
         var waited = now - Math.Min(a.Created, b.Created);              // the longer waiter widens the search
         // SoftWait (default 15s): different mix veteran flags / free-battle win-rate buckets stay apart at first
