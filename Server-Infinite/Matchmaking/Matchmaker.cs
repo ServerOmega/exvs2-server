@@ -1720,6 +1720,10 @@ public sealed partial class Matchmaker
     /// Off (default): only a reported false is refused.</summary>
     public bool RequireNetcodeActive { get; set; }
 
+    /// <summary>[2026-12-10 file checks] CardServerConfig.NetcodeCheck.RequireFileChecks: a card must also report <c>hookOk</c> and
+    /// <c>readerOk</c> true. A reported false is refused whatever this says.</summary>
+    public bool RequireFileChecks { get; set; }
+
     /// <summary>[2026-12-06 netcode active] Cards refused (at entry) or dropped (while searching) because of their cab's exe or netcode.</summary>
     public int NetcodeGateRefusals { get; private set; }
 
@@ -1735,7 +1739,7 @@ public sealed partial class Matchmaker
         {
             NetcodeStatus? st;
             try { st = NetcodeStatusOf(am); } catch (Exception) { st = null; }
-            all.Add(NetcodeGate.Verdict(st, RequireNetcodeActive));
+            all.Add(NetcodeGate.Verdict(st, RequireNetcodeActive, RequireFileChecks));
         }
         return NetcodeGate.Worst(all);
     }
