@@ -260,6 +260,33 @@ public sealed class RelayHub
         return true;
     }
 
+    // ---------------- [2026-12-10 no-show seat] who has registered ----------------
+
+    private readonly HashSet<uint> _everRegistered = new();
+    private const int EverRegisteredMax = 4096;
+
+    /// <summary>Call under _gate: remember that this node's hook registered at the relay (it speaks the relay).</summary>
+    private void NoteRegistered(Room r, int slot)
+    {
+        var m = r.Members.FirstOrDefault(x => x.Slot == slot);
+        if (m is null || m.NodeId == 0) return;
+        if (_everRegistered.Count >= EverRegisteredMax) _everRegistered.Clear();
+        _everRegistered.Add(m.NodeId);
+    }
+
+    /// <summary>The seats of a room hosted here that have registered (bit = slot), or null when this hub does not host the room.</summary>
+    public uint? RegisteredMask(uint roomId)
+    {
+        lock (_gate) return _rooms.TryGetValue(roomId, out var r) && r.Hosted ? r.Registered : null;
+    }
+
+    /// <summary>Has this node's hook registered at this relay in any room so far (since the process started)? A seat that did
+    /// before and does not now is a seat that is not there; a node that never did may simply run a hook without the relay.</summary>
+    public bool HasEverRegistered(uint nodeId)
+    {
+        lock (_gate) return _everRegistered.Contains(nodeId);
+    }
+
     /// <summary>[bench hook] Did this seat's game traffic go through the relay in this room (either direction)?</summary>
     public bool WasRelayed(uint roomId, uint nodeId)
     {
@@ -371,6 +398,7 @@ public sealed class RelayHub
                 case RelayWire.KeepAlive:
                     leg.Ep = from;   // MAC + fresh seq: this is the seat (a NAT rebinding moves it)
                     r.Registered |= 1u << h.Src;
+                    NoteRegistered(r, h.Src);
                     leg.CanPunch = h.PayloadLength >= 1 && (d[RelayWire.Header] & 1) != 0;   // older hooks send no flags
                     // registered | relay flags (bit 0: punches) | probe port | seats that can punch (older hooks read the first 4 bytes)
                     Span<byte> ans = stackalloc byte[11];
@@ -398,6 +426,7 @@ public sealed class RelayHub
                     if (h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kDst || r.Legs[h.Dst].Ep is not { } to) { Dropped++; leg.Drops++; break; }
                     leg.Ep = from;
                     r.Registered |= 1u << h.Src;
+                    NoteRegistered(r, h.Src);
                     var fwd = d.ToArray();
                     RelayWire.Sign(fwd, kDst);
                     outQ.Add((fwd, to));

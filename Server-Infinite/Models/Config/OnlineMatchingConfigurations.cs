@@ -293,6 +293,16 @@ public class OnlineMatchingConfigurations
     /// <summary>[2026-12-09 fast room fail] Different cabs of one room that must report the same seat before that cab is benched
     /// for <see cref="BenchSeconds"/>. 0 = reports never bench (the room is still dropped).</summary>
     public int DeadSeatBenchReporters { get; set; } = 2;
+    /// <summary>[2026-12-10 no-show seat] A 4-human room whose seat was never fetched (a local cab that has not polled for its room;
+    /// a team is fetched by its leader) this many seconds after the room was made is dropped while the other seats have it: the cabs
+    /// that showed up search again first, with the wait they had, instead of waiting out the game's ~35 s connect timeout. The
+    /// no-show cab searches again behind them and is matched once it polls. Cabs poll every ~3 s. Taipei, Dec 10: a cab still
+    /// signing in to its card was committed to a room; the other three gave up after 34-48 s. 0 = off.</summary>
+    public double NoShowSeatSeconds { get; set; } = 8;
+    /// <summary>[2026-12-10 no-show seat] Same for a seat that cannot be seen polling (a team partner, another server's cab): it is
+    /// judged by this server's relay, after this many seconds, only when its hook has used the relay before and at least two other
+    /// seats of the room have registered. A hook that never used the relay is never judged this way. 0 = off.</summary>
+    public double NoShowRelaySeconds { get; set; } = 20;
     /// <summary>[2026-12-07] Log one ROOM-FAIL line per failed room with each local cab's game port, the STUN-observed port and
     /// the Client's router port mapping (state words and port numbers only; no IPs). Logging only.</summary>
     public bool LogRoomFailNet { get; set; } = true;

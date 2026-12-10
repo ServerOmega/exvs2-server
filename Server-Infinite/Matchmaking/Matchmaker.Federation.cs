@@ -66,6 +66,10 @@ public sealed class CrossProposal
     public List<(uint Team, string Gid)> Sides = new();
     /// <summary>[room federation] Custom room this match is for (0 = a public-queue cross match).</summary>
     public long CustomRoomId;
+    /// <summary>[2026-12-10 no-show seat] The host dropped this committed room: the abort that goes to the homes says so.</summary>
+    public bool RoomDead;
+    /// <summary>[2026-12-10 no-show seat] The tickets whose seat did not show up (the rest of the room's tickets showed up).</summary>
+    public HashSet<string> NoShowTickets = new();
 }
 
 public enum ReserveAnswer { Ack, Gone, Matched, Reserved }
@@ -838,13 +842,22 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>The host gave up: the search continues (also undoes a commit no cabinet has fetched yet).</summary>
-    public void AbortTicket(string ticketId, string offerId, string hostId, double now)
+    /// <param name="roomDead">[2026-12-10 no-show seat] the host dropped the committed room (a seat never showed up): release our seat
+    /// even if our cab fetched the room.</param>
+    /// <param name="noShow">this ticket's seat is the one that never showed up.</param>
+    public void AbortTicket(string ticketId, string offerId, string hostId, double now, bool roomDead = false, bool noShow = false)
     {
         lock (_gate)
         {
             if (_homeCommits.TryGetValue((offerId, ticketId), out var c))
             {
                 var u2 = _exported.TryGetValue(c.Ticket, out var x) ? x : null;
+                if (roomDead && u2 != null && HomeRoomDead(u2, c.Room, noShow, now))
+                {
+                    _homeCommits.Remove((offerId, ticketId));
+                    TryMatch(now);
+                    return;
+                }
                 if (u2 != null && u2.Room == c.Room && !_fetchedRooms.Contains(c.RoomId))
                 {
                     u2.Room = null;

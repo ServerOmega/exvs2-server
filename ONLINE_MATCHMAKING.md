@@ -316,6 +316,16 @@ history every other solo rematch formed 39 s or more after the first re-entry an
     once (`ROOM-DEAD room=N ..`; cabs that never fetched it search again) and once `DeadSeatBenchReporters` (default 2)
     different seats named the same seat, that cab is benched for `BenchSeconds` (`BENCH add .. could not hear it before the
     match`). `DeadSeatReports` (default on) turns the reports off.
+  - *No-show seat* (2026-12-10): a 4-human room whose seat never shows up is dropped early (`NO-SHOW room=N ..`). A local seat
+    that has not fetched its room `NoShowSeatSeconds` (default 8) after the room was made, while another seat has, is a no-show
+    (cabs poll every ~3 s; a team is fetched by its leader). A seat that cannot be seen polling (a team partner, another server's
+    cab) is judged by this server's relay after `NoShowRelaySeconds` (default 20): it never registered while at least two other
+    seats did, and its hook has registered at the relay before. 0 turns either rule off. The room is dissolved: the cabs that
+    showed up search again at the front of the queue with the wait they had (`NO-SHOW priority ..`), the no-show unit searches
+    again from now and is matched once its cab polls (`NO-SHOW requeue ..`). A cross-server room's host tells the other homes with
+    the existing abort message plus `dead` and `noshow` fields (older servers ignore them). Custom rooms, pair rooms, 1on1 and
+    CPU rooms are not judged. Who may be matched with whom does not change: Mix still needs 4 humans, paired teams get no CPU
+    fill and stay with their team, and nothing is written to stats or leaderboards.
   Mix Match still needs 4 humans; no CPU fill and no short-handed rooms come from any of this.
 
 ## SoftWait and full 4-human rooms (v12, 2026-11-15)

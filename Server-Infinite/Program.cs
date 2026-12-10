@@ -503,6 +503,8 @@ try
             ReleaseRoomOnReentry = mm.ReleaseRoomOnReentry,           // [2026-12-09 fast room fail]
             DeadSeatReports = mm.DeadSeatReports,
             DeadSeatBenchReporters = mm.DeadSeatBenchReporters,
+            NoShowSeatSeconds = mm.NoShowSeatSeconds,                 // [2026-12-10 no-show seat]
+            NoShowRelaySeconds = mm.NoShowRelaySeconds,
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*

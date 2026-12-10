@@ -129,6 +129,8 @@ public sealed partial class Matchmaker
         public bool NoCpuHoldLogged;
         public bool SoloPairWaitLogged;
         public bool SoloPairRegroupLogged;
+        /// <summary>[2026-12-10 no-show seat] Its seat in a room never showed up; not matched again until one of its cabs polls.</summary>
+        public bool NoShowHold;
         /// <summary>continue-pair fix: a lone 2-human team entry that gets an answer before the cabinet gives up
         /// (scope AnyDuo: every all-human 2-slot team; scope Teammates: only teammates of a recent room).</summary>
         public bool ContinuePair;
@@ -328,7 +330,8 @@ public sealed partial class Matchmaker
     public double MatchFresh { get; set; }
 
     private bool Lagging(Unit u, double now) =>
-        MatchFresh > 0 && u.Room == null && u.Remote == null && u.SeenByNode.Values.Any(s => now - s > MatchFresh);
+        u.Room == null && u.Remote == null &&
+        (u.NoShowHold || (MatchFresh > 0 && u.SeenByNode.Values.Any(s => now - s > MatchFresh)));
     /// <summary>
     /// Online tag diagnostics (2026-11-15): after this many seconds without a partner, a world-5 search logs once
     /// "TAG-WAIT … waiting for partner &lt;wire id&gt;: partner not searching" (or why a searching partner does not fit).
@@ -952,6 +955,8 @@ public sealed partial class Matchmaker
         public bool Released;
         /// <summary>[2026-12-09 fast room fail] A DEAD report dropped this room.</summary>
         public bool DeadNoted;
+        /// <summary>[2026-12-10 no-show seat] The room was judged (dropped for an absent seat, or all seats showed up).</summary>
+        public bool NoShowDone;
     }
     private readonly Dictionary<uint, RoomTrack> _rooms = new();
     /// <summary>Room ids that have been returned by at least one CheckMatching (independent of RoomEndLog).</summary>
@@ -1351,7 +1356,12 @@ public sealed partial class Matchmaker
                 Drop(old, now, reason: "same cabinet entered again");
             foreach (var n in t.NodeIds) _byNode[n] = t;
             RememberLocalCabinet(e.Myclient.NodeId);
-            _queue.Add(t);
+            if (ApplyNoShowPriority(t, now))   // [2026-12-10 no-show seat] released from a dead room: front of the queue, wait kept
+            {
+                _queue.Insert(0, t);
+                Log?.Invoke($"NO-SHOW priority nodes=[{string.Join(",", t.NodeIds)}] apply={t.ApplyId}: searching again after a dropped room, waited {now - t.Created:0.#}s counts, front of the queue");
+            }
+            else _queue.Add(t);
             EvQueueStart(t, sourceIp);
             ReleaseQuarantineIfNewNode(t, now);
             NoteBenchedEntry(t, now);   // [2026-12-07 repeat-failure bench]
@@ -1435,6 +1445,7 @@ public sealed partial class Matchmaker
             if (_byNode.TryGetValue(nodeId, out var seen))
             {
                 seen.LastSeen = now;                                        // before Sweep: the poller is alive
+                seen.NoShowHold = false;                                    // [2026-12-10 no-show seat] its cab polls again
                 if (seen.NodeIds.Contains(nodeId)) seen.SeenByNode[nodeId] = now;
                 var me = seen.Humans.FirstOrDefault(c => c.NodeId == nodeId);
                 if (me != null) StatusContact(me, now, searching: false, amId: AmOf(seen, me), world: seen.WorldName, classId: ClassOf(seen));
@@ -3384,6 +3395,7 @@ public sealed partial class Matchmaker
         ExpireQuarantine(now);
         ExpireBench(now);   // [2026-12-07 repeat-failure bench]
         SweepRooms(now);
+        NoShowCheck(now);   // [2026-12-10 no-show seat]
         CurSweep(now);
         EvSweep(now);
         foreach (var t in _byNode.Values.Distinct().ToList())

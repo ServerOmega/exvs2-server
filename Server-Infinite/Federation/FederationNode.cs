@@ -799,8 +799,11 @@ public sealed class FederationNode
     private JsonObject OnAbort(FedPeer p, JsonObject o)
     {
         var offer = (string?)o["offerId"] ?? "";
+        // [2026-12-10 no-show seat] "dead" = the room id the host dropped after the commit; "noshow" = the tickets whose seat never showed up
+        var dead = o["dead"] is JsonValue dv && dv.TryGetValue<long>(out var dl) && dl > 0 ? (uint)dl : 0u;
+        var noShow = (o["noshow"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToHashSet() ?? new HashSet<string>();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
-            _mm.AbortTicket(t, offer, p.ServerId, _clock());
+            _mm.AbortTicket(t, offer, p.ServerId, _clock(), roomDead: dead != 0, noShow: noShow.Contains(t));
         _resolveTries.TryRemove(offer, out _);
         p.Aborts++;
         return new JsonObject { ["ok"] = true };
@@ -1342,6 +1345,12 @@ public sealed class FederationNode
                 ["offerId"] = pr.OfferId, ["host"] = SelfId,
                 ["tickets"] = new JsonArray(kv.Value.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
             };
+            if (pr.RoomDead)
+            {
+                // [2026-12-10 no-show seat] the room was dropped after the commit; older homes ignore both fields
+                body["dead"] = pr.RoomId;
+                body["noshow"] = new JsonArray(kv.Value.Where(pr.NoShowTickets.Contains).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+            }
             for (var i = 0; i < 3; i++)
             {
                 var (ok, _, _) = await CallAsync(h, "/abort", body, _cfg.RequestTimeoutMs, ct);
