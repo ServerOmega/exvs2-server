@@ -315,6 +315,45 @@ public class RelayFallbackTests
 
     // ---------------- hole punch ----------------
 
+    [Theory]
+    [InlineData("drop")]
+    [InlineData("report")]
+    [InlineData("end")]
+    public void Logical_room_end_emits_a_checkpoint_without_waiting_for_relay_expiry(string ending)
+    {
+        var relayLog = new List<string>();
+        var hub = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093)) { Log = relayLog.Add };
+        var mm = new Matchmaker(3, false, 0, 1) { Relay = hub, StaleAfter = 1e6 };
+        var a = Entry(1001, 1); a.World.WorldId = OneOnOne;
+        var b = Entry(1002, 1); b.World.WorldId = OneOnOne;
+        mm.Entry(a, 100); mm.Entry(b, 100);
+        var room = mm.Check(1001, 101).Room!;
+        Assert.Equal(room.RoomId, mm.Check(1002, 101).Room!.RoomId);
+        var pk = Matchmaker.SeatPilotKey(room.RoomId, 1001);
+        if (ending == "drop")
+        {
+            Assert.True(mm.NoteRoomDrop(room.RoomId, Array.Empty<string>(), pk, 110));
+            Assert.True(mm.NoteRoomDrop(room.RoomId, Array.Empty<string>(), pk, 111));
+        }
+        else if (ending == "report")
+        {
+            var report = new JsonObject { ["pk"] = pk, ["win"] = true };
+            Assert.True(mm.NoteRoomReport(room.RoomId, pk, report, 110));
+            Assert.True(mm.NoteRoomReport(room.RoomId, pk, report, 111));
+        }
+        else
+        {
+            mm.Cancel(1001, 110);
+            mm.Cancel(1002, 111);
+        }
+        Assert.Single(relayLog, l => l.StartsWith("RELAY checkpoint"));
+        Assert.DoesNotContain(relayLog, l => l.StartsWith("RELAY end"));
+        Assert.Equal(1, hub.SessionCount);
+        Assert.NotNull(hub.GrantText(room.RoomId, 1001, 112));
+        hub.Sweep(2000);
+        Assert.Single(relayLog, l => l.StartsWith("RELAY end"));
+    }
+
     [Fact]
     public void GoPad_MatchesTheHook()
     {

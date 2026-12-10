@@ -297,7 +297,10 @@ public sealed partial class Matchmaker
             if (pick is not null) { cr.FirstDropPk = pick; changed = true; }
         }
         if (changed)
+        {
+            Relay?.Checkpoint(cr.RoomId);
             Log?.Invoke($"ROOM-DROP room={cr.RoomId} {cr.WorldName} {why} dropped={cr.Seats.Count(s => s.Dropped)}/{cr.Seats.Count(s => s.Human)} first={(cr.FirstDropPk ?? "-")}");
+        }
         return changed;
     }
 
