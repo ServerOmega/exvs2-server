@@ -86,7 +86,9 @@ public sealed record CurrentRoomView(
     [property: JsonPropertyName("seats")] IReadOnlyList<CurrentSeatView> Seats,
     // [2026-11-22 batch] "drop" once someone dropped out (the match is over for everyone), and how long ago (s)
     [property: JsonPropertyName("ended"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Ended = null,
-    [property: JsonPropertyName("endedAgoSeconds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? EndedAgoSeconds = null);
+    [property: JsonPropertyName("endedAgoSeconds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? EndedAgoSeconds = null,
+    // [2026-12-10 room outcome] why the room ended: "played" | "failed" | "noshow" | "drop" (absent = not known / still on). "ended" stays as before.
+    [property: JsonPropertyName("endReason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EndReason = null);
 
 public sealed partial class Matchmaker
 {
@@ -269,6 +271,9 @@ public sealed partial class Matchmaker
     /// <summary>Call under _gate: the pilots of this unit are searching again, so their last room is over.</summary>
     private void CurEndForSearch(Unit t)
     {
+        if (_lastRoomByAm.Count > 8192) _lastRoomByAm.Clear();   // [2026-12-10 room outcome] bounded memory
+        foreach (var am in t.AmIds)
+            if (_curByAm.TryGetValue(am, out var was)) _lastRoomByAm[am] = was;   // [2026-12-10 room outcome] its reason may come later
         foreach (var am in t.AmIds)
             if (_curByAm.Remove(am, out var room) && _curRooms.TryGetValue(room, out var cr) &&
                 !_curByAm.Values.Contains(room)) _curRooms.Remove(cr.RoomId);
@@ -278,7 +283,7 @@ public sealed partial class Matchmaker
     private void CurForget(uint roomId)
     {
         _curRooms.Remove(roomId);
-        foreach (var k in _curByAm.Where(kv => kv.Value == roomId).Select(kv => kv.Key).ToList()) _curByAm.Remove(k);
+        foreach (var k in _curByAm.Where(kv => kv.Value == roomId).Select(kv => kv.Key).ToList()) { _lastRoomByAm[k] = roomId; _curByAm.Remove(k); }
     }
 
     /// <summary>Call under _gate (Sweep).</summary>
@@ -344,7 +349,7 @@ public sealed partial class Matchmaker
             string? hostName = null;
             if (cr.Host is { } host) try { hostName = ServerName?.Invoke(host == "self" ? FedSelfId : host); } catch (Exception) { }
             return new CurrentRoomView(cr.RoomId, cr.WorldName, cr.World, Math.Round(Math.Max(0, now - cr.At), 1), cr.Cross, hostName, seats,
-                cr.EndReason, cr.EndReason is null ? null : Math.Round(Math.Max(0, now - cr.EndedAt), 1));
+                cr.EndReason, cr.EndReason is null ? null : Math.Round(Math.Max(0, now - cr.EndedAt), 1), EndReasonOf(cr.RoomId, cr.EndReason));
         }
     }
 

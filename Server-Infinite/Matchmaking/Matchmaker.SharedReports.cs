@@ -228,6 +228,7 @@ public sealed partial class Matchmaker
             if (sr.Reports.TryGetValue(reporterPk, out var had) && JsonNode.DeepEquals(had, clean)) return true;
             sr.Reports[reporterPk] = clean;
             sr.At = now;
+            NoteRoomOutcome(roomId, "played", now);   // [2026-12-10 room outcome] a post-match report: a battle was played
             Log?.Invoke($"ROOM-REPORT room={roomId} reports={sr.Reports.Count}/{Math.Max(sr.Pks.Count, 1)}");
             QueueRoomData(roomId, sr, new[] { clean }, Array.Empty<JsonObject>(), null);
             return true;

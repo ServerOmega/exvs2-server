@@ -2254,6 +2254,10 @@ public sealed partial class Matchmaker
             // [2026-12-10 team hold] a paired team that left a room that failed (re-entries within RoomFailSeconds) is not sent to other servers for a short time
             if (failTrack != null && t.IsTeam && RoomFailSeconds > 0 && failTrack.ShortEnds >= 2 && now - failTrack.Room.At <= RoomFailSeconds)
                 NoteTeamFail(t, now, $"room {last.Room} failed");
+            // [2026-12-10 room outcome] the room's humans here left within RoomFailSeconds of the match: it failed (the card says so)
+            if (failTrack != null && RoomFailSeconds > 0 && !IsPairPracticeRoom(failTrack.Room) && now - failTrack.Room.At <= RoomFailSeconds &&
+                failTrack.ShortEnds >= Math.Min(2, Math.Max(1, failTrack.Humans.Count)))
+                NoteRoomOutcome(last.Room, "failed", now);
         }
         if (_reentryByNode.Count > LastRoomMax)
             foreach (var k in _reentryByNode.OrderBy(kv => kv.Value.At).Take(_reentryByNode.Count - LastRoomMax).Select(kv => kv.Key).ToList())

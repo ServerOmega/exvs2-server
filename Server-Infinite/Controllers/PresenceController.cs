@@ -123,13 +123,22 @@ public class PresenceController : ControllerBase
     {
         string? team = null;
         var update = false;
-        try { team = _mm?.TeamUpState(pilotId, now); update = _mm?.UpdateNeeded(pilotId, now) == true; }
+        (int Humans, int Needed)? queue = null;
+        (uint RoomId, string EndReason)? last = null;
+        try
+        {
+            team = _mm?.TeamUpState(pilotId, now); update = _mm?.UpdateNeeded(pilotId, now) == true;
+            queue = _mm?.QueueCount(pilotId, now); last = _mm?.LastRoomOutcome(pilotId);   // [2026-12-10 room outcome]
+        }
         catch (Exception) { /* a status line must never break presence */ }
-        if (team == null && !update) return Ok(body);
+        if (team == null && !update && queue == null && last == null) return Ok(body);
         var node = System.Text.Json.JsonSerializer.SerializeToNode(body, WebJson) as System.Text.Json.Nodes.JsonObject;
         if (node == null) return Ok(body);
         if (team != null) node["teamUp"] = new System.Text.Json.Nodes.JsonObject { ["state"] = team };
         if (update) node["updateNeeded"] = new System.Text.Json.Nodes.JsonObject { ["reason"] = "relay_unsupported" };
+        // [2026-12-10 room outcome] counts only (never who), and why this card's last room ended
+        if (queue is { } q) node["queue"] = new System.Text.Json.Nodes.JsonObject { ["humans"] = q.Humans, ["needed"] = q.Needed };
+        if (last is { } l) node["lastRoom"] = new System.Text.Json.Nodes.JsonObject { ["roomId"] = l.RoomId, ["endReason"] = l.EndReason };
         return Ok(node);
     }
 }

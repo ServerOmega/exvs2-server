@@ -184,6 +184,7 @@ public sealed partial class Matchmaker
         }
         // [2026-12-10 team hold] a paired team whose seat did not show up is not sent to other servers for a short time (it still matches here)
         foreach (var tu in absentUnits) NoteTeamFail(tu, now, $"its seat never showed up in room {roomId}");
+        NoteRoomOutcome(roomId, "noshow", now);   // [2026-12-10 room outcome]
         ForgetDeadRoomState(room);
         foreach (var u in units)
         {
@@ -270,6 +271,8 @@ public sealed partial class Matchmaker
         if (u == null || u.Room == null || u.Room.RoomId != room.RoomId) return false;
         NoShowRoomCount++;
         Log?.Invoke($"NO-SHOW room={room.RoomId} (home): the host dropped the room{(noShow ? "; this seat is the one that did not show up" : "")}");
+        NoteRoomOutcome(room.RoomId, "noshow", now);   // [2026-12-10 room outcome] the host dropped the room: a seat never showed up
+        foreach (var am in u.AmIds) if (am != 0) _lastRoomByAm[am] = room.RoomId;
         ForgetDeadRoomState(room);
         // [2026-12-10] our cab was the one that did not show up: a failed room for it here too (held after repeated no-shows)
         // [2026-12-10 team partner] the host names the seat(s) of this ticket that did not show up: only those cabs are struck (a team's

@@ -239,4 +239,46 @@ public class TeamPartnerAndHoldTests
         Assert.Contains("TEAM-HOLD", All(fr));
         Assert.DoesNotContain("TEAM-HOLD", All(la));
     }
+
+    // ---------------- [2026-12-10 room outcome] ----------------
+
+    [Fact]
+    public void A_no_show_room_ends_with_reason_noshow_for_every_local_card()
+    {
+        var log = new List<string>();
+        var mm = Relayed(log);
+        var hub = Hub();
+        mm.Relay = hub;
+        var leader = Solo();
+        var partner = ++_node;
+        var r = Round(mm, hub, WithPartner(leader, partner, 1), partner, 100);
+        Assert.Equal((r.Room, "noshow"), mm.LastRoomOutcome((uint)leader.Myplayer.BanapassportAmId));
+        Assert.Equal((r.Room, "noshow"), mm.LastRoomOutcome((uint)r.Solos[0].Myplayer.BanapassportAmId));
+    }
+
+    [Fact]
+    public void A_room_left_within_a_minute_ends_with_reason_failed_and_the_card_still_knows_after_searching_again()
+    {
+        var mm = new Matchmaker(fillAfter: 30, allowPartial: true, softWait: 15, seed: 1)
+        {
+            StaleAfter = 1e6, NoCpuPartner = true, BenchSeconds = 600, BenchStrikes = 3, BenchWindowSeconds = 1800, RoomFailSeconds = 60,
+        };
+        var es = Enumerable.Range(0, 4).Select(_ => Solo()).ToList();
+        foreach (var e in es) mm.Entry(e, 100);
+        uint roomId = 0;
+        foreach (var e in es) roomId = mm.Check(N(e), 101).Room!.RoomId;
+        foreach (var e in es.Take(2)) { e.ApplyId = 2; mm.Entry(e, 130); }
+        Assert.Equal((roomId, "failed"), mm.LastRoomOutcome((uint)es[0].Myplayer.BanapassportAmId));
+    }
+
+    [Fact]
+    public void QueueCount_is_the_searching_cards_compatible_humans_out_of_four_and_null_when_not_searching()
+    {
+        var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1) { StaleAfter = 1e6, NoCpuPartner = true };
+        var es = Enumerable.Range(0, 3).Select(_ => Solo()).ToList();
+        foreach (var e in es) mm.Entry(e, 100);
+        Assert.Equal((3, 4), mm.QueueCount((uint)es[0].Myplayer.BanapassportAmId, 101));
+        Assert.Null(mm.QueueCount(999_999, 101));
+        Assert.Null(mm.QueueCount(0, 101));
+    }
 }
