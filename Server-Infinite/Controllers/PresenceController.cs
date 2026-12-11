@@ -85,7 +85,25 @@ public class PresenceController : ControllerBase
             ? new { state = "ok", reason = (string?)null, message = (string?)null }
             : new { state = "refused", reason = (string?)NetcodeGate.Code(gate), message = (string?)NetcodeGate.Message(gate) };
         // [2026-11-20 quality] say so explicitly, so a Client can tell "this server doesn't use filters" from "not checked yet"
-        if (_conn is null || !_conn.Options.Enabled) return Reply(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false } }, report.PilotId, now);
+        if (_conn is null || !_conn.Options.Enabled)
+        {
+            // [2026-12-10 bars] Filter off, bars shown: still hand out a probe session so the Client answers this server's
+            // probes and its bars can be measured. connFilter stays enabled: false, so older Clients ignore the probe and
+            // every Client keeps treating the filter as off. Only this card's own measured word, bars and ping.
+            if (_conn is not null && _conn.BarsOnly && _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress) is { } barsSession)
+            {
+                var po = _conn.Options.Probe;
+                var b = _conn.BarsStatus(report.PilotId, now);
+                return Reply(new
+                {
+                    ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false },
+                    probe = new { port = po.Port, session = barsSession, intervalMs = po.IntervalMs },
+                    barsMeasured = true,
+                    connection = new { shown = b.Shown, bars = b.Bars, rttMs = b.Bars > 0 ? Math.Round(b.RttMs, 1) : 0 },
+                }, report.PilotId, now);
+            }
+            return Reply(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false } }, report.PilotId, now);
+        }
         var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
         var o = _conn.Options.Probe;
         return Reply(new

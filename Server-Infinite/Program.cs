@@ -573,6 +573,8 @@ try
     {
         ProfileKeyOf = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>().KeyOf,
         RegionCode = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.RegionCode,
+        // [2026-12-10 bars] /players says whether this server measures bars (probes run and bars are shown)
+        BarsMeasured = () => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().BarsMeasured,
         Geo = sp.GetRequiredService<ServerInfinite.PlayerList.IGeoRegionLookup>(),
         // [2026-12-08 presence] custom rooms on the player list (public rooms with their name and id, private ones by kind only)
         RoomLookup = id => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.FindAnyById(id),

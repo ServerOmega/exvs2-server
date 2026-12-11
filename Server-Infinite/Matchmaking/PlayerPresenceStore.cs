@@ -273,6 +273,11 @@ public sealed record PlayerListReply(
     [JsonPropertyName("inCustom")] public int? InCustom { get; init; }
     /// <summary>[2026-12-08 presence] Listed players whose Client reports the main menu.</summary>
     [JsonPropertyName("atMenu")] public int? AtMenu { get; init; }
+    /// <summary>[2026-12-10 bars] true = this server measures connection bars for its player list (probes run and
+    /// Bars.ShowOnPlayerList is on), even when the connection filter is off. false = it doesn't, so a Client shows no bars
+    /// instead of "not measured yet". Always written by this version; older servers omit it.</summary>
+    [JsonPropertyName("barsMeasured"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? BarsMeasured { get; init; }
 }
 
 /// <summary>Live cabinet from the matchmaker queue / recent rooms (internal; not serialized).</summary>
@@ -583,6 +588,10 @@ public sealed class PlayerPresenceStore
     /// shows at once). It is the reply's top-level "region" (the "via" label). It is not stamped onto player rows.</summary>
     public Func<string?>? RegionCode { get; set; }
 
+    /// <summary>[2026-12-10 bars] Whether this server measures bars for GET /players (reply "barsMeasured"). Set by Program;
+    /// null = not said.</summary>
+    public Func<bool>? BarsMeasured { get; set; }
+
     /// <summary>[2026-11-22 profiles] Profile key of a pilot who shares a profile (null = not sharing). Set by Program.</summary>
     public Func<uint, double, string?>? ProfileKeyOf { get; set; }
 
@@ -672,7 +681,13 @@ public sealed class PlayerPresenceStore
         try { pub = PublicRooms?.Invoke(); } catch (Exception) { pub = null; }
         return new PlayerListReply(MatchmakerStatus.ServiceName, version, counts.Online, counts.Searching,
             counts.InMatch, counts.Matches, updatedAt, cacheSeconds, rows, truncated, region, counts.SearchingClassPartner)
-        { PublicRooms = pub is { Count: > 0 } ? pub : null, InCustom = inCustom, AtMenu = atMenu };
+        { PublicRooms = pub is { Count: > 0 } ? pub : null, InCustom = inCustom, AtMenu = atMenu, BarsMeasured = BarsMeasuredFlag() };
+    }
+
+    private bool? BarsMeasuredFlag()
+    {
+        if (BarsMeasured is null) return null;
+        try { return BarsMeasured(); } catch (Exception) { return null; }
     }
 
     /// <summary>[2026-12-08 presence] Custom room by id (local store, or a copy of another server's room). Set by Program.</summary>
