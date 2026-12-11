@@ -55,6 +55,16 @@ public class CardProfile : BaseEntity
     [Required]
     public ulong LastPlayedAt { get; set; } = 0;
 
+    /// <summary>
+    /// Provenance for shared-friends online enrollment (docs/FRIENDS-ONLINE-ENROLLMENT.md): set only when this
+    /// server's own new-card path created the row, so the Friend ID (card server id * 1,000,000 + Id) was issued here.
+    /// Null on every older row, on rows copied in from another database and on any row not created by that path.
+    /// </summary>
+    public DateTime? FriendIdIssuedUtc { get; set; }
+
+    /// <summary>The card server id in force when <see cref="FriendIdIssuedUtc"/> was recorded.</summary>
+    public int? FriendIdIssuedServerId { get; set; }
+
     // Profile Domain
     [Required] 
     public PlayerProfile PlayerProfile { get; set; } = new();

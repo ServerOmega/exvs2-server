@@ -63,6 +63,14 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
             LastPlayedAt = (ulong)DateTimeOffset.Now.ToUnixTimeSeconds()
         };
 
+        // Provenance for shared-friends auto-approval: this server allocated the Friend ID. Only with a card server id
+        // (unprefixed ids can't be told apart from another server's), never on any other path that creates a row.
+        if (ServerInfinite.Matchmaking.PilotId.ServerId > 0)
+        {
+            newCardProfile.FriendIdIssuedUtc = DateTime.UtcNow;
+            newCardProfile.FriendIdIssuedServerId = ServerInfinite.Matchmaking.PilotId.ServerId;
+        }
+
         // Tracker slots default to None (0); player configures them in WebUI / game.
         newCardProfile.DefaultStickerProfile.Tracker1 = 0;
         newCardProfile.DefaultStickerProfile.Tracker2 = 0;
