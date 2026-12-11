@@ -1,3 +1,4 @@
+using nue.protocol.mms;
 using System.Text.Json.Serialization;
 using ServerInfinite.RelayFallback;
 
@@ -253,6 +254,9 @@ public sealed partial class Matchmaker
             uint roomId;
             if (_curByAm.TryGetValue(pilotId, out var cur)) roomId = cur;
             else if (!_lastRoomByAm.TryGetValue(pilotId, out roomId)) return null;
+            // [2026-12-11] the card already searched again and is in a new room that has nothing to say: the words of the room
+            // before it are still its last room's (they are kept until evicted with the outcome)
+            if (!_roomIssues.ContainsKey(roomId) && _lastRoomByAm.TryGetValue(pilotId, out var before) && before != roomId) roomId = before;
             if (!_roomIssues.TryGetValue(roomId, out var ri)) return null;
             var own = SeatPilotKey(roomId, pilotId);
             var seats = new List<LastRoomSeatView>();

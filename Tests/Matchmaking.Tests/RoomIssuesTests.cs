@@ -23,7 +23,7 @@ public class RoomIssuesTests
         var c = new Client
         {
             NodeId = node, PcbSerial = $"PCB{node}", LocId = $"L{node}", PrefCode = 1, GlobalIpaddress = $"203.0.113.{node % 250}",
-            LocalIpaddress = $"192.168.1.{node % 250}", LocalPort = local, GlobalPort = global,
+            LocalIpaddress = $"192.168.1.{node % 250}", LocalPort = (uint)local, GlobalPort = (uint)global,
             NatMappingType = NatMappingType.NmEndpointIndependent, NatFilteringType = NatFilteringType.NfEndpointIndependent
         };
         c.Properties.Add(new Client.Property { PropertyId = 0, PropertyValue = "Y" });
@@ -228,9 +228,9 @@ public class RoomIssuesTests
 
         var forX = s.Mm.LastRoomIssuesOf(X)!;
         Assert.Contains("port_remapped", LastSeat(forX, r.RoomId, X)!.Issues);
+        // C's router could not open its port, but X was named: C's own router is not shown as a cause (another seat was the problem)
         var forC = s.Mm.LastRoomIssuesOf(C)!;
-        Assert.Contains("port_closed", LastSeat(forC, r.RoomId, C)!.Issues);
-        Assert.True(LastSeat(forC, r.RoomId, C)!.You);
+        Assert.Null(LastSeat(forC, r.RoomId, C));
 
         // nobody else is told about X's or C's router
         foreach (var who in new[] { A, B, C })
