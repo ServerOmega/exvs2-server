@@ -59,6 +59,8 @@ public sealed class FedPeer
     public double PartnersOffUntil;
     /// <summary>[2026-12-06 room data] An older peer without /roomdata: don't send again until then.</summary>
     public double RoomDataOffUntil;
+    /// <summary>[2026-12-11 room issues] An older peer without /issues: don't send again until then.</summary>
+    public double IssuesOffUntil;
     public double? HopRttMs
     {
         get
@@ -497,6 +499,7 @@ public sealed class FederationNode
                 "/status" => OnStatus(p, o),
                 "/partners" => OnPartners(p, o),   // [2026-11-22 batch] older peers answer "not found"
                 "/drop" => OnDrop(p, o),
+                "/issues" => OnIssues(p, o),   // [2026-12-11 room issues] older peers answer "not found"
                 "/roomdata" => OnRoomData(p, o),   // [2026-12-06 room data] older peers answer "not found"
                 "/profile" => OnProfile(o),   // [2026-11-22 profiles]
                 "/claim" => OnClaim(p, o),   // [2026-11-23 T0] older peers answer "not found"
@@ -1052,6 +1055,7 @@ public sealed class FederationNode
         await PartnersAsync(ct);
         await DropsAsync(ct);
         await RoomDataAsync(ct);
+        await IssuesAsync(ct);
     }
 
     // ===================== [2026-11-22 batch] team partners from another server, and drops =====================
@@ -1115,6 +1119,53 @@ public sealed class FederationNode
                 try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
             }
         }));
+    }
+
+    /// <summary>[2026-12-11 room issues] The host of a cross-server room tells the other servers of it which seats had trouble
+    /// (per-room pilot keys and plain codes; never a port code, never an address or id).</summary>
+    private async Task IssuesAsync(CancellationToken ct)
+    {
+        var notes = _mm.TakeIssueNotices();
+        if (notes.Count == 0) return;
+        await Task.WhenAll(notes.Select(async n =>
+        {
+            var p = Peer(n.To);
+            if (p is null || !p.Enabled || p.IssuesOffUntil > _clock()) return;
+            var seats = new JsonArray();
+            foreach (var s in n.Seats.Take(8))
+            {
+                var codes = new JsonArray(s.Codes.Take(6).Select(c => (JsonNode)JsonValue.Create(c)!).ToArray());
+                var o = new JsonObject { ["pk"] = s.Pk, ["codes"] = codes };
+                if (s.DeadKind is { } dk) o["dead"] = dk;
+                seats.Add(o);
+            }
+            var body = new JsonObject { ["roomId"] = n.RoomId, ["seats"] = seats };
+            for (var i = 0; i < 2; i++)
+            {
+                var (ok, reply, _) = await CallAsync(p, "/issues", body, _cfg.RequestTimeoutMs, ct);
+                if (ok) return;
+                if ((string?)reply?["error"] == "not found") { p.IssuesOffUntil = _clock() + 600; return; }   // an older peer: its room view just won't say
+                try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+            }
+        }));
+    }
+
+    private JsonObject OnIssues(FedPeer p, JsonObject o)
+    {
+        uint roomId; try { roomId = (uint?)o["roomId"] ?? 0; } catch (Exception) { roomId = 0; }
+        var seats = new List<SeatIssueWire>();
+        foreach (var x in (o["seats"] as JsonArray ?? new JsonArray()).Take(8).OfType<JsonObject>())
+        {
+            string? pk = null, dead = null;
+            try { pk = (string?)x["pk"]; dead = (string?)x["dead"]; } catch (Exception) { continue; }
+            var codes = new List<string>();
+            foreach (var c in (x["codes"] as JsonArray ?? new JsonArray()).Take(6))
+            {
+                try { if ((string?)c is { } cs) codes.Add(cs); } catch (Exception) { }
+            }
+            if (pk is not null) seats.Add(new SeatIssueWire(pk, codes, dead));
+        }
+        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerIssues(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, seats, _clock()) };
     }
 
     private JsonObject OnDrop(FedPeer p, JsonObject o)

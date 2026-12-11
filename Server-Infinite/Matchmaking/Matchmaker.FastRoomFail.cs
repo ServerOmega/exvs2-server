@@ -81,6 +81,7 @@ public sealed partial class Matchmaker
                     foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == room.RoomId).Select(kv => kv.Key).ToList()) _statusInMatch.Remove(k);
                 }
             }
+            NoteDeadIssues(tr, rep, now);   // [2026-12-11 room issues] a seat two or more cabs could not hear is named in the room card
             if (!BenchOn || DeadSeatBenchReporters <= 0) return;
             foreach (var (slot, reporters) in rep.Dead)
             {

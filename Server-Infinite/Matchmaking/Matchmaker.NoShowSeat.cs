@@ -100,6 +100,8 @@ public sealed partial class Matchmaker
             else absentUnits.Clear();
         }
 
+        var byFetch = absentNodes.Count > 0;   // [2026-12-11 room issues] the fetch rule found the absent seat(s)
+
         // ---- relay rule ----
         var absentRemote = new List<Client>();
         var noRelay = new List<Client>();   // [2026-12-10 relay support] absent because its hook has no relay support
@@ -132,12 +134,12 @@ public sealed partial class Matchmaker
                     : $"never reached the relay {age:0.#}s after the room was made (its hook has used the relay before; {mask.Value.ToString("b4").Count(ch => ch == '1')} other seats did)";
         }
         if (absentNodes.Count == 0) { if (age > Math.Max(NoShowSeatSeconds, NoShowRelaySeconds)) tr.NoShowDone = true; return; }
-        DropNoShowRoom(tr, prop, units, absentUnits, absentRemote, absentNodes, why, now, noRelay);
+        DropNoShowRoom(tr, prop, units, absentUnits, absentRemote, absentNodes, why, now, noRelay, byFetch);
     }
 
     /// <summary>Under _gate: dissolve a room with an absent seat (see the class remarks).</summary>
     private void DropNoShowRoom(RoomTrack tr, CrossProposal? prop, List<Unit> units, List<Unit> absentUnits, List<Client> absentRemote,
-        List<uint> absentNodes, string why, double now, List<Client>? noRelay = null)
+        List<uint> absentNodes, string why, double now, List<Client>? noRelay = null, bool byFetch = false)
     {
         var room = tr.Room;
         var roomId = room.RoomId;
@@ -184,6 +186,7 @@ public sealed partial class Matchmaker
         }
         // [2026-12-10 team hold] a paired team whose seat did not show up is not sent to other servers for a short time (it still matches here)
         foreach (var tu in absentUnits) NoteTeamFail(tu, now, $"its seat never showed up in room {roomId}");
+        NoteNoShowIssues(tr, absentNodes, noRelay, byFetch, now);   // [2026-12-11 room issues] which seat, and why (before the room view is forgotten)
         NoteRoomOutcome(roomId, "noshow", now);   // [2026-12-10 room outcome]
         ForgetDeadRoomState(room);
         foreach (var u in units)

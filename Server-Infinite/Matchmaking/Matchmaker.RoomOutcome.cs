@@ -20,11 +20,12 @@ public sealed partial class Matchmaker
         if (_roomOutcome.TryGetValue(roomId, out var had) && OutcomeRank(had.Reason) >= OutcomeRank(reason)) return;
         _roomOutcome[roomId] = (reason, now);
         Relay?.Checkpoint(roomId, reason);
+        if (reason != "played") NotePortStatus(roomId, now);   // [2026-12-11 room issues] the cabs' router state, while the room is still tracked
         if (_curRooms.TryGetValue(roomId, out var cr))
             foreach (var s in cr.Seats) if (s.Human && !s.Foreign && s.AmId != 0) _lastRoomByAm[s.AmId] = roomId;
         if (_roomOutcome.Count > RoomOutcomeMax)
             foreach (var k in _roomOutcome.OrderBy(kv => kv.Value.At).Take(_roomOutcome.Count - RoomOutcomeMax).Select(kv => kv.Key).ToList())
-                _roomOutcome.Remove(k);
+            { _roomOutcome.Remove(k); _roomIssues.Remove(k); }   // [2026-12-11 room issues] kept exactly as long as the outcome
         if (_lastRoomByAm.Count > RoomOutcomeMax * 4)
             foreach (var k in _lastRoomByAm.Where(kv => !_roomOutcome.ContainsKey(kv.Value)).Select(kv => kv.Key).ToList())
                 _lastRoomByAm.Remove(k);
