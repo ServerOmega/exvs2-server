@@ -99,12 +99,14 @@ not the count for the sampled reason or direction; use the counters below for ex
 
 ```text
 RELAY throttled room=42 seat=0 to=1 dropped=1 reason=BYTES_ONLY packetsLeft=275 bytesLeft=0 datagramBytes=124 pps=300 bps=98304
-RELAY checkpoint room=42 reason=room-ended final=false cumulative=true
+RELAY checkpoint room=42 reason=drop final=false cumulative=true
+RELAY totals room=42 phase=checkpoint cumulative=true ...
 RELAY counters room=42 phase=checkpoint cumulative=true seat=0 budget=data to=1 ...
 ```
 
-`RELAY counters` has separate rows for each sending seat's **data destination** and its **control**
-bucket. `packetsOnly`, `bytesOnly`, and `both` are mutually exclusive rejection counts. Unlike the
+`RELAY totals` always preserves aggregate counts and bytes, including healthy rooms. Detailed
+`RELAY counters` rows are emitted only for buckets with drops, separately for each sending seat's
+**data destination** and its **control** bucket. `packetsOnly`, `bytesOnly`, and `both` are mutually exclusive rejection counts. Unlike the
 legacy per-seat `throttled` total, data and control reasons cannot be confused. `authenticated` and
 `authenticatedBytes` count MAC-verified input, including replays; `admitted` / `admittedBytes` count
 fresh input that passed both token tests, before destination/type validation. `dropped` / `droppedBytes`
@@ -119,11 +121,16 @@ request can queue two replies. An admitted control message that intentionally ha
 drop. Neither queued output nor a registration/route flag proves UDP delivery or a played battle.
 These are not Azure billing meters.
 
-The first known matchmaker end/outcome/drop emits a once-only, non-final **checkpoint** for a relay
-hosted here, even when room-end text logging is off. It neither expires the session nor changes
+The first known matchmaker observation emits a non-final **checkpoint** with its actual cause:
+`drop`, `dead`, `ended`, `failed`, `noshow`, or `played`. A partial/single-seat `drop` is only an
+observation, not a whole-room end. A stronger later cause emits another checkpoint, in that order
+(the outcome ordering matches the existing failed/noshow/played ranking); repeated or weaker
+observations do not. This bounds checkpoints to at most six per session without adding settings.
+Checkpoints apply only to relays hosted here, even when room-end text logging is off.
+They neither expire the session nor change
 forwarding: late/fallback traffic remains possible. Natural expiry or capacity eviction still emits
 the final `RELAY end` and `phase=final` counters. Both phases are **cumulative from session creation**,
-not additive windows: do not sum checkpoint and final totals. The first outcome may later be refined;
+not additive windows: do not sum checkpoints and final totals. The first outcome may later be refined;
 the checkpoint is an observation, not a success/fault verdict. Without a known room end, only the
 existing expiry/eviction summary is available; expiry cleanup still runs on relay traffic/sweep,
 not on a newly introduced timer.

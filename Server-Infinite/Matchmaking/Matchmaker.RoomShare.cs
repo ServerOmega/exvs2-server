@@ -298,7 +298,7 @@ public sealed partial class Matchmaker
         }
         if (changed)
         {
-            Relay?.Checkpoint(cr.RoomId);
+            Relay?.Checkpoint(cr.RoomId, "drop");
             Log?.Invoke($"ROOM-DROP room={cr.RoomId} {cr.WorldName} {why} dropped={cr.Seats.Count(s => s.Dropped)}/{cr.Seats.Count(s => s.Human)} first={(cr.FirstDropPk ?? "-")}");
         }
         return changed;

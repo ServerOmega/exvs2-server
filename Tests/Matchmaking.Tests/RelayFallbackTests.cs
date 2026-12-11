@@ -319,6 +319,7 @@ public class RelayFallbackTests
     [InlineData("drop")]
     [InlineData("report")]
     [InlineData("end")]
+    [InlineData("drop-played")]
     public void Logical_room_end_emits_a_checkpoint_without_waiting_for_relay_expiry(string ending)
     {
         var relayLog = new List<string>();
@@ -330,10 +331,12 @@ public class RelayFallbackTests
         var room = mm.Check(1001, 101).Room!;
         Assert.Equal(room.RoomId, mm.Check(1002, 101).Room!.RoomId);
         var pk = Matchmaker.SeatPilotKey(room.RoomId, 1001);
-        if (ending == "drop")
+        if (ending == "drop" || ending == "drop-played")
         {
             Assert.True(mm.NoteRoomDrop(room.RoomId, Array.Empty<string>(), pk, 110));
             Assert.True(mm.NoteRoomDrop(room.RoomId, Array.Empty<string>(), pk, 111));
+            if (ending == "drop-played")
+                Assert.True(mm.NoteRoomReport(room.RoomId, pk, new JsonObject { ["pk"] = pk, ["win"] = true }, 112));
         }
         else if (ending == "report")
         {
@@ -346,7 +349,11 @@ public class RelayFallbackTests
             mm.Cancel(1001, 110);
             mm.Cancel(1002, 111);
         }
-        Assert.Single(relayLog, l => l.StartsWith("RELAY checkpoint"));
+        var checkpoints = relayLog.Where(l => l.StartsWith("RELAY checkpoint")).ToArray();
+        Assert.Equal(ending is "end" or "drop-played" ? 2 : 1, checkpoints.Length);
+        Assert.Contains($"reason={(ending is "report" or "drop-played" ? "played" : ending == "drop" ? "drop" : "ended")} ",
+            checkpoints[^1]);
+        if (ending is "end" or "drop-played") Assert.Contains("reason=drop ", checkpoints[0]);
         Assert.DoesNotContain(relayLog, l => l.StartsWith("RELAY end"));
         Assert.Equal(1, hub.SessionCount);
         Assert.NotNull(hub.GrantText(room.RoomId, 1001, 112));

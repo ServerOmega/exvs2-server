@@ -110,7 +110,7 @@ public sealed class RelayHub
         public uint Registered;
         public Dictionary<(int, int), (double At, int Count)> PunchTries = new();
         public int Punches;
-        public bool CheckpointLogged;
+        public int CheckpointRank;
         /// <summary>[fast room fail] dead seat -> mask of the seats that reported it.</summary>
         public uint[] DeadBy = new uint[RelayWire.MaxSlots];
     }
@@ -387,26 +387,37 @@ public sealed class RelayHub
         }
     }
 
-    /// <summary>A once-only, cumulative room-end observation; does not expire or change the relay session.</summary>
-    internal void Checkpoint(uint roomId)
+    /// <summary>A cumulative observation on a new, stronger cause; never expires or changes the session.</summary>
+    internal void Checkpoint(uint roomId, string cause)
     {
         if (Log is null) return;
+        var rank = cause switch { "drop" => 1, "dead" => 2, "ended" => 3, "failed" => 4, "noshow" => 5, "played" => 6, _ => 0 };
+        if (rank == 0) throw new ArgumentOutOfRangeException(nameof(cause));
         lock (_gate)
         {
-            if (!_rooms.TryGetValue(roomId, out var r) || !r.Hosted || r.CheckpointLogged) return;
-            r.CheckpointLogged = true;
-            Log($"RELAY checkpoint room={roomId} reason=room-ended final=false cumulative=true");
+            if (!_rooms.TryGetValue(roomId, out var r) || !r.Hosted || rank <= r.CheckpointRank) return;
+            r.CheckpointRank = rank;
+            Log($"RELAY checkpoint room={roomId} reason={cause} final=false cumulative=true");
             LogCounters(r, final: false);
         }
     }
 
     private void LogCounters(Room r, bool final)
     {
+        var buckets = r.Legs.SelectMany(l => l.Budget).ToArray();
+        Log?.Invoke($"RELAY totals room={r.RoomId} phase={(final ? "final" : "checkpoint")} cumulative=true" +
+            $" authenticated={buckets.Sum(b => b.Authenticated)} authenticatedBytes={buckets.Sum(b => b.AuthenticatedBytes)}" +
+            $" admitted={buckets.Sum(b => b.Admitted)} admittedBytes={buckets.Sum(b => b.AdmittedBytes)}" +
+            $" forwarded={buckets.Sum(b => b.Forwarded)} forwardedBytes={buckets.Sum(b => b.ForwardedBytes)}" +
+            $" queuedEgress={buckets.Sum(b => b.QueuedEgress)} queuedEgressBytes={buckets.Sum(b => b.QueuedEgressBytes)}" +
+            $" dropped={buckets.Sum(b => b.Dropped)} droppedBytes={buckets.Sum(b => b.DroppedBytes)}" +
+            $" replay={buckets.Sum(b => b.Replay)} other={buckets.Sum(b => b.Other)}" +
+            $" packetsOnly={buckets.Sum(b => b.PacketsOnly)} bytesOnly={buckets.Sum(b => b.BytesOnly)} both={buckets.Sum(b => b.Both)}");
         for (var seat = 0; seat < r.Legs.Length; seat++)
             for (var dst = 0; dst < r.Legs[seat].Budget.Length; dst++)
             {
                 var b = r.Legs[seat].Budget[dst];
-                if (b.Authenticated == 0) continue;
+                if (b.Dropped == 0) continue;
                 Log?.Invoke($"RELAY counters room={r.RoomId} phase={(final ? "final" : "checkpoint")} cumulative=true seat={seat} " +
                     (dst == RelayWire.MaxSlots ? "budget=control" : $"budget=data to={dst}") +
                     $" authenticated={b.Authenticated} authenticatedBytes={b.AuthenticatedBytes} admitted={b.Admitted} admittedBytes={b.AdmittedBytes}" +
