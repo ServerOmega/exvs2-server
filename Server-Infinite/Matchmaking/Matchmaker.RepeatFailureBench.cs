@@ -24,6 +24,11 @@ public sealed partial class Matchmaker
 {
     /// <summary>Seconds a cab that keeps breaking rooms is held out of matching. 0 = off (default here; the config default is 15).</summary>
     public double BenchSeconds { get; set; }
+    /// <summary>[2026-12-11 bench steps] Longest hold for a cab that is benched again and again: the 1st bench is
+    /// <see cref="BenchSeconds"/>, the 2nd twice that, the 3rd and later four times that, never more than this (and never less
+    /// than <see cref="BenchSeconds"/>). The steps start over when the cab plays a room through or after
+    /// <see cref="BenchWindowSeconds"/> without a failed room.</summary>
+    public double BenchMaxSeconds { get; set; } = 60;
     /// <summary>Failed rooms in a row before a cab can be benched.</summary>
     public int BenchStrikes { get; set; } = 3;
     /// <summary>A cab's run of failed rooms is forgotten after this many seconds without a new failure.</summary>
@@ -62,12 +67,23 @@ public sealed partial class Matchmaker
         public double LastFail;
         public bool Benched;
         public double Until;
+        /// <summary>[2026-12-11 bench steps] Benches in this cab's current history (not reset when a bench ends; see
+        /// <see cref="BenchMaxSeconds"/>).</summary>
+        public int Step;
+        /// <summary>[2026-12-11 bench steps] Length of the current (or last) bench, for the release line.</summary>
+        public double Hold;
+        /// <summary>[2026-12-11 one history per cab] The current (or last) bench was given while the cab was another server's
+        /// (not offered from here) rather than this server's own (held out of matching); <see cref="Home"/> is that server.</summary>
+        public bool Remote;
+        public string Home = "";
     }
 
     private const int BenchMax = 4096;
+    /// <summary>Cab key (<see cref="StatusKey"/>: pcb serial + public address) -> its run of failed rooms and its bench.
+    /// [2026-12-11 one history per cab] This server's own cabs and other servers' cabs in cross-server rooms hosted here share
+    /// one entry per cab: before, another server's cab was kept under "home|cab" in its own table, so a cab seen both ways (it
+    /// moved servers, or its rooms were sometimes hosted here and sometimes local) had two runs that never added up.</summary>
     private readonly Dictionary<string, BenchState> _bench = new();
-    /// <summary>[2026-12-08 remote bench] key "home|cab" -> run of failed cross-server rooms hosted here.</summary>
-    private readonly Dictionary<string, BenchState> _remoteBench = new();
     /// <summary>[2026-12-08 rematch cooldown] key "home|cab" -> the last failed cross-server room hosted here with that cab:
     /// room id, when it was seen to fail, the local nodes that were in it and ([2026-12-10]) those local cabs' keys, so a cab
     /// that comes back with a new node id (a new credit) is still recognized.</summary>
@@ -78,12 +94,20 @@ public sealed partial class Matchmaker
     /// player and by two different Taipei players at the same time.</summary>
     private static string RemoteCabKey(string home, Client c) => home + "|" + StatusKey(c);
 
-    /// <summary>[2026-12-08 remote bench] True while one of this remote unit's humans is held out of offers from here.</summary>
+    /// <summary>[2026-12-08 remote bench] True while one of this remote unit's humans is held out of offers from here.
+    /// [2026-12-11] The same cab history as this server's own cabs (a cab benched here is not offered from here either).</summary>
     private bool IsRemoteBenched(Unit u, double now) =>
-        BenchOn && BenchRemoteCabs && u.Remote != null && _remoteBench.Count > 0 &&
-        u.Clients.Any(c => Unit.IsHuman(c) && _remoteBench.TryGetValue(RemoteCabKey(u.Remote.Home, c), out var st) && st.Benched && now < st.Until);
+        BenchOn && BenchRemoteCabs && u.Remote != null && _bench.Count > 0 &&
+        u.Clients.Any(c => Unit.IsHuman(c) && _bench.TryGetValue(StatusKey(c), out var st) && st.Benched && now < st.Until);
 
     private bool BenchOn => BenchSeconds > 0;
+
+    /// <summary>[2026-12-11] The cab part of a "home|cab" key (<see cref="RemoteCabKey"/>): the key of its shared bench history.</summary>
+    private static string CabKeyOfRemote(string remoteKey)
+    {
+        var i = remoteKey.IndexOf('|');
+        return i < 0 ? remoteKey : remoteKey[(i + 1)..];
+    }
 
     private BenchState BenchOf(Client c)
     {
@@ -94,6 +118,49 @@ public sealed partial class Matchmaker
         st.Ip = ServerInfinite.Lobbies.LogMask.MaskNetwork(NetDiag.Norm(c.GlobalIpaddress));
         return st;
     }
+
+    /// <summary>[2026-12-11 one history per cab] Another server's cab (key "home|cab" from <see cref="RoomTrack.Remotes"/>): the
+    /// same entry as when that cab is one of this server's own. The node id and home are the remote ones (log only).</summary>
+    private BenchState RemoteBenchOf(string remoteKey, Client c)
+    {
+        var key = CabKeyOfRemote(remoteKey);
+        if (!_bench.TryGetValue(key, out var st)) _bench[key] = st = new BenchState();
+        st.Cab = CabOf(c) ?? "-";
+        st.Node = c.NodeId;
+        st.Home = remoteKey.Length > key.Length ? remoteKey[..(remoteKey.Length - key.Length - 1)] : "";
+        return st;
+    }
+
+    /// <summary>[2026-12-11] A failure older than <see cref="BenchWindowSeconds"/> is forgotten: the run and the bench steps start over.</summary>
+    private void ForgetOldRun(BenchState st, double now)
+    {
+        if ((st.Run > 0 || st.Step > 0) && now - st.LastFail > BenchWindowSeconds) { st.Run = 0; st.Step = 0; }
+    }
+
+    /// <summary>[2026-12-11 bench steps] Hold for the <paramref name="step"/>-th bench in a row: <see cref="BenchSeconds"/>, then
+    /// twice that, then four times that, capped at <see cref="BenchMaxSeconds"/> (never below <see cref="BenchSeconds"/>).
+    /// With the config defaults: 15 s, 30 s, 60 s, 60 s ...</summary>
+    public double BenchHoldFor(int step)
+    {
+        if (step <= 1) return BenchSeconds;
+        var cap = Math.Max(BenchSeconds, BenchMaxSeconds);
+        return Math.Min(BenchSeconds * (step == 2 ? 2 : 4), cap);
+    }
+
+    /// <summary>Start a bench on <paramref name="st"/> (one more step); returns its length in seconds.</summary>
+    private double StartBench(BenchState st, double now, bool remote)
+    {
+        st.Step++;
+        st.Hold = BenchHoldFor(st.Step);
+        st.Benched = true;
+        st.Until = now + st.Hold;
+        st.Remote = remote;
+        if (remote) RemoteBenchCount++; else BenchCount++;
+        return st.Hold;
+    }
+
+    /// <summary>" (bench 2 in a row)" from the 2nd bench on, for the BENCH add line.</summary>
+    private static string StepText(BenchState st) => st.Step > 1 ? $" (bench {st.Step} in a row)" : "";
 
     private bool IsBenched(Client c, double now)
     {
@@ -124,26 +191,20 @@ public sealed partial class Matchmaker
     /// <summary>Release expired benches and forget old runs. Call under <c>_gate</c> on every sweep.</summary>
     private void ExpireBench(double now)
     {
-        if (_bench.Count == 0 && _remoteBench.Count == 0 && _crossFails.Count == 0) return;
+        if (_bench.Count == 0 && _crossFails.Count == 0) return;
         foreach (var (key, st) in _bench.ToList())
         {
             if (st.Benched && now >= st.Until)
             {
+                // the run starts over (BenchStrikes new failed rooms before the next bench); the bench step is kept, so a cab that
+                // is benched again soon is held longer (see BenchMaxSeconds)
                 st.Benched = false;
                 st.Run = 0;
-                Log?.Invoke($"BENCH release cab={st.Cab} node={st.Node} ip={st.Ip} reason=expired after {BenchSeconds:0}s: matched like everyone else again");
+                Log?.Invoke(st.Remote
+                    ? $"BENCH release remote cab={st.Cab} node={st.Node} home={HomeShort(st.Home)} reason=expired after {st.Hold:0}s: offered from here again"
+                    : $"BENCH release cab={st.Cab} node={st.Node} ip={st.Ip} reason=expired after {st.Hold:0}s: matched like everyone else again");
             }
-            if (!st.Benched && (st.Run == 0 || now - st.LastFail > BenchWindowSeconds)) _bench.Remove(key);
-        }
-        foreach (var (key, st) in _remoteBench.ToList())
-        {
-            if (st.Benched && now >= st.Until)
-            {
-                st.Benched = false;
-                st.Run = 0;
-                Log?.Invoke($"BENCH release remote cab={st.Cab} node={st.Node} home={HomeShort(key)} reason=expired after {BenchSeconds:0}s: offered from here again");
-            }
-            if (!st.Benched && (st.Run == 0 || now - st.LastFail > BenchWindowSeconds)) _remoteBench.Remove(key);
+            if (!st.Benched && ((st.Run == 0 && st.Step == 0) || now - st.LastFail > BenchWindowSeconds)) _bench.Remove(key);
         }
         foreach (var k in _crossFails.Where(kv => now - kv.Value.At > Math.Max(RematchCooldownSeconds, 60) * 4).Select(kv => kv.Key).ToList())
             _crossFails.Remove(k);
@@ -169,12 +230,13 @@ public sealed partial class Matchmaker
         {
             // played through (or left on its own long after): the cab's run ends, unless this room was judged failed already
             var played = reentry || kind is "cancel" or "cancel-after-match";
-            if (BenchOn && !tr.FailJudged && played && _bench.TryGetValue(StatusKey(client), out var ok))
-                ok.Run = 0;
+            // [2026-12-11 bench steps] and its bench steps start over
+            if (BenchOn && !tr.FailJudged && played && _bench.TryGetValue(StatusKey(client), out var ok) && !ok.Benched)
+            { ok.Run = 0; ok.Step = 0; }
             // [2026-12-08 remote bench] the other servers' cabs of a cross-server room that played here: their runs end too
             if (BenchOn && played && !tr.CrossFailNoted)
                 foreach (var (key, _) in tr.Remotes)
-                    if (_remoteBench.TryGetValue(key, out var rs) && !rs.Benched) rs.Run = 0;
+                    if (_bench.TryGetValue(CabKeyOfRemote(key), out var rs) && !rs.Benched) { rs.Run = 0; rs.Step = 0; }
             return;
         }
         if (!reentry) return;
@@ -227,10 +289,8 @@ public sealed partial class Matchmaker
         var states = new List<(string Key, Client C, BenchState S)>();
         foreach (var (key, c) in tr.Remotes.GroupBy(x => x.Key).Select(g => g.First()))
         {
-            if (!_remoteBench.TryGetValue(key, out var st)) _remoteBench[key] = st = new BenchState();
-            st.Cab = CabOf(c) ?? "-";
-            st.Node = c.NodeId;
-            if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
+            var st = RemoteBenchOf(key, c);
+            ForgetOldRun(st, now);
             st.Run++;
             st.LastFail = now;
             states.Add((key, c, st));
@@ -253,19 +313,18 @@ public sealed partial class Matchmaker
         var top = states.OrderByDescending(x => x.S.Run).First();
         var otherRemote = states.Where(x => x.Key != top.Key).Select(x => x.S.Run).DefaultIfEmpty(0).Max();
         if (top.S.Benched || top.S.Run < BenchStrikes || top.S.Run <= localMax || top.S.Run <= otherRemote) return;
-        top.S.Benched = true;
-        top.S.Until = now + BenchSeconds;
-        RemoteBenchCount++;
+        var hold = StartBench(top.S, now, remote: true);
         Log?.Invoke($"BENCH add remote cab={top.S.Cab} node={top.S.Node} home={HomeShort(top.Key)} room={tr.Room.RoomId} {tr.WorldName}: " +
                     $"{top.S.Run} failed cross-server rooms in a row hosted here, the local players in this room are at {localMax} or less; " +
-                    $"not offered from here for {BenchSeconds:0}s (its own server keeps it searching, no CPU fill)");
+                    $"not offered from here for {hold:0}s{StepText(top.S)} (its own server keeps it searching, no CPU fill)");
     }
 
     /// <summary>[2026-12-08 rematch cooldown] True when a remote unit and a local unit of <paramref name="units"/> were together
     /// in a cross-server room hosted here that failed less than <see cref="RematchCooldownSeconds"/> ago.</summary>
-    private bool CrossFailBlocks(IReadOnlyList<Unit> units, double now, out string why)
+    private bool CrossFailBlocks(IReadOnlyList<Unit> units, double now, out string why, out double rest)
     {
         why = "";
+        rest = 0;
         if (_crossFails.Count == 0) return false;
         double worst = 0; uint room = 0;
         var pairs = new List<string>();
@@ -285,6 +344,7 @@ public sealed partial class Matchmaker
             }
         if (pairs.Count == 0) return false;
         why = $"room={room} failed-cross pairs=[{string.Join(",", pairs)}] left={worst:0.#}s";
+        rest = worst;
         return true;
     }
 
@@ -304,7 +364,7 @@ public sealed partial class Matchmaker
         foreach (var c in members)
         {
             var st = BenchOf(c);
-            if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
+            ForgetOldRun(st, now);
             st.Run++;
             st.LastFail = now;
             states.Add((c, st));
@@ -332,11 +392,9 @@ public sealed partial class Matchmaker
         if (culprit == null) return;
         var cs = _bench[StatusKey(culprit)];
         if (cs.Benched || cs.Run < BenchStrikes) return;
-        cs.Benched = true;
-        cs.Until = now + BenchSeconds;
-        BenchCount++;
+        var hold = StartBench(cs, now, remote: false);
         Log?.Invoke($"BENCH add cab={cs.Cab} node={cs.Node} ip={cs.Ip} room={tr.Room.RoomId} {tr.WorldName}: {cs.Run} failed rooms in a row " +
-                    $"(each ended within {RoomFailSeconds:0}s of the match), {basis}; held out of matching for {BenchSeconds:0}s " +
+                    $"(each ended within {RoomFailSeconds:0}s of the match), {basis}; held out of matching for {hold:0}s{StepText(cs)} " +
                     "(stays in waiting practice, no CPU fill, its team waits)");
     }
 
@@ -349,7 +407,7 @@ public sealed partial class Matchmaker
     private void JudgeLoneLocalCab(RoomTrack tr, Client c, double now, int remoteMax)
     {
         var st = BenchOf(c);
-        if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
+        ForgetOldRun(st, now);
         st.Run++;
         st.LastFail = now;
         tr.LoneCounted = true;
@@ -360,12 +418,10 @@ public sealed partial class Matchmaker
                         $"in this room is at {remoteMax}; not blamed");
             return;
         }
-        st.Benched = true;
-        st.Until = now + BenchSeconds;
-        BenchCount++;
+        var hold = StartBench(st, now, remote: false);
         Log?.Invoke($"BENCH add cab={st.Cab} node={st.Node} ip={st.Ip} room={tr.Room.RoomId} {tr.WorldName}: {st.Run} failed rooms in a row " +
                     $"(each ended within {RoomFailSeconds:0}s of the match), the only cab here in cross-server rooms whose other servers' " +
-                    $"cabs are at {remoteMax} or less; held out of matching for {BenchSeconds:0}s (stays in waiting practice, no CPU fill, its team waits)");
+                    $"cabs are at {remoteMax} or less; held out of matching for {hold:0}s{StepText(st)} (stays in waiting practice, no CPU fill, its team waits)");
     }
 
     /// <summary>[2026-12-10 cross-server rooms] A seat that never showed up (NO-SHOW) is a failed room for that cab, and the
@@ -377,15 +433,13 @@ public sealed partial class Matchmaker
     {
         if (!BenchOn || !Unit.IsHuman(c)) return;
         var st = BenchOf(c);
-        if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
+        ForgetOldRun(st, now);
         st.Run++;
         st.LastFail = now;
         if (st.Benched || st.Run < BenchStrikes) return;
-        st.Benched = true;
-        st.Until = now + BenchSeconds;
-        BenchCount++;
+        var hold = StartBench(st, now, remote: false);
         Log?.Invoke($"BENCH add cab={st.Cab} node={st.Node} ip={st.Ip} room={roomId} {world}: {st.Run} failed rooms in a row, the last " +
-                    $"one because this seat never showed up; held out of matching for {BenchSeconds:0}s (stays in waiting practice, no CPU fill, its team waits)");
+                    $"one because this seat never showed up; held out of matching for {hold:0}s{StepText(st)} (stays in waiting practice, no CPU fill, its team waits)");
     }
 
     /// <summary>[2026-12-10] Host side of <see cref="NoteNoShowStrike"/>: another server's cab that never showed up in a room hosted
@@ -396,19 +450,15 @@ public sealed partial class Matchmaker
         if (!BenchOn || !BenchRemoteCabs) return;
         var key = tr.Remotes.FirstOrDefault(x => ReferenceEquals(x.C, c)).Key;
         if (key == null) return;
-        if (!_remoteBench.TryGetValue(key, out var st)) _remoteBench[key] = st = new BenchState();
-        st.Cab = CabOf(c) ?? "-";
-        st.Node = c.NodeId;
-        if (st.Run > 0 && now - st.LastFail > BenchWindowSeconds) st.Run = 0;
+        var st = RemoteBenchOf(key, c);
+        ForgetOldRun(st, now);
         st.Run++;
         st.LastFail = now;
         if (st.Benched || st.Run < BenchStrikes) return;
-        st.Benched = true;
-        st.Until = now + BenchSeconds;
-        RemoteBenchCount++;
+        var hold = StartBench(st, now, remote: true);
         Log?.Invoke($"BENCH add remote cab={st.Cab} node={st.Node} home={HomeShort(key)} room={tr.Room.RoomId} {tr.WorldName}: " +
                     $"{st.Run} failed cross-server rooms in a row hosted here, the last one because this seat never showed up; " +
-                    $"not offered from here for {BenchSeconds:0}s (its own server keeps it searching, no CPU fill)");
+                    $"not offered from here for {hold:0}s{StepText(st)} (its own server keeps it searching, no CPU fill)");
     }
 
     /// <summary>ROOM-FAIL: one line per failed room, one block per local cab: its game port, the port STUN saw, and what the Client's

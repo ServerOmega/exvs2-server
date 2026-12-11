@@ -513,6 +513,7 @@ try
                 sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
             // [2026-12-07] repeat-failure bench
             BenchSeconds = mm.BenchSeconds,
+            BenchMaxSeconds = mm.BenchMaxSeconds,                     // [2026-12-11 bench steps]
             BenchStrikes = mm.BenchStrikes,
             BenchWindowSeconds = mm.BenchWindowSeconds,
             RoomFailSeconds = mm.RoomFailSeconds,

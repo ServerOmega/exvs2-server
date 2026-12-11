@@ -287,6 +287,26 @@ history every other solo rematch formed 39 s or more after the first re-entry an
   stun-port=48010 kept|remapped|missing nat=a/b portmap=<state>[/UPnP|PCP|NAT-PMP] router-port=<n>|closed|no-entry
   same-as-stun|differs-from-stun fetched|never-fetched] ..` per failed room: the game port, the port STUN saw, and what the
   Client's presence `portMap` said (state words and port numbers only; logging only, it never changes matching).
+* **Matchmaking audit fixes** (2026-12-11):
+  - *Bench steps* - `OnlineMatching.BenchMaxSeconds` (default **60**). A cab benched again soon after its last bench is held
+    longer: 1st bench `BenchSeconds`, 2nd twice that, 3rd and later four times that, capped at `BenchMaxSeconds` (15 s, 30 s,
+    60 s, 60 s ... with the defaults; never below `BenchSeconds`). Its run still starts over when a bench ends (`BenchStrikes`
+    new failed rooms before the next one); the step starts over when it plays a room through or after `BenchWindowSeconds`
+    without a failed room. `BENCH add .. held out of matching for 30s (bench 2 in a row) ..`. Set `BenchMaxSeconds` to
+    `BenchSeconds` for the same hold every time.
+  - *One bench history per cab* - this server's own cabs and other servers' cabs in cross-server rooms hosted here share one
+    entry per cab (pcb serial + public address), so a cab seen both ways is not split into two runs. A cab benched as another
+    server's cab is also held when it searches here, and the other way round; the log lines still say `remote` for the former.
+  - *Multi-ticket cross-server rooms on a home server* - every local ticket's cabs are tracked in the room (before, only the
+    first ticket's), so their fetches, ROOM-END lines, failed-room runs and room issues count. A host abort after the commit
+    sends a ticket back to search when that ticket's own cab never fetched the room (another local cab's fetch no longer
+    counts for it); the room's shared state is forgotten with the last local ticket.
+  - *Offer race backoff* - `Federation.OfferRaceBackoffMinSeconds` / `OfferRaceBackoffMaxSeconds` (default **1** / **3**; max 0 =
+    off). When an offer from here loses a race for the same players (this server yielded to a lower-id host, or a home answered
+    `reserved`), the other servers' tickets of that offer are not offered from here again for a random 1-3 s
+    (`XMATCH-BACKOFF offer=.. wait=Ns`), so two servers stop re-offering the same players every second.
+  - *Cooldown log* - `REMATCH-COOLDOWN placed .. after Ns held` counts only the time the cooldown held the group (up to its end);
+    a normal wait after it is shown apart as `(+Ns normal wait after the cooldown)`.
 * **Cross-server room failures** (2026-12-08) - `OnlineMatching.BenchRemoteCabs` (default on, needs `BenchSeconds` > 0),
   `CrossRoomReleaseReentries` (default **3**, chosen by the user on Dec 8; 0 = off), and the existing `RematchCooldownSeconds`.
   On the server that hosts a cross-server room, a failed room (two local re-entries within `RoomFailSeconds`, or the only local

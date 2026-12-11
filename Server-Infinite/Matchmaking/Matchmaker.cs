@@ -163,6 +163,8 @@ public sealed partial class Matchmaker
         public double LastPairCheck;
         /// <summary>REMATCH-COOLDOWN: first time a room with this unit was held back by the rematch cooldown.</summary>
         public double? CooldownDeferredAt;
+        /// <summary>[2026-12-11] REMATCH-COOLDOWN: when the latest cooldown that held this unit back ends (0 = never held).</summary>
+        public double CooldownHeldUntil;
         /// <summary>A 2-slot entry whose partner is the game's CPU stand-in ("N").</summary>
         public bool HasCpuPartner => Clients.Any(c => !IsHuman(c));
         /// <summary>[federation F2/F3] The EntryMatching as received (a ticket carries it to peers verbatim).</summary>
@@ -930,7 +932,7 @@ public sealed partial class Matchmaker
     private readonly Dictionary<uint, (uint Room, double At)> _reentryByNode = new();
     private readonly HashSet<uint> _pvpRoomIds = new();   // rooms with humans on both sides and no CPU stand-ins
     private readonly Dictionary<uint, double> _roomFirstReentry = new();   // room -> first EntryMatching of any of its nodes
-    private readonly List<(List<Unit> Units, string Why)> _cooldownDefers = new();
+    private readonly List<(List<Unit> Units, string Why, double Until)> _cooldownDefers = new();
     private readonly HashSet<string> _cooldownLogged = new();
 
     private sealed class RoomTrack
@@ -1947,9 +1949,9 @@ public sealed partial class Matchmaker
                     for (var j = i + 1; j < units.Count && ok; j++)
                         ok = Compatible(units[i], units[j], now, ignoreSoft);
                 if (!ok) continue;
-                if (CooldownBlocks(units, now, out var why))
+                if (CooldownBlocks(units, now, out var why, out var cdLeft))
                 {
-                    _cooldownDefers.Add((units, why));
+                    _cooldownDefers.Add((units, why, now + cdLeft));
                     continue;
                 }
                 if (!PingAwareAllows(units, now, rttCache)) continue;
@@ -2185,9 +2187,13 @@ public sealed partial class Matchmaker
 
     /// <summary>True when two different units of <paramref name="units"/> hold nodes whose last room is the same room and
     /// at least one of the two has re-entered less than <see cref="RematchCooldownSeconds"/> ago.</summary>
-    private bool CooldownBlocks(IReadOnlyList<Unit> units, double now, out string why)
+    private bool CooldownBlocks(IReadOnlyList<Unit> units, double now, out string why) => CooldownBlocks(units, now, out why, out _);
+
+    /// <param name="left">[2026-12-11] Seconds until the blocking cooldown ends (0 when not blocked).</param>
+    private bool CooldownBlocks(IReadOnlyList<Unit> units, double now, out string why, out double left)
     {
         why = "";
+        left = 0;
         if (RematchCooldownSeconds <= 0) return false;
         // solo rooms only: both LA failures (rooms 13 / 19) were 4 solo entries; a continued duo regrouping with its
         // former opponents (09:01:59Z room 3 within 1 s, 10:17:28Z room 8 within 5 s, both played) keeps forming at once,
@@ -2196,7 +2202,7 @@ public sealed partial class Matchmaker
         if (units.Any(u => u.Remote != null))
             // [federation] node ids of another server: no shared history, except a cross-server room hosted here that
             // failed (ROOM-FAIL) [2026-12-08]: its local and remote players are not put together again until the cooldown
-            return CrossFailBlocks(units, now, out why);
+            return CrossFailBlocks(units, now, out why, out left);
         double worst = 0; uint room = 0;
         var pairs = new List<string>();
         for (var i = 0; i < units.Count; i++)
@@ -2206,21 +2212,22 @@ public sealed partial class Matchmaker
                     {
                         if (!_lastSideByNode.TryGetValue(a, out var la) || !_lastSideByNode.TryGetValue(b, out var lb) ||
                             la.Room != lb.Room || !_pvpRoomIds.Contains(la.Room)) continue;
-                        var left = RematchCooldownSeconds - (now - RoomReentryAt(la.Room, now));
-                        if (left <= 0) continue;
+                        var rest = RematchCooldownSeconds - (now - RoomReentryAt(la.Room, now));
+                        if (rest <= 0) continue;
                         pairs.Add($"{a}+{b}");
-                        if (left > worst) { worst = left; room = la.Room; }
+                        if (rest > worst) { worst = rest; room = la.Room; }
                     }
         if (pairs.Count == 0) return false;
         why = $"room={room} pairs=[{string.Join(",", pairs)}] left={worst:0.#}s";
+        left = worst;
         return true;
     }
 
     /// <summary>CooldownBlocks + remember the deferral for the REMATCH-COOLDOWN log.</summary>
     private bool CooldownDefer(List<Unit> units, double now)
     {
-        if (!CooldownBlocks(units, now, out var why)) return false;
-        _cooldownDefers.Add((units, why));
+        if (!CooldownBlocks(units, now, out var why, out var left)) return false;
+        _cooldownDefers.Add((units, why, now + left));
         return true;
     }
 
@@ -2228,10 +2235,14 @@ public sealed partial class Matchmaker
     private void FlushCooldownDefers(double now)
     {
         if (_cooldownDefers.Count == 0) return;
-        foreach (var (units, why) in _cooldownDefers)
+        foreach (var (units, why, until) in _cooldownDefers)
         {
             if (units.Any(u => u.Room != null || (u.Remote == null ? !_queue.Contains(u) : !_remote.ContainsValue(u)))) continue;
-            foreach (var u in units) u.CooldownDeferredAt ??= now;
+            foreach (var u in units)
+            {
+                u.CooldownDeferredAt ??= now;
+                u.CooldownHeldUntil = Math.Max(u.CooldownHeldUntil, until);
+            }
             var nodes = units.SelectMany(u => u.NodeIds).OrderBy(n => n).ToList();
             var key = $"{string.Join(",", nodes)}|{why.Split(' ')[0]}";
             if (_cooldownLogged.Count > 4096) _cooldownLogged.Clear();
@@ -2286,14 +2297,27 @@ public sealed partial class Matchmaker
         if (room.Clients.All(rc => Unit.IsHuman(rc.Client)) && room.Clients.Any(rc => rc.GroupId == 0) &&
             room.Clients.Any(rc => rc.GroupId != 0))
             _pvpRoomIds.Add(room.RoomId);
-        if (_rooms.ContainsKey(room.RoomId)) return;
+        if (_rooms.TryGetValue(room.RoomId, out var existing))
+        {
+            // [2026-12-11 multi-ticket rooms] On a home server every local ticket of a cross-server room is committed with its own Room
+            // object (the other tickets' cabs are "foreign" in it), so the room was tracked with the first ticket's cabs only: the
+            // others' fetches, re-entries, ROOM-FAIL lines and bench runs were never counted (Taipei, Dec 10-11: 63 rooms). Add this
+            // ticket's own cabs to the tracked room (once each; on a host every unit shares one Room object and nothing is added).
+            AddTrackedHumans(existing, u, room);
+            return;
+        }
         // first unit of a new room: every unit of the room is still mapped in _byNode
         var deferred = room.Clients.Where(rc => Unit.IsHuman(rc.Client))
             .Select(rc => _byNode.TryGetValue(rc.Client.NodeId, out var x) ? x : null)
             .Where(x => x?.CooldownDeferredAt != null).Distinct().ToList();
         if (deferred.Count > 0)
+        {
+            // [2026-12-11] the time the cooldown actually held them: up to the end of the cooldown, not the normal wait after it
+            var held = deferred.Max(x => CooldownHeldSeconds(x!, room.At));
+            var total = room.At - deferred.Min(x => x!.CooldownDeferredAt!.Value);
             Log?.Invoke($"REMATCH-COOLDOWN placed room={room.RoomId} nodes=[{string.Join(",", deferred.SelectMany(x => x!.NodeIds))}] " +
-                        $"after {room.At - deferred.Min(x => x!.CooldownDeferredAt!.Value):0.#}s held");
+                        $"after {held:0.#}s held" + (total - held >= 0.5 ? $" (+{total - held:0.#}s normal wait after the cooldown)" : ""));
+        }
         _rooms[room.RoomId] = new RoomTrack
         {
             Room = room, WorldName = u.WorldName,
@@ -2313,6 +2337,30 @@ public sealed partial class Matchmaker
         if (_rooms.Count > RoomTrackMax)
             foreach (var k in _rooms.OrderBy(kv => kv.Value.Room.At).Take(_rooms.Count - RoomTrackMax).Select(kv => kv.Key).ToList())
                 _rooms.Remove(k);
+    }
+
+    /// <summary>[2026-12-11 multi-ticket rooms] Add the local humans of <paramref name="room"/> (one ticket's copy of a tracked room)
+    /// that the tracked room does not have yet, with their card ids. Never another server's cab, never a node twice.</summary>
+    private void AddTrackedHumans(RoomTrack tr, Unit u, Room room)
+    {
+        foreach (var rc in room.Clients)
+        {
+            var c = rc.Client;
+            if (!Unit.IsHuman(c) || room.IsForeign(c) || tr.Humans.Any(h => h.NodeId == c.NodeId)) continue;
+            tr.Humans.Add(c);
+            var owner = u.Clients.Any(x => x.NodeId == c.NodeId) ? u : _byNode.TryGetValue(c.NodeId, out var o) ? o : null;
+            var ix = owner?.Clients.FindIndex(x => x.NodeId == c.NodeId) ?? -1;
+            if (owner != null && ix >= 0 && ix < owner.Players.Count) tr.AmByNode[c.NodeId] = owner.Players[ix].BanapassportAmId;
+        }
+    }
+
+    /// <summary>[2026-12-11] Seconds the rematch cooldown held this unit before <paramref name="placedAt"/>: from its first deferral to
+    /// the end of the cooldown that blocked it (clamped to the placement).</summary>
+    private static double CooldownHeldSeconds(Unit u, double placedAt)
+    {
+        if (u.CooldownDeferredAt is not { } from) return 0;
+        var until = u.CooldownHeldUntil > from ? Math.Min(placedAt, u.CooldownHeldUntil) : placedAt;
+        return Math.Max(0, until - from);
     }
 
     private void MarkFetched(uint roomId)

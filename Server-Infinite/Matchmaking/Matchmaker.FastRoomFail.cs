@@ -95,21 +95,17 @@ public sealed partial class Matchmaker
                     if (!BenchRemoteCabs) continue;
                     var key = tr.Remotes.FirstOrDefault(x => ReferenceEquals(x.C, c)).Key;
                     if (key == null) continue;
-                    if (!_remoteBench.TryGetValue(key, out var rs)) _remoteBench[key] = rs = new BenchState();
-                    st = rs;
-                    st.Cab = CabOf(c) ?? "-";
-                    st.Node = c.NodeId;
+                    st = RemoteBenchOf(key, c);   // [2026-12-11] one bench history per cab
                 }
                 else st = BenchOf(c);
                 if (st.Benched && now < st.Until) continue;
-                st.Benched = true;
-                st.Until = now + BenchSeconds;
+                ForgetOldRun(st, now);
                 st.LastFail = now;
+                var hold = StartBench(st, now, remote);   // [2026-12-11 bench steps]
                 tr.FailJudged = true;   // the run-based judgment would count this room again
-                if (remote) RemoteBenchCount++; else BenchCount++;
                 Log?.Invoke($"BENCH add {(remote ? "remote " : "")}cab={st.Cab} node={st.Node}{(remote ? "" : $" ip={st.Ip}")} room={room.RoomId} {tr.WorldName}: " +
                             $"{reporters} cabs in the room could not hear it before the match ({RelayWire.DeadReasonText(rep.Reason)}); " +
-                            $"held out of matching for {BenchSeconds:0}s (stays in waiting practice, no CPU fill, its team waits)");
+                            $"held out of matching for {hold:0}s{StepText(st)} (stays in waiting practice, no CPU fill, its team waits)");
             }
         }
     }

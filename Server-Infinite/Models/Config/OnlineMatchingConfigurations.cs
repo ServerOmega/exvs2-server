@@ -267,8 +267,15 @@ public class OnlineMatchingConfigurations
     /// 2026-12-09; it was 600): players want to be in and out of matches fast, and with the relay catching most connection
     /// failures the hold should rarely apply. The hold starts when the failed room is judged (the cabs' re-entry), so the other
     /// players get those 15 s to be matched with each other. When it ends the cab's run is reset, so a still-broken cab needs
-    /// <see cref="BenchStrikes"/> new failed rooms before it is held again.</summary>
+    /// <see cref="BenchStrikes"/> new failed rooms before it is held again. [2026-12-11] A cab benched again is held longer each
+    /// time (see <see cref="BenchMaxSeconds"/>).</summary>
     public double BenchSeconds { get; set; } = 15;
+    /// <summary>[2026-12-11 bench steps] Longest hold for a cab that is benched again and again: the 1st bench is
+    /// <see cref="BenchSeconds"/>, the 2nd twice that, the 3rd and later four times that, never more than this (15 s, 30 s, 60 s,
+    /// 60 s ... with the defaults). The steps start over when the cab plays a room through or after <see cref="BenchWindowSeconds"/>
+    /// without a failed room. Set it to <see cref="BenchSeconds"/> for the same hold every time. Taipei, Dec 11: one cab was
+    /// benched 24 times for 15 s and was in 76 failed rooms in about 3 hours.</summary>
+    public double BenchMaxSeconds { get; set; } = 60;
     /// <summary>[2026-12-07 repeat-failure bench] Failed rooms in a row (see <see cref="RoomFailSeconds"/>) before a cab can be
     /// benched. Only the cab that is clearly the common factor is benched: the other members of a broken room are not.</summary>
     public int BenchStrikes { get; set; } = 3;

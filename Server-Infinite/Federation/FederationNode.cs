@@ -178,6 +178,8 @@ public sealed class FederationNode
         mm.FedInStore = SharedQueues && cfg.SharedInStore;   // [2026-11-25 in-store federation]
         mm.FedSelfId = SelfId;
         mm.CrossAfterSeconds = cfg.CrossServerAfterSeconds;
+        mm.OfferRaceBackoffMinSeconds = cfg.OfferRaceBackoffMinSeconds;   // [2026-12-11 offer race]
+        mm.OfferRaceBackoffMaxSeconds = cfg.OfferRaceBackoffMaxSeconds;
         mm.FedRoomBlock = (uint)Math.Max(0, wireBlock);
         mm.FedReserveSeconds = cfg.ReserveSeconds;
         mm.FedTicketTtl = cfg.TicketTtlSeconds;

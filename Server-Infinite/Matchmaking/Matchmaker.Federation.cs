@@ -122,6 +122,47 @@ public sealed partial class Matchmaker
 
     public int FedProposed, FedCommitted, FedAborted, FedHomeCommits, FedYields;
 
+    // ---- [2026-12-11 offer race] two servers that want the same players back off for a moment ----
+    /// <summary>After an offer from here was given up because another server wanted the same players (this server yielded to a
+    /// lower-id host, or a home answered "reserved"), the other servers' tickets of that offer are not offered from here again for
+    /// a random time between these two values (seconds). 0 = off (default here; the config defaults are 1 and 3). Taipei, Dec 11
+    /// (CrossServerAfterSeconds 0): 5 offers for the same players in 6 s, each one yielded to a lower-id host.</summary>
+    public double OfferRaceBackoffMinSeconds { get; set; }
+    public double OfferRaceBackoffMaxSeconds { get; set; }
+    /// <summary>Random value in [0, 1) for the backoff (tests set a fixed one).</summary>
+    public Func<double>? OfferRaceRandom { get; set; }
+    /// <summary>Offers given up for a race since start (diagnostics / tests).</summary>
+    public int OfferRaceBackoffs { get; private set; }
+    /// <summary>(home, ticket) of another server's search -> not offered from here until then.</summary>
+    private readonly Dictionary<(string Home, string Ticket), double> _offerBackoff = new();
+
+    /// <summary>True for "yielded to lower-id host .." and for "offer refused: .. reserved ..".</summary>
+    internal static bool IsOfferRace(string reason) =>
+        reason.StartsWith("yielded to lower-id host", StringComparison.Ordinal) ||
+        (reason.StartsWith("offer refused", StringComparison.Ordinal) && reason.Contains("reserved", StringComparison.Ordinal));
+
+    /// <summary>Under _gate: the offer lost a race; its remote tickets wait a short random time before this server offers them again.</summary>
+    private void NoteOfferRace(CrossProposal p, double now)
+    {
+        if (OfferRaceBackoffMaxSeconds <= 0 || p.Remote.Count == 0) return;
+        var lo = Math.Max(0, Math.Min(OfferRaceBackoffMinSeconds, OfferRaceBackoffMaxSeconds));
+        var r = Math.Clamp(OfferRaceRandom?.Invoke() ?? Random.Shared.NextDouble(), 0, 1);
+        var wait = lo + (OfferRaceBackoffMaxSeconds - lo) * r;
+        foreach (var u in p.Remote.Where(x => x.Remote != null))
+        {
+            var k = (u.Remote!.Home, u.Remote.TicketId);
+            _offerBackoff[k] = Math.Max(_offerBackoff.GetValueOrDefault(k), now + wait);
+        }
+        if (_offerBackoff.Count > 4096)
+            foreach (var k in _offerBackoff.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToList()) _offerBackoff.Remove(k);
+        OfferRaceBackoffs++;
+        Log?.Invoke($"XMATCH-BACKOFF offer={p.OfferId[..8]} room={p.RoomId} tickets={p.Remote.Count} wait={wait:0.0#}s: another server wanted " +
+                    "the same players; not offered from here again until then");
+    }
+
+    private bool InOfferBackoff(Unit u, double now) =>
+        _offerBackoff.Count > 0 && u.Remote != null && _offerBackoff.TryGetValue((u.Remote.Home, u.Remote.TicketId), out var until) && now < until;
+
     // ---- [2026-11-25 in-store federation] one shop's cabinets on different matchmakers ----
     /// <summary>
     /// Off by default (Federation.SharedInStore). In-store searches (worlds 15 / 16) of a shop known by its public IP or a
@@ -577,7 +618,9 @@ public sealed partial class Matchmaker
                 ? IsOwnFedRoom(u.CustomRoomId) && (FedReach?.Invoke(u.Remote!.Home) ?? true)
                 : FedMayHostWith?.Invoke(u.Remote!.Home) ?? true;
             // [2026-12-08 remote bench] another server's cab that keeps breaking rooms hosted here is not offered from here
-            var remotes = _remote.Values.Where(u => u.Reserved == null && u.Remote!.ExpiresAt > now && Hostable(u) && !IsRemoteBenched(u, now)).ToList();
+            // [2026-12-11 offer race] nor a ticket this server just lost a race for (another server is placing it)
+            var remotes = _remote.Values.Where(u => u.Reserved == null && u.Remote!.ExpiresAt > now && Hostable(u) && !IsRemoteBenched(u, now) &&
+                                                   !InOfferBackoff(u, now)).ToList();
             if (remotes.Count == 0) return;
             if (locals.Count == 0 && !remotes.Any(u => u.CustomRoomId > 0)) return;
             foreach (var bucket in locals.Concat(remotes).GroupBy(BucketKey)
@@ -766,6 +809,7 @@ public sealed partial class Matchmaker
             if (u.Reserved == offerId) { u.Reserved = null; u.ReservedHost = null; }
         FedAborted++;
         Log?.Invoke($"XMATCH-ABORT offer={offerId[..8]} room={p.RoomId}: {reason}");
+        if (IsOfferRace(reason)) NoteOfferRace(p, now);   // [2026-12-11 offer race]
         return true;
     }
 
@@ -863,14 +907,34 @@ public sealed partial class Matchmaker
                     TryMatch(now);
                     return;
                 }
-                if (u2 != null && u2.Room == c.Room && !_fetchedRooms.Contains(c.RoomId))
+                if (u2 != null && u2.Room == c.Room && !TicketFetchedRoom(u2, c.RoomId))
                 {
                     u2.Room = null;
                     foreach (var n in u2.NodeIds) { _lastSideByNode.Remove(n); _lastRoomByNode.Remove(n); }
-                    foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == c.RoomId).Select(kv => kv.Key).ToList()) _statusInMatch.Remove(k);
-                    _pvpRoomIds.Remove(c.RoomId); _rooms.Remove(c.RoomId); _evRooms.Remove(c.RoomId); CurForget(c.RoomId);
+                    // [2026-12-11 multi-ticket rooms] whether THIS ticket fetched the room decides (a sibling ticket's fetch said nothing
+                    // about it), and the room's shared state goes only with the last local ticket still attached to it: before, the
+                    // first abort removed the tracked room and an unfetched sibling sat on the dead room for ~30 s.
+                    var siblings = _byNode.Values.Any(o => !ReferenceEquals(o, u2) && o.Room?.RoomId == c.RoomId);
+                    if (siblings)
+                    {
+                        var mine = u2.Humans.Select(StatusKey).ToHashSet();
+                        foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == c.RoomId && mine.Contains(kv.Key)).Select(kv => kv.Key).ToList()) _statusInMatch.Remove(k);
+                        if (_rooms.TryGetValue(c.RoomId, out var tr))
+                        {
+                            var nodes = u2.NodeIds.ToHashSet();
+                            tr.Humans.RemoveAll(h => nodes.Contains(h.NodeId) && !tr.Ended.ContainsKey(h.NodeId));
+                            foreach (var n in nodes) { tr.Fetched.Remove(n); tr.AmByNode.Remove(n); tr.HeldReentries.Remove(n); }
+                        }
+                    }
+                    else
+                    {
+                        foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == c.RoomId).Select(kv => kv.Key).ToList()) _statusInMatch.Remove(k);
+                        _pvpRoomIds.Remove(c.RoomId); _rooms.Remove(c.RoomId); _evRooms.Remove(c.RoomId); CurForget(c.RoomId);
+                        _fetchedRooms.Remove(c.RoomId);
+                    }
                     if (!_queue.Contains(u2)) _queue.Add(u2);
-                    Log?.Invoke($"XMATCH-ABORT room={c.RoomId} (home): host aborted after commit, not fetched yet: back to search");
+                    Log?.Invoke($"XMATCH-ABORT room={c.RoomId} (home): host aborted after commit, not fetched yet: back to search" +
+                                (siblings ? " (another local seat of the room is still attached)" : ""));
                 }
                 else Log?.Invoke($"XMATCH-ABORT room={c.RoomId} (home): host aborted after commit but the room was already fetched");
                 _homeCommits.Remove((offerId, ticketId));
@@ -884,6 +948,11 @@ public sealed partial class Matchmaker
             TryMatch(now);
         }
     }
+
+    /// <summary>[2026-12-11 multi-ticket rooms] Did one of this ticket's own cabs fetch the room? A room no longer tracked falls back to
+    /// the room-wide flag (the old rule).</summary>
+    private bool TicketFetchedRoom(Unit u, uint roomId) =>
+        _rooms.TryGetValue(roomId, out var tr) ? u.NodeIds.Any(tr.Fetched.ContainsKey) : _fetchedRooms.Contains(roomId);
 
     /// <summary>Reservations held for another host past their time (the node asks that host what happened).</summary>
     public List<(string Ticket, string Offer, string Host)> ExpiredReservations(double now)
@@ -912,6 +981,8 @@ public sealed partial class Matchmaker
             _proposals.Remove(k);
         foreach (var k in _homeCommits.Where(kv => now - kv.Value.At > 300).Select(kv => kv.Key).ToList())
             _homeCommits.Remove(k);
+        if (_offerBackoff.Count > 0)
+            foreach (var k in _offerBackoff.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToList()) _offerBackoff.Remove(k);
         foreach (var k in _exported.Where(kv => kv.Value.Room != null && now - kv.Value.Room!.At > MatchedKeep * 2).Select(kv => kv.Key).ToList())
             _exported.Remove(k);
     }
