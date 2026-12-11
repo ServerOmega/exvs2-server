@@ -66,6 +66,41 @@ public class NetcodeGatePresenceTests
         Assert.DoesNotContain("\n", msg);
     }
 
+    // [2026-12-10 file checks] hookOk / readerOk: a reported false is refused like a modified exe; older Clients that omit them are fine
+    [Theory]
+    [InlineData(false, true, "hook_not_approved")]
+    [InlineData(true, false, "reader_not_supported")]
+    public void AReportedFalseFileCheckAnswersRefusedWithItsOwnCode(bool hook, bool reader, string code)
+    {
+        var store = new PlayerPresenceStore();
+        var j = Reply(Ctl(store).Post(new PresenceReport { PilotId = 7, ExeKey = Key, ExeOk = true, NetActive = true, HookOk = hook, ReaderOk = reader }));
+        Assert.Equal("refused", j.GetProperty("state").GetString());
+        Assert.Equal(code, j.GetProperty("reason").GetString());
+        Assert.NotEmpty(j.GetProperty("message").GetString()!);
+        Assert.Equal(new NetcodeStatus(Key, true, true, hook, reader), store.LastNetStatusOf(7));
+    }
+
+    [Fact]
+    public void FileChecksAreReadByNameAndAnOlderClientStillAnswersOk()
+    {
+        var r = JsonSerializer.Deserialize<PresenceReport>("{\"pilotId\":7,\"hookOk\":false,\"readerOk\":true}", new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.False(r.HookOk); Assert.True(r.ReaderOk);
+        var store = new PlayerPresenceStore();
+        Assert.Equal("ok", Reply(Ctl(store).Post(new PresenceReport { PilotId = 8, ExeKey = Key, ExeOk = true, NetActive = true })).GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public void RequireFileChecksIsOffByDefaultAndMakesAnOmittedValueRefused()
+    {
+        Assert.False(new CardServerConfig().NetcodeCheck.RequireFileChecks);
+        Assert.True(JsonSerializer.Deserialize<CardServerConfig>("{\"NetcodeCheck\":{\"RequireFileChecks\":true}}")!.NetcodeCheck.RequireFileChecks);
+        var mm = new Matchmaker { RequireFileChecks = true };
+        var older = Reply(Ctl(new PlayerPresenceStore(), mm).Post(new PresenceReport { PilotId = 7, ExeKey = Key, ExeOk = true, NetActive = true }));
+        Assert.Equal("not_reported", older.GetProperty("reason").GetString());
+        var newer = Reply(Ctl(new PlayerPresenceStore(), mm).Post(new PresenceReport { PilotId = 7, ExeKey = Key, ExeOk = true, NetActive = true, HookOk = true, ReaderOk = true }));
+        Assert.Equal("ok", newer.GetProperty("state").GetString());
+    }
+
     [Fact]
     public void StrictRefusesNotReportedAndTheReplyHasNoIds()
     {

@@ -63,11 +63,13 @@ public class PresenceController : ControllerBase
             _log?.LogInformation("netcode-profile: a player's Client reported {Profile} (was {Before}; client {Client})",
                 report.NetcodeProfile ?? "none", netBefore ?? "none", BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
         // [2026-12-06 netcode active] log only a change that involves a refusal (no player or card id; the exe hash is cut to 8 characters)
-        var (exeBefore, netActBefore) = (netStatusBefore?.ExeOk, netStatusBefore?.NetActive);
-        if ((exeBefore, netActBefore) != (report.ExeOk, report.NetActive) &&
-            (report.ExeOk == false || report.NetActive == false || exeBefore == false || netActBefore == false))
-            _log?.LogInformation("netcode-check: a player's Client reported exe={Exe} netcode={Net} (exe {Key}; was exe={ExeBefore} netcode={NetBefore}; client {Client})",
-                Word(report.ExeOk), Word(report.NetActive), NetcodeGate.Short(NetcodeGate.CleanKey(report.ExeKey)), Word(exeBefore), Word(netActBefore),
+        var before = (netStatusBefore?.ExeOk, netStatusBefore?.NetActive, netStatusBefore?.HookOk, netStatusBefore?.ReaderOk);
+        var now4 = (report.ExeOk, report.NetActive, report.HookOk, report.ReaderOk);
+        static bool AnyFalse((bool? A, bool? B, bool? C, bool? D) t) => t.A == false || t.B == false || t.C == false || t.D == false;
+        if (before != now4 && (AnyFalse(now4) || AnyFalse(before)))
+            _log?.LogInformation("netcode-check: a player's Client reported exe={Exe} hook={Hook} bngrw={Reader} netcode={Net} (exe {Key}; was exe={ExeBefore} hook={HookBefore} bngrw={ReaderBefore} netcode={NetBefore}; client {Client})",
+                Word(report.ExeOk), Word(report.HookOk), Word(report.ReaderOk), Word(report.NetActive), NetcodeGate.Short(NetcodeGate.CleanKey(report.ExeKey)),
+                Word(before.Item1), Word(before.Item3), Word(before.Item4), Word(before.Item2),
                 BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
         // [2026-11-22 profiles] a (validated) summary in the report is stored.
         // [2026-12-08] The share flag is ignored too: every profile is shared, so an older Client's shareProfile: false
@@ -77,7 +79,8 @@ public class PresenceController : ControllerBase
         var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);
         // [2026-12-06 netcode active] the verdict on what this report said: { state "ok" | "refused", reason, message }. A refused card is never
         // queued or matched; the Client can show the message as one plain line. Older Clients ignore the field.
-        var gate = NetcodeGate.Verdict(new NetcodeStatus(NetcodeGate.CleanKey(report.ExeKey), report.ExeOk, report.NetActive), _mm?.RequireNetcodeActive ?? false);
+        var gate = NetcodeGate.Verdict(new NetcodeStatus(NetcodeGate.CleanKey(report.ExeKey), report.ExeOk, report.NetActive, report.HookOk, report.ReaderOk),
+            _mm?.RequireNetcodeActive ?? false, _mm?.RequireFileChecks ?? false);
         var netcodeCheck = gate == NetcodeRefusal.None
             ? new { state = "ok", reason = (string?)null, message = (string?)null }
             : new { state = "refused", reason = (string?)NetcodeGate.Code(gate), message = (string?)NetcodeGate.Message(gate) };

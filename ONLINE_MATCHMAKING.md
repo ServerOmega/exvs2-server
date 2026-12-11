@@ -1388,6 +1388,22 @@ Log lines (info): `netcode-check: node=… entry <world> refused: <code>` or `no
 and `netcode-check: a player's Client reported exe=… netcode=… (exe <8 characters>; was …; client …)` when a value changes and a refusal
 is involved. Cab (node) numbers and the first 8 characters of the exe hash only: no addresses, player ids or card ids.
 
+### Hook DLL and bngrw.dll count like the exe (2026-12-10) — unit tests; not deployed
+
+Clients also report two more booleans with each card's presence, next to `exeOk`: `hookOk` (the cab's `XINPUT9_1_0.dll` is on the Client's
+approved hook list) and `readerOk` (the cab's `bngrw.dll` is a supported one). They follow the same rule as `exeOk`: a card reported `false`
+for either is never queued or matched (entry answer `ERR_MATCH_CONDITION`, a searching unit is dropped on its next poll, one bad teammate
+refuses the whole team, nothing is filled with CPUs). A value that was not reported (a Client from before this change) is allowed.
+
+Config (default off): `"NetcodeCheck": { "RequireFileChecks": false }`. `true` = `hookOk` and `readerOk` must both be reported true, so
+older Clients can't queue (turn it on only after the players have updated). A reported false is refused with or without it.
+
+The `netcodeCheck` reply gains two reasons: `hook_not_approved` and `reader_not_supported` (each with one plain `message`). Order when
+several fail: `exe_not_original`, `hook_not_approved`, `reader_not_supported`, `netcode_off`, `not_reported`.
+The `netcode-check:` log line now also says `hook=` and `bngrw=` (ok / off / unknown); hashes still never leave the Client.
+Like the exe value, these come from the Client: a modified Client can still lie, so this catches honest setups, not a determined cheat.
+The Client already cuts such a cab off itself; this is the matchmaker's second check.
+
 ## Player list presence: activity, custom rooms, waiting between searches (2026-12-08, branch `feat/presence-modes`) — unit tests; not deployed
 
 Display only: nothing here changes matching, the queue or the `/status` counts (Mix Match still needs 4 humans,

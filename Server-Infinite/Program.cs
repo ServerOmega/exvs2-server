@@ -478,6 +478,7 @@ try
                 System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
                 sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
             RequireNetcodeActive = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.RequireNetcodeActive,
+            RequireFileChecks = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.RequireFileChecks,
             NetcodeProfileOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().NetcodeOf(pilot,
                 System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
                 sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
