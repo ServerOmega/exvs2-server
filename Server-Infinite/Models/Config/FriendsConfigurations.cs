@@ -54,6 +54,7 @@ public class FriendsConfigurations
 
 public sealed class SharedFriendsConfigurations
 {
+    public FriendEnrollmentConfigurations Enrollment { get; set; } = new();
     /// <summary>off | gateway | authority. Activation requires reviewed identity/data migration; see docs/SHARED-FRIENDS.md.</summary>
     public string Mode { get; set; } = "off";
     /// <summary>Gateway only: HTTPS origin of the explicitly chosen authority (no path, query or credentials).</summary>
@@ -79,4 +80,27 @@ public sealed class SharedFriendsConfigurations
     /// <summary>Gateway cache bounds, including payloads; evicted entries are unavailable rather than empty.</summary>
     public int ReadCacheEntries { get; set; } = 200;
     public int ReadCacheBytes { get; set; } = 4 * 1024 * 1024;
+}
+
+public sealed class FriendEnrollmentConfigurations
+{
+    public bool Enabled { get; set; }
+    /// <summary>Operator-selected authority identifier, identical on the authority and its enrollment gateways.</summary>
+    public string Audience { get; set; } = "";
+    public int MaxAgeSeconds { get; set; } = 30;
+    /// <summary>Gateway only: protected operator approval ledger, never inferred from first-use card proofs.</summary>
+    public string EligibilityFile { get; set; } = "";
+    public string GatewayKeyId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string GatewaySecret { get; set; } = "";
+    /// <summary>Authority only: separate, narrow enrollment permission in addition to the ordinary friends key allowlist.</summary>
+    public List<FriendEnrollmentGateway> Gateways { get; set; } = new();
+}
+
+public sealed class FriendEnrollmentGateway
+{
+    public string KeyId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Secret { get; set; } = "";
+    public int MaxIdentities { get; set; } = 500;
 }

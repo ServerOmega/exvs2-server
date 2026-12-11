@@ -25,7 +25,7 @@ using Xunit;
 
 namespace Server.Tests;
 
-public sealed class SharedFriendsTests : IAsyncLifetime
+public sealed partial class SharedFriendsTests : IAsyncLifetime
 {
     private const uint A = 2_012_345_678, B = 2_012_345_679;
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "shared-friends-" + Guid.NewGuid().ToString("N"));
