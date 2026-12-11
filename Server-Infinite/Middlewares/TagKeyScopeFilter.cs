@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Options;
+using ServerInfinite.Common.Friends;
 using ServerInfinite.Matchmaking;
+using ServerInfinite.Models.Config;
 
 namespace ServerInfinite.Middlewares;
 
@@ -49,6 +52,7 @@ public sealed class TagKeyScopeFilter : IActionFilter
         var pilots = TagKeyScope.ActingPilots(context.ActionArguments);
 
         Dictionary<uint, string> proofs = new();
+        var priorBindings = new Dictionary<uint, string>();
         if (_proofMode != PilotProofMode.Off && http.Request.Headers.TryGetValue(PilotProof.Header, out var hv) && hv.Count > 0)
         {
             var checkedProofs = PilotProof.CheckAll(hv.ToString(), http.Request.Method, http.Request.Path.Value ?? "",
@@ -80,7 +84,12 @@ public sealed class TagKeyScopeFilter : IActionFilter
                             Refuse(context, "friends-proof-required", "This seeded pilot requires its card proof.", "proof-required");
                             return;
                         }
-                        authority.ValidateIdentity(p, proved);
+                        var enrollment = context.Controller is ServerInfinite.Controllers.FriendsController && !authority.IsSeeded(p)
+                            ? FriendEnrollment.Verify(http,
+                                http.RequestServices.GetRequiredService<IOptions<CardServerConfig>>().Value,
+                                p, proved) : null;
+                        authority.ValidateIdentity(p, proved, enrollment);
+                        if (enrollment is not null) http.Items[FriendEnrollment.GrantItem] = enrollment;
                     }
                 }
                 catch (ServerInfinite.Common.Friends.SharedFriendsException ex)
@@ -102,6 +111,7 @@ public sealed class TagKeyScopeFilter : IActionFilter
                     return;
                 }
                 if (caller.Key is { } k) _keys.TakeClaim(k.Id, p);   // the card is here: its claim moves with it
+                priorBindings[p] = bound;
                 continue;
             }
             if (proved is null && _proofMode == PilotProofMode.Require && caller.Key is { Trusted: false, ServerId: 0 })
@@ -113,6 +123,7 @@ public sealed class TagKeyScopeFilter : IActionFilter
             if (proved is not null) _keys.Bind(p, proved);   // first proof binds (cap per card: then the old rules stay)
         }
         http.Items[PilotProof.VerifiedItem] = proofs;
+        http.Items[FriendEnrollment.PriorBindingsItem] = priorBindings;
     }
 
     /// <summary>The pre-2026-11-24 rules for one pilot (plus the claim caps and the server-id-0 prefix rule).</summary>

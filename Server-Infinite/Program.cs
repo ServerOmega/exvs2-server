@@ -8,6 +8,11 @@ using ServerInfinite.Middlewares;
 using ServerInfinite.Models.Config;
 using ServerInfinite.Persistence;
 
+if (args.Length > 0 && args[0] == "friends-eligibility")
+{
+    Environment.Exit(ServerInfinite.Operator.FriendsEligibilityCli.Run(args[1..], Console.Out));
+}
+
 if (args.Length > 0 && args[0] == "friends-import")
 {
     Environment.Exit(ServerInfinite.Operator.SharedFriendsImport.Run(args[1..], Console.Out));

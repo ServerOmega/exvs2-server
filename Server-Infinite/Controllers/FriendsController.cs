@@ -143,9 +143,10 @@ public class FriendsController : ControllerBase
         try
         {
             var proof = Request.Headers[PilotProof.Header].ToString();
+            var enrollment = HttpContext.Items[FriendEnrollment.GrantItem] as FriendEnrollmentGrant;
             return Ok(HttpMethods.IsGet(Request.Method)
-                ? _authority.Read(pilot, card, proof, action)
-                : _authority.Execute(pilot, card, proof, action));
+                ? _authority.Read(pilot, card, proof, action, enrollment)
+                : _authority.Execute(pilot, card, proof, action, enrollment));
         }
         catch (SharedFriendsException ex)
         {

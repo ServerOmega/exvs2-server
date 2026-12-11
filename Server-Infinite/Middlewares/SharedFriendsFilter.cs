@@ -23,6 +23,24 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             context.HttpContext.Response.Headers.Pragma = "no-cache";
         }
+        if (cfg.Friends.Shared.Mode == "gateway" && cfg.Friends.Shared.Enrollment.Enabled &&
+            context.HttpContext.Request.Path.StartsWithSegments("/tag/friends") &&
+            (!context.ActionDescriptor.RouteValues.TryGetValue("action", out var resourceAction) ||
+                resourceAction != nameof(FriendsController.Capabilities)))
+        {
+            try
+            {
+                context.HttpContext.Items[FriendEnrollment.EligibilityItem] =
+                    FriendEligibilityLedger.Read(cfg.Friends.Shared.Enrollment.EligibilityFile);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+            {
+                log.LogWarning("Friends enrollment ledger unavailable ({Failure}); no enrollment approval issued.", ex.GetType().Name);
+                context.Result = new ObjectResult(new { ok = false, error = "friends-authority-auth",
+                    message = "The gateway's operator approval ledger is unavailable. Ask its operator to check enrollment configuration." }) { StatusCode = 503 };
+                return;
+            }
+        }
         if (cfg.Friends.Shared.Mode == "authority" && context.HttpContext.Request.Path.StartsWithSegments("/tag/friends") &&
             (context.HttpContext.Items[TagCaller.ItemKey] is not TagCaller { Key: { Trusted: false, ServerId: 0 } key } ||
                 !cfg.Friends.Shared.GatewayKeyIds.Contains(key.Id, StringComparer.Ordinal)))
@@ -117,6 +135,8 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
             request.Headers.Add(NetworkAccess.TagSecretHeader, cfg.Friends.Shared.AuthorityKey);
             request.Headers.Add(PilotProof.Header, http.Request.Headers[PilotProof.Header].ToString());
             request.Headers.Add(SharedFriends.ForwardedHeader, "1");
+            var enrollment = FriendEnrollment.Create(http, cfg, pilots[0], proofs[pilots[0]]);
+            if (enrollment is not null) request.Headers.Add(FriendEnrollment.Header, enrollment);
             if (HttpMethods.IsPost(http.Request.Method))
             {
                 if (!http.Request.Body.CanSeek)
