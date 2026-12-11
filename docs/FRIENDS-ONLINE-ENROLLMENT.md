@@ -50,6 +50,7 @@ Ordinary friends API authorization and restricted key checks remain in force.
 | `Audience` | Both: same operator-selected authority identifier, 1..128 ASCII letters/digits/`-_.`; not chosen from an inbound header |
 | `MaxAgeSeconds` | Authority: attestation lifetime, 5..120 seconds, default 30; future tolerance is only 5 seconds |
 | `EligibilityFile` | Gateway: protected local operator ledger, never a user-uploaded file |
+| `AutoApproveIssuedIdentities` | Gateway: opt-in, false by default; also counts a binding as approved when this gateway's own card database issued that Friend ID (see [Optional approval for identities this gateway issued](#optional-approval-for-identities-this-gateway-issued)) |
 | `GatewayKeyId` | Gateway: ID of its existing restricted server-id-0 authority key; must match `AuthorityKey` |
 | `GatewaySecret` | Gateway: separate random 32-byte enrollment HMAC key, base64/base64url encoded; excluded from config dumps |
 | `Gateways` | Authority: explicitly permitted enrollment gateways; no automatic registration/enrollment trust |
@@ -76,7 +77,7 @@ independently reviews the Friend ID/card ownership, and records the reason local
 
 ```text
 Server-Infinite friends-eligibility approve FILE PILOT_ID CARD_PASS_ID REVIEW_REASON
-Server-Infinite friends-eligibility revoke FILE PILOT_ID
+Server-Infinite friends-eligibility revoke FILE PILOT_ID [CARD_PASS_ID]
 ```
 
 `CARD_PASS_ID` is the existing 22-character public-key fingerprint used by accepted
@@ -88,7 +89,14 @@ The CLI updates only that local ledger, serializes administrator changes under a
 local lock, flushes an atomic replacement, and prints no card/ID values. It cannot
 rebind an existing ID to another card or alias one card to another ID. A revoked
 entry continues reserving that ownership; reapproval requires the same binding.
-There is no autoapprove-from-registry or user-facing approval API.
+There is no user-facing approval API, and a regional binding alone never approves
+anything. The only automatic path is the opt-in one below, which depends on what this
+gateway's own card database recorded when it created the Friend ID.
+
+`revoke` without a card name needs an existing entry. To block a Friend ID that was never
+approved by hand (for example one the gateway would otherwise auto-approve), name the card:
+`revoke FILE PILOT_ID CARD_PASS_ID` adds a revoked entry with that binding. A revoked entry
+for a Friend ID or card always wins over automatic approval.
 
 The ledger is version 1 with `entries` containing `pilotId`, `card`, `approvedUtc`,
 `reason`, and `revoked`. It is limited to 20000 records / 8 MiB. Gateways read a
@@ -106,6 +114,55 @@ Revoking ledger eligibility prevents **future** attestations. It does not delete
 already-enrolled identities, revoke a card's existing authority permissions, unblock
 players, remove friendships, or rewrite audit/history data. Use a separately reviewed
 operator process for an ownership incident, preserving collisions and historical data.
+
+## Optional approval for identities this gateway issued
+
+`Friends.Shared.Enrollment.AutoApproveIssuedIdentities` (gateway only, default **false**)
+lets a gateway count a binding as approved without a manual ledger entry when its own
+card database issued that Friend ID. It exists so an operator does not have to approve
+every new player by hand on the server that created the player's card.
+
+What the gateway records: when the new-card path creates a card row, and only then, it
+stores the card server ID in force and the UTC time on that row
+(`FriendIdIssuedServerId`, `FriendIdIssuedUtc`), and only when the server has a card
+server ID, since an unprefixed ID cannot be told apart from another server's. No other
+code path sets these values, and a client request cannot supply them.
+
+A request is auto-approved only when **all** of these hold:
+
+1. The setting is on, enrollment is enabled, and the gateway has a card server ID.
+2. The Friend ID carries this gateway's card server ID and names a local card row.
+3. That row has the recorded provenance with the same card server ID, and the card has
+   finished registration (a card that is still pending has not been issued its ID).
+4. The Friend ID was already bound to the proving card in the accepted regional binding
+   registry before this request, and that binding was made at or after the time the ID
+   was issued.
+5. The operator ledger has **no** entry for that Friend ID or that card. Any entry, revoked
+   or conflicting, wins: a revoked entry blocks auto-approval, and a manual approval is
+   used as written.
+
+The attestation is built the same way as a manual one. The approval hash covers the Friend
+ID, card, the binding time and the reason `auto: gateway-issued`, so the authority's private
+audit can tell the two kinds of approval apart by hash, and the authority needs no change.
+Nothing is written to the ledger; revoke or approve it explicitly to override.
+
+Limits to understand before turning it on:
+
+- **Older rows are never auto-eligible.** Rows created before this provenance existed, rows
+  copied in from another database, and rows with a different recorded card server ID have
+  no provenance. The card database cannot reliably tell those apart from locally issued
+  ones, so they keep needing a manual approval.
+- **The link to the card is the regional binding.** The card database holds the card's access
+  code and chip ID, never its signing key, which only the Client can derive. So the gateway
+  can prove it issued the Friend ID, but the match between that ID and a card key is still
+  the first accepted proof, as for every regional binding. Auto-approval narrows who can be
+  approved to IDs the gateway issued, whose first proof arrived after the ID was issued and
+  went through the ordinary key and ownership checks. It does not turn a first-use binding
+  into an ownership proof: someone who knows an issued ID and can act for it on the gateway
+  could bind their own key before the owner's first request. Keep the setting off where that
+  matters, and use a manual approval for those cases.
+- Operators who want to stop an auto-approved player later use `revoke`, which only blocks
+  future attestations (see above).
 
 ## Authority verification and commit
 
@@ -165,7 +222,7 @@ hardcoded hosts, credentials or automatic trust.
 
 Remaining operator work: choose the service/audience and explicit enrollment gateways,
 review initial data/identity migration, configure dedicated keys and quotas, protect
-the ledgers, approve each new eligible binding on its gateway, and agree hosting,
+the ledgers, approve each new eligible binding on its gateway (or opt in to automatic approval of identities that gateway issued, with its limits above), and agree hosting,
 backup access, restore checks and rollout timing. The next valid request for an
 already-approved binding then enrolls it online at the authority; no per-player
 authority offline seed update is required.

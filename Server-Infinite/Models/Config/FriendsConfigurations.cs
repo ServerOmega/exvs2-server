@@ -90,6 +90,10 @@ public sealed class FriendEnrollmentConfigurations
     public int MaxAgeSeconds { get; set; } = 30;
     /// <summary>Gateway only: protected operator approval ledger, never inferred from first-use card proofs.</summary>
     public string EligibilityFile { get; set; } = "";
+    /// <summary>Gateway only, default off: also count a binding as eligible when this gateway's own card database
+    /// issued that Friend ID to that card (provenance recorded when the card was created here). Revoked or conflicting
+    /// ledger entries still win. Older rows, copied rows and unregistered cards are never auto-eligible.</summary>
+    public bool AutoApproveIssuedIdentities { get; set; }
     public string GatewayKeyId { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore]
     public string GatewaySecret { get; set; } = "";

@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -30,6 +31,8 @@ public sealed partial class SharedFriendsTests : IAsyncLifetime
     private const uint A = 2_012_345_678, B = 2_012_345_679;
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "shared-friends-" + Guid.NewGuid().ToString("N"));
     private readonly List<Node> _nodes = new();
+    private readonly List<Microsoft.Data.Sqlite.SqliteConnection> _cardDbs = new();
+    private readonly int _priorServerId = PilotId.ServerId;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private sealed class Node(WebApplication app, HttpClient client, CardServerConfig cfg, TagKeyStore keys, FriendStore local)
@@ -49,6 +52,8 @@ public sealed partial class SharedFriendsTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        PilotId.SetServerId(_priorServerId);
+        foreach (var db in _cardDbs) db.Dispose();
         foreach (var node in _nodes)
         {
             node.Http.Dispose();
@@ -71,7 +76,8 @@ public sealed partial class SharedFriendsTests : IAsyncLifetime
         return cfg;
     }
 
-    private async Task<Node> Start(CardServerConfig cfg, TagKeyStore? keys = null, HttpMessageHandler? authorityTransport = null)
+    private async Task<Node> Start(CardServerConfig cfg, TagKeyStore? keys = null, HttpMessageHandler? authorityTransport = null,
+        Microsoft.Data.Sqlite.SqliteConnection? cards = null)
     {
         keys ??= new TagKeyStore(cfg.OnlineTag.TagKeyStateFile);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -85,6 +91,8 @@ public sealed partial class SharedFriendsTests : IAsyncLifetime
         builder.Services.AddSingleton(Options.Create(cfg));
         builder.Services.AddSingleton(keys);
         builder.Services.AddSingleton<NonceCache>();
+        if (cards is not null)
+            builder.Services.AddDbContext<ServerInfinite.Persistence.ServerDbContext>(o => o.UseSqlite(cards));
         var local = new FriendStore(cfg.Friends.StateFile) { AutoTagTeam = false };
         builder.Services.AddSingleton(local);
         builder.Services.AddSingleton<SharedFriendAuthority>();

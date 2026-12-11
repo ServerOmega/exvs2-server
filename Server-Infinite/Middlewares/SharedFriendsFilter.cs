@@ -135,6 +135,7 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
             request.Headers.Add(NetworkAccess.TagSecretHeader, cfg.Friends.Shared.AuthorityKey);
             request.Headers.Add(PilotProof.Header, http.Request.Headers[PilotProof.Header].ToString());
             request.Headers.Add(SharedFriends.ForwardedHeader, "1");
+            await FriendEnrollment.PrepareIssuedAsync(http, cfg, pilots[0], proofs[pilots[0]]);
             var enrollment = FriendEnrollment.Create(http, cfg, pilots[0], proofs[pilots[0]]);
             if (enrollment is not null) request.Headers.Add(FriendEnrollment.Header, enrollment);
             if (HttpMethods.IsPost(http.Request.Method))

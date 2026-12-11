@@ -7,18 +7,18 @@ namespace ServerInfinite.Operator;
 
 public static class FriendsEligibilityCli
 {
-    public const string Usage = "Usage: friends-eligibility approve FILE PILOT_ID CARD_PASS_ID REVIEW_REASON | revoke FILE PILOT_ID";
+    public const string Usage = "Usage: friends-eligibility approve FILE PILOT_ID CARD_PASS_ID REVIEW_REASON | revoke FILE PILOT_ID [CARD_PASS_ID]";
 
     public static int Run(string[] args, TextWriter output)
     {
-        if (args.Length != 5 && args.Length != 3)
+        if (args.Length is not (3 or 4 or 5))
         {
             output.WriteLine(Usage);
             return 2;
         }
         if (!uint.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var pilot) || pilot == 0 ||
             (args[0] != "approve" && args[0] != "revoke") || (args[0] == "approve" && args.Length != 5) ||
-            (args[0] == "revoke" && args.Length != 3))
+            (args[0] == "revoke" && args.Length == 5))
         {
             output.WriteLine(Usage);
             return 2;
@@ -44,8 +44,20 @@ public static class FriendsEligibilityCli
             }
             else
             {
-                if (existing is null) throw new InvalidDataException("Approval is absent.");
-                ledger.Entries[ledger.Entries.IndexOf(existing)] = existing with { Revoked = true };
+                if (existing is null)
+                {
+                    // Block a Friend ID that was never approved by hand (for example one the gateway would auto-approve):
+                    // the card must be named so the entry keeps the same shape and the same one-ID-per-card rules.
+                    if (args.Length != 4 || !HubPassCrypto.IsPassId(args[3]) ||
+                        ledger.Entries.Any(e => e.Card == args[3]) || ledger.Entries.Count >= FriendEligibilityLedger.MaxEntries)
+                        throw new InvalidDataException("Approval is absent.");
+                    ledger.Entries.Add(new(pilot, args[3], DateTimeOffset.UtcNow, "Blocked by operator before any approval.", true));
+                }
+                else
+                {
+                    if (args.Length == 4 && existing.Card != args[3]) throw new InvalidDataException("Revoke names another card.");
+                    ledger.Entries[ledger.Entries.IndexOf(existing)] = existing with { Revoked = true };
+                }
             }
             using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
             {
