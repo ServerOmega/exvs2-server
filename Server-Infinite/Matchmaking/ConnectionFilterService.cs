@@ -28,16 +28,29 @@ public sealed class ConnectionFilterService
         Probes = probes ?? new LinkProbeStore(options.Probe);
         _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
         // [2026-11-20 quality] GET /players shows the measured word + bars (only while probes run)
-        if (ProbesOn && options.Bars.ShowOnPlayerList)
+        if (BarsMeasured && options.Bars.ShowOnPlayerList)
             presence.MeasuredLink = (pilot, now) =>
             {
                 if (_presence.PrefsOf(pilot, now, PresenceTtl) is null) return null;
+                // [2026-12-10 bars] filter off, bars on: the same measured word and bars, computed for display only
+                if (BarsOnly) { var b = BarsStatus(pilot, now); return (b.Shown, b.Bars, b.RttMs); }
                 var c = Lookup(pilot, now);
                 return (ConnectionFilter.Name(c.Shown), c.Bars, c.RttMs);   // [2026-11-22] shown word, not the filter's; + ping (batch)
             };
     }
 
     public bool ProbesOn => Options.Enabled && Options.Probe.Enabled;
+
+    /// <summary>[2026-12-10 bars] The link probes run: while the connection filter is on (as before), or, with the filter off,
+    /// while bars are shown on the player list (Bars.ShowOnPlayerList, on by default). Filtering still reads probes only
+    /// while <see cref="ProbesOn"/>, so measuring bars alone never changes who is matched with whom.</summary>
+    public bool ProbesRunning => Options.Probe.Enabled && (Options.Enabled || Options.Bars.ShowOnPlayerList);
+
+    /// <summary>[2026-12-10 bars] GET /players carries connection bars: the probes run and bars are shown on the player list.</summary>
+    public bool BarsMeasured => ProbesRunning && Options.Bars.ShowOnPlayerList;
+
+    /// <summary>[2026-12-10 bars] Bars-only mode: the filter is off but the probes run to measure bars for the player list.</summary>
+    public bool BarsOnly => BarsMeasured && !ProbesOn;
 
     /// <summary>The effective kind and filter of a pilot (unknown / anyone without fresh presence).</summary>
     public PlayerConn Lookup(uint pilotId) => Lookup(pilotId, _clock());
@@ -69,7 +82,7 @@ public sealed class ConnectionFilterService
     /// </summary>
     public string? BindSession(uint pilotId, string? requested, double now, System.Net.IPAddress? source = null)
     {
-        if (!ProbesOn || pilotId == 0) { _presence.SetProbeSession(pilotId, null); return null; }
+        if (!ProbesRunning || pilotId == 0) { _presence.SetProbeSession(pilotId, null); return null; }
         var s = Probes.Claim(requested, pilotId, source, now);   // [2026-11-20] per pilot + presence IP
         _presence.SetProbeSession(pilotId, s);
         return s;
@@ -83,5 +96,15 @@ public sealed class ConnectionFilterService
         return new ConnStatus(ConnectionFilter.Name(c?.Reported ?? LinkKind.Unknown), ConnectionFilter.Name(eff.Kind), ConnectionFilter.Name(eff.Pref),
             ConnectionFilter.Name(st.Verdict), st.JitterMs, st.SpikeMs, st.LossPercent, st.Answered + st.Lost,
             st.RttMs, eff.Bars, eff.MinBars, eff.NoWiden, eff.Region, eff.SameRegion, ConnectionFilter.Name(eff.Shown));
+    }
+
+    /// <summary>[2026-12-10 bars] The card owner's own measured link in bars-only mode (filter off): the shown word, bars and
+    /// median RTT. Display only; nothing here feeds the matchmaker.</summary>
+    public (string Shown, int Bars, double RttMs) BarsStatus(uint pilotId, double now)
+    {
+        var c = _presence.PrefsOf(pilotId, now, PresenceTtl);
+        if (!BarsOnly || c is null) return ("unknown", 0, 0);
+        var st = Probes.Stats(c.Value.ProbeSession, now);
+        return (ConnectionFilter.Name(ConnectionFilter.Shown(c.Value.Reported, st.Verdict)), ConnectionFilter.Bars(st, c.Value.Reported, Options.Bars), st.RttMs);
     }
 }

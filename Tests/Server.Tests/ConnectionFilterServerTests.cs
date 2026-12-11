@@ -24,7 +24,9 @@ public class ConnectionFilterServerTests
         var svc = new ConnectionFilterService(store, new ConnectionFilterConfigurations());
         var j = Json(new PresenceController(store, svc).Post(new PresenceReport { PilotId = 4, Connection = "wired", ConnFilter = "wired-only" }));
         Assert.True(j.GetProperty("ok").GetBoolean());
-        Assert.False(j.TryGetProperty("probe", out _));
+        // [2026-12-10 bars] with bars shown (the default) the reply now carries a probe session so bars can be measured;
+        // with bars hidden it is unchanged (see BarsMeasuredServerTests)
+        Assert.True(j.TryGetProperty("probe", out _));
         // [2026-11-20 quality] says "this server doesn't use filters" explicitly (Client bug 5)
         Assert.False(j.GetProperty("connFilter").GetProperty("enabled").GetBoolean());
         Assert.Equal(400, Assert.IsType<BadRequestResult>(new PresenceController(store, svc).Post(new PresenceReport())).StatusCode);
