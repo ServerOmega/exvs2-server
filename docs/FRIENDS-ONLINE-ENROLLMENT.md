@@ -146,7 +146,7 @@ audit/quotas on their next write. The inner friends graph remains version 1.
 Unchanged seeded-only authorities keep version 1. Updated offline incremental
 imports preserve version-2 audit and replay data. Do not edit the version back or
 strip audit fields to downgrade; restore a reviewed consistent backup using an
-operator-approved migration/rollback procedure.
+operator-approved restore procedure.
 
 API shapes/capabilities are unchanged. Existing typed errors describe unapproved
 identities (`friends-identity-unseeded`), conflicting ownership/divergent IDs, identity
@@ -156,11 +156,11 @@ and stale read snapshots are never evidence for enrollment or permission to muta
 
 ## Rollout boundary
 
-The operator's proposed second service on Taipei, their service ownership, backup
-administrator/read-access arrangements and initial **three external-server pilot**
+The operator's deployment, their service ownership, backup
+administrator/read-access arrangements and initial pilot
 are deployment context only. This PR creates none of those resources or permissions
 and does not deploy or enroll live users. Participation remains configurable:
-an initial three-server pilot can precede the eventual six-server rollout without
+an initial pilot can precede the eventual wider rollout without
 hardcoded hosts, credentials or automatic trust.
 
 Remaining operator work: choose the service/audience and explicit enrollment gateways,
