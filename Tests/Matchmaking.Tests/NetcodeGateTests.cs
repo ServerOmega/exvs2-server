@@ -15,6 +15,10 @@ public class NetcodeGateTests
     private static readonly NetcodeStatus BadExe = new(Key, false, true);
     private static readonly NetcodeStatus NetOff = new(Key, true, false);
     private static readonly NetcodeStatus Unknown = new(null, null, null);
+    // [2026-12-10 file checks] a cab whose hook DLL / bngrw.dll fails, and a cab whose Client reports every check true
+    private static readonly NetcodeStatus BadHook = new(Key, true, true, HookOk: false, ReaderOk: true);
+    private static readonly NetcodeStatus BadReader = new(Key, true, true, HookOk: true, ReaderOk: false);
+    private static readonly NetcodeStatus GoodAll = new(Key, true, true, HookOk: true, ReaderOk: true);
 
     private uint _node = 9500;
 
@@ -46,12 +50,12 @@ public class NetcodeGateTests
         return e;
     }
 
-    private static Matchmaker New(Dictionary<uint, NetcodeStatus?> status, bool strict = false, List<string>? log = null) =>
+    private static Matchmaker New(Dictionary<uint, NetcodeStatus?> status, bool strict = false, List<string>? log = null, bool strictFiles = false) =>
         new(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1)
         {
             StaleAfter = 1e6, NoCpuPartner = true, Log = log == null ? null : log.Add,
             NetcodeStatusOf = am => status.TryGetValue(am, out var v) ? v : null,
-            RequireNetcodeActive = strict,
+            RequireNetcodeActive = strict, RequireFileChecks = strictFiles,
         };
 
     // ---------------- rules ----------------
@@ -313,5 +317,133 @@ public class NetcodeGateTests
         Assert.Equal(new NetcodeStatus(null, null, null), p.NetStatusOf(9, 301, 90));
         Assert.Null(p.NetStatusOf(0, 301, 90));
         Assert.Null(p.NetStatusOf(77, 301, 90));
+    }
+
+    // ---------------- [2026-12-10] hook DLL and bngrw.dll count like the exe ----------------
+
+    [Theory]
+    [InlineData(true, true, false, NetcodeRefusal.None)]
+    [InlineData(false, true, false, NetcodeRefusal.HookNotApproved)]
+    [InlineData(true, false, false, NetcodeRefusal.ReaderNotSupported)]
+    [InlineData(false, false, false, NetcodeRefusal.HookNotApproved)]
+    [InlineData(null, true, false, NetcodeRefusal.None)]
+    [InlineData(true, null, false, NetcodeRefusal.None)]
+    [InlineData(null, null, false, NetcodeRefusal.None)]
+    [InlineData(true, true, true, NetcodeRefusal.None)]
+    [InlineData(false, true, true, NetcodeRefusal.HookNotApproved)]
+    [InlineData(true, false, true, NetcodeRefusal.ReaderNotSupported)]
+    [InlineData(null, true, true, NetcodeRefusal.NotReported)]
+    [InlineData(true, null, true, NetcodeRefusal.NotReported)]
+    [InlineData(null, null, true, NetcodeRefusal.NotReported)]
+    public void FileChecksFollowTheSameRulesAsTheExe(bool? hook, bool? reader, bool strictFiles, NetcodeRefusal expect) =>
+        Assert.Equal(expect, NetcodeGate.Verdict(new NetcodeStatus(Key, true, true, hook, reader), false, strictFiles));
+
+    [Fact]
+    public void AModifiedExeStillComesFirstAndNetcodeOffComesAfterTheFiles()
+    {
+        Assert.Equal(NetcodeRefusal.ExeNotOriginal, NetcodeGate.Verdict(new NetcodeStatus(Key, false, true, false, false), false));
+        Assert.Equal(NetcodeRefusal.HookNotApproved, NetcodeGate.Verdict(new NetcodeStatus(Key, true, false, false, false), false));
+        Assert.Equal(NetcodeRefusal.ReaderNotSupported, NetcodeGate.Verdict(new NetcodeStatus(Key, true, false, true, false), false));
+    }
+
+    [Fact]
+    public void FileCheckStrictnessIsSeparateFromNetcodeStrictness()
+    {
+        // an older Client reports the exe and netcode but no file checks: fine unless RequireFileChecks is on
+        var older = new NetcodeStatus(Key, true, true);
+        Assert.Equal(NetcodeRefusal.None, NetcodeGate.Verdict(older, true, false));
+        Assert.Equal(NetcodeRefusal.NotReported, NetcodeGate.Verdict(older, true, true));
+        Assert.Equal(NetcodeRefusal.None, NetcodeGate.Verdict(GoodAll, true, true));
+    }
+
+    [Fact]
+    public void CodesAndMessagesForTheFileRefusals()
+    {
+        Assert.Equal("hook_not_approved", NetcodeGate.Code(NetcodeRefusal.HookNotApproved));
+        Assert.Equal("reader_not_supported", NetcodeGate.Code(NetcodeRefusal.ReaderNotSupported));
+        foreach (var r in new[] { NetcodeRefusal.HookNotApproved, NetcodeRefusal.ReaderNotSupported })
+        {
+            var m = NetcodeGate.Message(r);
+            Assert.NotEmpty(m);
+            Assert.DoesNotContain("\n", m);
+        }
+        Assert.Equal(NetcodeRefusal.HookNotApproved, NetcodeGate.Worst(new[] { NetcodeRefusal.NetcodeOff, NetcodeRefusal.HookNotApproved }));
+        Assert.Equal(NetcodeRefusal.ExeNotOriginal, NetcodeGate.Worst(new[] { NetcodeRefusal.ReaderNotSupported, NetcodeRefusal.ExeNotOriginal }));
+    }
+
+    [Fact]
+    public void ModifiedHookIsRefusedAtEntryLikeAModifiedExe()
+    {
+        var log = new List<string>();
+        var mm = New(new() { [1] = BadHook }, log: log);
+        var a = Entry(OneOnOne, 1);
+        Assert.Equal(ErrorCode.ErrMatchCondition, mm.Entry(a, 0));
+        Assert.Equal(0, mm.QueueLength);
+        Assert.Contains(log, l => l.StartsWith("netcode-check:") && l.Contains($"node={a.Myclient.NodeId}") && l.Contains("hook_not_approved"));
+    }
+
+    [Fact]
+    public void UnsupportedBngrwIsRefusedAtEntryLikeAModifiedExe()
+    {
+        var log = new List<string>();
+        var mm = New(new() { [1] = BadReader }, log: log);
+        var a = Entry(OneOnOne, 1);
+        Assert.Equal(ErrorCode.ErrMatchCondition, mm.Entry(a, 0));
+        Assert.Equal(0, mm.QueueLength);
+        Assert.Contains(log, l => l.StartsWith("netcode-check:") && l.Contains("reader_not_supported"));
+    }
+
+    [Fact]
+    public void ABadHookOnOneTeammateRefusesTheWholeTeamAndABadBngrwDoesToo()
+    {
+        var mm = New(new() { [1] = GoodAll, [2] = BadHook });
+        Assert.Equal(ErrorCode.ErrMatchCondition, mm.Entry(Entry(Mix, 1, 2), 0));
+        var mm2 = New(new() { [1] = GoodAll, [2] = BadReader });
+        Assert.Equal(ErrorCode.ErrMatchCondition, mm2.Entry(Entry(Mix, 1, 2), 0));
+        var mm3 = New(new() { [1] = GoodAll, [2] = GoodAll });
+        Assert.Equal(ErrorCode.Success, mm3.Entry(Entry(Mix, 1, 2), 0));
+    }
+
+    [Fact]
+    public void ARefusedHookCardNeverPairsWithAGoodOne()
+    {
+        var mm = New(new() { [1] = BadHook, [2] = GoodAll });
+        var a = Entry(OneOnOne, 1); var b = Entry(OneOnOne, 2);
+        Assert.Equal(ErrorCode.ErrMatchCondition, mm.Entry(a, 0));
+        Assert.Equal(ErrorCode.Success, mm.Entry(b, 1));
+        for (var t = 2; t < 30; t += 3) Assert.Null(mm.Check(b.Myclient.NodeId, t).Room);
+    }
+
+    [Fact]
+    public void ASearchingCardWhoseFilesTurnBadIsDroppedOnItsNextPoll()
+    {
+        var status = new Dictionary<uint, NetcodeStatus?> { [1] = GoodAll };
+        var log = new List<string>();
+        var mm = New(status, log: log);
+        var a = Entry(OneOnOne, 1);
+        Assert.Equal(ErrorCode.Success, mm.Entry(a, 0));
+        status[1] = BadReader;
+        var r = mm.Check(a.Myclient.NodeId, 1);
+        Assert.Equal(ErrorCode.MatchCanceled, r.Code);
+        Assert.Null(r.Room);
+        Assert.Contains(log, l => l.StartsWith("netcode-check:") && l.Contains("search stopped") && l.Contains("reader_not_supported"));
+    }
+
+    [Fact]
+    public void OlderClientsAreNotHeldBackUnlessFileChecksAreRequired()
+    {
+        Assert.Equal(ErrorCode.Success, New(new() { [1] = new NetcodeStatus(Key, true, true) }).Entry(Entry(OneOnOne, 1), 0));
+        Assert.Equal(ErrorCode.ErrMatchCondition, New(new() { [1] = new NetcodeStatus(Key, true, true) }, strictFiles: true).Entry(Entry(OneOnOne, 1), 0));
+        Assert.Equal(ErrorCode.Success, New(new() { [1] = GoodAll }, strictFiles: true).Entry(Entry(OneOnOne, 1), 0));
+    }
+
+    [Fact]
+    public void PresenceKeepsHookOkAndReaderOkAndOmittedClearsThem()
+    {
+        var p = new PlayerPresenceStore();
+        p.Upsert(new PresenceReport { PilotId = 9, ExeKey = Key, ExeOk = true, NetActive = true, HookOk = false, ReaderOk = true }, 0);
+        Assert.Equal(new NetcodeStatus(Key, true, true, false, true), p.NetStatusOf(9, 1, 90));
+        p.Upsert(new PresenceReport { PilotId = 9, ExeKey = Key, ExeOk = true, NetActive = true }, 2);
+        Assert.Equal(new NetcodeStatus(Key, true, true, null, null), p.NetStatusOf(9, 3, 90));
     }
 }

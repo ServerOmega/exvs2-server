@@ -56,7 +56,7 @@ public sealed class MasterBoardFeed(
         var rows = store.AggregatorRows(board).Take(MaxRows).Select(r => new
         {
             pid = r.Pid, name = r.Hidden ? null : r.Name, hidden = r.Hidden,
-            confirmed = Stats(r.Confirmed), reported = Stats(r.Reported),
+            confirmed = Stats(r.Confirmed), reported = r.Reported is null ? null : Stats(r.Reported), snapshot = r.Reported is not null,
         }).ToList();
         return new Reply(200, JsonSerializer.Serialize(new
         {

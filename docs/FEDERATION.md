@@ -398,7 +398,7 @@ below. **F2 (signed descriptors, peer auth), the gossip part of F3 and a first c
 |---|---|---|---|
 | F0 **[exists]** | Phase 1: one master, HMAC keys, Client one master | 58 master tests, +23 Server tests, box e2e | Done locally |
 | F1 | Client multi-master + last-known cache; Server-Infinite `Urls[]` | Unit: merge/dedupe/alias/seq; sim: 3 masters, kill 1 then all | Browser never empty while a cache exists |
-| F2 | Server keypairs, descriptors, v2 signatures, enroll, rotation/revocation | Unit: JCS vectors, ed25519 + es256, expired/revoked/rolled-back seq, cross-host replay | Phase-1 servers still listed |
+| F2 | Server keypairs, descriptors, v2 signatures, enroll, rotation/revocation | Unit: JCS vectors, ed25519 + es256, expired/revoked/downgraded seq, cross-host replay | Phase-1 servers still listed |
 | F3 | Master gossip (digest/pull/liveness), block statements | `tools/fed-sim`: 3 masters x 6 servers, partitions, 300 s skew, lost packets | Lists converge < 60 s; forged descriptor never spreads |
 | F4 | Global ids, wire-block gossip, signed board snapshots, aggregation | Unit: transfer mapping, no duplicate rows; collision reassignment | One row per player across 2 aggregators |
 | F5 | Shared queues: peering, tickets, 2-phase offers, host election | fed-sim with fake cabs (reuse loadtest/connfilter-sim): kill host mid-offer, drop acks, 1000 rooms -> 0 partial rooms | 0 partial rooms, 0 double reservations |
@@ -453,7 +453,7 @@ Not deployed. Everything below is off unless `Federation.Enabled` (identity + si
 
 ### Masters (F3 gossip)
 - A master verifies the descriptor in a heartbeat (signature, id = hash of key, `seq` never goes back, not expired)
-  and stores it (`DescriptorStore`: pruned when expired, capped). A forged or rolled-back descriptor is refused and
+  and stores it (`DescriptorStore`: pruned when expired, capped). A forged or downgraded descriptor is refused and
   logged; the phase-1 heartbeat itself still works (an old master simply ignores the field).
 - `GET /api/v1/descriptors` lists them. `MasterOptions.GossipPeers` + `GossipEverySeconds` (30): a master pulls the
   other masters' lists and keeps only descriptors that verify, so a forged one never spreads.
@@ -511,7 +511,7 @@ Not deployed. Everything below is off unless `Federation.Enabled` (identity + si
 - `Tests/Matchmaking.Tests/FederationTests.cs`: in-process multi-server harness (fake transport with delay / down
   peers): signing, replay, spoofing, singles, tag pairs, filters, bars, regions, widening, races, host / home dying
   at each phase, old peers, many players.
-- `Tests/MasterServer.Tests/DescriptorTests.cs`: descriptors in heartbeats, forged / rolled-back refused, store
+- `Tests/MasterServer.Tests/DescriptorTests.cs`: descriptors in heartbeats, forged / downgraded refused, store
   prune / cap, gossip.
 - `tools/federation-sim`: real processes on the box: masters m1 (new), m0 (old build), m2 (gossips from m1); servers
   LA (NA), FR (EU), SG (AS) plus OLD (the F1 build), linked through delay proxies (LA-FR 75 ms each way, LA-SG 85,
@@ -558,7 +558,7 @@ Taipei kept LA's, so they showed 0 and 1 in-store peers until restarted a second
 Now:
 - Every signed request and reply carries `X-Fed-Desc-Seq`, the `seq` of the sender's current descriptor. A peer holding
   a lower `seq` re-reads `GET /fed/v1/descriptor` on its next round. The header is not signed. It can only cause a
-  re-read, at most once per 10 s per peer, and the descriptor that comes back must still verify and is never rolled back.
+  re-read, at most once per 10 s per peer, and the descriptor that comes back must still verify and is never downgraded.
 - Peer descriptors loaded from `peers.cache.json` at start-up are re-read on the first round. The cache is only a
   fallback while a peer is unreachable.
 - An in-store search (shop tag) from a peer we have as not in-store capable also triggers a re-read.

@@ -33,6 +33,11 @@ public sealed class FederationConfigurations
     /// <summary>Local first: a search goes cross-server only after this long without a local room. Keep it below
     /// OnlineMatching.FillAfterSeconds, or team-world solos get their CPU-filled room first.</summary>
     public double CrossServerAfterSeconds { get; set; } = 10;
+    /// <summary>[2026-12-11 offer race] After an offer from here loses a race for the same players (this server yielded to a
+    /// lower-id host, or a home answered "reserved"), the other servers' searches of that offer are not offered from here again for
+    /// a random time between OfferRaceBackoffMinSeconds and OfferRaceBackoffMaxSeconds. Max 0 = off.</summary>
+    public double OfferRaceBackoffMinSeconds { get; set; } = 1;
+    public double OfferRaceBackoffMaxSeconds { get; set; } = 3;
     public int PushIntervalMs { get; set; } = 1000;
     public int RequestTimeoutMs { get; set; } = 2500;
     /// <summary>Room offer: every home must reserve its ticket within this time, else the offer is aborted.</summary>

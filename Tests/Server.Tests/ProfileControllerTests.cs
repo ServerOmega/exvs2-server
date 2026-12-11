@@ -30,7 +30,7 @@ public class ProfileControllerTests
         JsonSerializer.SerializeToElement(((ObjectResult)r).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     [Fact]
-    public async Task Shared_profile_is_served_by_key_and_opt_out_removes_it()
+    public async Task Shared_profile_is_served_by_key_and_an_old_opt_out_keeps_it()
     {
         var (pc, prof, _) = New();
         Assert.IsType<OkObjectResult>(pc.Post(Report(true)));
@@ -41,9 +41,9 @@ public class ProfileControllerTests
         // an older card server (no share field) changes nothing
         pc.Post(new PresenceReport { PilotId = 77, Name = "Erin" });
         Assert.IsType<OkObjectResult>(await prof.Get(Key, CancellationToken.None));
-        // opt out
+        // [2026-12-08] an older Client's opt out is ignored: still served
         pc.Post(Report(false));
-        Assert.IsType<NotFoundObjectResult>(await prof.Get(Key, CancellationToken.None));
+        Assert.IsType<OkObjectResult>(await prof.Get(Key, CancellationToken.None));
     }
 
     [Fact]
@@ -77,6 +77,6 @@ public class ProfileControllerTests
         pc.Post(hidden);
         Assert.Equal(1, store.Count);   // hide flag is ignored; share still on
         pc.Post(Report(false));
-        Assert.Equal(0, store.Count);
+        Assert.Equal(1, store.Count);   // [2026-12-08] share flag ignored
     }
 }

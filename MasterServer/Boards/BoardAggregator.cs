@@ -186,7 +186,9 @@ public sealed class BoardAggregator : BackgroundService
             if (conf is null) continue;
             var name = r.TryGetProperty("name", out var nm) && nm.ValueKind == JsonValueKind.String ? nm.GetString() : null;
             var hidden = r.TryGetProperty("hidden", out var h) && h.ValueKind == JsonValueKind.True;
-            list.Add(new CombinedBoard.FeedRow(pid.GetString()!, name, hidden, conf, Stats(r, "reported")));
+            // [2026-12-08] "snapshot": false = confirmed matches here, no snapshot of the card here (see CombinedBoard.FeedRow.NoSnapshot)
+            var noSnapshot = r.TryGetProperty("snapshot", out var sn) && sn.ValueKind == JsonValueKind.False;
+            list.Add(new CombinedBoard.FeedRow(pid.GetString()!, name, hidden, conf, noSnapshot ? null : Stats(r, "reported"), noSnapshot));
         }
         return list;
     }

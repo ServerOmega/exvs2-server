@@ -387,7 +387,7 @@ public sealed class OnlineResultSaveTests : IDisposable
 
         using var check = NewContext();
         Assert.Equal(0, check.BattleHistoryDbSet.Count(x => x.CardId == card.Id));
-        Assert.Equal(StartGp, check.CardProfiles.Single(x => x.Id == card.Id).Gp); // GP rolled back
+        Assert.Equal(StartGp, check.CardProfiles.Single(x => x.Id == card.Id).Gp); // GP undone
         var wl = check.WinLossRecordDbSet.Single(x => x.CardId == card.Id);
         Assert.Equal(0u, wl.TotalWin);
         Assert.Equal(1u, wl.ClassSoloWin); // the class part (old behaviour) is still stored, once

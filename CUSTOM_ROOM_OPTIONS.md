@@ -6,9 +6,9 @@ M = inferred from strings / layout, L = guess, needs a real test.
 
 Two places carry room settings:
 
-* **LM** — `LoadRoom` reply, one `RoomGroup` per room (callback `0x1408e7970`, filter/copy `0x1408bd1cc`, private
-  panel `0x140a29c20`). Display + list filter only.
-* **Cab** — `PreLoadCard.matching_tag` for the room the card picked on the LM (copied by `0x1406cd510` from
+* **LM** — `LoadRoom` reply, one `RoomGroup` per room (callback `[exe addr]`, filter/copy `[exe addr]`, private
+  panel `[exe addr]`). Display + list filter only.
+* **Cab** — `PreLoadCard.matching_tag` for the room the card picked on the LM (copied by `[exe addr]` from
   PreLoadCard+0x50 into card+0xb70, "T" below). This is what changes matching / battle.
 
 ## LM: LoadRoom.RoomGroup
@@ -33,19 +33,19 @@ Two places carry room settings:
 
 | Field (T+off) | Values | Cab effect | Server | Conf. |
 |---|---|---|---|---|
-| id (+4) | room id | **MMS attr2** for worlds 6–9, 24, 26–33 (table `0x140753ab4`) → one matchmaker bucket per room | room id | H |
+| id (+4) | room id | **MMS attr2** for worlds 6–9, 24, 26–33 (table `[exe addr]`) → one matchmaker bucket per room | room id | H |
 | tag_name (+8, 0x24 bytes) | UTF-8 | card-touch HUD line 2 (`CRD_TCH_CSTM_SET`) | name or code | H |
-| tag_type (+0x28) | 1 EV / 2 PV / 4 PB | HUD line 1 prefix; **world choice** (`0x140822e20`): 1 → world_id from the tag, 2 → fixed 6 solo / 7 team, other → default 26/27 | kind | H |
-| matching_type (+0x2c) | 1/2/3 | HUD SHUFFLE/TEAM/MIX; checked against the sortie (solo vs team) at `0x14074e3fa` | mode | H |
+| tag_type (+0x28) | 1 EV / 2 PV / 4 PB | HUD line 1 prefix; **world choice** (`[exe addr]`): 1 → world_id from the tag, 2 → fixed 6 solo / 7 team, other → default 26/27 | kind | H |
+| matching_type (+0x2c) | 1/2/3 | HUD SHUFFLE/TEAM/MIX; checked against the sortie (solo vs team) at `[exe addr]` | mode | H |
 | matching_attribute (+0x30) | | MMS attr3 (unless oncompe) — not part of the bucket key | 1 | H |
 | world_id (+0x34) | | only honoured for tag_type 1 (event) | 6/7 or config | H |
-| end_date (+0x38) | Unix s | checked at `0x14087749f` (room over → no entry) | closes | H |
-| fes_rule_type (+0x40) | as above | sets fes rule + play sub-mode 3 (`0x140875780`, `0x140875c60`); MS limits with it (`0x140879ed0`) | fes rule (only if set) | H (gameplay L) |
-| timer (+0x44) | seconds, 999 special | overrides the battle timer (`0x14085c71d`) | experimental, only if set | M |
-| revenge_flag (+0x48) | bool | rematch flag for mode codes 3–6 (`0x1407a93ef`) | experimental | M |
-| randomstage_only_flag (+0x49) | bool | random-stage-only flag (`0x1407b613f`) | experimental | M |
+| end_date (+0x38) | Unix s | checked at `[exe addr]` (room over → no entry) | closes | H |
+| fes_rule_type (+0x40) | as above | sets fes rule + play sub-mode 3 (`[exe addr]`, `[exe addr]`); MS limits with it (`[exe addr]`) | fes rule (only if set) | H (gameplay L) |
+| timer (+0x44) | seconds, 999 special | overrides the battle timer (`[exe addr]`) | experimental, only if set | M |
+| revenge_flag (+0x48) | bool | rematch flag for mode codes 3–6 (`[exe addr]`) | experimental | M |
+| randomstage_only_flag (+0x49) | bool | random-stage-only flag (`[exe addr]`) | experimental | M |
 | oncompe_matching_flag (+0x4a) | bool | HUD ROOM_VS, different create seq, no attr3 | always false | M |
-| selectable_ms_id (+0x50) / blocklist (+0x68) | MS ids | usable MS list (`0x1406cebe0` adds selectable when rule_type ≠ 0; `0x140879ed0`) | not sent (all MS usable) | M |
+| selectable_ms_id (+0x50) / blocklist (+0x68) | MS ids | usable MS list (`[exe addr]` adds selectable when rule_type ≠ 0; `[exe addr]`) | not sent (all MS usable) | M |
 | rule_type (+0x80) | 0..3 | enables the selectable list above | unit rule switch | M |
 
 ## What the server validates (`CustomRoomStore.Validate`)

@@ -115,14 +115,17 @@ public class FapPracticeHoldTests
         Assert.DoesNotContain(room.Clients, x => !Matchmaker.Unit.IsHuman(x.Client));
     }
 
-    [Fact]
-    public void AllLa_1037_two_leftover_pairs_reentering_at_14s_wait_until_dwell_then_one_four_human_room()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // [2026-12-09 fast room fail] team re-entries keep the room even with ReleaseRoomOnReentry on
+    public void AllLa_1037_two_leftover_pairs_reentering_at_14s_wait_until_dwell_then_one_four_human_room(bool releaseOnReentry)
     {
         // 10:37 PT all-LA: 2-player rooms at t=0, fetch at t=3, both pairs re-enter class-team at t=14.
         // With the dwell, CheckMatching stays WAIT until fetch+30 (t=33). No second room if they
         // re-enter again while the 4-human match is still loading.
         var log = new List<string>();
         var mm = New(log);
+        mm.ReleaseRoomOnReentry = releaseOnReentry;
         var (a, b, c, d) = NextFour();
         FormFetchedPair(mm, a, b, 0, 3);
         FormFetchedPair(mm, c, d, 0, 3);

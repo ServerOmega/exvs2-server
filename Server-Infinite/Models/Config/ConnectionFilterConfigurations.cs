@@ -57,6 +57,28 @@ public class ConnectionFilterConfigurations
     /// better ping). 0 = no cap.</summary>
     public double PingTiebreakMaxWaitSeconds { get; set; } = 30;
 
+    /// <summary>[2026-11-29 ping-aware pairing] Hold back a room whose estimated worst-pair latency is above any member's cap. Each search's cap rises with
+    /// its own wait (a long wait cannot pull a fresh player in). Off by default (queue behaviour unchanged). Independent of
+    /// <see cref="Enabled"/> and of <see cref="PingTiebreak"/>.</summary>
+    public bool PingAwarePairing { get; set; } = false;
+
+    /// <summary>[2026-11-29 ping-aware pairing] Starting cap floor (ms) when a search has just joined. The actual floor is the greater of this and twice the search's own server RTT.</summary>
+    public double PingAwareStartMs { get; set; } = 80;
+
+    /// <summary>[2026-11-29 ping-aware pairing] How many ms the cap rises per second of this search's own wait.</summary>
+    public double PingAwareRelaxMsPerSecond { get; set; } = 4;
+
+    /// <summary>[2026-11-29 ping-aware pairing] Optional ceiling on the rising cap (ms). 0 = no extra ceiling (the cap
+    /// keeps rising until <see cref="PingAwareMaxWaitSeconds"/>).</summary>
+    public double PingAwareMaxMs { get; set; } = 0;
+
+    /// <summary>[2026-11-29 ping-aware pairing] Once a search has waited this many seconds, it no longer constrains the room. 0 = never drop.</summary>
+    public double PingAwareMaxWaitSeconds { get; set; } = 45;
+
+    /// <summary>[2026-11-29 ping-aware pairing] How long a measured P2P sample from a previous match is reused (seconds).
+    /// 0 = do not reuse. Not shown on the operator panel.</summary>
+    public double PingAwarePeerTtlSeconds { get; set; } = 1800;
+
     public LinkProbeConfigurations Probe { get; set; } = new();
 }
 

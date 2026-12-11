@@ -53,6 +53,14 @@ public class OperatorConnFilterSettings
     public double PingTiebreakBucketMs { get; set; } = 20;
     /// <summary>0 = no cap.</summary>
     public double PingTiebreakMaxWaitSeconds { get; set; } = 30;
+    /// <summary>[2026-11-29] Hold high-ping rooms and relax the cap with wait time. Off by default.</summary>
+    public bool PingAwarePairing { get; set; }
+    public double PingAwareStartMs { get; set; } = 80;
+    public double PingAwareRelaxMsPerSecond { get; set; } = 4;
+    /// <summary>0 = no extra ceiling.</summary>
+    public double PingAwareMaxMs { get; set; }
+    /// <summary>0 = never drop the cap.</summary>
+    public double PingAwareMaxWaitSeconds { get; set; } = 45;
 }
 
 public class OperatorSetupStepRequest : OperatorSettingsRequest

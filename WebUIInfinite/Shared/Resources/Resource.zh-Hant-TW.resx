@@ -1167,4 +1167,22 @@
   <data name="teamtag_crossserver_blank" xml:space="preserve">
     <value>請輸入搭檔建立的代碼。</value>
   </data>
+  <data name="cf_ping_aware" xml:space="preserve">
+    <value>延後高延遲對局，之後放寬上限</value>
+  </data>
+  <data name="cf_ping_aware_start" xml:space="preserve">
+    <value>初始上限 (毫秒)</value>
+  </data>
+  <data name="cf_ping_aware_relax" xml:space="preserve">
+    <value>放寬速度 (毫秒/秒)</value>
+  </data>
+  <data name="cf_ping_aware_max" xml:space="preserve">
+    <value>上限 (毫秒，0 = 無)</value>
+  </data>
+  <data name="cf_ping_aware_wait" xml:space="preserve">
+    <value>逾時後不限制（秒，0 = 從不）</value>
+  </data>
+  <data name="cf_ping_aware_help" xml:space="preserve">
+    <value>開啟後，若房間最差一對的估計延遲（有實測則用 P2P，否則為雙方到伺服器的延遲加上伺服器之間的跳數）高於上限，則暫緩組局。每人有各自的上限，隨自己的等待時間上升，等待較久的玩家不會把剛加入的玩家拉進高延遲對局。超過時限後該玩家不再限制組局。預設關閉。不會改變混戰/段位規則、CPU 補位或 CrossWorld 組隊房間。</value>
+  </data>
 </root>

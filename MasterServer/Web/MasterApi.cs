@@ -109,7 +109,7 @@ public static class MasterApi
             var e = reg.All().FirstOrDefault(x => x.Id == id);
             if (e is null && reg.FindRelayed(id) is { } relayed && (!o.RequireVerified || relayed.Verified)) return Results.Json(ServerRegistry.ToPublic(relayed), Json);   // [fed-release]
             if (e is null || !e.Data.Listed || reg.IsStale(e) || keys.Find(id)?.Enabled != true || (o.RequireVerified && !e.Verified)) return Results.NotFound();
-            return Results.Json(ServerRegistry.ToPublic(e), Json);
+            return Results.Json(reg.ToPublicWithLinks(e, kid => keys.Find(kid)?.Enabled == true), Json);
         });
 
         // ---------- [2026-12-06 combined board] the merged "All servers" board: one row per player, no ids ----------

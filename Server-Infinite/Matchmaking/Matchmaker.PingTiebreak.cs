@@ -45,15 +45,9 @@ public sealed partial class Matchmaker
         return r;
     }
 
-    /// <summary>Estimated pair ping in ms (null = unknown): A's RTT + B's RTT + the server hop between their homes.</summary>
-    private double? PingPairEstimate(Unit a, Unit b, double now, Dictionary<Unit, double?>? cache = null)
-    {
-        var ra = PingUnitRtt(a, now, cache);
-        var rb = PingUnitRtt(b, now, cache);
-        if (ra is null || rb is null) return null;
-        var hop = HopBetween(a, b);
-        return hop is null ? null : ra + rb + hop;
-    }
+    /// <summary>Estimated pair ping in ms (null = unknown): measured P2P when known, else A's RTT + B's RTT + the hop.</summary>
+    private double? PingPairEstimate(Unit a, Unit b, double now, Dictionary<Unit, double?>? cache = null) =>
+        PairLatency(a, b, now, cache);
 
     /// <summary>The room's ping bucket: floor(worst known pair estimate / bucket). 0 when the tiebreak is off, when a unit
     /// is past the starvation cap, or when no pair is known.</summary>
@@ -84,7 +78,7 @@ public sealed partial class Matchmaker
     private Unit? PingPick(Unit a, IEnumerable<Unit> candidates, double now, Func<Unit, bool> ok)
     {
         var list = candidates as IReadOnlyList<Unit> ?? candidates.ToList();
-        var pick = PingOrder(a, list, now).FirstOrDefault(ok);
+        var pick = PingOrder(a, list, now).FirstOrDefault(u => ok(u) && PingAwareAllows(new[] { a, u }, now));
         if (pick == null || !PingOn || PingOverdue(a, now)) return pick;
         var at = -1;
         for (var i = 0; i < list.Count; i++) if (ReferenceEquals(list[i], pick)) { at = i; break; }

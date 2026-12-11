@@ -46,6 +46,10 @@ public sealed class ServerRegistry
         public string? RelayedBy;
         /// <summary>[fed-release] Relayed rows: when this master last got it from a peer.</summary>
         public DateTime ReceivedAt;
+        /// <summary>[2026-12-08 cross-match links] The federation id from this server's own verified descriptor (null = none) and the
+        /// peers it said it can reach (null = it didn't say). See <see cref="CrossMatchLinks"/>.</summary>
+        public string? FedId;
+        public List<string>? FedLinks;
     }
 
     public sealed record UpsertResult(bool Ok, string? Error, List<string> Warnings, bool Listed);
@@ -134,6 +138,8 @@ public sealed class ServerRegistry
             }
             if (entry.Endpoint != endpoint) { entry.Verified = false; entry.VerifiedAt = null; entry.VerifyAttemptAt = null; entry.VerifyError = null; }
             entry.Data = clean;
+            entry.FedId = FedIdOf(req.Descriptor, now);
+            entry.FedLinks = req.FedLinks is null ? null : CrossMatchLinks.CleanLinks(req.FedLinks);
             entry.Endpoint = endpoint;
             entry.LastSeen = now;
             entry.RemoteAddress = remoteAddress;
@@ -142,6 +148,10 @@ public sealed class ServerRegistry
             return new(true, null, warnings, clean.Listed);
         }
     }
+
+    /// <summary>The federation id of a descriptor that verifies (self-signed, id = hash of its key), else null.</summary>
+    private static string? FedIdOf(System.Text.Json.Nodes.JsonObject? descriptor, DateTime now) =>
+        descriptor is not null && FedDescriptor.TryVerify(descriptor, new DateTimeOffset(DateTime.SpecifyKind(now, DateTimeKind.Utc)), out var info, out _) ? info!.ServerId : null;
 
     public bool Remove(string serverId) { lock (_gate) return _entries.Remove(serverId); }
 
@@ -256,7 +266,7 @@ public sealed class ServerRegistry
     {
         Id = e.Id, Data = e.Data, Endpoint = e.Endpoint, FirstSeen = e.FirstSeen, LastSeen = e.LastSeen, RemoteAddress = e.RemoteAddress,
         Heartbeats = e.Heartbeats, Verified = e.Verified, VerifiedAt = e.VerifiedAt, VerifyAttemptAt = e.VerifyAttemptAt, VerifyError = e.VerifyError,
-        RelayedBy = e.RelayedBy, ReceivedAt = e.ReceivedAt,
+        RelayedBy = e.RelayedBy, ReceivedAt = e.ReceivedAt, FedId = e.FedId, FedLinks = e.FedLinks,
     };
 
     public bool IsStale(Entry e) => IsStale(e, _clock.UtcNow, _opt());
@@ -279,9 +289,11 @@ public sealed class ServerRegistry
         var o = _opt();
         var now = _clock.UtcNow;
         IEnumerable<Entry> rows;
+        Dictionary<string, CrossMatchInfo> links;
         lock (_gate)
         {
             var own = _entries.Values.Where(e => e.Data.Listed && !IsStale(e, now, o) && keyEnabled(e.Id)).Select(Clone).ToList();
+            links = CrossMatchLinks.Compute(own.Select(e => new CrossMatchLinks.Node(e.Id, e.FedId, e.FedLinks)));   // before filters: a search never changes the groups
             // [fed-release] peers' servers this master doesn't have itself (own registration wins, by endpoint)
             if (o.RelayPeerLists)
             {
@@ -311,7 +323,24 @@ public sealed class ServerRegistry
             "newest" => rows.OrderByDescending(e => e.FirstSeen).ThenBy(e => e.Id),
             _ => rows.OrderByDescending(e => e.Data.Online).ThenByDescending(e => e.Data.Searching).ThenBy(e => e.Data.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Id),
         };
-        return rows.Take(Math.Clamp(f.Limit <= 0 ? 200 : f.Limit, 1, 500)).Select(ToPublic).ToList();
+        return rows.Take(Math.Clamp(f.Limit <= 0 ? 200 : f.Limit, 1, 500)).Select(e => WithLinks(ToPublic(e), e, links)).ToList();
+    }
+
+    private static ServerListEntry WithLinks(ServerListEntry row, Entry e, Dictionary<string, CrossMatchInfo> links)
+    {
+        if (e.RelayedBy is null && links.TryGetValue(e.Id, out var info)) row.CrossMatch = info;
+        return row;
+    }
+
+    /// <summary>One registered server's public row with its cross-match info (GET /api/v1/servers/{id}).</summary>
+    public ServerListEntry ToPublicWithLinks(Entry e, Func<string, bool> keyEnabled)
+    {
+        var o = _opt();
+        var now = _clock.UtcNow;
+        Dictionary<string, CrossMatchInfo> links;
+        lock (_gate)
+            links = CrossMatchLinks.Compute(_entries.Values.Where(x => x.Data.Listed && !IsStale(x, now, o) && keyEnabled(x.Id)).Select(x => new CrossMatchLinks.Node(x.Id, x.FedId, x.FedLinks)));
+        return WithLinks(ToPublic(e), e, links);
     }
 
     public static ServerListEntry ToPublic(Entry e) => new()
