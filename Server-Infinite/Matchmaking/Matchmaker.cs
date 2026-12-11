@@ -2860,12 +2860,22 @@ public sealed partial class Matchmaker
         if (tr.Released) return true;
         foreach (var n in unit.NodeIds.Append(node).Distinct())
             tr.HeldReentries[n] = tr.HeldReentries.GetValueOrDefault(n) + 1;
-        if (tr.Humans.Count == 0 || !tr.Humans.All(h => tr.HeldReentries.GetValueOrDefault(h.NodeId) >= CrossRoomReleaseReentries))
+        // [2026-12-11 dead-room release] Every local cab in the room, not just tr.Humans: on a home server each ticket is committed with
+        // its own Room object and the room is tracked from the first one only, so tr.Humans held a single cab (Taipei, Dec 11: the room was
+        // let go when that one cab had searched 3 times while its room mates, still attached to the room, had not been counted).
+        var attached = _byNode.Values.Where(u => u.Room?.RoomId == room.RoomId).Distinct().ToList();
+        var local = attached.SelectMany(u => u.Humans).Concat(tr.Humans).Select(h => h.NodeId).Distinct().ToList();
+        if (local.Count == 0 || !local.All(n => tr.HeldReentries.GetValueOrDefault(n) >= CrossRoomReleaseReentries))
             return false;
         tr.Released = true;
-        Log?.Invoke($"PAIR-SEARCH release-dead-room room={room.RoomId} nodes=[{string.Join(",", tr.Humans.Select(h => h.NodeId))}] " +
+        Log?.Invoke($"PAIR-SEARCH release-dead-room room={room.RoomId} nodes=[{string.Join(",", local)}] " +
                     $"age={now - room.At:0.#}s: every local cab searched again {CrossRoomReleaseReentries}+ times while the cross-server " +
                     "room was loading; letting it go so they search normally");
+        // [2026-12-11 dead-room release] The searching unit goes on through its own entry. Every other local unit is still attached to the
+        // room and answers its polls with it until the unit expires (a cab that searched again and now only polls sat on Stand by for ~2
+        // minutes): release it like a no-show room's other seats, so its next poll is MATCH_CANCELED and its search goes first.
+        foreach (var other in attached.Where(u => !ReferenceEquals(u, unit)))
+            ReleaseDeadRoomUnit(other, now, keepQueued: false);
         return true;
     }
 

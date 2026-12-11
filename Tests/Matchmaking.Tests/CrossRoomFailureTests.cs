@@ -202,6 +202,29 @@ public class CrossRoomFailureTests
     }
 
     [Fact]
+    public void Cabs_still_attached_when_the_room_is_let_go_are_cancelled_on_their_next_poll()
+    {
+        var h = new Host(bench: 0);
+        var locals = new[] { A, B, C };
+        var room = h.Cross(locals);
+        Assert.NotNull(room);
+        var t = h.T;
+        foreach (var dt in new[] { 6.0, 13.5 })
+            foreach (var n in locals) h.Search(n, t + dt);
+        h.Search(A, t + 21);
+        h.Search(B, t + 21);
+        Assert.DoesNotContain(h.Log, l => l.Contains("release-dead-room"));
+        Assert.Equal(room!.RoomId, h.Mm.Check(A, t + 21.2).Room?.RoomId);
+        // the last cab's third search lets the room go: A and B only poll, and are told at once (not handed the dead room again)
+        h.Search(C, t + 21.5);
+        Assert.Single(h.Log.Where(l => l.Contains("release-dead-room")));
+        Assert.Equal(ErrorCode.MatchCanceled, h.Mm.Check(A, t + 22).Code);
+        var b = h.Mm.Check(B, t + 22);
+        Assert.Equal(ErrorCode.MatchCanceled, b.Code);
+        Assert.Null(b.Room);
+    }
+
+    [Fact]
     public void Release_off_keeps_the_old_hold()
     {
         var h = new Host(bench: 0, release: 0);
