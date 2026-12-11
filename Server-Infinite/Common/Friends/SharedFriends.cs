@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
+using ServerInfinite.HubPass;
 using ServerInfinite.Matchmaking;
 using ServerInfinite.Models.Config;
 
@@ -15,14 +16,15 @@ public static class SharedFriends
     public static bool Valid(CardServerConfig cfg)
     {
         var s = cfg.Friends.Shared;
-        if (s.Mode == "off") return string.IsNullOrEmpty(s.AuthorityUrl) && string.IsNullOrEmpty(s.AuthorityKey);
+        if (s.Mode == "off") return !s.Enrollment.Enabled && string.IsNullOrEmpty(s.AuthorityUrl) && string.IsNullOrEmpty(s.AuthorityKey);
         if (s.Mode is not ("gateway" or "authority") || !cfg.Friends.Enabled ||
             PilotProof.ParseMode(cfg.OnlineTag.PilotProof) == PilotProofMode.Off ||
             s.TimeoutMs is < 100 or > 30_000 || s.MaxIdentities is < 1 or > 200_000 ||
             s.MaxLiveProofs is < 2 or > 200_000 || s.MaxLiveProofsPerCard is < 1 or > 10_000 ||
             s.MaxLiveProofsPerCard >= s.MaxLiveProofs ||
             s.ReadCacheSeconds is < 0 or > 300 ||
-            s.ReadCacheEntries is < 1 or > 2000 || s.ReadCacheBytes is < 1024 or > 64 * 1024 * 1024) return false;
+            s.ReadCacheEntries is < 1 or > 2000 || s.ReadCacheBytes is < 1024 or > 64 * 1024 * 1024 ||
+            !FriendEnrollment.Valid(cfg)) return false;
         if (s.Mode == "authority")
             return string.IsNullOrEmpty(s.AuthorityUrl) && string.IsNullOrEmpty(s.AuthorityKey) &&
                 TagAccess.Parse(cfg.OnlineTag.TagAccess) != TagAccessMode.LegacyOnly &&
@@ -57,6 +59,7 @@ public sealed class SharedFriendAuthority
         public Dictionary<string, long> Proofs { get; set; } = new();
         [JsonRequired]
         public string Friends { get; set; } = new FriendStore().ExportState();
+        public Dictionary<uint, FriendEnrollmentGrant> Enrollments { get; set; } = new();
     }
 
     private readonly object _gate = new();
@@ -75,7 +78,9 @@ public sealed class SharedFriendAuthority
         if (File.Exists(_path))
             _state = JsonSerializer.Deserialize<State>(File.ReadAllText(_path), Json)
                 ?? throw new JsonException("Missing shared friends state; restore the reviewed backup.");
-        if (_state.Version != 1) throw new JsonException("Unsupported shared friends state version.");
+        if (_state.Version is not (1 or 2))
+            throw new JsonException("Unsupported shared friends state version.");
+        ValidateEnrollmentAudit(_state);
         // Validate before serving; corrupt state must never silently become an empty authority.
         _friends = Configure(FriendStore.FromState(_state.Friends));
         foreach (var (pilot, card) in _state.Identities)
@@ -84,10 +89,13 @@ public sealed class SharedFriendAuthority
     }
 
     internal object Execute(uint pilot, string card, string proof, Func<FriendStore, object> action)
+        => Execute(pilot, card, proof, action, null);
+
+    internal object Execute(uint pilot, string card, string proof, Func<FriendStore, object> action, FriendEnrollmentGrant? enrollment)
     {
         lock (_gate)
         {
-            ValidateIdentity(pilot, card);
+            ValidateIdentity(pilot, card, enrollment);
 
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var receipts = _state.Proofs.Where(p => p.Value >= now).ToDictionary(p => p.Key, p => p.Value);
@@ -109,7 +117,11 @@ public sealed class SharedFriendAuthority
                 Identities = new(_state.Identities) { [pilot] = card },
                 Proofs = receipts,
                 Friends = candidate.ExportState(),
+                Enrollments = new(_state.Enrollments),
             };
+            if (!_state.Identities.ContainsKey(pilot) && enrollment is not null)
+                next.Enrollments.Add(pilot, enrollment);
+            next.Version = next.Enrollments.Count > 0 ? 2 : _state.Version;
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
             var tmp = _path + ".tmp";
             using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -126,6 +138,9 @@ public sealed class SharedFriendAuthority
     }
 
     internal void ValidateIdentity(uint pilot, string card)
+        => ValidateIdentity(pilot, card, null);
+
+    internal void ValidateIdentity(uint pilot, string card, FriendEnrollmentGrant? enrollment)
     {
         lock (_gate)
         {
@@ -133,8 +148,25 @@ public sealed class SharedFriendAuthority
                 throw new SharedFriendsException("friends-identity-conflict", "This pilot ID belongs to another card. Reviewed identity migration is required.");
             if (_pilots.TryGetValue(card, out var existing) && existing != pilot)
                 throw new SharedFriendsException("friends-identity-diverged", "This card has a different pilot ID on the authority. Reviewed identity migration is required.");
-            if (owner is null && _cfg.Friends.Shared.RequireSeededIdentities)
-                throw new SharedFriendsException("friends-identity-unseeded", "This card and pilot ID are not enrolled. Ask the operators to review an offline identity import.", 403);
+            if (owner is null && enrollment is not null)
+            {
+                var e = _cfg.Friends.Shared.Enrollment;
+                var gateway = e.Gateways.SingleOrDefault(g => g.KeyId == enrollment.GatewayKeyId);
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (!e.Enabled || gateway is null || enrollment.PilotId != pilot || enrollment.Card != card ||
+                    enrollment.IssuedAt < now - e.MaxAgeSeconds || enrollment.IssuedAt > now + 5 ||
+                    !_cfg.Friends.Shared.GatewayKeyIds.Contains(gateway.KeyId, StringComparer.Ordinal))
+                    throw new SharedFriendsException("friends-identity-unseeded", "The online enrollment approval is unavailable or expired.", 403);
+                if (_state.Enrollments.Values.Any(g => g.GatewayKeyId == gateway.KeyId && g.Nonce == enrollment.Nonce))
+                    throw new SharedFriendsException("friends-proof-replayed", "This gateway enrollment approval was already used.");
+                if (_state.Enrollments.Values.Count(g => g.GatewayKeyId == gateway.KeyId) >= gateway.MaxIdentities)
+                    throw new SharedFriendsException("friends-identity-limit", "This gateway has reached its approved online enrollment limit.", 503);
+            }
+            if (owner is null && enrollment is null && _cfg.Friends.Shared.RequireSeededIdentities)
+                throw new SharedFriendsException("friends-identity-unseeded",
+                    _cfg.Friends.Shared.Enrollment.Enabled
+                        ? "This card and Friend ID need operator approval at an enrollment gateway, or a reviewed offline import."
+                        : "This card and pilot ID are not enrolled. Ask the operators to review an offline identity import.", 403);
             if (owner is null && _state.Identities.Count >= _cfg.Friends.Shared.MaxIdentities)
                 throw new SharedFriendsException("friends-identity-limit", "The friends authority cannot register more identities.", 503);
         }
@@ -146,13 +178,16 @@ public sealed class SharedFriendAuthority
     }
 
     internal object Read(uint pilot, string card, string proof, Func<FriendStore, object> query)
+        => Read(pilot, card, proof, query, null);
+
+    internal object Read(uint pilot, string card, string proof, Func<FriendStore, object> query, FriendEnrollmentGrant? enrollment)
     {
         lock (_gate)
         {
-            ValidateIdentity(pilot, card);
+            ValidateIdentity(pilot, card, enrollment);
             // Legacy explicit first-use mode still commits enrollment once, not on every read.
             if (!_state.Identities.ContainsKey(pilot))
-                return Execute(pilot, card, proof, query);
+                return Execute(pilot, card, proof, query, enrollment);
             return query(_friends);
         }
     }
@@ -171,13 +206,24 @@ public sealed class SharedFriendAuthority
     internal static (string Friends, Dictionary<uint, string> Identities) InspectSeed(string json)
     {
         var state = JsonSerializer.Deserialize<State>(json, Json) ?? throw new JsonException("Missing authority state.");
-        if (state.Version != 1 || state.Identities is null || state.Proofs is null)
+        if (state.Version is not (1 or 2) || state.Identities is null || state.Proofs is null)
             throw new JsonException("Invalid authority state.");
+        ValidateEnrollmentAudit(state);
         _ = FriendStore.FromState(state.Friends);
         if (state.Identities.Any(p => p.Key == 0 || !ServerInfinite.HubPass.HubPassCrypto.IsPassId(p.Value)) ||
             state.Identities.Values.Distinct(StringComparer.Ordinal).Count() != state.Identities.Count)
             throw new JsonException("Conflicting authority identities.");
         return (state.Friends, state.Identities);
+    }
+
+    private static void ValidateEnrollmentAudit(State state)
+    {
+        if (state.Enrollments is null || (state.Version == 1 && state.Enrollments.Count > 0) ||
+            state.Enrollments.Any(p => p.Value is null || p.Key != p.Value.PilotId ||
+            string.IsNullOrEmpty(p.Value.GatewayKeyId) || !HubPassCrypto.IsNonce(p.Value.Nonce) ||
+            p.Value.ApprovalHash is not { Length: 64 } ||
+            !state.Identities.TryGetValue(p.Key, out var card) || card != p.Value.Card))
+            throw new JsonException("Invalid enrollment audit state.");
     }
 
     internal static void WriteSeed(string path, string friends, Dictionary<uint, string> identities, string? existingState = null)

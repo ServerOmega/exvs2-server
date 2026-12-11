@@ -29,8 +29,13 @@ Client pilot IDs are not necessarily `ServerId * 1,000,000 + localCardId`.
 Names, hub accounts, first-seen IDs and matching numbers are not identity migration.
 No aliases are inferred. **Authenticated identity reconciliation and reviewed
 historical data migration are prerequisites to enabling participation.**
+Optional [approved-gateway online enrollment](FRIENDS-ONLINE-ENROLLMENT.md) avoids
+repeated authority seed updates for new players after an operator approves their
+exact binding at a narrowly authorized gateway. It is off by default; a first-use
+self-signature alone is never enrollment approval.
 `RequireSeededIdentities` defaults to true: an unknown card/pilot receives
-`403 friends-identity-unseeded`, not a first-use claim. Reviewed ownership is checked
+`403 friends-identity-unseeded`, not a first-use claim, unless the opt-in online
+flow supplies an independently approved gateway binding attestation. Reviewed ownership is checked
 before the regional-key store can bind or claim the ID, including attempts to squat
 an ID through another `/tag` action on the authority. Seeded-only mode rejects
 unknown acting IDs on those routes too, so another API cannot squat a future enrollment.
