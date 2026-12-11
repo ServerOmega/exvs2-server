@@ -113,6 +113,23 @@ public class LeaderboardTagController : ControllerBase
     /// another Client's rows that share a prefix). An entry is skipped when it has no prefixed pilot id, when that
     /// prefix belongs to a card server with its own key here, or (restricted keys) when another key holds that pilot.
     /// </summary>
+    /// <summary>
+    /// [2026-12-08 board position] POST /tag/leaderboard/position { "key": board key }: the card's place on this matchmaker's
+    /// class solo and class team boards, the number the board page shows (0 = not on the ranked board). For a card server
+    /// that shows a top-class card its leaderboard position in the card reply. The key goes in the body, not the URL.
+    /// Under /tag, so card servers only (tag secret). Read only: nothing is stored or changed.
+    /// </summary>
+    [HttpPost("position")]
+    public IActionResult Position([FromBody] BoardPositionRequest? body)
+    {
+        if (!_cfg.Enabled) return NotFound();
+        var key = (body?.Key ?? "").Trim().ToLowerInvariant();
+        if (key.Length is < 16 or > 64 || !key.All(Uri.IsHexDigit))
+            return BadRequest(new { ok = false, error = "key must be 16 to 64 hex characters." });
+        var (solo, team) = _store.PositionsOf(key);
+        return Ok(new { ok = true, solo, team });
+    }
+
     internal LeaderboardSubmitResult SubmitByPilotPrefix(LeaderboardSubmission s, TagKeyRecord key, bool restricted, TagKeyStore? keys)
     {
         var total = new LeaderboardSubmitResult { Ok = true };
@@ -241,4 +258,9 @@ for(const b of document.querySelectorAll(".tabs button")){b.onclick=()=>{board=b
 load();
 </script></body></html>
 """.Replace("__REGION__", regionHtml);
+}
+
+public sealed class BoardPositionRequest
+{
+    public string? Key { get; set; }
 }

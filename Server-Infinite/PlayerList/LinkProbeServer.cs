@@ -30,7 +30,7 @@ public sealed class LinkProbeServer : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        if (!_svc.ProbesOn) return;
+        if (!_svc.ProbesRunning) return;   // [2026-12-10 bars] also runs for bars alone while the connection filter is off
         try
         {
             _udp = new UdpClient(AddressFamily.InterNetworkV6);

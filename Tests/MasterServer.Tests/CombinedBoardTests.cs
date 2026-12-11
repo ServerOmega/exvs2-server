@@ -10,7 +10,7 @@ public class CombinedBoardTests
 {
     static string Pid(int i) => "p1-" + i.ToString("x").PadLeft(24, '0');
     static Stats S(uint w, uint l, uint cls = 0, uint grade = 0, float rate = 0, uint suit = 0) => new(w, l, cls, grade, rate, suit);
-    static FeedRow R(int pid, string? name, Stats conf, Stats? rep = null, bool hidden = false) => new(Pid(pid), name, hidden, conf, rep);
+    static FeedRow R(int pid, string? name, Stats conf, Stats? rep = null, bool hidden = false, bool noSnap = false) => new(Pid(pid), name, hidden, conf, rep, noSnap);
     static ServerFeed F(string server, params FeedRow[] rows) => new(server, rows);
     static Page Solo(params ServerFeed[] f) => Merge("class-solo", f);
 
@@ -31,11 +31,11 @@ public class CombinedBoardTests
     public void A_shared_baseline_or_a_raw_snapshot_is_never_counted_twice()
     {
         // both servers show the same lifetime numbers (raw snapshot / same baseline): the sum would be 80, the card says 40
-        var p = Solo(F("la", R(1, "Kira", S(40, 10, 2, 5, 1500), S(40, 10, 2, 5, 1500))), F("tw", R(1, "Kira", S(40, 10, 2, 5, 1500), S(40, 10, 2, 5, 1500))));
+        var p = Solo(F("la", R(1, "Kamille", S(40, 10, 2, 5, 1500), S(40, 10, 2, 5, 1500))), F("tw", R(1, "Kamille", S(40, 10, 2, 5, 1500), S(40, 10, 2, 5, 1500))));
         var row = Assert.Single(p.Rows);
         Assert.Equal(40u, row.Wins); Assert.Equal(10u, row.Losses);
         // one server confirmed only part of it, the other shows everything
-        var q = Solo(F("la", R(1, "Kira", S(10, 2), S(60, 20))), F("tw", R(1, "Kira", S(60, 20), S(60, 20))));
+        var q = Solo(F("la", R(1, "Kamille", S(10, 2), S(60, 20))), F("tw", R(1, "Kamille", S(60, 20), S(60, 20))));
         Assert.Equal(60u, q.Rows[0].Wins); Assert.Equal(20u, q.Rows[0].Losses);
     }
 
@@ -137,8 +137,137 @@ public class CombinedBoardTests
     [Fact]
     public void Server_order_does_not_change_the_result()
     {
-        var a = F("la", R(1, "Amuro", S(30, 10, 3, 2, 1600, 5), S(30, 10, 3, 2, 1600)), R(2, "Kira", S(10, 10, 2, 3, 1500)));
+        var a = F("la", R(1, "Amuro", S(30, 10, 3, 2, 1600, 5), S(30, 10, 3, 2, 1600)), R(2, "Kamille", S(10, 10, 2, 3, 1500)));
         var b = F("tw", R(1, "Amuro", S(20, 5, 3, 2, 1590, 6), S(50, 15, 3, 2, 1600)), R(3, "Heero", S(9, 1, 1, 1, 1450)));
         Assert.Equal(Solo(a, b).Rows, Solo(b, a).Rows);
+    }
+
+    // ---- 2026-12-08: the card's snapshot (name, class, total) sits on one server, its confirmed matches on the others ----
+
+    [Fact]
+    public void Matches_confirmed_on_servers_that_hold_no_snapshot_join_the_row_of_the_server_that_holds_it()
+    {
+        // what the three servers sent for one pilot on 2026-12-08: the home server has the snapshot and no confirmed match,
+        // the other two have confirmed matches and no snapshot (no name, no class)
+        var home = F("la", R(1, "BIG", S(0, 0, 0, 0, 0, 7), S(39, 88, 2, 4, 1650, 7)));
+        var paris = F("par", R(1, null, S(12, 18), null, noSnap: true));
+        var taipei = F("tw", R(1, null, S(17, 22), null, noSnap: true));
+        var p = Solo(home, paris, taipei);
+        var row = Assert.Single(p.Rows);
+        Assert.Equal("BIG", row.Name);
+        Assert.Equal((29u, 40u, 69u), (row.Wins, row.Losses, row.Matches));
+        Assert.Equal((2u, 4u, 1650f), (row.ClassId, row.Grade, row.Rate));   // the home server's class, within what 69 matches allow
+        Assert.Equal(7u, row.TopSuitId);
+        Assert.Equal(1, p.Ranked);
+        // and it doesn't depend on who answered first
+        Assert.Equal(p.Rows, Solo(taipei, paris, home).Rows);
+    }
+
+    [Fact]
+    public void With_no_server_holding_the_snapshot_the_confirmed_matches_just_add_up()
+    {
+        var p = Solo(F("par", R(1, null, S(12, 18), null, noSnap: true)), F("tw", R(1, null, S(17, 22), null, noSnap: true)));
+        var row = Assert.Single(p.Rows);
+        Assert.Equal((29u, 40u), (row.Wins, row.Losses));
+        Assert.True(row.Hidden);   // nobody knows the name, so the page shows it the way it shows a hidden one
+        Assert.Null(row.Name);
+        Assert.Equal(0u, row.ClassId);
+    }
+
+    [Fact]
+    public void The_total_is_still_capped_by_the_card_total_when_the_home_server_has_one()
+    {
+        var p = Solo(F("la", R(1, "Kira", S(0, 0), S(10, 10, 1, 5, 1500))), F("par", R(1, null, S(30, 0), null, noSnap: true)));
+        Assert.Equal((10u, 0u), (p.Rows[0].Wins, p.Rows[0].Losses));   // 30 confirmed elsewhere, the card says 10
+    }
+
+    [Fact]
+    public void A_reported_class_is_cut_back_to_what_the_confirmed_matches_allow()
+    {
+        // a card that reports Extreme 1 at rate 2500 with one confirmed match in total: one match moves it five grades, 100 rate
+        var p = Merge("class-solo", new[] { F("la", R(1, "Cheat", S(0, 0), S(1, 0, 4, 1, 2500))), F("tw", R(1, null, S(1, 0), null, noSnap: true)) }, minMatches: 1);
+        var row = Assert.Single(p.Rows);
+        Assert.Equal((1u, 5u, 1600f), (row.ClassId, row.Grade, row.Rate));
+        // with 30 matches the same report is within reach
+        var q = Merge("class-solo", new[] { F("la", R(1, "Real", S(0, 0), S(30, 0, 2, 4, 1650))), F("tw", R(1, null, S(30, 0), null, noSnap: true)) }, minMatches: 1);
+        Assert.Equal((2u, 4u, 1650f), (q.Rows[0].ClassId, q.Rows[0].Grade, q.Rows[0].Rate));
+        Assert.Equal(1, LevelOf(1, 10));
+        Assert.Equal((4u, 1u), FromLevel(LevelOf(4, 1), 1));
+    }
+
+    [Fact]
+    public void A_name_hidden_on_the_home_server_stays_hidden_when_only_other_servers_confirmed_matches()
+    {
+        var p = Solo(F("la", R(1, null, S(0, 0), S(20, 20, 2, 4, 1600), hidden: true)), F("par", R(1, null, S(10, 10), null, noSnap: true)));
+        var row = Assert.Single(p.Rows);
+        Assert.True(row.Hidden);
+        Assert.Null(row.Name);
+        Assert.DoesNotContain("BIG", JsonSerializer.Serialize(p));
+    }
+
+    [Fact]
+    public void A_card_with_no_confirmed_match_anywhere_is_not_listed_and_its_name_never_leaves()
+    {
+        var p = Solo(F("la", R(1, "Ghost", S(0, 0), S(50, 50, 3, 3, 1700))));
+        Assert.Empty(p.Rows);
+        Assert.Empty(p.Provisional);
+        Assert.DoesNotContain("Ghost", JsonSerializer.Serialize(p));
+    }
+
+    [Fact]
+    public void Mix_has_no_class_and_still_merges_the_partial_rows()
+    {
+        var p = Merge("mix", new[] { F("la", R(1, "Mixer", S(0, 0), S(5, 5))), F("tw", R(1, null, S(10, 10), null, noSnap: true)) });
+        var row = Assert.Single(p.Rows);
+        Assert.Equal("Mixer", row.Name);
+        Assert.Equal((0u, 0u, 0f), (row.ClassId, row.Grade, row.Rate));
+        Assert.Equal((5u, 5u), (row.Wins, row.Losses));   // capped by the card total
+    }
+
+    // ---- 2026-12-08 board names: a name-only row (the card's snapshot on a server has no numbers on this board) ----
+
+    [Fact]
+    public void A_name_only_row_from_the_home_server_names_matches_confirmed_elsewhere()
+    {
+        // Mix: the home server holds the card's snapshot (class numbers only, so no Mix total) and confirmed nothing on Mix;
+        // another server confirmed the Mix matches and holds no snapshot
+        var home = F("la", R(1, "Tummy", S(0, 0), null, noSnap: true));
+        var taipei = F("tw", R(1, null, S(10, 10), null, noSnap: true));
+        var p = Merge("mix", new[] { home, taipei });
+        var row = Assert.Single(p.Rows);
+        Assert.Equal("Tummy", row.Name);
+        Assert.False(row.Hidden);
+        Assert.Equal((10u, 10u, 20u), (row.Wins, row.Losses, row.Matches));   // the name-only row doesn't cap the sum at 0
+        Assert.Equal(p.Rows, Merge("mix", new[] { taipei, home }).Rows);
+    }
+
+    [Fact]
+    public void A_name_only_row_does_not_lift_or_lower_the_cap_from_a_real_snapshot()
+    {
+        var p = Merge("mix", new[]
+        {
+            F("la", R(1, "Cap", S(0, 0), null, noSnap: true)),
+            F("par", R(1, "Cap", S(0, 0), S(6, 6))),
+            F("tw", R(1, null, S(9, 9), null, noSnap: true)),
+        });
+        Assert.Equal((6u, 6u), (p.Rows[0].Wins, p.Rows[0].Losses));
+    }
+
+    [Fact]
+    public void A_hidden_name_only_row_keeps_the_card_hidden()
+    {
+        var p = Merge("mix", new[] { F("la", R(1, null, S(0, 0), null, hidden: true, noSnap: true)), F("tw", R(1, null, S(5, 5), null, noSnap: true)) });
+        var row = Assert.Single(p.Rows);
+        Assert.True(row.Hidden);
+        Assert.Null(row.Name);
+    }
+
+    [Fact]
+    public void A_name_only_row_with_no_confirmed_match_anywhere_is_not_listed()
+    {
+        var p = Merge("mix", new[] { F("la", R(1, "Lonely", S(0, 0), null, noSnap: true)) });
+        Assert.Empty(p.Rows);
+        Assert.Empty(p.Provisional);
+        Assert.DoesNotContain("Lonely", JsonSerializer.Serialize(p));
     }
 }

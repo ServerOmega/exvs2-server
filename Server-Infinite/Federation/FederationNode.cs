@@ -48,12 +48,19 @@ public sealed class FedPeer
     public bool RefetchDescriptor;
     public double NextSeqHintAt;
     public int DescriptorFails;
+    /// <summary>[2026-12-08 refusing peer] Ticket pushes that got no signed answer in a row (a peer that has not added us
+    /// answers 403, a peer that is down times out). From the third one the peer is asked with backoff, not every tick.</summary>
+    public int PushFails;
+    /// <summary>[2026-12-08 refusing peer] No ticket push to this peer before this time (0 = every tick).</summary>
+    public double NextPushAt;
     public double TokenBucket = 0, TokenAt;
     public int TicketsIn, TicketsOut, Offers, OffersAcked, Commits, Aborts, AuthFailures;
     /// <summary>[2026-11-22 batch] An older peer without /partners and /drop: don't ask again until then.</summary>
     public double PartnersOffUntil;
     /// <summary>[2026-12-06 room data] An older peer without /roomdata: don't send again until then.</summary>
     public double RoomDataOffUntil;
+    /// <summary>[2026-12-11 room issues] An older peer without /issues: don't send again until then.</summary>
+    public double IssuesOffUntil;
     public double? HopRttMs
     {
         get
@@ -171,6 +178,8 @@ public sealed class FederationNode
         mm.FedInStore = SharedQueues && cfg.SharedInStore;   // [2026-11-25 in-store federation]
         mm.FedSelfId = SelfId;
         mm.CrossAfterSeconds = cfg.CrossServerAfterSeconds;
+        mm.OfferRaceBackoffMinSeconds = cfg.OfferRaceBackoffMinSeconds;   // [2026-12-11 offer race]
+        mm.OfferRaceBackoffMaxSeconds = cfg.OfferRaceBackoffMaxSeconds;
         mm.FedRoomBlock = (uint)Math.Max(0, wireBlock);
         mm.FedReserveSeconds = cfg.ReserveSeconds;
         mm.FedTicketTtl = cfg.TicketTtlSeconds;
@@ -196,6 +205,7 @@ public sealed class FederationNode
         var caps = new List<string> { FedCaps2.Sign };
         if (SharedQueues) caps.Add(FedCaps2.Queues);
         if (SharedQueues && _cfg.SharedInStore) caps.Add(FedCaps2.InStore);
+        if (SharedQueues && _mm.Relay != null) caps.Add(FedCaps2.Relay);   // [2026-12-09 relay fallback]
         return FedDescriptor.Build(_key, _utc().ToUnixTimeSeconds(), _utc(), _cfg.PublicUrl.TrimEnd('/'), _cfg.Name, Version, GameVersion,
             WireBlock, caps, SharedQueues);
     }
@@ -260,6 +270,17 @@ public sealed class FederationNode
     public bool PeerUp(string id) => Peer(id) is { } p && p.Enabled && p.Compatible && p.Descriptor != null &&
                                      _clock() - p.LastOutOk <= _cfg.PeerDownAfterSeconds;
 
+    /// <summary>[2026-12-08 cross-match links] Federation ids of the peers that cross-match with this server right now: shared queues on
+    /// here and on the peer's descriptor, compatible, and answering our signed calls. Sent to the master in the heartbeat; the master only
+    /// counts a link when the peer lists this server too. Ids only.</summary>
+    public IReadOnlyList<string> LinkedPeerIds()
+    {
+        if (!SharedQueues) return Array.Empty<string>();
+        var now = _clock();
+        return Peers.Where(p => p.Enabled && p.Compatible && p.Descriptor is { SharedQueues: true } && now - p.LastOutOk <= _cfg.PeerDownAfterSeconds)
+            .Select(p => p.ServerId).OrderBy(i => i, StringComparer.Ordinal).ToList();
+    }
+
     /// <summary>[room federation] Display name of a peer (descriptor name, else the configured one), or of this server.</summary>
     public string NameOf(string id) => id == SelfId ? (_cfg.Name.Length > 0 ? _cfg.Name : SelfId[..Math.Min(10, SelfId.Length)])
         : Peer(id) is { } p ? (p.Descriptor?.Name is { Length: > 0 } dn ? dn : p.Name.Length > 0 ? p.Name : Short(id)) : Short(id);
@@ -309,6 +330,9 @@ public sealed class FederationNode
 
     private double _nextMasterFetch;
 
+    /// <summary>[2026-12-08 refusing peer] Longest wait between tries at a peer that refuses or does not answer our calls.</summary>
+    public const double RefusingPeerRetrySeconds = 60;
+
     private async Task RefreshDescriptorsAsync(CancellationToken ct)
     {
         var now = _clock();
@@ -326,7 +350,17 @@ public sealed class FederationNode
                 {
                     JsonNode? node = null;
                     try { node = JsonNode.Parse(r.Body); } catch (JsonException) { }
-                    if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null) { p.DescriptorFails = 0; p.RefetchDescriptor = false; continue; }
+                    if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null)
+                    {
+                        p.DescriptorFails = 0;
+                        p.RefetchDescriptor = false;
+                        // [2026-12-08 refusing peer] the descriptor is public, but a peer that has not added us refuses every
+                        // signed call, so LastOutOk never moves and the skip above never applies: without this its
+                        // descriptor was fetched again on every tick (beamMag's servers, Dec 8). A hint or a restart still
+                        // re-reads it at once (HintRefetch resets NextDescriptorAt).
+                        if (now - p.LastOutOk >= 60) p.NextDescriptorAt = now + RefusingPeerRetrySeconds;
+                        continue;
+                    }
                     // 200 but no descriptor of THIS peer: an old build's web app answering any path, or another server
                     fail = "no federation descriptor at that URL (old version, federation off, or another server)";
                     oldBuild = node is not JsonObject;
@@ -450,6 +484,7 @@ public sealed class FederationNode
         // naming a peer's public id can't keep it at 429 (unsigned traffic is limited per source IP by SecurityGuard)
         if (!TakeToken(p)) return FedHttpResult.Of(429, new JsonObject { ["error"] = "slow down" });
         p.LastInOk = _clock();
+        p.NextPushAt = 0;   // [2026-12-08 refusing peer] it signs calls to us now, so it has added us: try it on the next round
         NoteDescSeq(p, headers, "request");
         JsonNode? req;
         try { req = JsonNode.Parse(body); } catch (JsonException) { return Signed(p, nonce, 400, new JsonObject { ["error"] = "bad json" }); }
@@ -466,6 +501,7 @@ public sealed class FederationNode
                 "/status" => OnStatus(p, o),
                 "/partners" => OnPartners(p, o),   // [2026-11-22 batch] older peers answer "not found"
                 "/drop" => OnDrop(p, o),
+                "/issues" => OnIssues(p, o),   // [2026-12-11 room issues] older peers answer "not found"
                 "/roomdata" => OnRoomData(p, o),   // [2026-12-06 room data] older peers answer "not found"
                 "/profile" => OnProfile(o),   // [2026-11-22 profiles]
                 "/claim" => OnClaim(p, o),   // [2026-11-23 T0] older peers answer "not found"
@@ -759,6 +795,7 @@ public sealed class FederationNode
         // signs (a match that never happened) into this home's log.
         if (verified != null && took && seats > 0) _watch?.RecordNow(verified);   // [fed-release] on disk before the host hears "taken"
         _mm.CurSetSeats(roomId, p.ServerId, SeatsFrom(o["seats"] as JsonArray));   // [2026-11-20 current room]
+        if (took && seats > 0 && o["relay"] is JsonObject relayPart) _mm.RelayAdopt(roomId, relayPart, _clock());   // [2026-12-09 relay fallback]
         _resolveTries.TryRemove(offer, out _);
         p.Commits++;
         return new JsonObject { ["answers"] = answers };
@@ -767,8 +804,19 @@ public sealed class FederationNode
     private JsonObject OnAbort(FedPeer p, JsonObject o)
     {
         var offer = (string?)o["offerId"] ?? "";
+        // [2026-12-10 no-show seat] "dead" = the room id the host dropped after the commit; "noshow" = the tickets whose seat never showed up
+        var dead = o["dead"] is JsonValue dv && dv.TryGetValue<long>(out var dl) && dl > 0 ? (uint)dl : 0u;
+        var noShow = (o["noshow"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToHashSet() ?? new HashSet<string>();
+        // [2026-12-10 relay support] "norelay" = "ticket/seat" strings: the no-show seats whose hook has no relay support (older hosts never send it)
+        // [2026-12-10 team partner] "noshowseats" = "ticket/seat" strings: the seats that did not show up (older hosts never send it)
+        var noShowSeats = (o["noshowseats"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToList() ?? new List<string>();
+        var noRelay = (o["norelay"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToList() ?? new List<string>();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
-            _mm.AbortTicket(t, offer, p.ServerId, _clock());
+        {
+            var seats = noRelay.Where(x => x.StartsWith(t + "/", StringComparison.Ordinal)).Select(x => int.TryParse(x[(t.Length + 1)..], out var i) ? i : -1).Where(i => i >= 0).Take(4).ToList();
+            var named = noShowSeats.Where(x => x.StartsWith(t + "/", StringComparison.Ordinal)).Select(x => int.TryParse(x[(t.Length + 1)..], out var i) ? i : -1).Where(i => i >= 0).Take(4).ToList();
+            _mm.AbortTicket(t, offer, p.ServerId, _clock(), roomDead: dead != 0, noShow: noShow.Contains(t), noRelaySeats: seats, noShowSeats: named);
+        }
         _resolveTries.TryRemove(offer, out _);
         p.Aborts++;
         return new JsonObject { ["ok"] = true };
@@ -999,13 +1047,17 @@ public sealed class FederationNode
             await ForwardClaimsAsync(ct);
         }
         if (!SharedQueues) return;
-        var pushes = Peers.Where(p => p.Enabled && p.Compatible).Select(p => PushAsync(p, ct)).ToList();
+        var now = _clock();
+        // [2026-12-08 refusing peer] a peer in push backoff is skipped, so one that refuses us (403) or hangs until the
+        // request timeout no longer holds up every round for the peers that answer
+        var pushes = Peers.Where(p => p.Enabled && p.Compatible && now >= p.NextPushAt).Select(p => PushAsync(p, ct)).ToList();
         await Task.WhenAll(pushes);
         StartProposals(ct);
         await ResolveReservationsAsync(ct);
         await PartnersAsync(ct);
         await DropsAsync(ct);
         await RoomDataAsync(ct);
+        await IssuesAsync(ct);
     }
 
     // ===================== [2026-11-22 batch] team partners from another server, and drops =====================
@@ -1069,6 +1121,53 @@ public sealed class FederationNode
                 try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
             }
         }));
+    }
+
+    /// <summary>[2026-12-11 room issues] The host of a cross-server room tells the other servers of it which seats had trouble
+    /// (per-room pilot keys and plain codes; never a port code, never an address or id).</summary>
+    private async Task IssuesAsync(CancellationToken ct)
+    {
+        var notes = _mm.TakeIssueNotices();
+        if (notes.Count == 0) return;
+        await Task.WhenAll(notes.Select(async n =>
+        {
+            var p = Peer(n.To);
+            if (p is null || !p.Enabled || p.IssuesOffUntil > _clock()) return;
+            var seats = new JsonArray();
+            foreach (var s in n.Seats.Take(8))
+            {
+                var codes = new JsonArray(s.Codes.Take(6).Select(c => (JsonNode)JsonValue.Create(c)!).ToArray());
+                var o = new JsonObject { ["pk"] = s.Pk, ["codes"] = codes };
+                if (s.DeadKind is { } dk) o["dead"] = dk;
+                seats.Add(o);
+            }
+            var body = new JsonObject { ["roomId"] = n.RoomId, ["seats"] = seats };
+            for (var i = 0; i < 2; i++)
+            {
+                var (ok, reply, _) = await CallAsync(p, "/issues", body, _cfg.RequestTimeoutMs, ct);
+                if (ok) return;
+                if ((string?)reply?["error"] == "not found") { p.IssuesOffUntil = _clock() + 600; return; }   // an older peer: its room view just won't say
+                try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+            }
+        }));
+    }
+
+    private JsonObject OnIssues(FedPeer p, JsonObject o)
+    {
+        uint roomId; try { roomId = (uint?)o["roomId"] ?? 0; } catch (Exception) { roomId = 0; }
+        var seats = new List<SeatIssueWire>();
+        foreach (var x in (o["seats"] as JsonArray ?? new JsonArray()).Take(8).OfType<JsonObject>())
+        {
+            string? pk = null, dead = null;
+            try { pk = (string?)x["pk"]; dead = (string?)x["dead"]; } catch (Exception) { continue; }
+            var codes = new List<string>();
+            foreach (var c in (x["codes"] as JsonArray ?? new JsonArray()).Take(6))
+            {
+                try { if ((string?)c is { } cs) codes.Add(cs); } catch (Exception) { }
+            }
+            if (pk is not null) seats.Add(new SeatIssueWire(pk, codes, dead));
+        }
+        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerIssues(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, seats, _clock()) };
     }
 
     private JsonObject OnDrop(FedPeer p, JsonObject o)
@@ -1177,11 +1276,35 @@ public sealed class FederationNode
 
     private async Task PushAsync(FedPeer p, CancellationToken ct)
     {
-        var (ok, body, _) = await CallAsync(p, "/tickets", BuildBatch(p), _cfg.RequestTimeoutMs, ct);
-        if (!ok) return;
+        var (ok, body, err) = await CallAsync(p, "/tickets", BuildBatch(p), _cfg.RequestTimeoutMs, ct);
+        if (!ok)
+        {
+            NotePushFail(p, err);
+            return;
+        }
+        if (p.PushFails >= 3) _log?.Invoke($"federation: {NameOf(p.ServerId)} answers again after {p.PushFails} failed rounds");
+        p.PushFails = 0;
+        p.NextPushAt = 0;
         IngestBatch(p, body);
         if (body?["roomGone"] is JsonArray gone && gone.Count > 0)
             _mm.FedRoomsGone(p.ServerId, gone.Select(x => (string?)x ?? "").Where(x => x.Length is > 0 and <= 64).Take(400));
+    }
+
+    /// <summary>[2026-12-08 refusing peer] Misses while the peer answered in the last PeerDownAfterSeconds don't count. Two
+    /// more misses in a row are retried at once (a lost packet, a restart); from the third
+    /// the peer is asked after 5 s, 10 s, 20 s ... capped at <see cref="RefusingPeerRetrySeconds"/>. It is up again on the
+    /// first signed answer, or as soon as it makes a signed call to us (it has added us).</summary>
+    private void NotePushFail(FedPeer p, string? err)
+    {
+        var now = _clock();
+        // a signed answer lately (even a signed 4xx) means the peer is up and has us: no backoff
+        if (now - p.LastOutOk <= _cfg.PeerDownAfterSeconds) { p.PushFails = 0; return; }
+        p.PushFails++;
+        if (p.PushFails < 3) return;
+        var wait = Math.Min(RefusingPeerRetrySeconds, 5 * Math.Pow(2, Math.Min(6, p.PushFails - 3)));
+        p.NextPushAt = now + wait;
+        if (p.PushFails == 3 || wait >= RefusingPeerRetrySeconds && p.PushFails % 30 == 0)
+            _log?.Invoke($"federation: {NameOf(p.ServerId)} does not take our tickets ({err ?? "no answer"}); next try in {wait:0}s, then at most every {RefusingPeerRetrySeconds:0}s until it answers");
     }
 
     private async Task RunProposalAsync(CrossProposal pr, CancellationToken ct)
@@ -1223,6 +1346,8 @@ public sealed class FederationNode
         var record = BuildRecord(pr);
         lock (_records) { _records.Add(record); if (_records.Count > 500) _records.RemoveAt(0); }
         var seats = SeatsTo(_mm.ProposalSeats(pr.OfferId, _clock()));   // [2026-11-20 current room] older homes ignore it
+        // [2026-12-09 relay fallback] only when every home supports it; older homes get no relay part (direct play)
+        var relay = _mm.RelayForCommit(pr, id => Peer(id)?.Descriptor?.Caps.Contains(FedCaps2.Relay) == true, _clock());
         var deadline = _clock() + _cfg.CommitTimeoutMs / 1000.0;
         var pending = homes.ToList();
         var failed = new List<string>();
@@ -1237,6 +1362,7 @@ public sealed class FederationNode
                     ["record"] = record.DeepClone(),
                     ["seats"] = seats.DeepClone(),
                 };
+                if (relay != null && relay.TryGetValue(h!.ServerId, out var rp)) body["relay"] = rp.DeepClone();
                 var left = Math.Max(200, (int)((deadline - _clock()) * 1000));
                 var (ok, reply, err) = await CallAsync(h, "/commit", body, Math.Min(_cfg.RequestTimeoutMs, left), ct);
                 var all = ok && pr.Homes[h.ServerId].All(t => (bool?)reply?["answers"]?[t] == true);
@@ -1280,6 +1406,16 @@ public sealed class FederationNode
                 ["offerId"] = pr.OfferId, ["host"] = SelfId,
                 ["tickets"] = new JsonArray(kv.Value.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
             };
+            if (pr.RoomDead)
+            {
+                // [2026-12-10 no-show seat] the room was dropped after the commit; older homes ignore both fields
+                body["dead"] = pr.RoomId;
+                body["noshow"] = new JsonArray(kv.Value.Where(pr.NoShowTickets.Contains).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+                var nr = pr.NoRelaySeats.Where(x => kv.Value.Any(t => x.StartsWith(t + "/", StringComparison.Ordinal))).ToList();
+                if (nr.Count > 0) body["norelay"] = new JsonArray(nr.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+                var ns = pr.NoShowSeats.Where(x => kv.Value.Any(t => x.StartsWith(t + "/", StringComparison.Ordinal))).ToList();
+                if (ns.Count > 0) body["noshowseats"] = new JsonArray(ns.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+            }
             for (var i = 0; i < 3; i++)
             {
                 var (ok, _, _) = await CallAsync(h, "/abort", body, _cfg.RequestTimeoutMs, ct);

@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Matchmaking.Tests;
 
-// [2026-11-22 profiles] Shared player profiles: validation, opt-out, key on player rows / seats, federation lookup.
+// [2026-11-22 profiles] Shared player profiles: validation, old opt-outs ignored, key on player rows / seats, federation lookup.
 public class ProfileShareTests
 {
     private const string Key = "0123456789abcdef0123456789abcdef";
@@ -25,7 +25,7 @@ public class ProfileShareTests
     };
 
     [Fact]
-    public void ShareOnStoresAValidatedCopyAndOptOutDropsIt()
+    public void ShareOnStoresAValidatedCopyAndAnOldOptOutNoLongerDropsIt()
     {
         var s = new PlayerProfileStore();
         s.Apply(7, hidden: false, share: true, Sample(), now: 10);
@@ -38,10 +38,13 @@ public class ProfileShareTests
         // a heartbeat without the profile (null share) keeps it
         s.Apply(7, false, null, null, 20);
         Assert.NotNull(s.Get(Key, 21));
-        // opt-out: gone at once
+        // [2026-12-08] an older Client's opt-out (share false, no profile) is ignored: the stored profile stays
         s.Apply(7, false, false, null, 30);
-        Assert.Null(s.Get(Key, 31));
-        Assert.Null(s.KeyOf(7, 31));
+        Assert.NotNull(s.Get(Key, 31));
+        Assert.Equal(Key, s.KeyOf(7, 31));
+        // ...and an opt-out that still carries a summary stores it
+        s.Apply(7, false, false, Sample(), 40);
+        Assert.NotNull(s.Get(Key, 41));
     }
 
     [Fact]
@@ -145,21 +148,23 @@ public class ProfileShareTests
     }
 
     [Fact]
-    public void PlayerRowsAndSeatsCarryTheKeyOnlyWhenSharing()
+    public void PlayerRowsAndSeatsCarryTheKeyOfEveryStoredProfile()
     {
         var profiles = new PlayerProfileStore();
         var presence = new PlayerPresenceStore { ProfileKeyOf = profiles.KeyOf };
         presence.Upsert(new PresenceReport { PilotId = 11, Name = "Sharer" }, 1);
-        presence.Upsert(new PresenceReport { PilotId = 12, Name = "Private" }, 1);
+        presence.Upsert(new PresenceReport { PilotId = 12, Name = "OldOptOut" }, 1);
+        presence.Upsert(new PresenceReport { PilotId = 13, Name = "NoSummary" }, 1);
         profiles.Apply(11, false, true, Sample(), 1);
-        profiles.Apply(12, false, false, Sample(Key2), 1);
+        profiles.Apply(12, false, false, Sample(Key2), 1);   // [2026-12-08] share false no longer matters: the summary is stored
         var mm = new Matchmaker(fillAfter: 30, allowPartial: true, softWait: 15, seed: 1);
         var list = presence.Build(mm.GetStatusCounts(2), mm.GetLiveCabinets(2), 2, 90, 200, "test", 5, DateTime.UtcNow);
         Assert.Equal(Key, list.Players.Single(r => r.Name == "Sharer").ProfileKey);
-        Assert.Null(list.Players.Single(r => r.Name == "Private").ProfileKey);
+        Assert.Equal(Key2, list.Players.Single(r => r.Name == "OldOptOut").ProfileKey);
+        Assert.Null(list.Players.Single(r => r.Name == "NoSummary").ProfileKey);
         Assert.Contains("\"profileKey\":\"" + Key, JsonSerializer.Serialize(list));
         Assert.Equal(Key, presence.ProfileOf(11, 2, 90)!.ProfileKey);
-        Assert.Null(presence.ProfileOf(12, 2, 90)!.ProfileKey);
+        Assert.Equal(Key2, presence.ProfileOf(12, 2, 90)!.ProfileKey);
         // federation wire: carried, cleaned, ignored when hidden
         var wire = FederationNode.PubTo(presence.ProfileOf(11, 2, 90));
         Assert.Equal(Key, FederationNode.PubFrom(wire)!.ProfileKey);
@@ -168,7 +173,7 @@ public class ProfileShareTests
     }
 
     [Fact]
-    public async Task PeersServeSharedProfilesAndForgetOptOuts()
+    public async Task PeersServeSharedProfilesAndKeepThemAfterAnOldOptOut()
     {
         var w = new FedWorld();
         var la = w.Add("la", 101);
@@ -184,7 +189,7 @@ public class ProfileShareTests
         Assert.Equal(120, (int)got!["level"]!);
         Assert.Null(await fr.Node.FetchProfileAsync(Key2, CancellationToken.None));
         Assert.Null(await fr.Node.FetchProfileAsync("nope", CancellationToken.None));
-        // opt-out on the home server: the peer stops serving it once its short cache lapses
+        // [2026-12-08] an older Client's opt-out on the home server no longer removes it: a peer still gets it
         laProfiles.Apply(5, false, false, null, 2);
         var fresh = new FedWorld();
         var a = fresh.Add("la", 101);
@@ -192,6 +197,6 @@ public class ProfileShareTests
         fresh.Start();
         a.Node.LocalProfile = k => laProfiles.Get(k, 2);
         await fresh.Pump(2);
-        Assert.Null(await b.Node.FetchProfileAsync(Key, CancellationToken.None));
+        Assert.NotNull(await b.Node.FetchProfileAsync(Key, CancellationToken.None));
     }
 }

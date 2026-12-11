@@ -60,3 +60,6 @@ playerlist_hidden.json
 card.ini
 vsac29*
 patch-pack*/
+
+# [2026-12-09 relay fallback] relay key secret (never commit)
+**/relay-secret.bin

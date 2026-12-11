@@ -81,7 +81,7 @@ public sealed class DescriptorTests : IDisposable
     }
 
     [Fact]
-    public async Task Forged_or_rolled_back_descriptors_are_not_stored()
+    public async Task Forged_or_downgraded_descriptors_are_not_stored()
     {
         var c = _f.CreateClient();
         var k = _f.Services.GetRequiredService<KeyStore>().Add("LA");

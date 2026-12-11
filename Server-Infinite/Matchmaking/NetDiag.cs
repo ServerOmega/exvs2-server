@@ -111,7 +111,7 @@ public static class NetDiag
                $"{(mismatch ? " MISMATCH" : "")}";
     }
 
-    /// <summary>What <paramref name="me"/> dials for <paramref name="peer"/> (exe 0x140794590): the peer's local
+    /// <summary>What <paramref name="me"/> dials for <paramref name="peer"/> (exe [exe addr]): the peer's local
     /// ip:port when both STUN global IPs are equal, else its global ip:port.</summary>
     public static (string How, string Addr) DialAddr(Client me, Client peer)
     {

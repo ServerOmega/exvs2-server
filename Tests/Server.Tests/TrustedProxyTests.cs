@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Server.Tests;
 
-/// <summary>[2026-11-27 security] HTTPS reverse proxy in front of the matchmaker: real source address from X-Forwarded-For, only from the configured proxy.</summary>
+/// <summary>[2026-11-27 security] HTTPS proxy on the VPS: real source address from X-Forwarded-For, only from the configured proxy.</summary>
 public sealed class TrustedProxyTests
 {
     private const string Proxy = "198.51.100.10";

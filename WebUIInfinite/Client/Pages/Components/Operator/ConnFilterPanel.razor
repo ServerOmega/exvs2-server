@@ -15,6 +15,15 @@
     <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="Value.PingTiebreakMaxWaitSeconds" Label="@localizer["cf_ping_maxwait"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="3600" Disabled="!Value.PingTiebreak" /></MudItem>
 </MudGrid>
 <MudText Typo="Typo.caption" Class="d-block">@localizer["cf_ping_tiebreak_help"]</MudText>
+@* [2026-11-29] ping-aware pairing: independent of the filter switch, off by default *@
+<MudSwitch T="bool" @bind-Value="Value.PingAwarePairing" Color="Color.Primary" Label="@localizer["cf_ping_aware"]" Class="mt-2" />
+<MudGrid Spacing="1">
+    <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="Value.PingAwareStartMs" Label="@localizer["cf_ping_aware_start"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="1" Max="1000" Disabled="!Value.PingAwarePairing" /></MudItem>
+    <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="Value.PingAwareRelaxMsPerSecond" Label="@localizer["cf_ping_aware_relax"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="100" Disabled="!Value.PingAwarePairing" /></MudItem>
+    <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="Value.PingAwareMaxMs" Label="@localizer["cf_ping_aware_max"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="2000" Disabled="!Value.PingAwarePairing" /></MudItem>
+    <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="Value.PingAwareMaxWaitSeconds" Label="@localizer["cf_ping_aware_wait"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="3600" Disabled="!Value.PingAwarePairing" /></MudItem>
+</MudGrid>
+<MudText Typo="Typo.caption" Class="d-block">@localizer["cf_ping_aware_help"]</MudText>
 <MudTextField T="string" @bind-Value="Steps" Label="@localizer["cf_steps"]" HelperText="@localizer["cf_steps_help"]" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="!Value.Enabled" Class="mt-2" Immediate="true" />
 <MudExpansionPanels Elevation="0" Class="mt-2">
     <MudExpansionPanel Text="@localizer["cf_advanced"]">

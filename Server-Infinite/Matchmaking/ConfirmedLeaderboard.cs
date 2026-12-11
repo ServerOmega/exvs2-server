@@ -35,6 +35,12 @@ public interface ILeaderboardGate
     bool Active { get; }
     /// <summary>The numbers the boards may show for this card on this board (null = not listed).</summary>
     LeaderboardStats? Publish(uint serverId, string key, string board, LeaderboardStats raw);
+
+    /// <summary>[2026-12-08 board-feed fix] Every card this matchmaker confirmed matches for on <paramref name="board"/>,
+    /// whether or not a snapshot row is stored here (a card's snapshot goes to the matchmaker its Client is set to, but its
+    /// matches are confirmed on whichever matchmaker hosted the room). Wins and losses are baseline + confirmed; class,
+    /// grade and rate are the last accepted ones (zero when none). Never a name.</summary>
+    IEnumerable<(uint ServerId, string Key, LeaderboardStats Stats)> ConfirmedAccounts(string board) => Array.Empty<(uint, string, LeaderboardStats)>();
 }
 
 public sealed class ConfirmedLeaderboard : ILeaderboardGate
@@ -339,6 +345,29 @@ public sealed class ConfirmedLeaderboard : ILeaderboardGate
                 ClassId = shown?.ClassId ?? 0, Grade = shown?.Grade ?? 0, Rate = shown?.Rate ?? 0, TopSuitId = shown?.TopSuitId ?? 0,
             };
         }
+    }
+
+    public IEnumerable<(uint ServerId, string Key, LeaderboardStats Stats)> ConfirmedAccounts(string board)
+    {
+        var list = new List<(uint, string, LeaderboardStats)>();
+        lock (_gate)
+        {
+            if (_st.ActivatedAt <= 0 || !(_opt.RequireCross || _opt.RequireLocal)) return list;
+            foreach (var a in _acct.Values)
+            {
+                if (!string.Equals(a.B, board, StringComparison.Ordinal)) continue;
+                var w = a.Bw + a.Cw;
+                var l = a.Bl + a.Cl;
+                if (w + l == 0) continue;
+                var rank = a.R ?? a.Clean;
+                list.Add((a.S, a.K, new LeaderboardStats
+                {
+                    Wins = w, Losses = l,
+                    ClassId = rank?.ClassId ?? 0, Grade = rank?.Grade ?? 0, Rate = rank?.Rate ?? 0, TopSuitId = rank?.TopSuitId ?? 0,
+                }));
+            }
+        }
+        return list;
     }
 
     /// <summary>Linear class step: class 1 grade 10 = 1 ... class 4 grade 1 = 40 (grade 0 = bottom of its class).</summary>

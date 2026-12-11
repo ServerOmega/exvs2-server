@@ -112,6 +112,32 @@ public class StatusEndpointTests
         Assert.Equal(2, mm.GetStatusCounts(1).Searching);
     }
 
+
+    [Fact]
+    public void SearchingClassPartnerCountsRankedRecruitOnly()
+    {
+        var mm = New();
+        Request.EntryMatching Ranked(uint cls)
+        {
+            var e = Entry(Matchmaker.RankedRecruitWorld);
+            e.Myplayer.Parameters[1].parameter = cls; // attr2 = team class
+            return e;
+        }
+        mm.Entry(Ranked(2), 0);
+        mm.Entry(Ranked(3), 0); // different class: they stay searching, they do not pair
+        mm.Entry(Entry(Matchmaker.CasualRecruitWorld), 0);
+        mm.Entry(Entry(13), 0); // class-solo matchmaking, not partner recruit
+        var c = mm.GetStatusCounts(1);
+        Assert.Equal(2, c.SearchingClassPartner);
+        Assert.Equal(4, c.Searching);
+        Assert.Equal(0, c.InMatch);
+
+        var st = new MatchmakerStatus(mm, () => 1, 600, 480, version: "test-partner", cacheSeconds: 0);
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(st.Get()));
+        Assert.Equal(2, doc.RootElement.GetProperty("searchingClassPartner").GetInt32());
+        Assert.Equal(4, doc.RootElement.GetProperty("searching").GetInt32());
+    }
+
     [Fact]
     public void ReplyIsCachedForCacheSeconds()
     {
@@ -137,7 +163,8 @@ public class StatusEndpointTests
         var json = JsonSerializer.Serialize(st.Get());
         using var doc = JsonDocument.Parse(json);
         var names = doc.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray();
-        Assert.Equal(new[] { "cacheSeconds", "inMatch", "matches", "online", "searching", "service", "updatedAt", "version" }, names);
+        Assert.Equal(new[] { "cacheSeconds", "inMatch", "matches", "online", "searching", "searchingClassPartner", "service", "updatedAt", "version" }, names);
+        Assert.Equal(0, doc.RootElement.GetProperty("searchingClassPartner").GetInt32());
         Assert.DoesNotContain("203.0.113", json);
         Assert.DoesNotContain("PCB_SECRET1", json);
         Assert.Equal("test-1", doc.RootElement.GetProperty("version").GetString());

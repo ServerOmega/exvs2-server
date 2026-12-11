@@ -34,7 +34,7 @@ public class FriendProfileKeyTests
         Assert.Single(f.List(self, new FriendQuery { Tab = tab, PageSize = 100 }).Items, e => e.PilotId == other);
 
     [Fact]
-    public void MutualFriendGetsAProfileKeyOnlyWhileSharing()
+    public void MutualFriendKeepsItsProfileKeyAfterAnOldOptOut()
     {
         var (f, p) = NewSharing((B, KeyB));
         f.Request(A, "a", B, "web");
@@ -43,9 +43,10 @@ public class FriendProfileKeyTests
         Assert.Equal(KeyB, Item(f, A, B).ProfileKey);
         Assert.Null(Item(f, B, A).ProfileKey);   // A never shared
 
+        // [2026-12-08] an older Client's opt-out is ignored: the key stays while the profile is stored
         p.Apply(B, hidden: false, share: false, null, now: 20);
         f.ProfileKeyOf = (id, _) => p.KeyOf(id, 21);
-        Assert.Null(Item(f, A, B).ProfileKey);
+        Assert.Equal(KeyB, Item(f, A, B).ProfileKey);
     }
 
     [Fact]

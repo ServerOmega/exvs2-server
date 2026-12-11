@@ -1,5 +1,6 @@
 using System.Net;
 using ServerInfinite.Lobbies;
+using NetworkAccess = ServerInfinite.Lobbies.NetworkAccess;
 using Microsoft.Extensions.Options;
 using ServerInfinite.Models.Config;
 

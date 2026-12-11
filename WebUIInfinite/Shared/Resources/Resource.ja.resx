@@ -2077,4 +2077,22 @@
   <data name="op_setup_banner_player" xml:space="preserve">
     <value>このサーバーはまだ初期設定が終わっていません。管理者がサーバーのPCで設定できます。</value>
   </data>
+  <data name="cf_ping_aware" xml:space="preserve">
+    <value>高pingの部屋は保留し、待ち時間で緩和</value>
+  </data>
+  <data name="cf_ping_aware_start" xml:space="preserve">
+    <value>最初の上限 (ms)</value>
+  </data>
+  <data name="cf_ping_aware_relax" xml:space="preserve">
+    <value>緩和 (ms/秒)</value>
+  </data>
+  <data name="cf_ping_aware_max" xml:space="preserve">
+    <value>上限 (ms、0 = なし)</value>
+  </data>
+  <data name="cf_ping_aware_wait" xml:space="preserve">
+    <value>この秒数後は制限なし (0 = なし)</value>
+  </data>
+  <data name="cf_ping_aware_help" xml:space="preserve">
+    <value>オンにすると、推定の最悪ペアping（既知なら実測のP2P、なければ各プレイヤーのサーバーへのping＋サーバー間ホップ）が上限を超える部屋は保留されます。上限はプレイヤーごとの待ち時間とともに上がり、長く待っている人が新規の人を高pingの部屋に巻き込むことはありません。制限時間を超えた検索は部屋を制約しません。既定はオフです。Mix / クラスのルール、CPU補填、CrossWorldチーム部屋は変わりません。</value>
+  </data>
 </root>

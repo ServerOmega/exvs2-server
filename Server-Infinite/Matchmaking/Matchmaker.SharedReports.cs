@@ -61,8 +61,13 @@ public sealed partial class Matchmaker
         try { return n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null; }
         catch (Exception) { return null; }
     }
-    /// <summary>Live entries are kept per seat and kind (a cab's own numbers, and the ping others measured towards it).</summary>
-    private static string LiveKey(JsonObject c) => S(c["sk"]) + (S(c["kind"]) == "ping" ? "|p" : "|s");
+    /// <summary>Live entries are kept per seat and kind (a cab's own numbers, the ping others measured towards it, and the
+    /// peers a cab reaches through the relay).</summary>
+    private static string LiveKey(JsonObject c) => S(c["sk"]) + (S(c["kind"]) switch { "ping" => "|p", "relay" => "|r", _ => "|s" });
+    private static bool IsRelayEntry(JsonObject c) => S(c["kind"]) == "relay";
+    /// <summary>[2026-12-09 relay indicator] A cab's relay report counts this long after its last update (s).</summary>
+    public double RelayReportTtl { get; set; } = 10;
+    private bool LiveFresh(JsonObject live, double at, double now) => now - at <= (IsRelayEntry(live) ? RelayReportTtl : SharedLiveTtl);
     private static string? Word(JsonNode? n, params string[] ok) => S(n) is { } s && ok.Contains(s, StringComparer.Ordinal) ? s : null;
     private static string? ShortText(JsonNode? n, int max)
     {
@@ -145,6 +150,18 @@ public sealed partial class Matchmaker
     {
         if (o is null || !Hex16(S(o["sk"]))) return null;
         var r = new JsonObject { ["sk"] = S(o["sk"]) };
+        if (Word(o["kind"], "relay") is { } rk)
+        {
+            // [2026-12-09 relay indicator] the peers this cab reaches through the relay: their slots (0-7) in the room's relay
+            // session, nothing else (an empty list = none, which clears an earlier report at once)
+            r["kind"] = rk;
+            var slots = new JsonArray();
+            if (o["slots"] is JsonArray arr)
+                foreach (var x in arr.Take(16).Select(n => I(n, 0, 7)).Where(v => v is not null).Select(v => v!.Value).Distinct().OrderBy(v => v).Take(8))
+                    slots.Add(x);
+            r["slots"] = slots;
+            return r;
+        }
         if (Word(o["kind"], "ping") is { } kind)
         {
             // another cab's live cab-to-cab ping towards this seat
@@ -211,6 +228,7 @@ public sealed partial class Matchmaker
             if (sr.Reports.TryGetValue(reporterPk, out var had) && JsonNode.DeepEquals(had, clean)) return true;
             sr.Reports[reporterPk] = clean;
             sr.At = now;
+            NoteRoomOutcome(roomId, "played", now);   // [2026-12-10 room outcome] a post-match report: a battle was played
             Log?.Invoke($"ROOM-REPORT room={roomId} reports={sr.Reports.Count}/{Math.Max(sr.Pks.Count, 1)}");
             QueueRoomData(roomId, sr, new[] { clean }, Array.Empty<JsonObject>(), null);
             return true;
@@ -226,13 +244,17 @@ public sealed partial class Matchmaker
             if (!_curRooms.ContainsKey(roomId) && !_partnerRooms.Values.Any(p => p.Room.RoomId == roomId)) return;
             var sr = SharedFor(roomId, now);
             var sks = RoomSerialKeys(roomId);
+            var own = LocalSerialKeys(roomId);
             var changed = new List<JsonObject>();
-            foreach (var raw in live.Take(8))
+            foreach (var raw in live.Take(16))
             {
                 var c = CleanSharedLive(raw);
                 if (c is null) continue;
                 var sk = S(c["sk"])!;
                 if (!sks.Contains(sk)) continue;
+                // [2026-12-09 relay indicator] a Client reports relay use only for the cabs it owns: seats homed on this server.
+                // A claim about another server's seat (that server's own Clients report it) or about no seat is ignored.
+                if (IsRelayEntry(c) && !own.Contains(sk)) continue;
                 sr.Live[LiveKey(c)] = (c, now);
                 changed.Add(c);
             }
@@ -240,6 +262,46 @@ public sealed partial class Matchmaker
             sr.At = now;
             sr.LiveDirty = true;
         }
+    }
+
+    /// <summary>Call under _gate: the per-room serial keys of the human seats homed on this server (the ones this server's own
+    /// Clients may report for).</summary>
+    private HashSet<string> LocalSerialKeys(uint roomId)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        if (_curRooms.TryGetValue(roomId, out var cr))
+            foreach (var s in cr.Seats) if (s.Human && !s.Foreign && s.AmId != 0 && s.Serial.Length > 0) set.Add(SeatSerialKey(roomId, s.Serial));
+        return set;
+    }
+
+    /// <summary>Call under _gate: may this peer speak for this seat? Its own seats, or any seat when it is the room's host (it passes
+    /// on what the other homes sent). A seat whose home isn't known yet is taken from the peer.</summary>
+    private bool PeerMayReportSeat(uint roomId, string from, string sk)
+    {
+        if (!_curRooms.TryGetValue(roomId, out var cr)) return true;   // a partner room: the existing room-data checks apply
+        if (cr.Host == from) return true;
+        var seat = cr.Seats.FirstOrDefault(x => x.Serial.Length > 0 && SeatSerialKey(roomId, x.Serial) == sk);
+        return seat is not null && (seat.Home is null || seat.Home == from);
+    }
+
+    /// <summary>
+    /// [2026-12-09 relay indicator] Call under _gate: what the cabs' fresh relay reports say about a room: the reporting cabs'
+    /// own seat keys (a cab with at least one relayed peer is itself on the relay) and the slots of the peers they reach
+    /// through it. Reports come from this server's Clients and, for rooms with seats elsewhere, from the other servers.
+    /// </summary>
+    private (HashSet<string> Sks, HashSet<int> Slots) RelayReports(uint roomId, double now)
+    {
+        var sks = new HashSet<string>(StringComparer.Ordinal);
+        var slots = new HashSet<int>();
+        if (!_shared.TryGetValue(roomId, out var sr)) return (sks, slots);
+        foreach (var kv in sr.Live)
+        {
+            if (!IsRelayEntry(kv.Value.Live) || !LiveFresh(kv.Value.Live, kv.Value.At, now)) continue;
+            if (kv.Value.Live["slots"] is not JsonArray arr || arr.Count == 0) continue;
+            if (S(kv.Value.Live["sk"]) is { } sk) sks.Add(sk);
+            foreach (var n in arr) if (I(n, 0, 7) is int v) slots.Add(v);
+        }
+        return (sks, slots);
     }
 
     /// <summary>Call under _gate: every per-room serial key of a room known here.</summary>
@@ -299,7 +361,7 @@ public sealed partial class Matchmaker
                 var sr = kv.Value;
                 if (!sr.LiveDirty || now - sr.LiveSentAt < 1) continue;
                 sr.LiveDirty = false; sr.LiveSentAt = now;
-                var fresh = sr.Live.Values.Where(l => now - l.At <= SharedLiveTtl).Select(l => l.Live).ToList();
+                var fresh = sr.Live.Values.Where(l => LiveFresh(l.Live, l.At, now)).Select(l => l.Live).ToList();
                 if (fresh.Count > 0) QueueRoomData(kv.Key, sr, Array.Empty<JsonObject>(), fresh, null);
             }
             var list = _roomDataOut.ToList();
@@ -339,12 +401,16 @@ public sealed partial class Matchmaker
             }
             var sks = RoomSerialKeys(roomId);
             var newLive = new List<JsonObject>();
-            foreach (var raw in live.Take(8))
+            var own = LocalSerialKeys(roomId);
+            foreach (var raw in live.Take(16))
             {
                 var c = CleanSharedLive(raw);
                 if (c is null) continue;
                 var sk = S(c["sk"])!;
                 if (sks.Count > 0 && !sks.Contains(sk)) continue;
+                // [2026-12-09 relay indicator] a peer reports relay use for its own cabs only: never for a seat homed here
+                // (this server's own Clients are the ones that know), and never for a seat the room doesn't have
+                if (IsRelayEntry(c) && (sks.Count == 0 || own.Contains(sk) || !PeerMayReportSeat(roomId, from, sk))) continue;
                 var key = LiveKey(c);
                 var same = sr.Live.TryGetValue(key, out var was) && JsonNode.DeepEquals(was.Live, c);
                 sr.Live[key] = (c, now);

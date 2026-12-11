@@ -5,6 +5,7 @@ using System.Text.Json;
 using Exvs2.Master.Protocol;
 using ServerInfinite.HubPass;
 using ServerInfinite.Lobbies;
+using NetworkAccess = ServerInfinite.Lobbies.NetworkAccess;
 using ServerInfinite.MasterList;
 using ServerInfinite.Models.Config;
 using Xunit;

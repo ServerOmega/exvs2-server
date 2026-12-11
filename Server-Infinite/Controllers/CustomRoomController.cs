@@ -94,6 +94,22 @@ public class CustomRoomController : ControllerBase
         return Ok(await _rooms.JoinAsync(b.Code, b.PilotId, b.Name, HttpContext.RequestAborted));
     }
 
+    /// <summary>[2026-12-08 presence] Join body for a public room picked from a player list (no code).</summary>
+    public sealed class PublicJoinRequest
+    {
+        public long RoomId { get; set; }
+        public uint PilotId { get; set; }
+        public string? Name { get; set; }
+    }
+
+    /// <summary>[2026-12-08 presence] Join a PUBLIC room by id (its home may be a federated peer). Private rooms: NotFound.</summary>
+    [HttpPost("join-public")]
+    public async Task<IActionResult> JoinPublic([FromBody] PublicJoinRequest b)
+    {
+        if (b.PilotId == 0 || b.RoomId <= 0) return BadRequest(new { error = "roomId and pilotId are required." });
+        return Ok(await _rooms.JoinPublicAsync(b.RoomId, b.PilotId, b.Name, HttpContext.RequestAborted));
+    }
+
     [HttpPost("leave")]
     public async Task<IActionResult> Leave([FromBody] CodeRequest b)
     {

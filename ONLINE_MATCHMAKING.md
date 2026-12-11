@@ -270,7 +270,7 @@ history every other solo rematch formed 39 s or more after the first re-entry an
   `ROOM-SUMMARY room=N .. spread=Ns ends: node:reason@+Ns(fetch ..) ..` (earliest first). A cab that comes back ~100 s
   after its match while the others come back ~180 s+ or never is the one that dropped. The MMS protocol carries no
   UDPHP / RTT result (that goes to the card server's CheckCommunication), so these lines are what the matchmaker sees.
-* **Repeat-failure bench** (2026-12-07) - `OnlineMatching.BenchSeconds` (default **600**, 0 = off), `BenchStrikes` (**3**),
+* **Repeat-failure bench** (2026-12-07) - `OnlineMatching.BenchSeconds` (default **15**, 0 = off; it was 600 until 2026-12-09, when the user chose 15 so players are not kept waiting), `BenchStrikes` (**3**),
   `BenchWindowSeconds` (**1800**), `RoomFailSeconds` (**60**, 0 = off), `LogRoomFailNet` (default on).
   One cab that cannot reach its peers breaks every room it is put in, and the other players lose ~35 s each time and meet it
   again. A room is *failed* when two of its local humans re-enter within `RoomFailSeconds` of the match. Every local human of a
@@ -279,14 +279,74 @@ history every other solo rematch formed 39 s or more after the first re-entry an
   `BenchStrikes` AND strictly longer than every other local human's run in that room, or when it is the only local human that
   never fetched the room. The same four players failing again and again (equal runs) bench nobody until their histories differ.
   A benched cab is held out of matching for `BenchSeconds` like a quarantined cab: it stays in waiting practice (no error in the
-  game), is never put in a room, a CPU-filled room or a federated offer, and a paired team waits with it. Federation: only local
-  humans are judged, and a room with a single local human is never judged (the culprit could be the remote cab; same as the
-  rematch cooldown). Log lines (IPs masked): `BENCH add cab=.. node=.. ip=a.b.x.x room=N <world>: 3 failed rooms in a row ..`,
-  `BENCH hold cab=.. node=.. answer=WAIT left=Ns`, `BENCH release cab=.. node=.. reason=expired after 600s`.
+  game), is never put in a room, a CPU-filled room or a federated offer, and a paired team waits with it. Federation: the local
+  bench judges only local humans, and a room with a single local human is never judged for them (the culprit could be the remote
+  cab). Log lines (IPs masked): `BENCH add cab=.. node=.. ip=a.b.x.x room=N <world>: 3 failed rooms in a row ..`,
+  `BENCH hold cab=.. node=.. answer=WAIT left=Ns`, `BENCH release cab=.. node=.. reason=expired after 15s`.
   `LogRoomFailNet`: one `ROOM-FAIL room=N <world> humans=n first re-entry +Ns after the match: [node=.. cab=.. game-port=48010
   stun-port=48010 kept|remapped|missing nat=a/b portmap=<state>[/UPnP|PCP|NAT-PMP] router-port=<n>|closed|no-entry
   same-as-stun|differs-from-stun fetched|never-fetched] ..` per failed room: the game port, the port STUN saw, and what the
   Client's presence `portMap` said (state words and port numbers only; logging only, it never changes matching).
+* **Matchmaking audit fixes** (2026-12-11):
+  - *Bench steps* - `OnlineMatching.BenchMaxSeconds` (default **60**). A cab benched again soon after its last bench is held
+    longer: 1st bench `BenchSeconds`, 2nd twice that, 3rd and later four times that, capped at `BenchMaxSeconds` (15 s, 30 s,
+    60 s, 60 s ... with the defaults; never below `BenchSeconds`). Its run still starts over when a bench ends (`BenchStrikes`
+    new failed rooms before the next one); the step starts over when it plays a room through or after `BenchWindowSeconds`
+    without a failed room. `BENCH add .. held out of matching for 30s (bench 2 in a row) ..`. Set `BenchMaxSeconds` to
+    `BenchSeconds` for the same hold every time.
+  - *One bench history per cab* - this server's own cabs and other servers' cabs in cross-server rooms hosted here share one
+    entry per cab (pcb serial + public address), so a cab seen both ways is not split into two runs. A cab benched as another
+    server's cab is also held when it searches here, and the other way round; the log lines still say `remote` for the former.
+  - *Multi-ticket cross-server rooms on a home server* - every local ticket's cabs are tracked in the room (before, only the
+    first ticket's), so their fetches, ROOM-END lines, failed-room runs and room issues count. A host abort after the commit
+    sends a ticket back to search when that ticket's own cab never fetched the room (another local cab's fetch no longer
+    counts for it); the room's shared state is forgotten with the last local ticket.
+  - *Offer race backoff* - `Federation.OfferRaceBackoffMinSeconds` / `OfferRaceBackoffMaxSeconds` (default **1** / **3**; max 0 =
+    off). When an offer from here loses a race for the same players (this server yielded to a lower-id host, or a home answered
+    `reserved`), the other servers' tickets of that offer are not offered from here again for a random 1-3 s
+    (`XMATCH-BACKOFF offer=.. wait=Ns`), so two servers stop re-offering the same players every second.
+  - *Cooldown log* - `REMATCH-COOLDOWN placed .. after Ns held` counts only the time the cooldown held the group (up to its end);
+    a normal wait after it is shown apart as `(+Ns normal wait after the cooldown)`.
+* **Cross-server room failures** (2026-12-08) - `OnlineMatching.BenchRemoteCabs` (default on, needs `BenchSeconds` > 0),
+  `CrossRoomReleaseReentries` (default **3**, chosen by the user on Dec 8; 0 = off), and the existing `RematchCooldownSeconds`.
+  On the server that hosts a cross-server room, a failed room (two local re-entries within `RoomFailSeconds`, or the only local
+  cab's re-entry) is remembered per other-server cab (its home server, its cab serial and its public address; one cab serial
+  can be shared by several players):
+  - *Remote bench*: that cab's run of failed rooms hosted here grows; a room here that it plays through ends it. It is held out of
+    offers made here for `BenchSeconds` only when its run is at least `BenchStrikes` and strictly longer than every local
+    player's run in the room (theirs end when they play other rooms) and every other remote cab's. Its own server keeps it
+    searching (waiting practice, no CPU fill); other hosts may still match it. `BENCH add remote cab=.. node=.. home=.. room=N ..`,
+    `BENCH release remote ..`.
+  - *Local cabs judged against the remote ones*: in such a room the remote cabs' runs are counted first, and a local cab is
+    benched only when its run is also longer than every remote cab's run in the room. Otherwise it is not blamed
+    (`BENCH skip cab=.. node=.. room=N: .. another server's cab in this room is at N; not blamed`). Taipei, Dec 8: a Paris
+    cab whose router port stayed closed broke rooms with changing groups of Taipei players; the local-only judge benched two
+    Taipei players for 10 minutes and the Paris cab kept being matched.
+  - *Rematch cooldown*: the local and remote players of that room are not put together again until `RematchCooldownSeconds`
+    after the failure (`REMATCH-COOLDOWN defer .. failed-cross pairs=[..]`). Solo entries only, as for local rooms.
+  - *Dead-room release* (host and home): a cross-server room still loading keeps cabs that search again in the room (as for
+    local 4-human rooms) until every local cab of it has searched again `CrossRoomReleaseReentries` times; then it is let go and
+    they search normally (`PAIR-SEARCH release-dead-room room=N ..`). Taipei, Dec 8: rooms whose cabs searched again 1-3 times
+    sometimes still played; every room with 4 failed.
+  - *Fast room fail* (2026-12-09): a solo cab that fetched a loading local 4-human room and searches again is not handed that
+    room again; the room is let go and it searches normally (`ReleaseRoomOnReentry`, default on;
+    `PAIR-SEARCH release-room-on-reentry room=N ..`). Team re-entries keep the room (Nov 26 class-team case) and cross-server
+    rooms keep `CrossRoomReleaseReentries`. Before the battle, a hook that cannot hear a seat sends a signed DEAD to the room's
+    relay (RelayWire type 12, payload u32 dead seat mask + u8 reason, answered with the mask taken). The room is dropped at
+    once (`ROOM-DEAD room=N ..`; cabs that never fetched it search again) and once `DeadSeatBenchReporters` (default 2)
+    different seats named the same seat, that cab is benched for `BenchSeconds` (`BENCH add .. could not hear it before the
+    match`). `DeadSeatReports` (default on) turns the reports off.
+  - *No-show seat* (2026-12-10): a 4-human room whose seat never shows up is dropped early (`NO-SHOW room=N ..`). A local seat
+    that has not fetched its room `NoShowSeatSeconds` (default 8) after the room was made, while another seat has, is a no-show
+    (cabs poll every ~3 s; a team is fetched by its leader). A seat that cannot be seen polling (a team partner, another server's
+    cab) is judged by this server's relay after `NoShowRelaySeconds` (default 20): it never registered while at least two other
+    seats did, and its hook has registered at the relay before. 0 turns either rule off. The room is dissolved: the cabs that
+    showed up search again at the front of the queue with the wait they had (`NO-SHOW priority ..`), the no-show unit searches
+    again from now and is matched once its cab polls (`NO-SHOW requeue ..`). A cross-server room's host tells the other homes with
+    the existing abort message plus `dead` and `noshow` fields (older servers ignore them). Custom rooms, pair rooms, 1on1 and
+    CPU rooms are not judged. Who may be matched with whom does not change: Mix still needs 4 humans, paired teams get no CPU
+    fill and stay with their team, and nothing is written to stats or leaderboards.
+  Mix Match still needs 4 humans; no CPU fill and no short-handed rooms come from any of this.
 
 ## SoftWait and full 4-human rooms (v12, 2026-11-15)
 `SoftAttributeWaitSeconds` (default 15) still keeps different Mix veteran flags / free-battle win-rate buckets apart at first, so a same-flag 4-human room can still form if more players arrive. A complete 4-human room no longer waits for SoftWait: if a same-flag 4 is not already waiting, a mixed 4 (for example a Teamplay duo + 2 solos with different veteran flags) starts immediately. SoftWait still applies to short-handed rooms (when `NoCpuPartner` is off). Tested 2026-11-15 03:13 PT: a duo + 2 solos used to wait ~14–16 s; they now match at once. 5 new tests (150 total).
@@ -649,7 +709,7 @@ Battle modes in the history: `online_matching_mode` + `shuffle_flag` → `ClassM
 the stored history row (same card, `played_at`, mode, suit). A result with `played_at` = 0 is only de-duplicated in
 memory. Saves run one at a time (a retry that arrives while the first save still runs waits, then is recognised).
 **Failure.** The battle part runs in one DB transaction; if it fails (for example a damaged card without its stats
-row), it is rolled back and only the old badge + class part is stored; the cabinet still gets Success.
+row), it is undone and only the old badge + class part is stored; the cabinet still gets Success.
 **Switch off:** `"PersistOnlineBattleResults": false` → exactly the previous behaviour. No DB schema change (no
 migration); backing up `ServerInfinite.db` before swapping builds is still recommended.
 Only battles played with this build are recorded; earlier online games cannot be recovered. Partners / foes on
@@ -1016,10 +1076,51 @@ they need a matchmaker restart.
 Operator UI: Settings → Connection filter and setup step "Connection filter" (restart needed).
 
 
+### Ping-aware pairing (2026-11-29, branch `feature/ping-aware-pairing`)
+
+The ping tiebreak only reorders rooms that are already allowed to form. **Ping-aware pairing** (off by default) can
+*hold a room back* when its estimated worst-pair latency is too high, then relax that cap the longer players wait so
+nobody waits forever. Lockstep plays at the worst connection's speed, so this prefers groupings whose worst pair is
+close, without changing Mix / Class / CPU-fill / CrossWorld rules.
+
+- **Estimate:** a measured P2P sample from a previous match (`POST /tag/room/ping`, optional reporter `pk`; if `pk` is
+  omitted the reporter is inferred when exactly one human seat is missing from the report) if it is still fresh
+  (`PingAwarePeerTtlSeconds`); otherwise A's median RTT to its matchmaker + B's + the server hop — the same fallback as
+  the ping tiebreak. A team counts as its worst member. Room score = worst known pair. Unknown latency never blocks.
+- **Cap (per player):** each search has its own cap. The floor is the greater of `StartMs` and twice that search's
+  own server RTT (so two similarly-far players may meet at once, while a low-ping player still refuses a mixed
+  room), plus `RelaxMsPerSecond × its own wait`, optionally clamped by `MaxMs` (0 = no extra ceiling). A room forms
+  only if the worst pair is at or under every member's cap. A long-waiting player therefore cannot pull a fresh one
+  into a high-ping room. Once a search reaches `MaxWaitSeconds` (default 45, 0 = never), that search no longer
+  constrains the room; they match with whoever else also tolerates (or has dropped) the cap, so nobody waits forever.
+- **Defaults unchanged:** the switch is off. Turning it on with the stock numbers is mild (an 80 ms cap that rises
+  4 ms/s, any pairing allowed after 45 s).
+- **Rules kept:** Mix is still one pool of solos + teams, a match starts only with 4 humans, no 1v1 fallback, players
+  wait in practice; Class paired teams are never matched with solos; `CrossWorldTeamRooms` stays false; a waiting pair
+  never gets a CPU fill because of this filter.
+- Works together with the ping tiebreak: rooms that pass the cap are still ranked by ping bucket, then FIFO.
+- Local RTTs are measured only while the link probes run (`ConnectionFilter.Enabled` + `Probe.Enabled`). Measured P2P
+  samples work even with probes off, once a Client has reported them (with `pk`, or inferable). Older Clients keep
+  working; they just don't seed the peer cache until they send `pk` or a complete-minus-one seat list.
+- Log: `ping-aware: held room [...] (~Xms > Y ms cap, waited Zs)` the first time a grouping is deferred.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `PingAwarePairing` | `false` | hold high-ping rooms, then relax |
+| `PingAwareStartMs` | `80` | 1–1000 in the operator panel |
+| `PingAwareRelaxMsPerSecond` | `4` | 0–100 in the operator panel |
+| `PingAwareMaxMs` | `0` | 0 = no extra ceiling; 0–2000 in the operator panel |
+| `PingAwareMaxWaitSeconds` | `45` | 0 = never drop the cap; 0–3600 in the operator panel |
+| `PingAwarePeerTtlSeconds` | `1800` | server.json only; 0 = do not reuse P2P samples |
+
+The operator panel (Settings > Connection filter) has the switch and the first four numbers; like the rest of
+`ConnectionFilter` they need a matchmaker restart.
+
+
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
 
-Clients may add an optional profile summary to `POST /tag/presence` when the player turned **Share my profile with other
-players** on (Player settings on the Client). Older Clients send neither field; older matchmakers ignore both.
+Clients add an optional profile summary to `POST /tag/presence` (the Client's old **Share my profile with other
+players** switch is retired; every profile is shared). Older Clients send neither field; older matchmakers ignore both.
 
 ```json
 { "pilotId": 1, "name": "…", "shareProfile": true,
@@ -1039,7 +1140,9 @@ players** on (Player settings on the Client). Older Clients send neither field; 
   bidi-format characters removed). Anything out of range is dropped (never clamped into a wrong id).
 - **Stored with presence**, in memory only (nothing on disk). A heartbeat without the fields keeps it; it lasts
   6 hours after the last report so a name in a just-finished match can still be opened; at most 4096 profiles.
-- **Opt-out**: `"shareProfile": false` (or a hidden player) drops it at once.
+- **Opt-out (ignored since 2026-12-08)**: every profile is shared. `"shareProfile": false` from an older Client no
+  longer drops a stored profile (a hidden flag was already ignored since 2026-12-07). A report without a profile is a
+  heartbeat and keeps it.
 - **Served**: `GET /tag/profile/{key}` (card servers only: /tag secret + rate limit) → `{ ok, home: "self"|"peer", profile }`,
   404 when not shared. `GET /players` rows, `GET /tag/room` seats and `GET /tag/friends/{pilotId}` list items carry
   `profileKey` only for players who share (same rule as this endpoint). The friends list does not store the key;
@@ -1091,11 +1194,13 @@ who have a card in (reported by their card server) or who are searching / in a m
 `GET /status` on the matchmaker returns totals only, for launchers and status pages:
 
 ```json
-{"service":"exvs2-matchmaking","version":"0.6.0-dev","online":16,"searching":14,"inMatch":2,"matches":1,
- "updatedAt":"2026-11-17T00:06:39Z","cacheSeconds":5}
+{"service":"exvs2-matchmaking","version":"0.6.0-dev","online":16,"searching":14,"searchingClassPartner":2,
+ "inMatch":2,"matches":1,"updatedAt":"2026-11-17T00:06:39Z","cacheSeconds":5}
 ```
 
-* `searching`: human cabinets in the queue now. `inMatch`: cabinets placed in a room in the last
+* `searching`: human cabinets in the queue now. `searchingClassPartner`: of those, human cabinets in the Class
+  (ranked) partner-recruit queue (world 22, in-game Find a partner in Class match). Older matchmakers omit the field.
+  `inMatch`: cabinets placed in a room in the last
   `InMatchWindowSeconds` (480) that have not searched again. `matches`: rooms with at least one of those cabinets.
   `online`: cabinets that searched, polled or were matched in the last `OnlineWindowSeconds` (600), plus the two
   above. A cabinet is counted by pcb serial + public IP, so a restart on a new node id is not counted twice.
@@ -1306,3 +1411,66 @@ still lie; it catches honest setups (a custom exe, a hook that didn't load), not
 Log lines (info): `netcode-check: node=… entry <world> refused: <code>` or `node=… search stopped: <code>`, once per cabinet and reason,
 and `netcode-check: a player's Client reported exe=… netcode=… (exe <8 characters>; was …; client …)` when a value changes and a refusal
 is involved. Cab (node) numbers and the first 8 characters of the exe hash only: no addresses, player ids or card ids.
+
+### Hook DLL and bngrw.dll count like the exe (2026-12-10) — unit tests; not deployed
+
+Clients also report two more booleans with each card's presence, next to `exeOk`: `hookOk` (the cab's `XINPUT9_1_0.dll` is on the Client's
+approved hook list) and `readerOk` (the cab's `bngrw.dll` is a supported one). They follow the same rule as `exeOk`: a card reported `false`
+for either is never queued or matched (entry answer `ERR_MATCH_CONDITION`, a searching unit is dropped on its next poll, one bad teammate
+refuses the whole team, nothing is filled with CPUs). A value that was not reported (a Client from before this change) is allowed.
+
+Config (default off): `"NetcodeCheck": { "RequireFileChecks": false }`. `true` = `hookOk` and `readerOk` must both be reported true, so
+older Clients can't queue (turn it on only after the players have updated). A reported false is refused with or without it.
+
+The `netcodeCheck` reply gains two reasons: `hook_not_approved` and `reader_not_supported` (each with one plain `message`). Order when
+several fail: `exe_not_original`, `hook_not_approved`, `reader_not_supported`, `netcode_off`, `not_reported`.
+The `netcode-check:` log line now also says `hook=` and `bngrw=` (ok / off / unknown); hashes still never leave the Client.
+Like the exe value, these come from the Client: a modified Client can still lie, so this catches honest setups, not a determined cheat.
+The Client already cuts such a cab off itself; this is the matchmaker's second check.
+
+## Player list presence: activity, custom rooms, waiting between searches (2026-12-08, branch `feat/presence-modes`) — unit tests; not deployed
+
+Display only: nothing here changes matching, the queue or the `/status` counts (Mix Match still needs 4 humans,
+CrossWorldTeamRooms stays off, paired teams never get CPU fill).
+
+- **Waiting between searches.** A cab that waits in practice drops out of the queue between two searches. GET `/players`
+  now keeps it listed as `searching` (same mode and room) with `"waiting": true` for `PlayerList.SearchHoldSeconds`
+  (default 60, 0 = off) after its last search. The hold ends at a match, when the card is out, or when the Client
+  reports `activity: "menu"` after the last search.
+- **Activity.** `POST /tag/presence` may carry `activity` (`menu`, `practice`, `offline`) and `activityAgeSeconds`.
+  Idle rows show it as `activity`. The reply's `atMenu` counts listed players at the main menu.
+- **Custom rooms.** Rows in a custom room carry `room`: a public room has `kind`, `id`, `name`, `mode`, `members`,
+  `limit`, `home`, `classMin`, `classMax`, `open`; a private room is `{"kind":"private"}` only. Room codes are never
+  listed. The reply's `inCustom` counts listed players in a room, and `publicRooms` lists today's public rooms this
+  server keeps (`PlayerList.ListPublicRooms`, default on).
+- **Join a public room by id.** `POST /tag/rooms/join-public {roomId, pilotId, name}` (signed like the other `/tag/rooms`
+  calls). Private rooms answer NotFound. A room kept by another server is forwarded to its home over the room
+  federation (`join-public` op) when the two servers are linked; otherwise NotFound with a plain message.
+- Older Clients ignore every new field; a new Client reading an older server sees none of them and shows rows as before.
+
+## Cross-server room fixes (2026-12-10, branch `fix/cross-server-rooms-20261210`): unit tests; not deployed
+
+- **Failed relayed rooms count** (`BenchCountsRelayedRooms`, default true): a failed room is a failed room even when its traffic went
+  through the relay: ROOM-FAIL, runs, the bench and the failed cross-server rematch cooldown count it on the server that hosts the room.
+  A lone local cab in a failed cross-server room is judged against the other servers' cabs (benched only when its run is the longest).
+  The cooldown also recognizes a local cab by serial + address, so a new credit (new node id) no longer clears it.
+- **No-show strikes:** a seat that never showed up (NO-SHOW) is a failed room for that cab, on its home and on the host; three in a row
+  hold it for `BenchSeconds` (15 s). Playing a room in between resets the run.
+- **Teams in cross-server rooms** are let go once every node of the team has re-entered `CrossRoomReleaseReentries` times.
+- **Pair rooms** (2 humans, online tag / Find a Partner) are no failed rooms: no ROOM-FAIL, run, bench or cooldown.
+- **Relay support** (`RelayUnsupportedRememberSeconds`, default 900, 0 = off): a seat that never registered at the room's relay while
+  every other seat did has a hook without relay support. Its room is dropped by the relay rule and it gets a strike. For that time it is
+  not put into a cross-server room or a room with a pair the relay would carry from the start; it still plays rooms where everybody
+  reaches everybody directly. It ends when the hook registers at a relay, its hook build changes or the time is up. Other servers learn
+  it through the room-abort message (extra field `norelay`, older servers ignore it).
+- **Presence reply** (`POST /tag/presence`, both return paths): optional `teamUp: { state }` (`partner_not_searching`,
+  `partner_in_team_up`, `partner_other_mode`, `paired`) while the card's unit is a team-up pair, and
+  `updateNeeded: { reason: "relay_unsupported" }`. Words only; older Clients ignore both.
+- **Team partners judged on their own seat:** a team partner never polls or fetches, so the relay rule judges it by its own registration:
+  when the leader's seat and at least one other seat registered and the partner's seat did not, the room is dropped as a no-show and only
+  the partner's seat is struck (the leader is not). The host names the seat in the room-abort message (extra field `noshowseats`, a list
+  of `ticket/seat`); an older host sends none and all humans of the ticket are struck as before. The relay rule's time is `NoShowRelaySeconds`.
+- **Paired teams are not bounced between servers** (`TeamCrossHoldSeconds`, default 30 in config, 0 = off): a team of two or more humans
+  whose room was dropped as a no-show, or whose room failed (left within `RoomFailSeconds`), is kept off other servers for that long. The
+  memory is per cab (serial + public address) on the team's home server. It stops exporting, hosting and reserving the team in cross-server
+  rooms only. The team still matches on its own server at once and keeps searching, so nobody waits longer. Log line: `TEAM-HOLD`.

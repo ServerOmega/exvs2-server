@@ -263,14 +263,68 @@ public class OnlineMatchingConfigurations
     /// Taipei ended 33-45 s after the match. Also the cut-off for the ROOM-FAIL line. 0 = off.</summary>
     public double RoomFailSeconds { get; set; } = 60;
     /// <summary>[2026-12-07 repeat-failure bench] Seconds a cab that keeps breaking rooms is held out of matching (it stays in
-    /// waiting practice, no error in the game, no CPU fill; a paired team waits with it). 0 = off.</summary>
-    public double BenchSeconds { get; set; } = 600;
+    /// waiting practice, no error in the game, no CPU fill; a paired team waits with it). 0 = off. Default 15 (user choice,
+    /// 2026-12-09; it was 600): players want to be in and out of matches fast, and with the relay catching most connection
+    /// failures the hold should rarely apply. The hold starts when the failed room is judged (the cabs' re-entry), so the other
+    /// players get those 15 s to be matched with each other. When it ends the cab's run is reset, so a still-broken cab needs
+    /// <see cref="BenchStrikes"/> new failed rooms before it is held again. [2026-12-11] A cab benched again is held longer each
+    /// time (see <see cref="BenchMaxSeconds"/>).</summary>
+    public double BenchSeconds { get; set; } = 15;
+    /// <summary>[2026-12-11 bench steps] Longest hold for a cab that is benched again and again: the 1st bench is
+    /// <see cref="BenchSeconds"/>, the 2nd twice that, the 3rd and later four times that, never more than this (15 s, 30 s, 60 s,
+    /// 60 s ... with the defaults). The steps start over when the cab plays a room through or after <see cref="BenchWindowSeconds"/>
+    /// without a failed room. Set it to <see cref="BenchSeconds"/> for the same hold every time. Taipei, Dec 11: one cab was
+    /// benched 24 times for 15 s and was in 76 failed rooms in about 3 hours.</summary>
+    public double BenchMaxSeconds { get; set; } = 60;
     /// <summary>[2026-12-07 repeat-failure bench] Failed rooms in a row (see <see cref="RoomFailSeconds"/>) before a cab can be
     /// benched. Only the cab that is clearly the common factor is benched: the other members of a broken room are not.</summary>
     public int BenchStrikes { get; set; } = 3;
     /// <summary>[2026-12-07 repeat-failure bench] A cab's run of failed rooms is forgotten when its last failure is older than
     /// this many seconds. A room it plays through (longer than <see cref="RoomFailSeconds"/>) also ends its run.</summary>
     public double BenchWindowSeconds { get; set; } = 1800;
+    /// <summary>[2026-12-08 remote bench] Also hold another server's cab out of cross-server offers made here when it is clearly
+    /// the common factor of failed cross-server rooms hosted here (same strikes and hold time as the bench; its own server
+    /// keeps it searching). Needs <see cref="BenchSeconds"/> &gt; 0.</summary>
+    public bool BenchRemoteCabs { get; set; } = true;
+    /// <summary>[2026-12-08 dead-room release] A cross-server room is let go (its cabs search normally) once every local cab has
+    /// searched again this many times while it was still loading, instead of being kept for the whole ~30 s. Taipei, Dec 8:
+    /// rooms whose cabs searched again 1-2 times usually still played and every room with 4 failed; of the rooms with 3, 1
+    /// played and 3 failed. The user chose 3 on Dec 8. 0 = off.</summary>
+    public int CrossRoomReleaseReentries { get; set; } = 3;
+    /// <summary>[2026-12-10 cross-server rooms] Count a failed room for the repeat-failure bench, the remote bench and the failed
+    /// cross-server rematch cooldown even when its traffic went through the relay (the blame rules are unchanged: only the clear
+    /// common factor of several failed rooms is held). Off = the Dec 9 behavior, where a relayed seat's quick re-entry was not
+    /// counted at all; with the relay on for every room that turned the bench and the cooldown off on servers that host
+    /// cross-server rooms.</summary>
+    public bool BenchCountsRelayedRooms { get; set; } = true;
+    /// <summary>[2026-12-09 fast room fail] A solo cab that fetched a loading local 4-human room and then searches again is not
+    /// handed that room again: the room is let go and the cab searches normally. Team re-entries keep the room.</summary>
+    public bool ReleaseRoomOnReentry { get; set; } = true;
+    /// <summary>[2026-12-09 fast room fail] Act on the hooks' "can't hear this seat" reports sent through the relay before the
+    /// battle: the room is dropped at once. Needs the relay on.</summary>
+    public bool DeadSeatReports { get; set; } = true;
+    /// <summary>[2026-12-09 fast room fail] Different cabs of one room that must report the same seat before that cab is benched
+    /// for <see cref="BenchSeconds"/>. 0 = reports never bench (the room is still dropped).</summary>
+    public int DeadSeatBenchReporters { get; set; } = 2;
+    /// <summary>[2026-12-10 no-show seat] A 4-human room whose seat was never fetched (a local cab that has not polled for its room;
+    /// a team is fetched by its leader) this many seconds after the room was made is dropped while the other seats have it: the cabs
+    /// that showed up search again first, with the wait they had, instead of waiting out the game's ~35 s connect timeout. The
+    /// no-show cab searches again behind them and is matched once it polls. Cabs poll every ~3 s. Taipei, Dec 10: a cab still
+    /// signing in to its card was committed to a room; the other three gave up after 34-48 s. 0 = off.</summary>
+    public double NoShowSeatSeconds { get; set; } = 8;
+    /// <summary>[2026-12-10 no-show seat] Same for a seat that cannot be seen polling (a team partner, another server's cab): it is
+    /// judged by this server's relay, after this many seconds, only when its hook has used the relay before and at least two other
+    /// seats of the room have registered. A hook that never used the relay is never judged this way. 0 = off.</summary>
+    public double NoShowRelaySeconds { get; set; } = 20;
+    /// <summary>[2026-12-10 relay support] A seat that never registered at the relay while every other seat of its room did has a hook
+    /// without relay support: its room is dropped by the relay rule (above, even though that hook never used the relay), it gets a
+    /// strike, it is kept out of cross-server rooms and rooms with a relay-first pair for this many seconds, and its Client is told
+    /// (presence reply <c>updateNeeded</c>). It ends when the hook registers at a relay or its hook build changes. 0 = off.</summary>
+    public double RelayUnsupportedRememberSeconds { get; set; } = 900;
+    /// <summary>[2026-12-10 team hold] A paired team whose room did not start (its seat never showed up, or the room failed) is not sent
+    /// to other servers for this many seconds. It still matches on its own server at once and keeps searching: no CPU fill, no long wait.
+    /// The memory is per cab (serial + public address). 0 = off.</summary>
+    public double TeamCrossHoldSeconds { get; set; } = 30;
     /// <summary>[2026-12-07] Log one ROOM-FAIL line per failed room with each local cab's game port, the STUN-observed port and
     /// the Client's router port mapping (state words and port numbers only; no IPs). Logging only.</summary>
     public bool LogRoomFailNet { get; set; } = true;

@@ -29,12 +29,18 @@ public class CurrentRoomController : ControllerBase
             return BadRequest();
         var room = _mm.CurrentRoomOf(id, Now());
         Response.Headers.CacheControl = "no-store";
-        return room is null ? Ok(new { inRoom = false }) : Ok(new { inRoom = true, room });
+        // [2026-12-11 room issues] the room view is gone (the cab searched again) but the matchmaker still remembers who was missing and why
+        if (room is null) return _mm.LastRoomIssuesOf(id) is { } last ? Ok(new { inRoom = false, lastRoom = last }) : Ok(new { inRoom = false });
+        // [2026-12-09 relay fallback] the asking card's own relay grant rides along (no extra request); older Clients ignore it
+        var relay = _mm.RelayGrantFor(id, Now());
+        return relay is null ? Ok(new { inRoom = true, room })
+            : Ok(new { inRoom = true, room, relay = new { roomId = relay.RoomId, sk = relay.Sk, grant = relay.Grant } });
     }
 
     /// <summary>
     /// [2026-11-21 live ping] POST /tag/room/ping: a Client reports P2P RTTs for seats in a room, keyed by the
-    /// per-room serial hash (never the raw serial). Same X-Tag-Secret as GET. Unknown rooms or keys are ignored.
+    /// per-room serial hash (never the raw serial). Optional <c>pk</c> is the reporter's per-room pilot key so the
+    /// samples can be reused for later ping-aware pairing. Same X-Tag-Secret as GET. Unknown rooms or keys are ignored.
     /// </summary>
     [HttpPost("ping")]
     public IActionResult Ping([FromBody] RoomPingBody? body)
@@ -47,9 +53,9 @@ public class CurrentRoomController : ControllerBase
             seats.Add((s.Sk, s.RttMs, s.MaxRttMs));
         }
         // [2026-12-06 room data] "self": the reporting Client's own cabs' live delay / stalls (older Clients send none)
-        var self = (body.Self ?? new List<JsonObject>()).Take(8).ToList();
+        var self = (body.Self ?? new List<JsonObject>()).Take(16).ToList();
         if (seats.Count == 0 && self.Count == 0) return BadRequest();
-        if (seats.Count > 0) _mm.NoteRoomPings(body.RoomId, seats, Now());
+        if (seats.Count > 0) _mm.NoteRoomPings(body.RoomId, seats, Now(), body.Pk);
         if (self.Count > 0) _mm.NoteRoomLive(body.RoomId, self, Now());
         Response.Headers.CacheControl = "no-store";
         return Ok(new { ok = true, n = seats.Count });
@@ -125,6 +131,9 @@ public sealed class RoomDropBody
 public sealed class RoomPingBody
 {
     public uint RoomId { get; set; }
+    /// <summary>[2026-11-29] Optional reporter per-room pilot key. Older Clients omit it; the matchmaker then infers
+    /// the reporter when exactly one human seat is missing from <see cref="Seats"/>.</summary>
+    public string? Pk { get; set; }
     public List<RoomPingSeat>? Seats { get; set; }
     /// <summary>[2026-12-06 room data] The reporting Client's own cabs: sk, delay, startDelay, stallEvents, stallFrames.</summary>
     public List<JsonObject>? Self { get; set; }

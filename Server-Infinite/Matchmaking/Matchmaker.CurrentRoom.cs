@@ -54,6 +54,16 @@ public sealed record CurrentSeatView(
     [JsonPropertyName("firstDrop"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FirstDrop { get; init; }
 
+    /// <summary>[relay indicator] This seat's game data goes through the server relay right now (only sent when true, and
+    /// only by the server that carries the room's relay; absent = direct or unknown). Older Clients ignore it.</summary>
+    [JsonPropertyName("relayed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Relayed { get; init; }
+
+    /// <summary>[relay indicator] The seat's slot in the room's relay session, 0-based (the hook's relay state names seats
+    /// as slot + 1). Lets a Client match its own cab's relay state to seats. Absent when the room has no relay here.</summary>
+    [JsonPropertyName("relaySlot"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RelaySlot { get; init; }
+
     /// <summary>[2026-12-06 room data] The post-match report this player's own Client shared (whitelisted; left out when
     /// none). Lets every other Client of the room show the player's full battle and network numbers.</summary>
     [JsonPropertyName("shared"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -62,6 +72,15 @@ public sealed record CurrentSeatView(
     /// <summary>[2026-12-06 room data] This cab's own live input delay and stalls, from its Client (left out when none).</summary>
     [JsonPropertyName("live"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public System.Text.Json.Nodes.JsonObject? Live { get; init; }
+
+    /// <summary>[2026-12-11 room issues] Why this seat had trouble: noshow_fetch | noshow_relay | no_relay_support | dead, and (own seat only)
+    /// port_closed | port_remapped. Left out when none; older Clients ignore it.</summary>
+    [JsonPropertyName("issues"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Issues { get; init; }
+
+    /// <summary>[2026-12-11 room issues] With "dead": "silent" (heard, then stopped) or "unreachable" (nothing came through).</summary>
+    [JsonPropertyName("deadKind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DeadKind { get; init; }
 }
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
@@ -76,7 +95,9 @@ public sealed record CurrentRoomView(
     [property: JsonPropertyName("seats")] IReadOnlyList<CurrentSeatView> Seats,
     // [2026-11-22 batch] "drop" once someone dropped out (the match is over for everyone), and how long ago (s)
     [property: JsonPropertyName("ended"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Ended = null,
-    [property: JsonPropertyName("endedAgoSeconds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? EndedAgoSeconds = null);
+    [property: JsonPropertyName("endedAgoSeconds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? EndedAgoSeconds = null,
+    // [2026-12-10 room outcome] why the room ended: "played" | "failed" | "noshow" | "drop" (absent = not known / still on). "ended" stays as before.
+    [property: JsonPropertyName("endReason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EndReason = null);
 
 public sealed partial class Matchmaker
 {
@@ -186,7 +207,7 @@ public sealed partial class Matchmaker
             if (seat is null) continue;
             seat.Home = u.Remote.Home; seat.Foreign = true;
             var am = u.Players[i].BanapassportAmId;
-            if (am != 0) seat.PilotKey = SeatPilotKey(room.RoomId, am);
+            if (am != 0) { seat.AmId = am; seat.PilotKey = SeatPilotKey(room.RoomId, am); }
             seat.Pub = i < u.Remote.Pubs.Length ? u.Remote.Pubs[i] : null;
             seat.Conn = i < u.Remote.Conns.Length ? u.Remote.Conns[i] : PlayerConn.Default;
         }
@@ -259,6 +280,9 @@ public sealed partial class Matchmaker
     /// <summary>Call under _gate: the pilots of this unit are searching again, so their last room is over.</summary>
     private void CurEndForSearch(Unit t)
     {
+        if (_lastRoomByAm.Count > 8192) _lastRoomByAm.Clear();   // [2026-12-10 room outcome] bounded memory
+        foreach (var am in t.AmIds)
+            if (_curByAm.TryGetValue(am, out var was)) _lastRoomByAm[am] = was;   // [2026-12-10 room outcome] its reason may come later
         foreach (var am in t.AmIds)
             if (_curByAm.Remove(am, out var room) && _curRooms.TryGetValue(room, out var cr) &&
                 !_curByAm.Values.Contains(room)) _curRooms.Remove(cr.RoomId);
@@ -268,7 +292,7 @@ public sealed partial class Matchmaker
     private void CurForget(uint roomId)
     {
         _curRooms.Remove(roomId);
-        foreach (var k in _curByAm.Where(kv => kv.Value == roomId).Select(kv => kv.Key).ToList()) _curByAm.Remove(k);
+        foreach (var k in _curByAm.Where(kv => kv.Value == roomId).Select(kv => kv.Key).ToList()) { _lastRoomByAm[k] = roomId; _curByAm.Remove(k); }
     }
 
     /// <summary>Call under _gate (Sweep).</summary>
@@ -298,6 +322,7 @@ public sealed partial class Matchmaker
             if (PartnerRoomView(pilotId, cr?.At, now) is { } pv) return pv;
             if (cr is null) return null;
             var seats = new List<CurrentSeatView>();
+            var relayReports = RelayReports(cr.RoomId, now);   // [2026-12-09 relay indicator]
             foreach (var s in cr.Seats.OrderBy(s => s.Group).ThenBy(s => cr.Seats.IndexOf(s)))
             {
                 if (!s.Human) { seats.Add(new CurrentSeatView(s.Group, false, true, "cpu", null, null, false, null, 0, "unknown", "unknown", 0, 0, 0, null, null)); continue; }
@@ -315,6 +340,9 @@ public sealed partial class Matchmaker
                 if (SharedLiveOf(cr.RoomId, sk, now, ping: true) is { } rp && I(rp["rttMs"], 0, 5000) is int rms && (gamePing is null || rms > gamePing))
                 { gamePing = rms; gameMax = I(rp["maxRttMs"], 0, 5000); }
                 int? serverRtt = hidden ? null : (conn.RttMs is double rr && rr is >= 0 and <= 5000 ? (int)Math.Round(rr) : null);
+                var (relaySlot, relayed) = RelaySeatInfo(cr.RoomId, s.NodeId, now);
+                relayed |= RelayReported(relayReports, sk, relaySlot);
+                var (issues, deadKind) = IssueWordsForSeat(cr, s, pilotId);   // [2026-12-11 room issues]
                 seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
                     hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
                     hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Shown),
@@ -323,14 +351,16 @@ public sealed partial class Matchmaker
                     hidden || PresenceFlair.ClassId(pub?.ClassId ?? 0) == 0 ? 0 : PresenceFlair.Grade(pub?.Grade ?? 0),
                     s.PilotKey, sk, gamePing, gameMax, gamePing is null ? null : "game", serverRtt, s.Dropped)
                 {
+                    Relayed = relayed, RelaySlot = relaySlot,
                     ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == cr.FirstDropPk,
                     Shared = SharedReportOf(cr.RoomId, s.PilotKey), Live = SharedLiveOf(cr.RoomId, sk, now),
+                    Issues = issues, DeadKind = deadKind,
                 });
             }
             string? hostName = null;
             if (cr.Host is { } host) try { hostName = ServerName?.Invoke(host == "self" ? FedSelfId : host); } catch (Exception) { }
             return new CurrentRoomView(cr.RoomId, cr.WorldName, cr.World, Math.Round(Math.Max(0, now - cr.At), 1), cr.Cross, hostName, seats,
-                cr.EndReason, cr.EndReason is null ? null : Math.Round(Math.Max(0, now - cr.EndedAt), 1));
+                cr.EndReason, cr.EndReason is null ? null : Math.Round(Math.Max(0, now - cr.EndedAt), 1), EndReasonOf(cr.RoomId, cr.EndReason));
         }
     }
 
@@ -338,17 +368,19 @@ public sealed partial class Matchmaker
     /// [2026-11-21 live ping] A Client is reporting P2P RTTs for seats in this room, keyed by the per-room serial
     /// hash (never the raw serial). Unknown keys are ignored. Values last <see cref="LivePingTtl"/> seconds.
     /// </summary>
-    public void NoteRoomPings(uint roomId, IReadOnlyList<(string Sk, int RttMs, int? MaxMs)> seats, double now)
+    public void NoteRoomPings(uint roomId, IReadOnlyList<(string Sk, int RttMs, int? MaxMs)> seats, double now, string? reporterPk = null)
     {
         if (roomId == 0 || seats.Count == 0) return;
         lock (_gate)
         {
             if (!_curRooms.TryGetValue(roomId, out var cr)) return;
+            var reported = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (sk, rtt, max) in seats)
             {
                 if (sk is not { Length: 16 } || !sk.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) continue;
                 var ms = Math.Clamp(rtt, 0, 5000);
                 var mx = max is int m ? Math.Clamp(m, 0, 5000) : (int?)null;
+                reported.Add(sk);
                 foreach (var s in cr.Seats)
                 {
                     if (s.Serial.Length == 0 || SeatSerialKey(cr.RoomId, s.Serial) != sk) continue;
@@ -361,6 +393,27 @@ public sealed partial class Matchmaker
                     var e = new System.Text.Json.Nodes.JsonObject { ["sk"] = sk, ["kind"] = "ping", ["rttMs"] = ms };
                     if (mx is int m2) e["maxRttMs"] = m2;
                     sr.Live[sk + "|p"] = (e, now); sr.LiveDirty = true; sr.At = now;
+                }
+            }
+            // Remember measured P2P samples for later ping-aware pairing (hashed keys, never raw ids).
+            CurSeat? reporter = null;
+            if (reporterPk is { Length: 16 })
+                reporter = cr.Seats.FirstOrDefault(s => s.PilotKey == reporterPk);
+            if (reporter is null)
+            {
+                var missing = cr.Seats.Where(s => s.Human && s.Serial.Length > 0 &&
+                    !reported.Contains(SeatSerialKey(cr.RoomId, s.Serial))).ToList();
+                if (missing.Count == 1) reporter = missing[0];
+            }
+            if (reporter is { AmId: not 0 })
+            {
+                var ra = PeerRttKey(reporter.AmId);
+                foreach (var (sk, rtt, _) in seats)
+                {
+                    if (sk is not { Length: 16 }) continue;
+                    var target = cr.Seats.FirstOrDefault(s => s.Serial.Length > 0 && SeatSerialKey(cr.RoomId, s.Serial) == sk);
+                    if (target is { AmId: not 0 } && target.AmId != reporter.AmId)
+                        RememberPeerRtt(ra, PeerRttKey(target.AmId), rtt, now);
                 }
             }
         }

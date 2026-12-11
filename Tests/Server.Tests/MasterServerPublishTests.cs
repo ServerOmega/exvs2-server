@@ -98,6 +98,27 @@ public sealed class MasterPublisherTests : IDisposable
     }
 
     [Fact]
+    public async Task Heartbeat_lists_the_peers_this_server_cross_matches_with_ids_only()
+    {
+        Configure();
+        var p = Pub();
+        p.FedLinksSource = () => new[] { "srv1-aaaa", "srv1-bbbb" };
+        await p.RunOnce(default);
+        var hb = JsonSerializer.Deserialize<HeartbeatRequest>(Assert.Single(_master.Calls).Body)!;
+        Assert.Equal(new[] { "srv1-aaaa", "srv1-bbbb" }, hb.FedLinks);
+    }
+
+    [Fact]
+    public async Task Federation_off_sends_an_empty_link_list_so_the_list_says_own_players_only()
+    {
+        Configure();
+        var p = Pub();
+        await p.RunOnce(default);
+        var body = Assert.Single(_master.Calls).Body;
+        Assert.Contains("\"fedLinks\":[]", body.Replace(" ", ""));
+    }
+
+    [Fact]
     public async Task Heartbeat_is_signed_and_carries_totals_only()
     {
         Configure();
