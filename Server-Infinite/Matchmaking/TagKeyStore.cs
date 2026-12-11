@@ -567,6 +567,18 @@ public sealed class TagKeyStore
         }
     }
 
+    /// <summary>The card and the time this pilot was bound to it, or null.</summary>
+    public (string PassId, DateTime BoundUtc)? BindingRecordOf(uint pilotId)
+    {
+        if (pilotId == 0) return null;
+        lock (_gate)
+        {
+            MaybeReload();
+            return _s.PilotBindings.TryGetValue(pilotId.ToString(System.Globalization.CultureInfo.InvariantCulture), out var b)
+                ? (b.PassId, b.BoundUtc) : null;
+        }
+    }
+
     public int BindingCount { get { lock (_gate) { MaybeReload(); return _s.PilotBindings.Count; } } }
 
     /// <summary>Bind a pilot to the card that proved it (first proof wins; the caller checked the old rules first).

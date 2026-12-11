@@ -745,6 +745,12 @@ namespace ServerInfinite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("FriendIdIssuedServerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("FriendIdIssuedUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<uint>("Gp")
                         .HasColumnType("INTEGER");
 
