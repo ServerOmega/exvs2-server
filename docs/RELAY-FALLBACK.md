@@ -88,3 +88,54 @@ reaches through the relay>] }`. An empty list clears the report at once; otherwi
 
 A short room whose cab's traffic went through the relay says nothing about that cab's own connection, so the bench
 does not count it (`Matchmaker.RelayedInRoom`, defaulting to the relay's own record).
+
+## Limiter diagnostics
+
+With `Relay.LogSessions`, a throttled warning now identifies the **sampled datagram's** reason:
+`PACKETS_ONLY`, `BYTES_ONLY`, or `BOTH`. It includes the pre-debit `packetsLeft`, `bytesLeft`,
+`datagramBytes`, and the actual `pps` / `bps` of that bucket. Warnings retain the existing maximum of
+one per sending seat per 10 seconds. `dropped=` is that seat's throttle count since its previous warning,
+not the count for the sampled reason or direction; use the counters below for exact attribution.
+
+```text
+RELAY throttled room=42 seat=0 to=1 dropped=1 reason=BYTES_ONLY packetsLeft=275 bytesLeft=0 datagramBytes=124 pps=300 bps=98304
+RELAY checkpoint room=42 reason=drop final=false cumulative=true
+RELAY totals room=42 phase=checkpoint cumulative=true ...
+RELAY counters room=42 phase=checkpoint cumulative=true seat=0 budget=data to=1 ...
+```
+
+`RELAY totals` always preserves aggregate counts and bytes, including healthy rooms. Detailed
+`RELAY counters` rows are emitted only for buckets with drops, separately for each sending seat's
+**data destination** and its **control** bucket. `packetsOnly`, `bytesOnly`, and `both` are mutually exclusive rejection counts. Unlike the
+legacy per-seat `throttled` total, data and control reasons cannot be confused. `authenticated` and
+`authenticatedBytes` count MAC-verified input, including replays; `admitted` / `admittedBytes` count
+fresh input that passed both token tests, before destination/type validation. `dropped` / `droppedBytes`
+include throttles, replays (`replay`) and subsequent destination/type rejections (`other`).
+Malformed/unknown-session/bad-MAC input is not attributed to an authenticated seat.
+DATA with an out-of-range destination retains the existing control-budget classification.
+
+All byte counters count **whole relay datagrams, including their 16-byte header and 8-byte MAC**,
+not just game payload and not IP/UDP overhead. `forwarded` / `forwardedBytes` count game DATA queued
+to the peer. `queuedEgress` / `queuedEgressBytes` also include generated control replies; a punch
+request can queue two replies. An admitted control message that intentionally has no reply is not a
+drop. Neither queued output nor a registration/route flag proves UDP delivery or a played battle.
+These are not Azure billing meters.
+
+The first known matchmaker observation emits a non-final **checkpoint** with its actual cause:
+`drop`, `dead`, `ended`, `failed`, `noshow`, or `played`. A partial/single-seat `drop` is only an
+observation, not a whole-room end. A stronger later cause emits another checkpoint, in that order
+(the outcome ordering matches the existing failed/noshow/played ranking); repeated or weaker
+observations do not. This bounds checkpoints to at most six per session without adding settings.
+Checkpoints apply only to relays hosted here, even when room-end text logging is off.
+They neither expire the session nor change
+forwarding: late/fallback traffic remains possible. Natural expiry or capacity eviction still emits
+the final `RELAY end` and `phase=final` counters. Both phases are **cumulative from session creation**,
+not additive windows: do not sum checkpoints and final totals. The first outcome may later be refined;
+the checkpoint is an observation, not a success/fault verdict. Without a known room end, only the
+existing expiry/eviction summary is available; expiry cleanup still runs on relay traffic/sweep,
+not on a newly introduced timer.
+
+Old logs that printed both configured limits with one shared throttle counter cannot retroactively
+identify which limit fired. The new sampled token balances and per-bucket reason/byte counters make
+future burst diagnosis possible without payload capture, addresses, identities or per-packet logs.
+Packet and byte budgets, authentication, replay handling and control limits are unchanged.
