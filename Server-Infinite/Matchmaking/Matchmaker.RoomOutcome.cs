@@ -19,6 +19,7 @@ public sealed partial class Matchmaker
         if (roomId == 0) return;
         if (_roomOutcome.TryGetValue(roomId, out var had) && OutcomeRank(had.Reason) >= OutcomeRank(reason)) return;
         _roomOutcome[roomId] = (reason, now);
+        Relay?.Checkpoint(roomId, reason);
         if (_curRooms.TryGetValue(roomId, out var cr))
             foreach (var s in cr.Seats) if (s.Human && !s.Foreign && s.AmId != 0) _lastRoomByAm[s.AmId] = roomId;
         if (_roomOutcome.Count > RoomOutcomeMax)

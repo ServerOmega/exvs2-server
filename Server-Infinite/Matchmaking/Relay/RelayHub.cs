@@ -70,7 +70,14 @@ public sealed class RelayHub
         _unix = unixNow ?? (() => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     }
 
-    private sealed class Bucket { public double At, Packets, Bytes; }
+    private sealed class Bucket
+    {
+        public double At, Packets, Bytes;
+        public long Authenticated, AuthenticatedBytes, Admitted, AdmittedBytes;
+        public long Forwarded, ForwardedBytes, QueuedEgress, QueuedEgressBytes;
+        public long Dropped, DroppedBytes, Replay, Other;
+        public long PacketsOnly, BytesOnly, Both;
+    }
 
     private sealed class Leg
     {
@@ -112,6 +119,7 @@ public sealed class RelayHub
         /// <summary>[IPv6 direct] seats that ever sent a candidate, and pairs that got a V6_GO.</summary>
         public uint V6Seats;
         public HashSet<(int A, int B)> V6Pairs = new();
+        public int CheckpointRank;
         /// <summary>[fast room fail] dead seat -> mask of the seats that reported it.</summary>
         public uint[] DeadBy = new uint[RelayWire.MaxSlots];
     }
@@ -382,8 +390,59 @@ public sealed class RelayHub
             var drops = r.Legs.Select((l, i) => (l, i)).Where(x => x.l.Drops > 0).Select(x => $"{x.i}:{x.l.Drops}");
             var thr = r.Legs.Sum(l => l.Throttled);
             Log($"RELAY end room={r.RoomId} seats={r.Members.Length} registered={reg} relayed pairs={r.RelayedPairs.Count} forwarded={fwd} punches={r.Punches} v6seats={System.Numerics.BitOperations.PopCount(r.V6Seats)} v6pairs={r.V6Pairs.Count} dropped={r.Legs.Sum(l => l.Drops)} throttled={thr}" +
-                (r.Legs.Any(l => l.Drops > 0) ? $" dropped-by-seat={string.Join(',', drops)}" : ""));
+                (r.Legs.Any(l => l.Drops > 0) ? $" dropped-by-seat={string.Join(',', drops)}" : "") +
+                " final=true cumulative=true");
+            LogCounters(r, final: true);
         }
+    }
+
+    /// <summary>A cumulative observation on a new, stronger cause; never expires or changes the session.</summary>
+    internal void Checkpoint(uint roomId, string cause)
+    {
+        if (Log is null) return;
+        var rank = cause switch { "drop" => 1, "dead" => 2, "ended" => 3, "failed" => 4, "noshow" => 5, "played" => 6, _ => 0 };
+        if (rank == 0) throw new ArgumentOutOfRangeException(nameof(cause));
+        lock (_gate)
+        {
+            if (!_rooms.TryGetValue(roomId, out var r) || !r.Hosted || rank <= r.CheckpointRank) return;
+            r.CheckpointRank = rank;
+            Log($"RELAY checkpoint room={roomId} reason={cause} final=false cumulative=true");
+            LogCounters(r, final: false);
+        }
+    }
+
+    private void LogCounters(Room r, bool final)
+    {
+        var buckets = r.Legs.SelectMany(l => l.Budget).ToArray();
+        Log?.Invoke($"RELAY totals room={r.RoomId} phase={(final ? "final" : "checkpoint")} cumulative=true" +
+            $" authenticated={buckets.Sum(b => b.Authenticated)} authenticatedBytes={buckets.Sum(b => b.AuthenticatedBytes)}" +
+            $" admitted={buckets.Sum(b => b.Admitted)} admittedBytes={buckets.Sum(b => b.AdmittedBytes)}" +
+            $" forwarded={buckets.Sum(b => b.Forwarded)} forwardedBytes={buckets.Sum(b => b.ForwardedBytes)}" +
+            $" queuedEgress={buckets.Sum(b => b.QueuedEgress)} queuedEgressBytes={buckets.Sum(b => b.QueuedEgressBytes)}" +
+            $" dropped={buckets.Sum(b => b.Dropped)} droppedBytes={buckets.Sum(b => b.DroppedBytes)}" +
+            $" replay={buckets.Sum(b => b.Replay)} other={buckets.Sum(b => b.Other)}" +
+            $" packetsOnly={buckets.Sum(b => b.PacketsOnly)} bytesOnly={buckets.Sum(b => b.BytesOnly)} both={buckets.Sum(b => b.Both)}");
+        for (var seat = 0; seat < r.Legs.Length; seat++)
+            for (var dst = 0; dst < r.Legs[seat].Budget.Length; dst++)
+            {
+                var b = r.Legs[seat].Budget[dst];
+                if (b.Dropped == 0) continue;
+                Log?.Invoke($"RELAY counters room={r.RoomId} phase={(final ? "final" : "checkpoint")} cumulative=true seat={seat} " +
+                    (dst == RelayWire.MaxSlots ? "budget=control" : $"budget=data to={dst}") +
+                    $" authenticated={b.Authenticated} authenticatedBytes={b.AuthenticatedBytes} admitted={b.Admitted} admittedBytes={b.AdmittedBytes}" +
+                    $" forwarded={b.Forwarded} forwardedBytes={b.ForwardedBytes} queuedEgress={b.QueuedEgress} queuedEgressBytes={b.QueuedEgressBytes}" +
+                    $" dropped={b.Dropped} droppedBytes={b.DroppedBytes} replay={b.Replay} other={b.Other}" +
+                    $" packetsOnly={b.PacketsOnly} bytesOnly={b.BytesOnly} both={b.Both}");
+            }
+    }
+
+    private static Bucket Traffic(Leg leg, int type, int dst) =>
+        leg.Budget[type == RelayWire.Data && dst < RelayWire.MaxSlots ? dst : RelayWire.MaxSlots];
+
+    private static void CountDrop(Bucket b, int bytes)
+    {
+        b.Dropped++;
+        b.DroppedBytes += bytes;
     }
 
     // ---------------- datagrams ----------------
@@ -403,7 +462,15 @@ public sealed class RelayHub
             { Dropped++; return outQ; }
             if (!RelayWire.Verify(d, kSrc)) { BadMac++; return outQ; }
             var leg = r.Legs[h.Src];
-            if (!Fresh(leg, h.Seq)) { Dropped++; leg.Drops++; return outQ; }
+            var traffic = Traffic(leg, h.Type, h.Dst);
+            traffic.Authenticated++;
+            traffic.AuthenticatedBytes += d.Length;
+            if (!Fresh(leg, h.Seq))
+            {
+                Dropped++; leg.Drops++;
+                traffic.Replay++; CountDrop(traffic, d.Length);
+                return outQ;
+            }
             if (!Admit(r, leg, h.Src, h.Type, h.Dst, d.Length, now)) { Dropped++; return outQ; }
             leg.LastRx = now;
             switch (h.Type)
@@ -427,7 +494,12 @@ public sealed class RelayHub
                 case RelayWire.PunchReq:
                     leg.Ep = from;
                     if (!PunchEnabled || h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kPeer || r.Legs[h.Dst] is not { Ep: not null } pl ||
-                        !leg.CanPunch || !pl.CanPunch) { Dropped++; leg.Drops++; break; }
+                        !leg.CanPunch || !pl.CanPunch)
+                    {
+                        Dropped++; leg.Drops++;
+                        traffic.Other++; CountDrop(traffic, d.Length);
+                        break;
+                    }
                     var pair = (Math.Min(h.Src, h.Dst), Math.Max(h.Src, h.Dst));
                     if (r.PunchTries.TryGetValue(pair, out var tr) && (tr.Count >= MaxPunchesPerPair || now - tr.At < PunchEverySeconds)) break;   // one go answers both cabs' requests
                     r.PunchTries[pair] = (now, tr.Count + 1);
@@ -438,7 +510,12 @@ public sealed class RelayHub
                     outQ.Add((Go(r, h.Dst, h.Src, goId, kPair, kPeer), pl.Ep));
                     break;
                 case RelayWire.Data:
-                    if (h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kDst || r.Legs[h.Dst].Ep is not { } to) { Dropped++; leg.Drops++; break; }
+                    if (h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kDst || r.Legs[h.Dst].Ep is not { } to)
+                    {
+                        Dropped++; leg.Drops++;
+                        traffic.Other++; CountDrop(traffic, d.Length);
+                        break;
+                    }
                     leg.Ep = from;
                     r.Registered |= 1u << h.Src;
                     NoteRegistered(r, h.Src);
@@ -449,9 +526,16 @@ public sealed class RelayHub
                     r.RelayedAt[(h.Src, h.Dst)] = now;
                     leg.Fwd++;
                     Forwarded++;
+                    traffic.Forwarded++;
+                    traffic.ForwardedBytes += fwd.Length;
                     break;
                 case RelayWire.Dead:
-                    if (h.PayloadLength < RelayWire.DeadLength) { Dropped++; break; }
+                    if (h.PayloadLength < RelayWire.DeadLength)
+                    {
+                        Dropped++;
+                        traffic.Other++; CountDrop(traffic, d.Length);
+                        break;
+                    }
                     leg.Ep = from;
                     uint seats = 0;
                     foreach (var m in r.Members) seats |= 1u << m.Slot;
@@ -477,8 +561,11 @@ public sealed class RelayHub
                     break;
                 default:
                     Dropped++; leg.Drops++;
+                    traffic.Other++; CountDrop(traffic, d.Length);
                     break;
             }
+            traffic.QueuedEgress += outQ.Count;
+            foreach (var packet in outQ) traffic.QueuedEgressBytes += packet.Item1.Length;
         }
         if (dead != null && DeadSeats is { } cb)
             try { cb(dead); } catch (Exception) { }
@@ -592,7 +679,16 @@ public sealed class RelayHub
             if (!_bySession.TryGetValue(h.Session, out var r) || !r.Hosted || now > r.Expires || r.Keys[h.Src] is not { } k) { Dropped++; return false; }
             if (!RelayWire.Verify(d, k)) { BadMac++; return false; }
             var leg = r.Legs[h.Src];
-            if (!Fresh(leg, h.Seq) || !Admit(r, leg, h.Src, h.Type, h.Dst, d.Length, now)) { Dropped++; return false; }
+            var traffic = Traffic(leg, h.Type, h.Dst);
+            traffic.Authenticated++;
+            traffic.AuthenticatedBytes += d.Length;
+            if (!Fresh(leg, h.Seq))
+            {
+                Dropped++;
+                traffic.Replay++; CountDrop(traffic, d.Length);
+                return false;
+            }
+            if (!Admit(r, leg, h.Src, h.Type, h.Dst, d.Length, now)) { Dropped++; return false; }
             leg.ProbeEp = from;
             return true;
         }
@@ -619,7 +715,7 @@ public sealed class RelayHub
     private bool Admit(Room r, Leg l, int src, int type, int dst, int bytes, double now)
     {
         var data = type == RelayWire.Data && dst < RelayWire.MaxSlots;
-        var b = l.Budget[data ? dst : RelayWire.MaxSlots];
+        var b = Traffic(l, type, dst);
         var pps = data ? PacketsPerSecondPerLeg : ControlPacketsPerSecond;
         var bps = data ? BytesPerSecondPerLeg : ControlBytesPerSecond;
         if (b.At == 0) { b.At = now; b.Packets = pps; b.Bytes = bps; }
@@ -627,17 +723,26 @@ public sealed class RelayHub
         b.At = now;
         b.Packets = Math.Min(pps, b.Packets + dt * pps);
         b.Bytes = Math.Min(bps, b.Bytes + dt * bps);
-        if (b.Packets < 1 || b.Bytes < bytes)
+        var packetsLow = b.Packets < 1;
+        var bytesLow = b.Bytes < bytes;
+        if (packetsLow || bytesLow)
         {
             l.Drops++; l.Throttled++;
+            CountDrop(b, bytes);
+            if (packetsLow && bytesLow) b.Both++;
+            else if (packetsLow) b.PacketsOnly++;
+            else b.BytesOnly++;
             if (Log != null && r.Hosted && now - l.LastThrottleLog >= ThrottleLogEverySeconds)
             {
-                Log($"RELAY throttled room={r.RoomId} seat={src} {(data ? "to=" + dst : "control")} dropped={l.Throttled - l.ThrottledAtLastLog} (over the per-peer budget of {PacketsPerSecondPerLeg} pkt/s, {BytesPerSecondPerLeg} B/s)");
+                var reason = packetsLow && bytesLow ? "BOTH" : packetsLow ? "PACKETS_ONLY" : "BYTES_ONLY";
+                Log(FormattableString.Invariant($"RELAY throttled room={r.RoomId} seat={src} {(data ? "to=" + dst : "control")} dropped={l.Throttled - l.ThrottledAtLastLog} reason={reason} packetsLeft={b.Packets:0.###} bytesLeft={b.Bytes:0.###} datagramBytes={bytes} pps={pps} bps={bps}"));
                 l.LastThrottleLog = now; l.ThrottledAtLastLog = l.Throttled;
             }
             return false;
         }
         b.Packets -= 1; b.Bytes -= bytes;
+        b.Admitted++;
+        b.AdmittedBytes += bytes;
         return true;
     }
 }

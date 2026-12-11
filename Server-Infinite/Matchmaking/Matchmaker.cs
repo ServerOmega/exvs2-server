@@ -2873,6 +2873,7 @@ public sealed partial class Matchmaker
 
     private void RememberEndedRoom(uint roomId)
     {
+        Relay?.Checkpoint(roomId, "ended");
         _endedRooms.Add(roomId);
         if (_endedRooms.Count > RoomTrackMax * 2)
             foreach (var k in _endedRooms.Take(_endedRooms.Count - RoomTrackMax).ToList())

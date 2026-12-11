@@ -64,6 +64,7 @@ public sealed partial class Matchmaker
                         (first ? (room.FedOffer == null ? ": room dropped, nobody is handed it again" : ": cross-server room released") : ""));
             if (!tr.DeadNoted)
             {
+                Relay?.Checkpoint(room.RoomId, "dead");
                 tr.DeadNoted = true;
                 DeadRoomCount++;
                 if (room.FedOffer == null && !RoomIsTornDown(room))
