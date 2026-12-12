@@ -61,7 +61,9 @@ public sealed class RelayService : BackgroundService
         {
             MaxSessions = Math.Max(16, r.MaxSessions), SessionMaxSeconds = Math.Clamp(r.SessionMaxSeconds, 120, 7200),
             PacketsPerSecondPerLeg = Math.Max(30, r.PacketsPerSecondPerLeg), BytesPerSecondPerLeg = Math.Max(8192, r.BytesPerSecondPerLeg),
-            PredictFirst = r.RelayFirstPrediction, Log = r.LogSessions ? log : null,
+            ForwardData = r.ForwardData,
+            // signaling only: seats are never told to start on the relay before trying direct / hole punch
+            PredictFirst = r.ForwardData && r.RelayFirstPrediction, Log = r.LogSessions ? log : null,
             PunchEnabled = r.HolePunch, ProbePort = r.HolePunch && r.ProbePort is > 0 and < 65536 && r.ProbePort != r.Port ? r.ProbePort : 0,
             SprayPorts = Math.Clamp(r.PunchSprayPorts, 0, 32), PunchDelayMs = Math.Clamp(r.PunchDelayMs, 50, 600),
             Ipv6Signal = r.Ipv6Signal,
@@ -113,6 +115,8 @@ public sealed class RelayService : BackgroundService
             return;
         }
         _log.LogInformation("Relay on UDP {Port} (open it for UDP in the firewall; without it every pair plays direct)", _cfg.Port);
+        if (!_hub.ForwardData)
+            _log.LogInformation("Relay signaling only (Relay.ForwardData=false): hole punching, probing, IPv6 candidates and dead-room reports stay on; relayed game traffic is dropped (forward=off)");
         if (_hub.ProbePort > 0)
         {
             var probe = Bind(_hub.ProbePort, out var perr);

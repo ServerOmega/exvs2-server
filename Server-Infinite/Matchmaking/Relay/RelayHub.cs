@@ -41,6 +41,9 @@ public sealed class RelayHub
     public const int ControlPacketsPerSecond = 50, ControlBytesPerSecond = 8192;
     /// <summary>Least time between two "throttled" warnings for the same seat of a room (s).</summary>
     public const double ThrottleLogEverySeconds = 10;
+    /// <summary>[2026-12-11] Relay.ForwardData: false = signaling only; relayed game datagrams (DATA) are dropped, while
+    /// HELLO/KEEPALIVE, punch coordination, probes, IPv6 exchange, DEAD reports and BYE keep working.</summary>
+    public bool ForwardData { get; init; } = true;
     public bool PredictFirst { get; init; } = true;
     /// <summary>Coordinate hole punches (Relay.HolePunch) for cabs that say they can.</summary>
     public bool PunchEnabled { get; init; } = true;
@@ -510,6 +513,13 @@ public sealed class RelayHub
                     outQ.Add((Go(r, h.Dst, h.Src, goId, kPair, kPeer), pl.Ep));
                     break;
                 case RelayWire.Data:
+                    if (!ForwardData)
+                    {
+                        // signaling only: never forward game traffic, and never count it as relayed
+                        Dropped++; leg.Drops++;
+                        traffic.Other++; CountDrop(traffic, d.Length);
+                        break;
+                    }
                     if (h.Dst >= RelayWire.MaxSlots || h.Dst == h.Src || r.Keys[h.Dst] is not { } kDst || r.Legs[h.Dst].Ep is not { } to)
                     {
                         Dropped++; leg.Drops++;
