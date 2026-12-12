@@ -52,7 +52,7 @@ public sealed class RelayHub
     public int SprayPorts { get; init; } = 16;
     public int PunchDelayMs { get; init; } = 150;
     /// <summary>Punch tries per pair per room, and the least time between two.</summary>
-    public const int MaxPunchesPerPair = 2;
+    public const int MaxPunchesPerPair = 4;   // [2026-12-12] raised from 2: the hook re-punches a direct pair that goes quiet mid-session
     public const double PunchEverySeconds = 3;
     /// <summary>[2026-12-10] Relay.Ipv6Signal: pass IPv6 candidates between the cabs of a room (V6_GO).</summary>
     public bool Ipv6Signal { get; init; } = true;
