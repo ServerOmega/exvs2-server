@@ -429,10 +429,14 @@ public class RelayFallbackTests
         Assert.Equal(0, BinaryPrimitives.ReadInt16BigEndian(p1[10..]));    // seat 0: no probe, no guessing
         Assert.Equal(0, p1[12]);
         Assert.Equal(BinaryPrimitives.ReadUInt32BigEndian(p0[14..]), BinaryPrimitives.ReadUInt32BigEndian(p1[14..]));
-        // the other cab's request right after: already answered; a third try later is refused too (2 per pair)
+        // the other cab's request right after: already answered; later tries are answered up to 4 per pair, the fifth is refused
+        Assert.Equal(4, RelayHub.MaxPunchesPerPair);
         Assert.Empty(h.Handle(RelayWire.Build(RelayWire.PunchReq, 1, 0, s, 4, default, k1), ep1, 11.3));
         Assert.Equal(2, h.Handle(RelayWire.Build(RelayWire.PunchReq, 1, 0, s, 5, default, k1), ep1, 15).Count);
-        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.PunchReq, 1, 0, s, 6, default, k1), ep1, 20));
+        Assert.Equal(2, h.Handle(RelayWire.Build(RelayWire.PunchReq, 1, 0, s, 6, default, k1), ep1, 20).Count);
+        Assert.Equal(2, h.Handle(RelayWire.Build(RelayWire.PunchReq, 1, 0, s, 7, default, k1), ep1, 25).Count);
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.PunchReq, 1, 0, s, 8, default, k1), ep1, 30));
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.PunchReq, 0, 1, s, 9, default, k0), ep0, 40));
     }
 
     [Fact]
