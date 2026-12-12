@@ -4,7 +4,8 @@ using ServerInfinite.RelayFallback;
 
 namespace ServerInfinite.Matchmaking;
 
-/// <summary>[2026-12-11 room issues] One seat's trouble words as they travel between servers (never a port word).</summary>
+/// <summary>[2026-12-11 room issues] One seat's trouble words as they travel between servers (plain code words only, router words
+/// included: never an address or a port number).</summary>
 public sealed record SeatIssueWire(string Pk, IReadOnlyList<string> Codes, string? DeadKind);
 
 /// <summary>[2026-12-11 room issues] Trouble words of a room to send to another server of it (taken once by the federation loop).</summary>
@@ -31,13 +32,13 @@ public sealed record LastRoomView(
 /// <item><c>noshow_fetch</c>: the seat's cab never asked for the room. <c>noshow_relay</c>: it never reached the relay.
 /// <c>no_relay_support</c>: its hook has no relay support. <c>dead</c>: two or more other cabs could not hear it (a lone report
 /// names nobody), with <c>deadKind</c> "silent" (it was heard, then stopped) or "unreachable" (nothing came through).</item>
-/// <item><c>port_closed</c> / <c>port_remapped</c>: the seat's own router did not open or kept its game port. These are facts about a
-/// player's own router: they are only ever returned on the asking player's own seat, never forwarded to another server and only
-/// while they could explain the failure (the seat had another word, or nobody was named).</item>
+/// <item><c>port_closed</c> / <c>port_remapped</c>: the seat's own router did not open or kept its game port. [2026-12-12] Shown on the
+/// affected seat to EVERY player of the room (so nobody has to guess who has the bad network setup). Only the word travels: the
+/// fix hint stays on the player's own Client, and no address or port number ever leaves the server.</item>
 /// <item>Words only; keys are the per-room hashes already in the room view. No ids, addresses or ports.</item>
 /// </list>
-/// Cross-server rooms: the host passes the (non-port) words to the other servers of the room (federation <c>/issues</c>, older
-/// peers answer "not found" and are skipped for a while).
+/// Cross-server rooms: the host passes all words (router words too) to the other servers of the room, and every other server tells the
+/// host the router words of its own seats (federation <c>/issues</c>, older peers answer "not found" and are skipped for a while).
 /// </summary>
 public sealed partial class Matchmaker
 {
@@ -52,6 +53,7 @@ public sealed partial class Matchmaker
         { IssueNoShowFetch, IssueNoShowRelay, IssueNoRelaySupport, IssueDead, IssuePortClosed, IssuePortRemapped };
     private static bool KnownIssue(string? c) => c is not null && IssueOrder.Contains(c);
     private static bool IsPortIssue(string c) => c is IssuePortClosed or IssuePortRemapped;
+    private bool IsOwnHome(CurSeat s) => s.Home is null ? !s.Foreign : s.Home == SelfHome || s.Home == FedSelfId;
 
     private sealed class SeatIssues
     {
@@ -157,34 +159,47 @@ public sealed partial class Matchmaker
 
     /// <summary>Call under _gate: note the router state of this server's own cabs of the room, once (the Client's port mapping is only
     /// known here). Needs the room's tracking; a room this server no longer tracks says nothing.</summary>
-    private void NotePortStatus(uint roomId, double now)
+    private bool NotePortStatus(uint roomId, double now)
     {
-        if (!_rooms.TryGetValue(roomId, out var tr)) return;
+        var added = false;
+        if (!_rooms.TryGetValue(roomId, out var tr)) return false;
         var ri = IssuesOf(roomId, now);
-        if (ri.PortsNoted) return;
+        if (ri.PortsNoted) return false;
         ri.PortsNoted = true;
         foreach (var c in tr.Humans.Where(h => Unit.IsHuman(h) && !tr.Room.IsForeign(h)))
         {
             if (!tr.AmByNode.TryGetValue(c.NodeId, out var am) || am == 0) continue;
-            if (PortIssueOf(c, am) is { } code) NoteSeatIssue(roomId, SeatPilotKey(roomId, am), code, null, now);
+            if (PortIssueOf(c, am) is { } code) added |= NoteSeatIssue(roomId, SeatPilotKey(roomId, am), code, null, now);
         }
+        return added;
     }
 
     // ---------------------------------------------------------------- federation
 
     private static List<string> InOrder(IEnumerable<string> codes) => IssueOrder.Where(codes.Contains).ToList();
 
-    /// <summary>Call under _gate, on the host of a cross-server room: tell the other servers of the room the (non-port) words so far.</summary>
+    /// <summary>Call under _gate, in a cross-server room. The host tells the other servers of the room every word so far (router words
+    /// included); any other server tells the host the router words of its own seats (its Client's port mapping is only known here).</summary>
     private void QueueIssues(uint roomId, string? except)
     {
         if (!FedEnabled || string.IsNullOrEmpty(FedSelfId)) return;
-        if (!_curRooms.TryGetValue(roomId, out var cr) || !cr.Cross || cr.Host != SelfHome && cr.Host != FedSelfId) return;
+        if (!_curRooms.TryGetValue(roomId, out var cr) || !cr.Cross) return;
         if (!_roomIssues.TryGetValue(roomId, out var ri)) return;
-        var seats = ri.Seats.Select(kv => new SeatIssueWire(kv.Key, InOrder(kv.Value.Codes.Where(c => !IsPortIssue(c))), kv.Value.DeadKind))
+        if (cr.Host == SelfHome || cr.Host == FedSelfId)
+        {
+            var seats = ri.Seats.Select(kv => new SeatIssueWire(kv.Key, InOrder(kv.Value.Codes), kv.Value.DeadKind))
+                .Where(s => s.Codes.Count > 0).Take(8).ToList();
+            if (seats.Count == 0) return;
+            var to = cr.Seats.Select(s => s.Home).Where(h => h is { Length: > 0 } && h != SelfHome && h != FedSelfId && h != except).Distinct().ToList();
+            foreach (var h in to) _issueOut.Add(new IssueNotice(h!, roomId, seats));
+            return;
+        }
+        if (string.IsNullOrEmpty(cr.Host) || cr.Host == except) return;
+        var own = cr.Seats.Where(s => s.Human && s.PilotKey is not null && IsOwnHome(s)).Select(s => s.PilotKey!).ToHashSet(StringComparer.Ordinal);
+        var mine = ri.Seats.Where(kv => own.Contains(kv.Key))
+            .Select(kv => new SeatIssueWire(kv.Key, InOrder(kv.Value.Codes.Where(IsPortIssue)), null))
             .Where(s => s.Codes.Count > 0).Take(8).ToList();
-        if (seats.Count == 0) return;
-        var to = cr.Seats.Select(s => s.Home).Where(h => h is { Length: > 0 } && h != SelfHome && h != FedSelfId && h != except).Distinct().ToList();
-        foreach (var h in to) _issueOut.Add(new IssueNotice(h!, roomId, seats));
+        if (mine.Count > 0) _issueOut.Add(new IssueNotice(cr.Host!, roomId, mine));
     }
 
     /// <summary>Issue words to send to other servers (taken once).</summary>
@@ -199,7 +214,8 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>The host of a room says which seats had trouble (only the host, or a server with a seat in the room; a room this server
-    /// already forgot is still known through the cards it had in it). Port words are never taken from a peer.</summary>
+    /// already forgot is still known through the cards it had in it). A router word is taken only from the room's host or from the server
+    /// the seat belongs to (it alone knows that router); it is only ever a code word.</summary>
     public bool ApplyPeerIssues(string from, int fromBlock, uint roomId, IReadOnlyCollection<SeatIssueWire> seats, double now)
     {
         if (roomId == 0) return false;
@@ -213,12 +229,15 @@ public sealed partial class Matchmaker
             foreach (var s in seats.Take(8))
             {
                 if (!Hex16(s.Pk)) continue;
+                var seatHome = cr?.Seats.FirstOrDefault(z => z.PilotKey == s.Pk)?.Home;
+                var portsOk = cr is null || cr.Host == from || seatHome == from;
                 foreach (var c in s.Codes.Take(6))
-                    if (KnownIssue(c) && !IsPortIssue(c)) changed |= NoteSeatIssue(roomId, s.Pk, c, c == IssueDead ? s.DeadKind : null, now);
+                    if (KnownIssue(c) && (!IsPortIssue(c) || portsOk)) changed |= NoteSeatIssue(roomId, s.Pk, c, c == IssueDead ? s.DeadKind : null, now);
             }
             if (changed)
             {
                 NotePortStatus(roomId, now);
+                QueueIssues(roomId, null);   // the host passes new words on to the others; another server tells the host its own router words
                 Log?.Invoke($"ROOM-ISSUES room={roomId} from {Short(from)}: seat words noted");
             }
             return true;
@@ -227,23 +246,19 @@ public sealed partial class Matchmaker
 
     // ---------------------------------------------------------------- reading
 
-    /// <summary>Call under _gate: the words of one seat of a room for the player whose own seat key is <paramref name="ownPk"/>.
-    /// Router words only on that player's own seat, and only while they could explain the failure. A room with a battle report is not
-    /// a failed room: no words.</summary>
-    private (IReadOnlyList<string>? Codes, string? DeadKind) IssueWordsOf(uint roomId, string? pk, string? ownPk)
+    /// <summary>Call under _gate: the words of one seat of a room, the same for every player of the room (router words included, so
+    /// nobody has to guess who has the bad network setup). A room with a battle report is not a failed room: no words.</summary>
+    private (IReadOnlyList<string>? Codes, string? DeadKind) IssueWordsOf(uint roomId, string? pk)
     {
         if (pk is null || !_roomIssues.TryGetValue(roomId, out var ri) || !ri.Seats.TryGetValue(pk, out var si)) return (null, null);
         if (_roomOutcome.TryGetValue(roomId, out var o) && o.Reason == "played") return (null, null);
-        IEnumerable<string> codes = si.Codes;
-        var withPort = pk == ownPk && (si.Codes.Any(c => !IsPortIssue(c)) || !ri.Seats.Values.Any(s => s.Codes.Any(c => !IsPortIssue(c))));
-        if (!withPort) codes = codes.Where(c => !IsPortIssue(c));
-        var list = InOrder(codes).Take(4).ToList();
+        var list = InOrder(si.Codes).Take(4).ToList();
         return list.Count == 0 ? (null, null) : (list, list.Contains(IssueDead) ? si.DeadKind : null);
     }
 
     /// <summary>Call under _gate: the words of one seat of the asking card's current room.</summary>
-    private (IReadOnlyList<string>? Codes, string? DeadKind) IssueWordsForSeat(CurRoom cr, CurSeat s, uint pilotId) =>
-        s.Human ? IssueWordsOf(cr.RoomId, s.PilotKey, SeatPilotKey(cr.RoomId, pilotId)) : (null, null);
+    private (IReadOnlyList<string>? Codes, string? DeadKind) IssueWordsForSeat(CurRoom cr, CurSeat s) =>
+        s.Human ? IssueWordsOf(cr.RoomId, s.PilotKey) : (null, null);
 
     /// <summary>The trouble words of the card's last room, for when its room view is gone (null = nothing to say).</summary>
     public LastRoomView? LastRoomIssuesOf(uint pilotId)
@@ -258,11 +273,11 @@ public sealed partial class Matchmaker
             // before it are still its last room's (they are kept until evicted with the outcome)
             if (!_roomIssues.ContainsKey(roomId) && _lastRoomByAm.TryGetValue(pilotId, out var before) && before != roomId) roomId = before;
             if (!_roomIssues.TryGetValue(roomId, out var ri)) return null;
-            var own = SeatPilotKey(roomId, pilotId);
+            var own = SeatPilotKey(roomId, pilotId);   // the asking card's own seat ("you")
             var seats = new List<LastRoomSeatView>();
             foreach (var pk in ri.Seats.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList())
             {
-                var (codes, dk) = IssueWordsOf(roomId, pk, own);
+                var (codes, dk) = IssueWordsOf(roomId, pk);
                 if (codes != null) seats.Add(new LastRoomSeatView(pk, pk == own, codes, dk));
             }
             return seats.Count == 0 ? null : new LastRoomView(roomId, seats);
