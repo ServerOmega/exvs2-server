@@ -32,6 +32,7 @@ Old servers (no `/tag/relay`), old Clients and old hooks all mean direct play.
 | `PublicIp` | `""` | Address cabs send relay traffic to. Empty = `OnlineMatching.StunHost` when it is an IPv4 address. |
 | `BindIp` | `""` | Local bind address (empty = any). |
 | `SecretFile` | `relay-secret.bin` | Created on first run. |
+| `ForwardData` | `true` | Forward relayed game traffic between cabs. `false` = signaling only: the relay socket keeps hole punch coordination, port probing, IPv6 candidate exchange and fast dead-room reporting, but drops every relayed game datagram and never marks a seat "relay first" (`RelayFirstPrediction` has no effect). A pair that can't connect directly or through a hole punch then fails instead of playing through the relay. The startup log adds a `signaling only ... forward=off` line. |
 | `RelayFirstPrediction` | `true` | Start predicted pairs on the relay at once. |
 | `SessionMaxSeconds` | `1800` | A session ends this long after its room formed. |
 | `MaxSessions` | `1024` | Oldest sessions are dropped beyond this. |

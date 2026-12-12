@@ -18,6 +18,12 @@ public class RelayConfigurations
     public string BindIp { get; set; } = "";
     /// <summary>File holding the random relay secret (created on first run, relative to the content root).</summary>
     public string SecretFile { get; set; } = "relay-secret.bin";
+    /// <summary>[2026-12-11] Forward relayed game traffic (RelayWire.Data) between cabs. false = signaling only: the relay
+    /// socket stays open and keeps hole punch coordination, port probing, IPv6 candidate exchange and fast dead-room
+    /// reporting running, but every relayed game datagram is dropped, and no seat is told to start on the relay
+    /// (relay-first prediction is off, whatever RelayFirstPrediction says). Pairs that can't connect directly or through a
+    /// hole punch then fail instead of playing through the relay.</summary>
+    public bool ForwardData { get; set; } = true;
     /// <summary>Start a pair on the relay at once when it can't connect directly (a seat with no public address or a
     /// carrier-grade NAT address, or both seats behind port-changing NATs). Others start direct and switch only on failure.</summary>
     public bool RelayFirstPrediction { get; set; } = true;

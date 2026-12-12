@@ -450,4 +450,105 @@ public class RelayFallbackTests
         off.Handle(RelayWire.Build(RelayWire.Hello, 1, RelayWire.CtrlSlot, s2, 1, new byte[] { 1 }, a1), ep1, 11);
         Assert.Empty(off.Handle(RelayWire.Build(RelayWire.PunchReq, 0, 1, s2, 2, default, a0), ep0, 11.1));
     }
+
+    // ---------------- [2026-12-11] Relay.ForwardData=false: signaling only ----------------
+
+    private static (RelayHub H, ulong S, byte[] K0, byte[] K1) SignalOnlyRoom(bool forward = false, bool predictFirst = true)
+    {
+        var h = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093))
+            { ProbePort = 28094, PunchEnabled = true, Ipv6Signal = true, ForwardData = forward, PredictFirst = predictFirst };
+        // seat 1 is behind carrier-grade NAT: with relay-first prediction on, both seats would be "relay first"
+        Assert.True(h.EnsureHosted(77, new[] { M(0, 11, "203.0.113.1"), M(1, 12, "100.72.1.2") }, 10));
+        var g0 = h.GrantText(77, 11, 10)!; var g1 = h.GrantText(77, 12, 10)!;
+        return (h, SessionOf(g0), KeyOf(g0), KeyOf(g1));
+    }
+
+    [Fact]
+    public void ForwardDataOff_DropsRelayedGameData_AndNeverCountsItAsRelayed()
+    {
+        var (h, s, k0, k1) = SignalOnlyRoom();
+        var ep0 = new IPEndPoint(IPAddress.Parse("203.0.113.1"), 50000);
+        var ep1 = new IPEndPoint(IPAddress.Parse("100.72.1.2"), 50000);
+        h.Handle(RelayWire.Build(RelayWire.Hello, 0, RelayWire.CtrlSlot, s, 1, new byte[] { 1 }, k0), ep0, 11);
+        h.Handle(RelayWire.Build(RelayWire.Hello, 1, RelayWire.CtrlSlot, s, 1, new byte[] { 1 }, k1), ep1, 11);
+        var dropped0 = h.Dropped;
+        var data = RelayWire.Build(RelayWire.Data, 0, 1, s, 2, Encoding.ASCII.GetBytes("game"), k0);
+        Assert.Empty(h.Handle(data, ep0, 11.1));
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.Data, 1, 0, s, 2, Encoding.ASCII.GetBytes("game"), k1), ep1, 11.2));
+        Assert.Equal(0, h.Forwarded);
+        Assert.Equal(dropped0 + 2, h.Dropped);
+        Assert.False(h.PairRelayed(77, 11, 12));
+        Assert.False(h.WasRelayed(77, 11));
+        Assert.NotEqual(true, h.SeatUsesRelay(77, 11, 11.3));
+        // the same room with forwarding on (the default) still forwards
+        var (on, s2, a0, a1) = SignalOnlyRoom(forward: true);
+        Assert.True(on.ForwardData);
+        on.Handle(RelayWire.Build(RelayWire.Hello, 0, RelayWire.CtrlSlot, s2, 1, new byte[] { 1 }, a0), ep0, 11);
+        on.Handle(RelayWire.Build(RelayWire.Hello, 1, RelayWire.CtrlSlot, s2, 1, new byte[] { 1 }, a1), ep1, 11);
+        var fwd = Assert.Single(on.Handle(RelayWire.Build(RelayWire.Data, 0, 1, s2, 2, Encoding.ASCII.GetBytes("game"), a0), ep0, 11.1));
+        Assert.Equal(ep1, fwd.To);
+        Assert.True(RelayWire.Verify(fwd.Data, a1));
+        Assert.Equal(1, on.Forwarded);
+        Assert.True(on.PairRelayed(77, 11, 12));
+    }
+
+    [Fact]
+    public void ForwardDataOff_KeepsHelloPunchProbeIpv6DeadAndBye()
+    {
+        var (h, s, k0, k1) = SignalOnlyRoom();
+        var ep0 = new IPEndPoint(IPAddress.Parse("203.0.113.1"), 50000);
+        var ep1 = new IPEndPoint(IPAddress.Parse("100.72.1.2"), 31002);
+        static byte[] Hello6(byte[] addr, ushort port)
+        {
+            var p = new byte[RelayWire.Hello6Length];
+            p[0] = RelayWire.FlagCanPunch | RelayWire.FlagHasV6;
+            addr.CopyTo(p, 1);
+            BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(17), port);
+            return p;
+        }
+        var a0 = IPAddress.Parse("2a00:1::10").GetAddressBytes(); var a1 = IPAddress.Parse("2600:1::20").GetAddressBytes();
+        Assert.Single(h.Handle(RelayWire.Build(RelayWire.Hello, 0, RelayWire.CtrlSlot, s, 1, Hello6(a0, 48001), k0), ep0, 11));
+        var hello1 = h.Handle(RelayWire.Build(RelayWire.Hello, 1, RelayWire.CtrlSlot, s, 1, Hello6(a1, 48002), k1), ep1, 11);
+        // HELLO_ACK advertises punches and the probe port, plus the IPv6 candidates of the other seat
+        var ack = hello1.Single(x => RelayWire.Parse(x.Data)!.Value.Type == RelayWire.HelloAck);
+        var a = ack.Data.AsSpan(RelayWire.Header);
+        Assert.Equal(3u, BinaryPrimitives.ReadUInt32BigEndian(a));
+        Assert.Equal(1, a[4]);
+        Assert.Equal(28094, BinaryPrimitives.ReadUInt16BigEndian(a[5..]));
+        Assert.Equal(3u, BinaryPrimitives.ReadUInt32BigEndian(a[7..]));
+        var v6 = hello1.Where(x => RelayWire.Parse(x.Data)!.Value.Type == RelayWire.V6Go).ToList();
+        Assert.NotEmpty(v6);
+        Assert.Contains(v6, x => x.To.Equals(ep1) && RelayWire.Verify(x.Data, k1));
+        Assert.Contains(v6, x => x.To.Equals(ep0) && RelayWire.Verify(x.Data, k0));
+        // KEEPALIVE answered
+        Assert.Contains(h.Handle(RelayWire.Build(RelayWire.KeepAlive, 0, RelayWire.CtrlSlot, s, 2, Hello6(a0, 48001), k0), ep0, 11.1),
+            x => RelayWire.Parse(x.Data)!.Value.Type == RelayWire.KeepAlive);
+        // probe recorded
+        Assert.True(h.HandleProbe(RelayWire.Build(RelayWire.Probe, 1, RelayWire.CtrlSlot, s, 2, default, k1), new IPEndPoint(ep1.Address, 31003), 11.1));
+        // punch request: one go to each cab
+        var gos = h.Handle(RelayWire.Build(RelayWire.PunchReq, 0, 1, s, 3, default, k0), ep0, 11.2);
+        Assert.Equal(2, gos.Count);
+        Assert.All(gos, g => Assert.Equal(RelayWire.PunchGo, RelayWire.Parse(g.Data)!.Value.Type));
+        Assert.Contains(gos, g => g.To.Equals(ep0)); Assert.Contains(gos, g => g.To.Equals(ep1));
+        // dead-room report: answered, and handed to the matchmaker
+        RelayDeadReport? got = null;
+        h.DeadSeats = rep => got = rep;
+        var dp = new byte[RelayWire.DeadLength];
+        BinaryPrimitives.WriteUInt32BigEndian(dp, 1u << 1);
+        dp[4] = RelayWire.DeadWentSilent;
+        var deadAck = Assert.Single(h.Handle(RelayWire.Build(RelayWire.Dead, 0, RelayWire.CtrlSlot, s, 4, dp, k0), ep0, 11.3));
+        Assert.Equal(RelayWire.Dead, RelayWire.Parse(deadAck.Data)!.Value.Type);
+        Assert.NotNull(got);
+        Assert.Equal(77u, got!.RoomId);
+        Assert.Equal(new[] { (1, 1) }, got.Dead.ToArray());
+        // BYE
+        Assert.Empty(h.Handle(RelayWire.Build(RelayWire.Bye, 1, RelayWire.CtrlSlot, s, 3, default, k1), ep1, 11.4));
+        Assert.Equal(0, h.Forwarded);
+    }
+
+    [Fact]
+    public void ForwardData_DefaultsOn()
+    {
+        Assert.True(new RelayHub(Secret, null).ForwardData);
+    }
 }
