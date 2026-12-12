@@ -73,8 +73,8 @@ public sealed record CurrentSeatView(
     [JsonPropertyName("live"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public System.Text.Json.Nodes.JsonObject? Live { get; init; }
 
-    /// <summary>[2026-12-11 room issues] Why this seat had trouble: noshow_fetch | noshow_relay | no_relay_support | dead, and (own seat only)
-    /// port_closed | port_remapped. Left out when none; older Clients ignore it.</summary>
+    /// <summary>[2026-12-11 room issues] Why this seat had trouble: noshow_fetch | noshow_relay | no_relay_support | dead, and, on any seat
+    /// (everyone in the room sees them), port_closed | port_remapped. Left out when none; older Clients ignore it.</summary>
     [JsonPropertyName("issues"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Issues { get; init; }
 
@@ -342,7 +342,7 @@ public sealed partial class Matchmaker
                 int? serverRtt = hidden ? null : (conn.RttMs is double rr && rr is >= 0 and <= 5000 ? (int)Math.Round(rr) : null);
                 var (relaySlot, relayed) = RelaySeatInfo(cr.RoomId, s.NodeId, now);
                 relayed |= RelayReported(relayReports, sk, relaySlot);
-                var (issues, deadKind) = IssueWordsForSeat(cr, s, pilotId);   // [2026-12-11 room issues]
+                var (issues, deadKind) = IssueWordsForSeat(cr, s);   // [2026-12-11 room issues]
                 seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
                     hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
                     hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Shown),
