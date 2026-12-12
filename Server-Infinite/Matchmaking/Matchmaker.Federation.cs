@@ -358,7 +358,7 @@ public sealed partial class Matchmaker
 
     private bool FedEligibleLocal(Unit u, double now) =>
         u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
-        !IsQuarantinedUnit(u, now) && !Lagging(u, now) && !TeamCrossHeld(u, now) && u.Clients.All(Unit.IsHuman) &&
+        !IsQuarantinedUnit(u, now) && !Lagging(u, now) && !TeamCrossHeld(u, now) && !HeldForTeammate(u, now) && u.Clients.All(Unit.IsHuman) &&
         (FedRoomUnit(u, now) || FedInStoreUnit(u) ||
          ((IsSplitHomeTeam(u) || now - u.Created >= CrossAfterSeconds) &&
           !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&

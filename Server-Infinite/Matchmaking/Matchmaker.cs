@@ -131,6 +131,8 @@ public sealed partial class Matchmaker
         public bool SoloPairRegroupLogged;
         /// <summary>[2026-12-10 no-show seat] Its seat in a room never showed up; not matched again until one of its cabs polls.</summary>
         public bool NoShowHold;
+        /// <summary>[2026-12-12 pair re-entry hold] 0 = not held, 1 = held for its teammate (logged), 2 = hold over (logged).</summary>
+        public byte ReentryHold;
         /// <summary>continue-pair fix: a lone 2-human team entry that gets an answer before the cabinet gives up
         /// (scope AnyDuo: every all-human 2-slot team; scope Teammates: only teammates of a recent room).</summary>
         public bool ContinuePair;
@@ -2044,7 +2046,7 @@ public sealed partial class Matchmaker
                 continue;
             }
             // [room federation] a search in another server's room waits for that home (never a local room here)
-            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now) &&
+            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&
                                                      !(u.CustomRoomId > 0 && FedEnabled && IsForwarded(u, now)))
                          .GroupBy(BucketKey).Select(g => g.ToList()))
             {
@@ -2582,7 +2584,7 @@ public sealed partial class Matchmaker
         static bool AllHuman(Unit u) => u.Clients.All(Unit.IsHuman) && !u.Pair && !u.OneOnOne;
         static string Game(Unit u) { var p = u.BaseKey.Split('|'); return p.Length >= 4 ? $"{p[0]}|{p[1]}|{p[3]}" : u.BaseKey; }
         bool Open(Unit u) =>
-            u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && !Lagging(u, now) &&
+            u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && !Lagging(u, now) && !HeldForTeammate(u, now) &&
             (u.Remote == null || (u.Remote.ExpiresAt > now && (FedMayHostWith?.Invoke(u.Remote.Home) ?? true) && !IsRemoteBenched(u, now)));
         var visible = _queue.AsEnumerable();
         if (FedEnabled) visible = visible.Concat(_remote.Values);
@@ -3080,6 +3082,7 @@ public sealed partial class Matchmaker
     private void RememberRoom(Unit u, Room room)
     {
         DiagRememberRoom(u, room);
+        NotePairMates(u, room);   // [2026-12-12 pair re-entry hold]
         EvRoomCreated(u, room);
         TrackRoom(u, room);
         CurNoteLocal(u, room);   // [2026-11-20 current room]

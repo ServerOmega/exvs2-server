@@ -1474,6 +1474,12 @@ CrossWorldTeamRooms stays off, paired teams never get CPU fill).
   whose room was dropped as a no-show, or whose room failed (left within `RoomFailSeconds`), is kept off other servers for that long. The
   memory is per cab (serial + public address) on the team's home server. It stops exporting, hosting and reserving the team in cross-server
   rooms only. The team still matches on its own server at once and keeps searching, so nobody waits longer. Log line: `TEAM-HOLD`.
+- **A broken team's first cab waits a moment for its teammate** (`PairReentryHoldSeconds`, default 6 in config, 0 = off): when a cab that
+  was just on a human team in its last room (same side as another human, within `ContinuePairWindow`) searches alone with the game's CPU
+  partner and its teammate has not entered yet, it is not placed in a room for up to that many seconds, so a paired teammate is not given a
+  CPU partner while the other half of the team is still on its way. The hold ends the moment the teammate enters or when the time is up
+  (whichever comes first); then matching is as before. It never cancels the search, never exports it to other servers while held, and
+  does not touch all-human searches. Log lines: `PAIR-HOLD` (started) and `PAIR-HOLD-END` (teammate entered, or no teammate in time).
 
 ## Post-result pair diagnostics
 
