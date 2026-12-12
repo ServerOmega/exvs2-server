@@ -59,6 +59,7 @@ public class SaveVsmOnResultCommandHandler : IRequestHandler<SaveVsmOnResultComm
     public Task<Response> Handle(SaveVsmOnResultCommand request, CancellationToken cancellationToken)
     {
         Request.SaveVsmOnResult save = request.Request.save_vsm_on_result;
+        if (save != null) _mm?.NotePairResult(save, ServerInfinite.Handlers.Match.MmsClock.Now);
         if (_config.LogNetworkReport && save?.NetworkReport != null)
             _logger.LogInformation("{Line}", NetworkReportLine(save.PilotId, save.NetworkReport));
         // Waiting-practice CPU fights use a reserved room id; never write match/result/stats/leaderboard.
