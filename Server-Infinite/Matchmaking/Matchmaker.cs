@@ -1313,25 +1313,35 @@ public sealed partial class Matchmaker
         lock (_gate)
         {
             Sweep(now);
+            DiagUnit("entry", "EntryMatching", "received", t, now, e.Myclient.NodeId);
             // load test 2026-11-13: a node id held by ANOTHER cabinet (different pcb_serial) must not replace or
             // merge into that cabinet's entry (node ids are sequential, so guessable).
-            if (e.Myclient.NodeId == 0) return ErrorCode.ErrNodeid;   // never issued by IssueNodeId
+            if (e.Myclient.NodeId == 0)
+            {
+                DiagUnit("entry-guard", "EntryMatching", "zero-node", t, now);
+                return ErrorCode.ErrNodeid;   // never issued by IssueNodeId
+            }
             // online tag 2026-11-13: pair worlds are solo searches for a partner (codes 0-2 never send groups, 
             // partner-invites.md section 2). A team entry there would make a 3-4 cabinet "pair": refuse it.
             if (t.Pair && t.Slots > 1)
             {
+                DiagUnit("entry-guard", "EntryMatching", "pair-world-requires-solo", t, now, e.Myclient.NodeId);
                 Log?.Invoke($"entry {t.WorldName} node={e.Myclient.NodeId} refused: pair worlds take solo entries only (groups={t.Slots - 1})");
                 return ErrorCode.ErrMatchCondition;
             }
             if (t.OneOnOne && t.Slots > 1)
             {
+                DiagUnit("entry-guard", "EntryMatching", "one-on-one-requires-solo", t, now, e.Myclient.NodeId);
                 Log?.Invoke($"entry {t.WorldName} node={e.Myclient.NodeId} refused: 1on1 worlds take solo entries only (groups={t.Slots - 1})");
                 return ErrorCode.ErrMatchCondition;
             }
             foreach (var c in t.Humans)
                 if (_byNode.TryGetValue(c.NodeId, out var owner) &&
                     owner.Clients.Any(x => x.NodeId == c.NodeId && x.PcbSerial != c.PcbSerial))
+                {
+                    DiagUnit("entry-guard", "EntryMatching", "node-owned-by-other-cabinet", t, now, e.Myclient.NodeId);
                     return ErrorCode.ErrDuplicateEntry;
+                }
             // load test 2026-11-13: a repeated EntryMatching (same node, same apply_id) that arrives after the
             // unit was matched used to queue a second unit -> the cabinet was put into two rooms.
             // online tag 2026-11-13: same world too, so a leader whose team entry re-uses the node (and apply_id) of its
@@ -1340,17 +1350,22 @@ public sealed partial class Matchmaker
                 done.World == t.World && !RoomIsTornDown(done.Room))
             {
                 done.LastSeen = now;
+                DiagUnit("entry-guard", "EntryMatching", "retry-existing-room", done, now, e.Myclient.NodeId, once: true);
                 return ErrorCode.Success;                              // next CheckMatching returns the same room
             }
             // 2026-11-26 10:37 PT: both leftover pairs re-entered class-team out of a still-loading 4-human
             // room (partners never CheckMatching; only the leaders had fetched). That ended the room and
             // immediately created a replacement. Keep them in the existing match until it is no longer loading.
             if (TryKeepInLoadingFourHumanRoom(e, t, now, sourceIp))
+            {
+                DiagUnit("entry-guard", "EntryMatching", "kept-loading-room", t, now, e.Myclient.NodeId);
                 return ErrorCode.Success;
+            }
             // [2026-12-06 netcode active] a cab running a modified exe, or whose netcode is off, never queues (ErrMatchCondition, like the
             // other entry refusals). Checked after the retry shortcuts above so a unit already in a room keeps its room.
             if (NetcodeGateOf(t) is var gate and not NetcodeRefusal.None)
             {
+                DiagUnit("entry-guard", "EntryMatching", "netcode-refused", t, now, e.Myclient.NodeId);
                 NoteNetcodeGate(t, gate, $"entry {t.WorldName} refused");
                 return ErrorCode.ErrMatchCondition;
             }
@@ -1379,6 +1394,7 @@ public sealed partial class Matchmaker
                             extra: $"by={e.Myclient.NodeId} apply={e.ApplyId} was-apply={prevApply} " +
                                    $"waited={now - old.Created:0.#}s"));
                     NetEntry(e.Myclient, sourceIp, "resume");
+                    DiagUnit("entry-guard", "EntryMatching", "cancel-grace-resumed", old, now, e.Myclient.NodeId);
                     return ErrorCode.Success;
                 }
                 if (old.NodeIds.SetEquals(t.NodeIds) &&
@@ -1388,6 +1404,7 @@ public sealed partial class Matchmaker
                     old.LastSeen = now;
                     if (!string.IsNullOrEmpty(sourceIp)) old.SourceByNode[e.Myclient.NodeId] = NetDiag.Norm(sourceIp);
                     NetEntry(e.Myclient, sourceIp, "merge");
+                    DiagUnit("entry-guard", "EntryMatching", "merged-existing-search", old, now, e.Myclient.NodeId);
                     return ErrorCode.Success;
                 }
                 // re-entry replaces a stale wait. disconnect test 2026-11-13: with a tombstone, so a pair leader
@@ -1433,6 +1450,7 @@ public sealed partial class Matchmaker
                                       (PlaceCpuPartnerTeams ? "placed only as a team in a full room vs 2 humans" :
                                        CpuPartnerCancelSeconds > 0 ? $"MATCH_CANCELED after {CpuPartnerCancelSeconds:0}s" : "it waits for its own timeout"));
             TryMatch(now);
+            DiagUnit("entry-answer", "EntryMatching", t.Room == null ? "queued" : "room-assigned", t, now, e.Myclient.NodeId);
             Log?.Invoke($"entry {t.WorldName} nodes=[{string.Join(",", t.NodeIds)}] slots={t.Slots} key={t.Key}" +
                         (t.TagCodes.Length > 0 ? $" tag={string.Join(",", t.TagCodes.Select(TagInviteStore.MaskCode))}" : "") +
                         (t.Soft != null ? $" soft={t.Soft}" : "") + $" level={t.Level} queue={_queue.Count}");
@@ -1456,6 +1474,7 @@ public sealed partial class Matchmaker
         if (ids.Count < 2 && string.IsNullOrEmpty(sourceIp)) return;
         lock (_gate)
         {
+            DiagIssued(ids, now);
             if (ids.Count >= 2)
             {
                 _siblings[ids[0]] = ids.Skip(1).ToArray();
@@ -1464,7 +1483,7 @@ public sealed partial class Matchmaker
                 foreach (var id in ids) RememberLocalCabinet(id);
             }
             if (!string.IsNullOrEmpty(sourceIp) && now > 0)
-                CloseAbandonedRoomsForSource(sourceIp, now);
+                CloseAbandonedRoomsForSource(sourceIp, now, ids);
         }
     }
 
@@ -1479,8 +1498,13 @@ public sealed partial class Matchmaker
 
     public (ErrorCode Code, Room? Room, uint ApplyId) Check(uint nodeId, double now, string? sourceIp = null)
     {
-        if (ForeignSource(nodeId, sourceIp, "check")) return (ErrorCode.ErrMatchNoentry, null, 0);
-        var r = CheckCore(nodeId, now);
+        if (ForeignSource(nodeId, sourceIp, "check", now)) return (ErrorCode.ErrMatchNoentry, null, 0);
+        (ErrorCode Code, Room? Room, uint ApplyId) r;
+        lock (_gate)
+        {
+            r = CheckCore(nodeId, now);
+            DiagCheck(nodeId, now, r);
+        }
         LogPairCheck(nodeId, now, r);
         if (Verbose) Log?.Invoke($"check node={nodeId} -> {r.Code} room={r.Room?.RoomId.ToString() ?? "-"}");
         return r;
@@ -1540,6 +1564,7 @@ public sealed partial class Matchmaker
                 now - t.Created >= PartnerWaitLogAfter)
             {
                 t.PartnerWaitLogged = true;
+                DiagUnit("partner-wait", "none", "partner-not-matched", t, now, once: true);
                 LogPartnerWait(t, now);
             }
             if (!HoldPairsWithoutCpu && t.ContinuePair && NoCpuPartner && ContinuePairMode == ContinuePairPolicy.Cancel &&
@@ -1569,11 +1594,21 @@ public sealed partial class Matchmaker
 
     public void Cancel(uint nodeId, double now = 0, uint applyId = 0, string? sourceIp = null)
     {
-        if (ForeignSource(nodeId, sourceIp, "cancel")) return;
+        if (ForeignSource(nodeId, sourceIp, "cancel", now)) return;
         lock (_gate)
         {
             if (!_byNode.TryGetValue(nodeId, out var t) || t.Room != null)
             {
+                if (t != null)
+                    DiagUnit("cancel", "CancelMatching", _fetchedRooms.Contains(t.Room!.RoomId)
+                        ? "fetched-room-seat-end" : "dissolve-unfetched-room", t, now, nodeId);
+                else
+                    DiagWrite(new()
+                    {
+                        ["event"] = "cancel", ["request"] = "CancelMatching", ["evidence"] = "incoming-request",
+                        ["decision"] = "no-active-unit", ["cab"] = "unknown", ["session"] = DiagEpoch(nodeId),
+                        ["role"] = "unknown",
+                    }, now);
                 // A cancel before any cabinet has fetched the room: dissolve it and put the others
                 // back in the search queue, so teammates never load a match with a cab that already left.
                 // Once anyone has CheckMatching'd the room, keep the existing cancel-after-match path.
@@ -1592,9 +1627,14 @@ public sealed partial class Matchmaker
             // disconnect test 2026-11-13: a late / reordered CancelMatching of an OLDER attempt (the leader already
             // re-entered with a new apply_id) cancelled the current entry. The partner's cancel carries its own
             // counter, so only the leader's apply_id is checked.
-            if (applyId != 0 && nodeId == t.LeaderNode && applyId != t.ApplyId) return;
+            if (applyId != 0 && nodeId == t.LeaderNode && applyId != t.ApplyId)
+            {
+                DiagUnit("cancel", "CancelMatching", "ignored-old-apply", t, now, nodeId);
+                return;
+            }
             if (ShouldSwallowTeamUpCancel(t, now))
             {
+                DiagUnit("cancel", "CancelMatching", "ignored-cancel-grace", t, now, nodeId, once: true);
                 if (t.CancelGraceUntil <= 0)
                     t.CancelGraceUntil = now + TeamUpCancelGraceSeconds;
                 t.LastSeen = now;
@@ -1608,6 +1648,7 @@ public sealed partial class Matchmaker
                 Log?.Invoke(PairSearchLine("cancel", t, now, "CANCEL",
                     extra: $"by={nodeId} apply={applyId} waited={now - t.Created:0.#}s"));
             QuarantineDuo(t, now, $"cancelled by node {nodeId}");
+            DiagUnit("cancel", "CancelMatching", "drop-search", t, now, nodeId);
             Drop(t, now, except: nodeId, reason: $"cancelled by node {nodeId}");
         }
     }
@@ -1616,7 +1657,7 @@ public sealed partial class Matchmaker
     /// True when <see cref="BindNodesToSource"/> is on and this node's entry was recorded from a different source IP.
     /// Nodes with no recorded source (e.g. a team partner that has not sent its own entry yet) are not refused.
     /// </summary>
-    private bool ForeignSource(uint nodeId, string? sourceIp, string what)
+    private bool ForeignSource(uint nodeId, string? sourceIp, string what, double now)
     {
         if (!BindNodesToSource || string.IsNullOrEmpty(sourceIp) || nodeId == 0) return false;
         var src = NetDiag.Norm(sourceIp);
@@ -1624,9 +1665,13 @@ public sealed partial class Matchmaker
         {
             if (!_byNode.TryGetValue(nodeId, out var t)) return false;
             if (!t.SourceByNode.TryGetValue(nodeId, out var owner) || string.IsNullOrEmpty(owner) || owner == src) return false;
+            DiagUnit("source-guard", what == "check" ? "CheckMatching" : "CancelMatching",
+                "refused-source-mismatch", t, now, nodeId, once: true);
             if (_sourceWarned.Count > 4096) _sourceWarned.Clear();
             if (_sourceWarned.Add((nodeId, src)))
+            {
                 (Warn ?? Log)?.Invoke($"SRC-WARN {what} for node={nodeId} from a different source than its entry: refused");
+            }
             return true;
         }
     }
@@ -2095,6 +2140,7 @@ public sealed partial class Matchmaker
                         if (!a.PairHoldLogged && now - a.Created >= Math.Min(Math.Max(1, ContinuePairSeconds), PairTimerHintSeconds))
                         {
                             a.PairHoldLogged = true;
+                            DiagUnit("policy-guard", "none", "human-only-hold-overrides-cpu-fallback", a, now, once: true);
                             Log?.Invoke(PairSearchLine(PairPracticeSearch ? "practice-search" : "hold", a, now, "WAIT",
                                 extra: PairPracticeSearch
                                     ? "PairPracticeSearch: no CPU fill; pair stays queued in waiting practice until a human team arrives or the cabinet stops / times out (the in-game pair timer can still partner-lost at ~28s without a hook)"
@@ -2107,6 +2153,7 @@ public sealed partial class Matchmaker
                     else if (NoCpuPartner && a.ContinuePair && ContinuePairMode == ContinuePairPolicy.VsCpu &&
                         now - a.Created >= ContinuePairWait(a))
                     {
+                        DiagUnit("policy-guard", "none", "continue-pair-cpu-fallback", a, now, once: true);
                         // The bare lone-team room (both humans group 0, no other clients) is NOT played by the game:
                         // 2026-11-15 02:00 PT test, the pair got rooms 1-3 and re-entered ~26 s after each. Two CPU
                         // stand-in opponents in group 1 (the humans' own 2nd node ids) were played (01:23 PT room 1,
@@ -2444,6 +2491,7 @@ public sealed partial class Matchmaker
     {
         if (!_rooms.TryGetValue(roomId, out var tr) || tr.Ended.ContainsKey(node)) return;
         if (!tr.Humans.Any(h => h.NodeId == node)) return;
+        DiagSeatEnd(tr, node, now, reason);
         tr.Ended[node] = (now, reason);
         BenchNoteEnd(tr, node, now, reason);   // [2026-12-07 repeat-failure bench]
         EvRoomEnd(roomId, tr.Humans.First(h => h.NodeId == node), now - tr.Room.At, tr.Fetched.ContainsKey(node), reason);
@@ -2953,7 +3001,7 @@ public sealed partial class Matchmaker
     /// (IssueNodeId after a credit / restart). Other cabinets in the same room are left until they
     /// re-enter or time out, so they are not logged as having abandoned the room. Call under <c>_gate</c>.
     /// </summary>
-    private void CloseAbandonedRoomsForSource(string sourceIp, double now)
+    private void CloseAbandonedRoomsForSource(string sourceIp, double now, IReadOnlyList<uint> issued)
     {
         var ip = NetDiag.Norm(sourceIp);
         if (string.IsNullOrEmpty(ip)) return;
@@ -2966,7 +3014,10 @@ public sealed partial class Matchmaker
             var leftover = tr.Humans.Where(h => !tr.Ended.ContainsKey(h.NodeId)).ToList();
             if (leftover.Count == 0) continue;
             foreach (var h in leftover.Where(h => NetDiag.Norm(h.GlobalIpaddress) == ip))
+            {
+                DiagAbandoned(tr, h, issued, now);
                 RoomEnd(tr.Room.RoomId, h.NodeId, now, "abandoned-reregister");
+            }
         }
     }
 
@@ -3028,6 +3079,7 @@ public sealed partial class Matchmaker
 
     private void RememberRoom(Unit u, Room room)
     {
+        DiagRememberRoom(u, room);
         EvRoomCreated(u, room);
         TrackRoom(u, room);
         CurNoteLocal(u, room);   // [2026-11-20 current room]
@@ -3485,6 +3537,7 @@ public sealed partial class Matchmaker
     /// fixed pair) get MATCH_CANCELED on their next poll instead of ERR_MATCH_NOENTRY.</summary>
     private void Drop(Unit t, double? now = null, uint? except = null, string? reason = null)
     {
+        DiagDrop(t, now ?? t.LastSeen, reason);
         if (now != null) MaybeQuarantineDroppedDuo(t, now.Value, reason);
         if (reason != null && t.Room == null) StatusSearchEnded(t);
         if (reason != null) Log?.Invoke($"drop nodes=[{string.Join(",", t.NodeIds)}] reason={reason}");

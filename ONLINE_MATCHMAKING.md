@@ -1474,3 +1474,10 @@ CrossWorldTeamRooms stays off, paired teams never get CPU fill).
   whose room was dropped as a no-show, or whose room failed (left within `RoomFailSeconds`), is kept off other servers for that long. The
   memory is per cab (serial + public address) on the team's home server. It stops exporting, hosting and reserving the team in cross-server
   rooms only. The team still matches on its own server at once and keeps searching, so nobody waits longer. Log line: `TEAM-HOLD`.
+
+## Post-result pair diagnostics
+
+See [server pair diagnostics](docs/PAIR-DIAGNOSTICS.md) for private-safe,
+boot/session-scoped transition records, truthful request-vs-heuristic provenance,
+known limits, and the operator export request. This is observational only; it
+does not authorize deployment or change matchmaking/CPU policy.

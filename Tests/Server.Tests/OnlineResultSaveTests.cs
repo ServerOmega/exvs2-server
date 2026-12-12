@@ -145,6 +145,45 @@ public sealed class OnlineResultSaveTests : IDisposable
         return (db.BattleHistoryDbSet.Count(x => x.CardId == card.Id), wl.TotalWin, wl.TotalLose);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task PairDiagnosticObservesIncomingResultWithoutChangingEmptySuccess(bool win, bool sinkFails)
+    {
+        var lines = new List<string>();
+        var mm = new ServerInfinite.Matchmaking.Matchmaker
+        {
+            Log = line =>
+            {
+                if (!line.StartsWith("PAIR-DIAG ", StringComparison.Ordinal)) return;
+                lines.Add(line);
+                if (sinkFails) throw new InvalidOperationException("synthetic diagnostics sink failure");
+            },
+        };
+        var handler = new SaveVsmOnResultCommandHandler(NullLogger<SaveVsmOnResultCommandHandler>.Instance, _db,
+            Options.Create(Config()), mm: mm);
+        var req = new Request
+        {
+            Type = MethodType.MthdSaveVsmOnResult, RequestId = "synthetic-request",
+            save_vsm_on_result = new Request.SaveVsmOnResult
+            {
+                SessionId = "", PilotId = 123456,
+                Result = new Request.SaveVsmOnResult.PlayResultGroup { RoomId = 123, WinFlag = win },
+            },
+        };
+        var response = await handler.Handle(new SaveVsmOnResultCommand(req), CancellationToken.None);
+        Assert.Equal(Error.Success, response.Error);
+        Assert.Equal(req.RequestId, response.RequestId);
+        Assert.NotNull(response.save_vsm_on_result);
+        using var ev = System.Text.Json.JsonDocument.Parse(Assert.Single(lines)["PAIR-DIAG ".Length..]);
+        Assert.Equal("result", ev.RootElement.GetProperty("event").GetString());
+        Assert.Equal(win, ev.RootElement.GetProperty("win").GetBoolean());
+        Assert.Equal("unknown", ev.RootElement.GetProperty("identity_link").GetString());
+        Assert.Equal("observed-not-persistence-ack", ev.RootElement.GetProperty("decision").GetString());
+        Assert.Empty(_db.BattleHistoryDbSet);
+    }
+
     [Fact]
     public void BattleModeMapping()
     {
