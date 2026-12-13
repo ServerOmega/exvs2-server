@@ -79,6 +79,8 @@ public sealed class FedPeer
     /// <summary>[2026-12-13 master-list peers] Its public matchmaker endpoint on the master list.</summary>
     public string MasterListEndpoint = "";
     public int MissedPolls;
+    /// <summary>[2026-12-13 fed sim] When (node clock) it was first missing from a good poll in the current run of misses; null = not missing.</summary>
+    public double? MissingSince;
     public double? HopRttMs
     {
         get
@@ -1569,6 +1571,7 @@ public sealed class FederationNode
                 {
                     p.OnMasterList = true;
                     p.MissedPolls = 0;
+                    p.MissingSince = null;
                     if (l.Endpoint.Length > 0) p.MasterListEndpoint = l.Endpoint;
                     if (!p.Auto) continue;
                     if (l.Name.Length > 0) p.Name = l.Name;
@@ -1598,9 +1601,13 @@ public sealed class FederationNode
             if (complete)
                 foreach (var p in _peers.Values.Where(p => p.OnMasterList && !seen.Contains(p.ServerId)).ToList())
                 {
+                    var nowT = _clock();
+                    p.MissingSince ??= nowT;
                     if (++p.MissedPolls < Math.Max(1, o.DropAfterMissedPolls)) continue;
+                    if (nowT - p.MissingSince.Value < Math.Max(0, o.DropGraceSeconds)) continue;   // [2026-12-13 fed sim] a restart is a short absence
                     p.OnMasterList = false;
                     p.MissedPolls = 0;
+                    p.MissingSince = null;
                     if (!p.Auto) continue;   // static peers stay: only their "listed" mark goes
                     _peers.Remove(p.ServerId);
                     removed.Add(p.ServerId);

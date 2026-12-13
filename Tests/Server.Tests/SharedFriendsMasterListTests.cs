@@ -25,7 +25,7 @@ public sealed partial class SharedFriendsTests
         cfg.Federation.SharedQueues = true;
         cfg.Federation.AllowHttpPeers = true;
         cfg.Federation.PublicUrl = "http://127.0.0.1:" + (28000 + block);
-        cfg.Federation.MasterListPeers = new MasterListPeersConfigurations { Enabled = true, ShareFriends = true, DropAfterMissedPolls = 1, AllowHttp = true };
+        cfg.Federation.MasterListPeers = new MasterListPeersConfigurations { Enabled = true, ShareFriends = true, DropAfterMissedPolls = 1, DropGraceSeconds = 0, AllowHttp = true };
         return new FederationNode(cfg.Federation, new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: block), key, new NoTransport(), block, "0.8.0-test", "");
     }
 
