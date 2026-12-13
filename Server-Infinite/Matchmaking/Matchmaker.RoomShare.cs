@@ -198,8 +198,8 @@ public sealed partial class Matchmaker
                 Shared = SharedReportOf(r.RoomId, s.PilotKey), Live = SharedLiveOf(r.RoomId, s.SerialKey, now),
             });
             // [2026-12-11 room issues] the seat's trouble words (a team's partner card sees them here)
-            if (!s.Cpu && IssueWordsOf(r.RoomId, s.PilotKey) is var (pis, pdk) && pis is not null)
-                seats[^1] = seats[^1] with { Issues = pis, DeadKind = pdk };
+            if (!s.Cpu && IssueWordsOf(r.RoomId, s.PilotKey, you) is var (pis, pdk, ppw) && pis is not null)
+                seats[^1] = seats[^1] with { Issues = pis, DeadKind = pdk, PairWith = ppw };
         }
         var age = Math.Max(0, now - pr.FirstSeen);
         return new CurrentRoomView(r.RoomId, r.Mode, r.World, Math.Round(age, 1), true, Name(r.Host), seats,
