@@ -78,7 +78,10 @@ public sealed class MasterListPeerSync
                     if (!IsFedId(fedId) || fedId == _node.SelfId) continue;
                     if (exclude.Contains(fedId!) || exclude.Contains(listId)) continue;
                     if ((string?)r["relayedBy"] is { Length: > 0 } && !_o.IncludeRelayed) continue;
-                    if (_o.RequireVerified && (bool?)r["verified"] != true) continue;
+                    // [2026-12-13 fed sim] "verified" gates ADDING a peer. A peer we already have stays while its row is listed: the master's
+                    // /status check can land in the seconds a server restarts (a deploy) and leave the row unverified until its next check
+                    // (VerifyEverySeconds, 5 min by default), which dropped the restarted server from every auto peer mid-rollout.
+                    if (_o.RequireVerified && (bool?)r["verified"] != true && !_node.Peers.Any(p => p.ServerId == fedId && p.Descriptor != null)) continue;
                     if (_selfEndpoint != null && Norm(endpoint) == _selfEndpoint) continue;
                     string? host = null;
                     if (_o.RequireSameHost)
