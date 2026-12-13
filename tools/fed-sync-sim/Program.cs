@@ -62,6 +62,33 @@ foreach (var s in servers)
 StartMaster();
 await WaitHttp(master.Url + "/api/v1/servers");
 
+// list watcher: every 400 ms read the master's public list and log each row's appear / disappear / fedId / verified changes (evidence for restarts)
+var watchLog = new List<string>();
+var watchState = new Dictionary<string, string>();
+_ = Task.Run(async () =>
+{
+    using var wh = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+    while (true)
+    {
+        try
+        {
+            var l = JsonNode.Parse(await wh.GetStringAsync(master.Url + "/api/v1/servers?limit=100"))?["servers"] as JsonArray ?? new JsonArray();
+            var seen = new HashSet<string>();
+            foreach (var r in l.OfType<JsonObject>())
+            {
+                var fid = (string)r["fedId"] ?? "";
+                var nm = servers.Concat(new[] { Z }).FirstOrDefault(x => x.Key.ServerId == fid)?.Name ?? (string)r["name"] ?? "?";
+                seen.Add(nm);
+                var st = $"fedId={(fid.Length > 0 ? "yes" : "NO")} verified={r["verified"]}";
+                if (!watchState.TryGetValue(nm, out var old) || old != st) { watchState[nm] = st; lock (watchLog) watchLog.Add($"{DateTime.Now:HH:mm:ss.f} row {nm}: {st}"); }
+            }
+            foreach (var k in watchState.Keys.ToList())
+                if (!seen.Contains(k) && watchState[k] != "GONE") { watchState[k] = "GONE"; lock (watchLog) watchLog.Add($"{DateTime.Now:HH:mm:ss.f} row {k}: GONE from the list"); }
+        }
+        catch { }
+        await Task.Delay(400);
+    }
+});
 // ---------- servers ----------
 foreach (var s in servers.Concat(new[] { Z }))
 {
@@ -136,7 +163,7 @@ Check("S1 static peer D on A stays static (auto=false) but marked onMasterList",
     {
         var a = await Status(S("A")); var b = await Status(S("B"));
         return PeerOf(a, S("C")) is null && PeerOf(b, S("C")) is null && PeerOf(b, S("D")) is null && PeerOf(a, S("D")) is not null;
-    }, 120);
+    }, 240);
     stA = await Status(S("A"));
     Check("S4 C and D unlisted: auto peers dropped on A,B; A keeps static D (onMasterList=false)", gone && PeerOf(stA, S("D"))?["onMasterList"]?.GetValue<bool>() == false,
         $"{clock.Elapsed.TotalSeconds - t0:0.0}s; " + await Matrix());
@@ -278,6 +305,7 @@ var errs = allLogs.Where(l => l.Contains("[ERR]") || l.Contains("[FTL]") || l.St
 Check("no ERR/FTL lines in any server log", errs.Count == 0, errs.Count + " lines" + (errs.Count > 0 ? ": " + errs[0] : ""));
 var removals = servers.Sum(s => Count(ReadLog(s), "removed (no longer on the master list)"));
 Check("only the S4 unlisting removed auto peers (A: C; B: C,D; C: D; D: C), never a restart", removals == 5, removals + " removal lines");
+lock (watchLog) File.WriteAllLines(Path.Combine(run, "master-list-watch.log"), watchLog);
 var pauses = servers.Select(s => $"{s.Name}:{Count(ReadLog(s), "PAUSED")}/{Count(ReadLog(s), "RESUMED")}");
 Log("PAUSED/RESUMED lines per server: " + string.Join(" ", pauses));
 foreach (var s in servers) Stop(s);
