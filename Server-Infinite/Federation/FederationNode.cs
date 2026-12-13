@@ -1124,7 +1124,8 @@ public sealed class FederationNode
     }
 
     /// <summary>[2026-12-11 room issues] The host of a cross-server room tells the other servers of it which seats had trouble
-    /// (per-room pilot keys and plain codes; never a port code, never an address or id).</summary>
+    /// (per-room pilot keys and plain codes, router words included; never an address, port number or id). Another server of the room
+    /// uses the same call to tell the host its own seats' router words.</summary>
     private async Task IssuesAsync(CancellationToken ct)
     {
         var notes = _mm.TakeIssueNotices();
