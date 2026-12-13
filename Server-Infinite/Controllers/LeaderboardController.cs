@@ -206,6 +206,19 @@ public class PublicLeaderboardController : ControllerBase
         return Ok(_store.Board(b, limit));
     }
 
+    /// <summary>
+    /// [2026-12-13 suit usage] GET /leaderboard/usage: this server's suit and burst usage, summed over the cards that shared it
+    /// (counts only: no names, keys or ids). 200 with <c>available:false</c> and a one-line reason when too few cards shared it.
+    /// An older matchmaker answers 404 here, which a Client reads as "this server doesn't have suit usage yet".
+    /// </summary>
+    [HttpGet("usage")]
+    public IActionResult Usage()
+    {
+        if (!_cfg.Enabled || !_cfg.PublicPage) return NotFound();
+        Response.Headers.CacheControl = "public, max-age=30";
+        return Ok(_store.Usage());
+    }
+
     [HttpGet("")]
     public IActionResult Page()
     {
