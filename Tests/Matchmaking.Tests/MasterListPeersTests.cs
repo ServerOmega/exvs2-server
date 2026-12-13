@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Exvs2.Master.Protocol;
 using ServerInfinite.Federation;
+using ServerInfinite.Matchmaking;
 using ServerInfinite.Models.Config;
 using Xunit;
 
@@ -130,6 +131,28 @@ public sealed class MasterListPeersTests
         await Sync(s[0], m).PollAsync(CancellationToken.None);
         Assert.NotNull(PeerOf(s[0], s[1])?.Descriptor);
         Assert.False(s[0].Node.IsFriendsGateway(s[1].Key.ServerId));
+    }
+
+    [Fact]
+    public async Task A_removed_auto_peers_tickets_are_dropped_at_once_and_old_descriptor_errors_clear()
+    {
+        var (w, s) = World(2);
+        var m = new FakeMaster();
+        m.List(s[0]); m.List(s[1]);
+        var sync0 = Sync(s[0], m);
+        await sync0.PollAsync(CancellationToken.None);
+        await Sync(s[1], m).PollAsync(CancellationToken.None);
+        PeerOf(s[0], s[1])!.LastError = "descriptor: HttpRequestException";   // from before the peer came up
+        PeerOf(s[0], s[1])!.RefetchDescriptor = true;
+        w.Enter(s[1], 20, new PlayerConn(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, RttMs = 20 });
+        await w.Pump(3);
+        Assert.Null(PeerOf(s[0], s[1])!.LastError);   // the descriptor read worked: the old error is gone
+        Assert.True(s[0].Mm.RemoteTicketCount() > 0);
+        m.Unlist(s[1]);
+        await sync0.PollAsync(CancellationToken.None);
+        await sync0.PollAsync(CancellationToken.None);
+        Assert.Null(PeerOf(s[0], s[1]));
+        Assert.Equal(0, s[0].Mm.RemoteTicketCount());   // no pump: dropped with the peer, not by the TTL
     }
 
     [Fact]

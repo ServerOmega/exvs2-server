@@ -369,6 +369,8 @@ public sealed class FederationNode
                     if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null)
                     {
                         p.DescriptorFails = 0;
+                        // [2026-12-13 fed sim] a descriptor error from before (peer was down, host mismatch) is over: status showed it on a working peer
+                        if (p.LastError is { } le && (le.StartsWith("descriptor", StringComparison.Ordinal) || le.StartsWith("no federation descriptor", StringComparison.Ordinal) || le.StartsWith("peer has no federation API", StringComparison.Ordinal))) p.LastError = null;
                         p.RefetchDescriptor = false;
                         // [2026-12-08 refusing peer] the descriptor is public, but a peer that has not added us refuses every
                         // signed call, so LastOutOk never moves and the skip above never applies: without this its
@@ -1559,6 +1561,8 @@ public sealed class FederationNode
                     removed.Add(p.ServerId);
                 }
         }
+        // [2026-12-13 fed sim] a removed peer's queued tickets go at once (as on a pause), not after the ticket TTL
+        foreach (var id in removed) _mm.IngestTickets(id, Array.Empty<FedTicketIn>(), _clock(), 0);
         foreach (var id in added) _log?.Invoke($"federation: auto peer {Short(id)} added from the {source} (its descriptor is checked before use)");
         foreach (var id in removed) _log?.Invoke($"federation: auto peer {Short(id)} removed (no longer on the {source})");
         return (added, removed);
