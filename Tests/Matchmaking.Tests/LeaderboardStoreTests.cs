@@ -169,7 +169,7 @@ public class LeaderboardStoreTests
     }
 
     [Fact]
-    public void HiddenNamesAndCleaning()
+    public void NamesAreShownEvenWhenMarkedHiddenAndCleaned()
     {
         var s = Store();
         s.Submit(Sub(1,
@@ -177,9 +177,10 @@ public class LeaderboardStoreTests
             new LeaderboardEntryIn { Key = Key(2), Name = "  " + new string('Z', 80) + "\u0007", Mix = new() { Wins = 5 } },
             new LeaderboardEntryIn { Key = Key(3), Name = "WEIRD", ClassSolo = new() { Wins = 5, ClassId = 99, Grade = 50, Rate = float.NaN } }));
         var mix = s.Board("mix").Rows;
-        var hidden = mix.Single(r => r.Hidden);
-        Assert.Null(hidden.Name);
-        Assert.Equal(LeaderboardStore.MaxNameLength, mix.Single(r => !r.Hidden).Name!.Length);
+        // [2026-12-13 show names] a row sent as hidden with a name keeps and shows that name
+        Assert.DoesNotContain(mix, r => r.Hidden);
+        Assert.Equal("SECRET NAME", mix.Single(r => r.Name == "SECRET NAME").Name);
+        Assert.Equal(LeaderboardStore.MaxNameLength, mix.Single(r => r.Name != "SECRET NAME").Name!.Length);
         var weird = s.Board("class-solo").Rows.Single();
         Assert.Equal(0u, weird.ClassId);
         Assert.Equal(0u, weird.Grade);

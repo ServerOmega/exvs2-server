@@ -57,13 +57,15 @@ public static class LeaderboardSnapshotBuilder
         var list = new List<LeaderboardEntryIn>(records.Count);
         foreach (var r in records.OrderBy(r => r.CardId))
         {
-            var hidden = identity.IsHidden(r.CardId);
+            // [2026-12-13 show names] the card's leaderboard name switch no longer hides the name on the boards
+            var name = TagInviteStore.CleanName(names.GetValueOrDefault(r.CardId));
+            var hidden = string.IsNullOrEmpty(name);
             var e = new LeaderboardEntryIn
             {
                 Key = identity.KeyFor(r.CardId),
                 // [2026-11-23 fed-release] lets the matchmaker find this row from a result claim that names only the pilot
                 PilotId = PilotId.Wire(r.CardId) is var wire && wire >= (uint)PilotId.Block ? wire : null,
-                Name = hidden ? "" : TagInviteStore.CleanName(names.GetValueOrDefault(r.CardId)),
+                Name = name,
                 Hidden = hidden,
             };
             if (r.ClassSoloWin + r.ClassSoloLose > 0)

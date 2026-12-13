@@ -17,7 +17,8 @@ namespace Exvs2.Master.Boards;
 ///    every server only lets a rank climb by a limited step per confirmed match, so the highest is the most advanced
 ///    and is still bounded). Ties go to the row with more matches.
 ///  • Favorite suit: that of the row with the most matches that names one.
-///  • Name: hidden when any server says the player is hidden; otherwise the name of the row with the most matches.
+///  • Name: the name of the row with the most matches that has one ([2026-12-13 show names]: a hidden flag from a server no
+///    longer hides it); hidden only when no server sent a name.
 ///  • The master's own minimum applies to the merged total, so 3 matches on one server and 3 on another rank at 6 of 5.
 /// The output has no id of any kind.
 /// </summary>
@@ -66,8 +67,9 @@ public static class CombinedBoard
                     // [2026-12-08 board names] the same server lists the player twice: keep the first row's numbers (a server can't
                     // add to its own sum by repeating a player) and take a name or the hidden flag from the repeat
                     var first = list[at];
-                    var hid = first.Hidden || r.Hidden;
-                    list[at] = first with { Hidden = hid, Name = hid ? null : string.IsNullOrWhiteSpace(first.Name) ? r.Name : first.Name };
+                    // [2026-12-13 show names] keep whichever copy has a name; hidden only when neither has one
+                    var nm = string.IsNullOrWhiteSpace(first.Name) ? r.Name : first.Name;
+                    list[at] = first with { Hidden = string.IsNullOrWhiteSpace(nm), Name = string.IsNullOrWhiteSpace(nm) ? null : nm };
                     continue;
                 }
                 seen[r.Pid] = list.Count;
@@ -103,10 +105,11 @@ public static class CombinedBoard
             var bestRank = rank.OrderByDescending(x => x.ClassId).ThenByDescending(x => x.Rate).ThenByDescending(x => x.Matches).First();
             var bestSuit = Enumerable.Range(0, rows.Count).Where(i => conf[i].TopSuitId != 0)
                 .OrderByDescending(i => conf[i].Matches).ThenBy(i => conf[i].TopSuitId).Cast<int?>().FirstOrDefault();
-            var hidden = rows.Any(r => r.Hidden);
+            // [2026-12-13 show names] a name any server sent is shown, even if a server marked the player hidden
             var bestName = Enumerable.Range(0, rows.Count).Where(i => !string.IsNullOrWhiteSpace(rows[i].Name))
                 .OrderByDescending(i => conf[i].Matches).ThenBy(i => rows[i].Name, StringComparer.Ordinal).Cast<int?>().FirstOrDefault();
-            var name = hidden || bestName is null ? null : CleanName(rows[bestName.Value].Name);
+            var name = bestName is null ? null : CleanName(rows[bestName.Value].Name);
+            var hidden = string.IsNullOrWhiteSpace(name);   // hidden only when no server sent a name
             var matches = wins + losses;
             merged.Add((pid, new Row(0, name, hidden || name is null,
                 isClass ? bestRank.ClassId : 0, isClass ? bestRank.Grade : 0, isClass ? MathF.Round(bestRank.Rate, 1) : 0,
