@@ -1295,6 +1295,17 @@ The card server and the matchmaker also write one JSON line per match step to `L
   * Size: about 182 bytes per line and about 2.5 KB per room on the matchmaker (queue churn included). On the card server, 5 events and about 0.8 KB per cab per match. That is about 8 % of the text log for the same run.
   * Per day: the 100-cab non-stop load pace is about 18,500 rooms and about 46 MB a day, so the 200 MB cap would keep about 4 days. A realistic LA day of a few hundred rooms is under 1 MB a day; 4 local cabs playing about 60 matches each is about 0.2 MB.
 
+## Log retention (2026-12-13)
+* The server deletes its own old log files on its own. A background service runs a minute after start and then every `Logs.CleanupIntervalHours`, deletes matching log files whose last write is older than `Logs.RetentionDays`, and writes one line per run ("Log cleanup: deleted N file(s), freed X MB, kept M"). It reads the config at start, so a change needs a restart.
+* **Config** is `CardServerConfig.Logs` in `Configurations/server.json`. The section may be missing; these are the defaults:
+  * `Enabled` true. false = nothing is deleted by this service.
+  * `RetentionDays` 14. Files older than this are deleted. 0 = keep forever. It is also the age limit of the `Logs/events` files (`StructuredLog.RetentionDays` is only used while `Logs.Enabled` is false; `StructuredLog.MaxTotalMegabytes` still caps that folder's size).
+  * `CleanupIntervalHours` 6 (1 to 168).
+  * `Directories` `./Logs`. Folders to clean, separated by ;, relative to the server folder.
+  * `Patterns` `*.txt;*.log;*.jsonl`. File names to delete (* and ? only). Files that start with a dot (such as `.salt`) are never deleted.
+* **Safety.** Only files inside the listed folders, only matching names, only by age. A folder outside the server folder, the server folder itself, `Data`, `Configurations`, `Certificates` and `wwwroot` are refused; links are not followed.
+* **System logs** (the journal and `/var/log/syslog`) are outside the server's reach. See `tools/ops/log-retention/` (one command, shows a dry run first).
+
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.
   (`BindMatchNodesToSourceIp` limits Check/Cancel to the IP that entered, but is not a login.)

@@ -554,7 +554,9 @@ try
         return new ServerInfinite.Lobbies.EventLogWriter(new ServerInfinite.Lobbies.EventLogOptions
         {
             Directory = string.IsNullOrWhiteSpace(sl.Directory) ? "./Logs/events" : sl.Directory,
-            RetentionDays = Math.Max(1, sl.RetentionDays),
+            // [2026-12-13 log retention] Logs.RetentionDays is the one place for the age limit (0 = no age limit; the size cap still applies)
+            RetentionDays = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Logs is { Enabled: true, RetentionDays: > 0 } lg ? lg.RetentionDays
+                : sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Logs.Enabled ? 36500 : Math.Max(1, sl.RetentionDays),
             MaxTotalBytes = Math.Max(1, sl.MaxTotalMegabytes) * 1024L * 1024L,
             QueueCapacity = sl.QueueCapacity,
         });
@@ -564,6 +566,7 @@ try
         sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog.Gaps));
     builder.Services.AddHttpClient("mm-status");
     builder.Services.AddHostedService<ServerInfinite.Lobbies.Hosting.StructuredEventsService>();
+    builder.Services.AddHostedService<ServerInfinite.Common.LogCleanupService>();   // [2026-12-13 log retention] Logs.*
     // exvs2-lobbies 2026-11-16: public read-only GET /status (totals only, cached), Status.*
     builder.Services.AddSingleton(sp =>
     {

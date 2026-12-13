@@ -1,0 +1,15 @@
+# logrotate: rotate the syslog daily, keep 3, and rotate early past 200 MB. Install as /etc/logrotate.d/exvs2-syslog
+# (it replaces the weekly rule for these files in /etc/logrotate.d/rsyslog, see apply.sh).
+/var/log/syslog
+{
+	rotate 3
+	daily
+	maxsize 200M
+	missingok
+	notifempty
+	compress
+	delaycompress
+	postrotate
+		/usr/lib/rsyslog/rsyslog-rotate
+	endscript
+}
