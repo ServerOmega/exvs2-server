@@ -598,8 +598,13 @@ public sealed class FederationNode
             static string[]? Keys(JsonNode? n) => n is JsonArray a
                 ? a.Take(4).Select(x => x is JsonValue hv && hv.TryGetValue<string>(out var hs) ? HookLock.Normalize(hs) : HookLock.Unknown).ToArray()
                 : null;
+            // [2026-12-13] optional; older peers don't send them. A value that isn't clean is "" (unknown), never a partial one
+            static string[]? Strings(JsonNode? n, Func<string, string?> clean) => n is JsonArray a
+                ? a.Take(4).Select(x => x is JsonValue sv2 && sv2.TryGetValue<string>(out var ss2) ? clean(ss2) ?? "" : "").ToArray()
+                : null;
             list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs)
-            { ShopTag = shop, HookKeys = Keys(t["hooks"]), CardDllKeys = Keys(t["cardDlls"]), LmDllKeys = Keys(t["lmDlls"]) });
+            { ShopTag = shop, HookKeys = Keys(t["hooks"]), CardDllKeys = Keys(t["cardDlls"]), LmDllKeys = Keys(t["lmDlls"]),
+              NetcodeProfiles = Strings(t["nets"], s => NetcodeFingerprint.Clean(s)), ClientVersions = Strings(t["cvs"], s => BuildInfo.CleanVersion(s)) });
         }
         p.TicketsIn += list.Count;
         _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0, gone);
@@ -627,6 +632,8 @@ public sealed class FederationNode
             if (t.HookKeys != null) o["hooks"] = new JsonArray(t.HookKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
             if (t.CardDllKeys != null) o["cardDlls"] = new JsonArray(t.CardDllKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
             if (t.LmDllKeys != null) o["lmDlls"] = new JsonArray(t.LmDllKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
+            if (t.NetcodeProfiles != null) o["nets"] = new JsonArray(t.NetcodeProfiles.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());   // [2026-12-13]
+            if (t.ClientVersions != null) o["cvs"] = new JsonArray(t.ClientVersions.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
             arr.Add(o);
         }
         p.TicketsOut += arr.Count;

@@ -78,6 +78,29 @@ public sealed partial class Matchmaker
         return list.ToArray();
     }
 
+    /// <summary>[2026-12-13] Netcode settings fingerprint per client of the unit for the federation export ("" for CPU stand-ins and unknown).
+    /// Null when this server has no presence lookup. The raw value is sent; the receiving server applies its own comparison rules.</summary>
+    internal string[]? ExportNetcodeProfiles(Unit u)
+    {
+        if (NetcodeProfileOf is not { } look) return null;
+        return u.Clients.Zip(u.Players).Select(x =>
+        {
+            if (!Unit.IsHuman(x.First) || x.Second.BanapassportAmId == 0) return "";
+            try { return NetcodeFingerprint.Clean(look(x.Second.BanapassportAmId)) ?? ""; } catch (Exception) { return ""; }
+        }).ToArray();
+    }
+
+    /// <summary>[2026-12-13] Client version per client of the unit for the federation export ("" for CPU stand-ins and unknown).</summary>
+    internal string[]? ExportClientVersions(Unit u)
+    {
+        if (NetcodeStatusOf is not { } look) return null;
+        return u.Clients.Zip(u.Players).Select(x =>
+        {
+            if (!Unit.IsHuman(x.First) || x.Second.BanapassportAmId == 0) return "";
+            try { return BuildInfo.CleanVersion(look(x.Second.BanapassportAmId)?.ClientVersion) ?? ""; } catch (Exception) { return ""; }
+        }).ToArray();
+    }
+
     /// <summary>True when the lock is off, or every human in both units has the same key.</summary>
     private bool HookLockAllowed(Unit a, Unit b)
     {
