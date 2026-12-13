@@ -67,6 +67,10 @@ try
             bytesPerSecond: 80, gracePeriod: TimeSpan.FromSeconds(30));
         k.Limits.MinResponseDataRate = new Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate(
             bytesPerSecond: 80, gracePeriod: TimeSpan.FromSeconds(30));
+        // [2026-12-13 room data flood] close idle keep-alive connections sooner (default 130 s) so a burst of peer
+        // connections can't sit around in CLOSE-WAIT / fill the backlog
+        k.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(45);
+        k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
     });
     
     const string configurationsDirectory = "Configurations";
@@ -86,6 +90,9 @@ try
     builder.Host.UseSerilog((context, configuration) =>
     {
         configuration.WriteTo.Console().ReadFrom.Configuration(context.Configuration);
+        // [2026-12-13 room data flood] per-request HttpClient lines ("Start processing / Sending HTTP request") for every
+        // federation call were most of the journal: warnings only
+        configuration.MinimumLevel.Override("System.Net.Http.HttpClient", Serilog.Events.LogEventLevel.Warning);
         // exvs2-lobbies: MaskCardSecretsInLog (default true) masks ChipId / AccessCode / SessionId log properties
         if (context.Configuration.GetValue<bool?>("CardServerConfig:MaskCardSecretsInLog") ?? true)
             configuration.Enrich.With(new ServerInfinite.Lobbies.Serilog.CardSecretMaskEnricher());
@@ -713,7 +720,12 @@ try
             : new ServerInfinite.Middlewares.ResponseSigner(Exvs2.Master.Protocol.FedKey.Create());
     });
     // exvs2-lobbies 2026-11-20 federation F2/F3 (docs/FEDERATION.md 13): signed peering + cross-server shared queues, off by default
-    builder.Services.AddHttpClient("federation").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
+    // [2026-12-13 room data flood] bounded connections per peer, a connect timeout and recycled idle sockets
+    builder.Services.AddHttpClient("federation").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false, UseProxy = false, MaxConnectionsPerServer = 8, ConnectTimeout = TimeSpan.FromSeconds(5),
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30), PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    });
     builder.Services.AddSingleton(sp =>
     {
         var c = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
@@ -914,6 +926,16 @@ try
     {
         options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms, " +
                                   "request host: {RequestHost}";
+        // [2026-12-13 room data flood] hot paths (peer federation calls, status / health polls) log at Debug unless they
+        // fail or are slow; everything else as before
+        options.GetLevel = (httpContext, elapsedMs, ex) =>
+        {
+            if (ex is not null || httpContext.Response.StatusCode >= 500) return Serilog.Events.LogEventLevel.Error;
+            var path = httpContext.Request.Path.Value ?? "";
+            var hot = path.StartsWith("/fed/v1/", StringComparison.Ordinal) || path == "/status" || path == "/health";
+            if (hot && elapsedMs < 2000 && httpContext.Response.StatusCode < 400) return Serilog.Events.LogEventLevel.Debug;
+            return Serilog.Events.LogEventLevel.Information;
+        };
         options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
         {
             diagnosticContext.Set("RequestHost", httpContext.Request.Host.Value);

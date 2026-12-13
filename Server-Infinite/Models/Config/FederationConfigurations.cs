@@ -57,6 +57,11 @@ public sealed class FederationConfigurations
     public bool AllowHttpPeers { get; set; }
     /// <summary>Inbound signed requests per peer per second (token bucket).</summary>
     public int RequestsPerSecondPerPeer { get; set; } = 40;
+    /// <summary>[2026-12-13 room data flood] Outbound /roomdata messages per peer per second (token bucket, burst 2x);
+    /// the rest are dropped and counted (live numbers come again next second).</summary>
+    public int RoomDataPerSecondPerPeer { get; set; } = 20;
+    /// <summary>[2026-12-13 room data flood] At most this many /roomdata calls in flight at once.</summary>
+    public int RoomDataMaxConcurrent { get; set; } = 4;
     /// <summary>Look peers' descriptors up on the masters in MasterServer.Urls (when a peer has no Url, or its Url fails).</summary>
     public bool DiscoverViaMasters { get; set; } = true;
     /// <summary>With shared queues on, hand out cabinet node ids from a range picked by this server's wire block
