@@ -63,11 +63,18 @@ public sealed partial class Matchmaker
     }
     /// <summary>Live entries are kept per seat and kind (a cab's own numbers, the ping others measured towards it, and the
     /// peers a cab reaches through the relay).</summary>
-    private static string LiveKey(JsonObject c) => S(c["sk"]) + (S(c["kind"]) switch { "ping" => "|p", "relay" => "|r", _ => "|s" });
+    private static string LiveKey(JsonObject c) => S(c["sk"]) + (S(c["kind"]) switch { "ping" => "|p", "relay" => "|r", "v6" => "|6", _ => "|s" });
     private static bool IsRelayEntry(JsonObject c) => S(c["kind"]) == "relay";
+    /// <summary>[2026-12-13 room ipv6 tag] A cab's "this PC has / has no usable IPv6" flag (kind "v6", ipv6 true or false).</summary>
+    private static bool IsV6Entry(JsonObject c) => S(c["kind"]) == "v6";
+    /// <summary>Entries only the seat's own home may report (a Client for the cabs it owns; a peer server for its own seats).</summary>
+    private static bool IsOwnedEntry(JsonObject c) => IsRelayEntry(c) || IsV6Entry(c);
+    /// <summary>[2026-12-13 room ipv6 tag] A cab's IPv6 flag is kept this long after its last report (s); it is a fact about the PC,
+    /// not a live number, so it must outlive the room's trouble (a failed room is looked at for a while afterwards).</summary>
+    public double Ipv6ReportTtl { get; set; } = 1800;
     /// <summary>[2026-12-09 relay indicator] A cab's relay report counts this long after its last update (s).</summary>
     public double RelayReportTtl { get; set; } = 10;
-    private bool LiveFresh(JsonObject live, double at, double now) => now - at <= (IsRelayEntry(live) ? RelayReportTtl : SharedLiveTtl);
+    private bool LiveFresh(JsonObject live, double at, double now) => now - at <= (IsRelayEntry(live) ? RelayReportTtl : IsV6Entry(live) ? Ipv6ReportTtl : SharedLiveTtl);
     private static string? Word(JsonNode? n, params string[] ok) => S(n) is { } s && ok.Contains(s, StringComparer.Ordinal) ? s : null;
     private static string? ShortText(JsonNode? n, int max)
     {
@@ -162,6 +169,14 @@ public sealed partial class Matchmaker
             r["slots"] = slots;
             return r;
         }
+        if (Word(o["kind"], "v6") is { } vk)
+        {
+            // [2026-12-13 room ipv6 tag] true / false only; anything else (unknown, text, numbers) is dropped, never an address
+            if (Bo(o["ipv6"]) is not bool has) return null;
+            r["kind"] = vk;
+            r["ipv6"] = has;
+            return r;
+        }
         if (Word(o["kind"], "ping") is { } kind)
         {
             // another cab's live cab-to-cab ping towards this seat
@@ -254,7 +269,7 @@ public sealed partial class Matchmaker
                 if (!sks.Contains(sk)) continue;
                 // [2026-12-09 relay indicator] a Client reports relay use only for the cabs it owns: seats homed on this server.
                 // A claim about another server's seat (that server's own Clients report it) or about no seat is ignored.
-                if (IsRelayEntry(c) && !own.Contains(sk)) continue;
+                if (IsOwnedEntry(c) && !own.Contains(sk)) continue;
                 sr.Live[LiveKey(c)] = (c, now);
                 changed.Add(c);
             }
@@ -336,6 +351,11 @@ public sealed partial class Matchmaker
     private JsonObject? SharedLiveOf(uint roomId, string? sk, double now, bool ping = false) =>
         sk is not null && _shared.TryGetValue(roomId, out var sr) && sr.Live.TryGetValue(sk + (ping ? "|p" : "|s"), out var l) && now - l.At <= SharedLiveTtl ? (JsonObject)l.Live.DeepClone() : null;
 
+    /// <summary>[2026-12-13 room ipv6 tag] Call under _gate: does the seat's PC have usable IPv6? True / false as its own Client said, null = not
+    /// reported (an older Client or matchmaker, or no hook word and no adapter answer).</summary>
+    private bool? Ipv6Of(uint roomId, string? sk, double now) =>
+        sk is not null && _shared.TryGetValue(roomId, out var sr) && sr.Live.TryGetValue(sk + "|6", out var l) && now - l.At <= Ipv6ReportTtl ? Bo(l.Live["ipv6"]) : null;
+
     private void SharedSweep(double now)
     {
         foreach (var k in _shared.Where(kv => now - kv.Value.At > SharedReportTtl).Select(kv => kv.Key).ToList()) _shared.Remove(k);
@@ -410,7 +430,7 @@ public sealed partial class Matchmaker
                 if (sks.Count > 0 && !sks.Contains(sk)) continue;
                 // [2026-12-09 relay indicator] a peer reports relay use for its own cabs only: never for a seat homed here
                 // (this server's own Clients are the ones that know), and never for a seat the room doesn't have
-                if (IsRelayEntry(c) && (sks.Count == 0 || own.Contains(sk) || !PeerMayReportSeat(roomId, from, sk))) continue;
+                if (IsOwnedEntry(c) && (sks.Count == 0 || own.Contains(sk) || !PeerMayReportSeat(roomId, from, sk))) continue;
                 var key = LiveKey(c);
                 var same = sr.Live.TryGetValue(key, out var was) && JsonNode.DeepEquals(was.Live, c);
                 sr.Live[key] = (c, now);

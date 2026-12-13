@@ -87,6 +87,11 @@ public sealed record CurrentSeatView(
     /// (neither is blamed). Older Clients ignore it.</summary>
     [JsonPropertyName("pairWith"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PairWith { get; init; }
+
+    /// <summary>[2026-12-13 room ipv6 tag] Whether this player's PC has usable IPv6, as its own Client said (a yes / no flag, never an
+    /// address). Left out when not reported, so older Clients ignore it and a seat nobody reported for shows nothing.</summary>
+    [JsonPropertyName("ipv6"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Ipv6 { get; init; }
 }
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
@@ -361,6 +366,7 @@ public sealed partial class Matchmaker
                     ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == cr.FirstDropPk,
                     Shared = SharedReportOf(cr.RoomId, s.PilotKey), Live = SharedLiveOf(cr.RoomId, sk, now),
                     Issues = issues, DeadKind = deadKind, PairWith = pairWith,
+                    Ipv6 = Ipv6Of(cr.RoomId, sk, now),
                 });
             }
             string? hostName = null;
