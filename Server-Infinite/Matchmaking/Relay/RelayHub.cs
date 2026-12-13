@@ -125,6 +125,8 @@ public sealed class RelayHub
         public int CheckpointRank;
         /// <summary>[fast room fail] dead seat -> mask of the seats that reported it.</summary>
         public uint[] DeadBy = new uint[RelayWire.MaxSlots];
+        /// <summary>[2026-12-13] Seats a cab only passed on as dead (peer-said): not counted as reporters.</summary>
+        public uint[] DeadSaid = new uint[RelayWire.MaxSlots];
     }
 
     public static byte[] DeriveKey(byte[] secret, ulong session, int slot) =>
@@ -554,14 +556,16 @@ public sealed class RelayHub
                     BinaryPrimitives.WriteUInt32BigEndian(took, mask);
                     outQ.Add((RelayWire.Build(RelayWire.Dead, RelayWire.CtrlSlot, h.Src, r.Session, ++leg.TxSeq, took, kSrc), from));
                     var fresh = new List<(int Slot, int Reporters)>();
+                    var reason = d[RelayWire.Header + 4];
+                    // [2026-12-13 room disconnect v2] a cab passing on another cab's report (peer-said) is not one more reporter
+                    var firstHand = reason != RelayWire.DeadPeerSaid;
                     for (var s = 0; s < RelayWire.MaxSlots; s++)
                     {
-                        if ((mask & (1u << s)) == 0 || (r.DeadBy[s] & (1u << h.Src)) != 0) continue;
-                        r.DeadBy[s] |= 1u << h.Src;
+                        if ((mask & (1u << s)) == 0 || ((r.DeadBy[s] | r.DeadSaid[s]) & (1u << h.Src)) != 0) continue;
+                        if (firstHand) r.DeadBy[s] |= 1u << h.Src; else r.DeadSaid[s] |= 1u << h.Src;
                         fresh.Add((s, System.Numerics.BitOperations.PopCount(r.DeadBy[s])));
                     }
                     if (fresh.Count == 0) break;
-                    var reason = d[RelayWire.Header + 4];
                     Log?.Invoke($"RELAY dead room={r.RoomId} from seat {h.Src} seats=[{string.Join(",", fresh.Select(f => $"{f.Slot}x{f.Reporters}"))}] " +
                                 $"reason={RelayWire.DeadReasonText(reason)}");
                     dead = new RelayDeadReport(r.RoomId, h.Src, fresh, reason);

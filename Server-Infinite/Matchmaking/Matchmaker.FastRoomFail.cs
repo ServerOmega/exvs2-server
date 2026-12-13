@@ -58,6 +58,7 @@ public sealed partial class Matchmaker
             string Who(int slot) => slot >= 0 && slot < room.Clients.Count
                 ? $"{slot}:{room.Clients[slot].Client.NodeId}{(room.IsForeign(room.Clients[slot].Client) ? "r" : "")}" : $"{slot}:?";
             var first = !tr.DeadNoted;
+            if (first) tr.ReleasedBeforeDead = tr.Released;   // [2026-12-13] let go before any DEAD report: the reports name nobody
             tr.Released = true;
             Log?.Invoke($"ROOM-DEAD room={room.RoomId} {tr.WorldName} age={now - room.At:0.#}s from={Who(rep.ReporterSlot)} " +
                         $"dead=[{string.Join(",", rep.Dead.Select(d => $"{Who(d.Slot)}x{d.Reporters}"))}] reason={RelayWire.DeadReasonText(rep.Reason)}" +
