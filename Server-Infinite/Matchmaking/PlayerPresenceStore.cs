@@ -34,6 +34,14 @@ public sealed class PresenceReport
     /// <summary>[2026-11-19 flair] Optional: grade inside <see cref="ClassId"/>, 10 (bottom) .. 1 (top); 0 = unknown.
     /// Omitted (null) keeps the previous value (unless class changed); explicit 0 clears it.</summary>
     public uint? Grade { get; set; }
+    /// <summary>[2026-12-13] Optional: the card's player level, 1..9999 (0 = unknown or hidden by the card's "Show player level" setting).
+    /// Omitted (null) keeps the previous value; explicit 0 clears it. Shown on GET /players as "level" and drawn by the Client with its level pictures.</summary>
+    public uint? Level { get; set; }
+    /// <summary>[2026-12-13] Optional: the card's OTHER class board (the Client sends the better of solo and team as <see cref="ClassId"/> /
+    /// <see cref="Grade"/> and the other one here), so the list can show the grade that belongs to the class a cab is searching with.
+    /// Omitted keeps the previous value (unless the main class changed); an explicit class restates both.</summary>
+    public uint? AltClassId { get; set; }
+    public uint? AltGrade { get; set; }
     /// <summary>[2026-11-20] Optional connection filter: anyone / wired-or-unknown / wired-only (omitted = anyone).</summary>
     public string? ConnFilter { get; set; }
     /// <summary>[2026-11-20] Optional link-probe session this server issued in an earlier presence reply.</summary>
@@ -192,6 +200,9 @@ public static class PresenceFlair
     public static uint BadgeId(long v) => v is > 0 and <= MaxBadgeId ? (uint)v : 0;
     public static uint Grade(long v) => v is > 0 and <= MaxGrade ? (uint)v : 0;
     public static uint ClassId(long v) => v is > 0 and <= 4 ? (uint)v : 0;
+    /// <summary>[2026-12-13] Player level 1..9999 (the Client has pictures for 1..1000); anything else is blank.</summary>
+    public const uint MaxLevel = 9999;
+    public static uint Level(long v) => v is > 0 and <= MaxLevel ? (uint)v : 0;
 }
 
 /// <summary>One public row of GET /players. No identifiers of any kind.</summary>
@@ -216,7 +227,9 @@ public sealed record PlayerListRow(
     [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null,
     // [2026-11-22 batch] the last measured ping (median probe RTT, whole ms) to this server, the number the bars come
     // from; left out when not measured / bars off. Older Clients ignore it.
-    [property: JsonPropertyName("rttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RttMs = null)
+    [property: JsonPropertyName("rttMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RttMs = null,
+    // [2026-12-13] the player's level (1..9999); left out when unknown or hidden. Older Clients ignore it.
+    [property: JsonPropertyName("level"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint Level = 0)
 {
     /// <summary>[2026-11-22 profiles] Opaque profile key, only for players who share their profile (GET /tag/profile/{key}).</summary>
     [JsonPropertyName("profileKey"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -335,6 +348,8 @@ public sealed class PlayerPresenceStore
         public string ClientVersion = Unknown;
         public string GameVersion = Unknown;
         public uint Grade, FavMsId, BadgeId;
+        /// <summary>[2026-12-13] Player level (0 = unknown) and the card's other class board.</summary>
+        public uint Level, AltClassId, AltGrade;
         public ConnPref Pref;
         public string? ProbeSession;
         public int MinBars;
@@ -392,6 +407,14 @@ public sealed class PlayerPresenceStore
                 h.Grade = h.ClassId > 0 ? PresenceFlair.Grade(report.Grade.Value) : 0;
             else if (h.ClassId != prevClass)
                 h.Grade = 0; // grade belongs to the previous class
+            // [2026-12-13] level, and the other class board (restated whole when sent; dropped when the main class moved and no new one came)
+            if (report.Level.HasValue) h.Level = PresenceFlair.Level(report.Level.Value);
+            if (report.AltClassId.HasValue)
+            {
+                h.AltClassId = PresenceFlair.ClassId(report.AltClassId.Value);
+                h.AltGrade = h.AltClassId > 0 && report.AltGrade.HasValue ? PresenceFlair.Grade(report.AltGrade.Value) : 0;
+            }
+            else if (h.ClassId != prevClass) { h.AltClassId = 0; h.AltGrade = 0; }
             if (BuildInfo.CleanVersion(report.ClientVersion) is { } cv) h.ClientVersion = cv;
             if (BuildInfo.CleanVersion(report.GameVersion) is { } gv) h.GameVersion = gv;
             h.Pref = ConnectionFilter.ParsePref(report.ConnFilter);
@@ -746,9 +769,11 @@ public sealed class PlayerPresenceStore
         liveClass = PresenceFlair.ClassId(liveClass);
         var cardClass = h?.ClassId ?? 0;
         var classId = liveClass > 0 ? liveClass : cardClass;
-        var grade = h is not null && classId > 0 && classId == cardClass ? h.Grade : 0;
+        // [2026-12-13] the grade that goes with the class shown: the card's main board, or its other board when that is the class being played
+        var grade = h is null || classId == 0 ? 0 : classId == cardClass ? h.Grade : classId == h.AltClassId ? h.AltGrade : 0;
         return new PlayerListRow(name, state, mode, connection, quality, classId,
             h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0, measured?.Bars, region,
-            measured?.RttMs is double r && r is >= 0 and <= 5000 && measured?.Bars > 0 ? (int)Math.Round(r) : null);
+            measured?.RttMs is double r && r is >= 0 and <= 5000 && measured?.Bars > 0 ? (int)Math.Round(r) : null,
+            h?.Level ?? 0);
     }
 }
