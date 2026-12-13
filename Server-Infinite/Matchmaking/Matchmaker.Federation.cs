@@ -17,6 +17,10 @@ public sealed class RemoteTicket
     public string[]? HookKeys;
     public string[]? CardDllKeys;
     public string[]? LmDllKeys;
+    /// <summary>[2026-12-13] The home's netcode settings fingerprint ("n1-" + 16 hex) per client ("" = unknown); null from peers that don't send it.</summary>
+    public string[]? NetcodeProfiles;
+    /// <summary>[2026-12-13] The home's reported Client version per client ("" = unknown); null from peers that don't send it.</summary>
+    public string[]? ClientVersions;
     public double ExpiresAt;
 }
 
@@ -32,6 +36,10 @@ public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, 
     public string[]? HookKeys { get; init; }
     public string[]? CardDllKeys { get; init; }
     public string[]? LmDllKeys { get; init; }
+    /// <summary>[2026-12-13] Netcode settings fingerprint per client ("" = unknown). Always sent when this server can look it up; peers that predate it ignore it.</summary>
+    public string[]? NetcodeProfiles { get; init; }
+    /// <summary>[2026-12-13] Client version per client ("" = unknown), for the peer's NetcodeCheck.MinClientVersion.</summary>
+    public string[]? ClientVersions { get; init; }
 }
 
 /// <summary>[federation] A ticket as received from a peer (already parsed).</summary>
@@ -43,6 +51,10 @@ public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, d
     public string[]? HookKeys { get; init; }
     public string[]? CardDllKeys { get; init; }
     public string[]? LmDllKeys { get; init; }
+    /// <summary>[2026-12-13] The home's netcode fingerprint per client (null from older peers).</summary>
+    public string[]? NetcodeProfiles { get; init; }
+    /// <summary>[2026-12-13] The home's Client version per client (null from older peers).</summary>
+    public string[]? ClientVersions { get; init; }
 }
 
 /// <summary>[federation] A cross-server room this server is hosting (two-phase: offer, commit / abort).</summary>
@@ -405,7 +417,8 @@ public sealed partial class Matchmaker
                     u.TagCodes.Select(FedTagHash).ToArray(), UnitProfiles(u, now)) { OnlyTo = onlyTo, ShopTag = FedInStoreUnit(u) ? u.ShopTag : null,
                     HookKeys = HookLockEnabled ? ExportHookKeys(u) : null,
                     CardDllKeys = HookLockEnabled ? ExportCardDllKeys(u) : null,
-                    LmDllKeys = HookLockEnabled ? ExportLmDllKeys(u) : null });
+                    LmDllKeys = HookLockEnabled ? ExportLmDllKeys(u) : null,
+                    NetcodeProfiles = ExportNetcodeProfiles(u), ClientVersions = ExportClientVersions(u) });
             }
             foreach (var k in _exported.Where(kv => !_queue.Contains(kv.Value) && kv.Value.Room == null).Select(kv => kv.Key).ToList())
                 _exported.Remove(k);
@@ -508,7 +521,7 @@ public sealed partial class Matchmaker
                 if (Realms != null)
                     u.Realms = u.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
                 u.TagCodes = t.TagHashes.Where(h => h.Length == 64 && h.All(Uri.IsHexDigit)).Take(8).ToArray();
-                u.Remote = new RemoteTicket { Home = home, TicketId = t.TicketId, Conns = t.Conns, Pubs = t.Pubs ?? Array.Empty<SeatProfile?>(), HookKeys = t.HookKeys, CardDllKeys = t.CardDllKeys, LmDllKeys = t.LmDllKeys, ExpiresAt = now + FedTicketTtl };
+                u.Remote = new RemoteTicket { Home = home, TicketId = t.TicketId, Conns = t.Conns, Pubs = t.Pubs ?? Array.Empty<SeatProfile?>(), HookKeys = t.HookKeys, CardDllKeys = t.CardDllKeys, LmDllKeys = t.LmDllKeys, NetcodeProfiles = t.NetcodeProfiles, ClientVersions = t.ClientVersions, ExpiresAt = now + FedTicketTtl };
                 _remote[(home, t.TicketId)] = u;
                 accepted++;
             }

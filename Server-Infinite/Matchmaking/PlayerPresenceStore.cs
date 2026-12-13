@@ -465,6 +465,8 @@ public sealed class PlayerPresenceStore
             return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? h.PortMap : null;
     }
 
+    private static string? KnownVersion(string? v) => string.IsNullOrEmpty(v) || v == Unknown ? null : v;
+
     /// <summary>[2026-12-06 netcode active] What a pilot with fresh presence reported about their cab (null = no fresh presence).
     /// Individual values inside it are null when not reported.</summary>
     public NetcodeStatus? NetStatusOf(uint pilotId, double now, double ttl = DefaultTtl)
@@ -472,13 +474,13 @@ public sealed class PlayerPresenceStore
         if (pilotId == 0) return null;
         if (ttl <= 0) ttl = DefaultTtl;
         lock (_gate)
-            return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? new NetcodeStatus(h.ExeKey, h.ExeOk, h.NetActive, h.HookOk, h.ReaderOk) : null;
+            return _byPilot.TryGetValue(pilotId, out var h) && now - h.At <= ttl ? new NetcodeStatus(h.ExeKey, h.ExeOk, h.NetActive, h.HookOk, h.ReaderOk, KnownVersion(h.ClientVersion)) : null;
     }
 
     /// <summary>[2026-12-06 netcode active] The last stored values, ignoring freshness (for "changed" logging only).</summary>
     public NetcodeStatus? LastNetStatusOf(uint pilotId)
     {
-        lock (_gate) return _byPilot.TryGetValue(pilotId, out var h) ? new NetcodeStatus(h.ExeKey, h.ExeOk, h.NetActive, h.HookOk, h.ReaderOk) : null;
+        lock (_gate) return _byPilot.TryGetValue(pilotId, out var h) ? new NetcodeStatus(h.ExeKey, h.ExeOk, h.NetActive, h.HookOk, h.ReaderOk, KnownVersion(h.ClientVersion)) : null;
     }
 
     /// <summary>[2026-12-06] The last stored fingerprint, ignoring freshness (for "changed" logging only).</summary>

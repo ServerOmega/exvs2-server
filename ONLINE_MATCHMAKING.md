@@ -1428,6 +1428,35 @@ The `netcode-check:` log line now also says `hook=` and `bngrw=` (ok / off / unk
 Like the exe value, these come from the Client: a modified Client can still lie, so this catches honest setups, not a determined cheat.
 The Client already cuts such a cab off itself; this is the matchmaker's second check.
 
+### Minimum Client version, and the netcode fingerprint across servers (2026-12-13) — unit tests; not deployed
+
+**`MinClientVersion`** (`NetcodeCheck`, default `""` = off). A card whose Client reported a `clientVersion` below it is refused like any other
+failed netcode check: entry answers `ERR_MATCH_CONDITION`, a searching unit is dropped on its next poll, one outdated teammate refuses the
+whole team. The `netcodeCheck` reply says `reason: "client_outdated"` with the message "Your EXVS2 Client is out of date, so online play is
+off. Update the Client, then start the game again.", and the reply also carries `updateNeeded: { "reason": "client_outdated" }`, which the
+Client turns into its own "please update" line with an Update button.
+
+- Versions compare as semver: `0.1.0-pre.11` < `0.1.0-pre.12` < `0.1.0`. `+build` is ignored and an `exvs2-client/` prefix is accepted.
+  In a pre-release the leading number counts as a number, so `0.1.0-pre.11-test.abc` is pre.11 (below pre.12) and `0.1.0-pre.12-test.abc` passes.
+- Only `exvs2-client` versions are judged. A missing, unreadable or foreign value (such as a card server's own version) is never refused.
+- A `MinClientVersion` that doesn't parse counts as off, and the server warns once at startup.
+
+**Federation.** Cross-server tickets now carry, optionally and per human, `nets` (the netcode fingerprint) and `cvs` (the Client version).
+Older peers send neither and older servers ignore both. The host of a cross-server room (lower server id) applies its own
+`NetcodeAllowed` and `MinClientVersion` to the remote ticket's values, so a player on a different fingerprint than a local one is no longer
+matched just because the remote side was unknown. A value that is missing (an older peer, or no presence) matches anyone, as before.
+**Only the host's rules apply to a cross-server room, so set `MinClientVersion` on every federated server together.**
+
+`RequireRemoteNetcode` (`NetcodeCheck`, default `false`): `true` = a ticket from a peer that sends no fingerprint (and no Client version
+while a minimum is set) is kept out of rooms here. Turn it on only once every peer sends the fields: it cuts off a peer that doesn't.
+
+```json
+"CardServerConfig": { "NetcodeCheck": {
+  "MinClientVersion": "0.1.0-pre.12",
+  "RequireRemoteNetcode": false
+} }
+```
+
 ## Player list presence: activity, custom rooms, waiting between searches (2026-12-08, branch `feat/presence-modes`) — unit tests; not deployed
 
 Display only: nothing here changes matching, the queue or the `/status` counts (Mix Match still needs 4 humans,

@@ -7,7 +7,8 @@ namespace ServerInfinite.Matchmaking;
 /// [2026-12-10 file checks] <see cref="HookOk"/> (the cab's hook DLL is on the Client's approved list) and <see cref="ReaderOk"/> (its
 /// bngrw.dll is a supported one) work like <see cref="ExeOk"/>; null = not known (an older Client).
 /// </summary>
-public readonly record struct NetcodeStatus(string? ExeKey, bool? ExeOk, bool? NetActive, bool? HookOk = null, bool? ReaderOk = null);
+public readonly record struct NetcodeStatus(string? ExeKey, bool? ExeOk, bool? NetActive, bool? HookOk = null, bool? ReaderOk = null,
+    string? ClientVersion = null);
 
 /// <summary>Why a card is refused (a plain code a Client can map to one line).</summary>
 public enum NetcodeRefusal
@@ -24,6 +25,8 @@ public enum NetcodeRefusal
     NetcodeOff,
     /// <summary>Strict mode only: the Client reported nothing about the cab (<c>not_reported</c>).</summary>
     NotReported,
+    /// <summary>[2026-12-13] The Client is older than <c>NetcodeCheck.MinClientVersion</c> (<c>client_outdated</c>).</summary>
+    ClientOutdated,
 }
 
 /// <summary>
@@ -39,10 +42,14 @@ public static class NetcodeGate
     public const string ReaderNotSupportedCode = "reader_not_supported";
     public const string NetcodeOffCode = "netcode_off";
     public const string NotReportedCode = "not_reported";
+    public const string ClientOutdatedCode = "client_outdated";
 
-    public static NetcodeRefusal Verdict(NetcodeStatus? s, bool strict, bool strictFiles = false)
+    /// <param name="minClientVersion">[2026-12-13] NetcodeCheck.MinClientVersion ("" or null = no minimum).</param>
+    public static NetcodeRefusal Verdict(NetcodeStatus? s, bool strict, bool strictFiles = false, string? minClientVersion = null)
     {
         if (s is { ExeOk: false }) return NetcodeRefusal.ExeNotOriginal;
+        // an old Client's own file checks come from an old approved list, so tell it to update before anything else
+        if (s is { } sv && ClientVersionGate.IsBelow(sv.ClientVersion, minClientVersion)) return NetcodeRefusal.ClientOutdated;
         if (s is { HookOk: false }) return NetcodeRefusal.HookNotApproved;
         if (s is { ReaderOk: false }) return NetcodeRefusal.ReaderNotSupported;
         if (s is { NetActive: false }) return NetcodeRefusal.NetcodeOff;
@@ -58,6 +65,7 @@ public static class NetcodeGate
         NetcodeRefusal.ReaderNotSupported => ReaderNotSupportedCode,
         NetcodeRefusal.NetcodeOff => NetcodeOffCode,
         NetcodeRefusal.NotReported => NotReportedCode,
+        NetcodeRefusal.ClientOutdated => ClientOutdatedCode,
         _ => "ok",
     };
 
@@ -69,6 +77,7 @@ public static class NetcodeGate
         NetcodeRefusal.ReaderNotSupported => "This game folder's bngrw.dll isn't a supported one, so online play is off. Put a supported bngrw.dll in the folder and start the game again.",
         NetcodeRefusal.NetcodeOff => "The netcode didn't turn on in this cab. Close the game and start it again.",
         NetcodeRefusal.NotReported => "This cab's netcode couldn't be checked. Update the Client, close the game and start it again.",
+        NetcodeRefusal.ClientOutdated => "Your EXVS2 Client is out of date, so online play is off. Update the Client, then start the game again.",
         _ => "",
     };
 

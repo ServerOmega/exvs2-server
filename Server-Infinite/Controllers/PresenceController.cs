@@ -79,8 +79,10 @@ public class PresenceController : ControllerBase
         var playerRegion = _store.ShownOf(report.PilotId, now, PlayerPresenceStore.DefaultTtl);
         // [2026-12-06 netcode active] the verdict on what this report said: { state "ok" | "refused", reason, message }. A refused card is never
         // queued or matched; the Client can show the message as one plain line. Older Clients ignore the field.
-        var gate = NetcodeGate.Verdict(new NetcodeStatus(NetcodeGate.CleanKey(report.ExeKey), report.ExeOk, report.NetActive, report.HookOk, report.ReaderOk),
-            _mm?.RequireNetcodeActive ?? false, _mm?.RequireFileChecks ?? false);
+        var gate = NetcodeGate.Verdict(new NetcodeStatus(NetcodeGate.CleanKey(report.ExeKey), report.ExeOk, report.NetActive, report.HookOk, report.ReaderOk,
+                BuildInfo.CleanVersion(report.ClientVersion)),
+            _mm?.RequireNetcodeActive ?? false, _mm?.RequireFileChecks ?? false, _mm?.MinClientVersion);
+        var outdated = gate == NetcodeRefusal.ClientOutdated;   // [2026-12-13] below NetcodeCheck.MinClientVersion: the reply also asks for an update
         var netcodeCheck = gate == NetcodeRefusal.None
             ? new { state = "ok", reason = (string?)null, message = (string?)null }
             : new { state = "refused", reason = (string?)NetcodeGate.Code(gate), message = (string?)NetcodeGate.Message(gate) };
@@ -100,9 +102,9 @@ public class PresenceController : ControllerBase
                     probe = new { port = po.Port, session = barsSession, intervalMs = po.IntervalMs },
                     barsMeasured = true,
                     connection = new { shown = b.Shown, bars = b.Bars, rttMs = b.Bars > 0 ? Math.Round(b.RttMs, 1) : 0 },
-                }, report.PilotId, now);
+                }, report.PilotId, now, outdated);
             }
-            return Reply(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false } }, report.PilotId, now);
+            return Reply(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false } }, report.PilotId, now, outdated);
         }
         var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
         var o = _conn.Options.Probe;
@@ -128,7 +130,7 @@ public class PresenceController : ControllerBase
             search = _mm?.SearchState(report.PilotId, now) is { } s
                 ? new { waitedSeconds = s.Waited, level = s.Level, steps = s.Steps, nextStepSeconds = Next(s.Waited) }
                 : null,
-        }, report.PilotId, now);
+        }, report.PilotId, now, outdated);
     }
 
     private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(System.Text.Json.JsonSerializerDefaults.Web);
@@ -138,9 +140,10 @@ public class PresenceController : ControllerBase
     /// when it applies (older Clients ignore them): <c>teamUp: { state }</c> (partner_not_searching / partner_in_team_up /
     /// partner_other_mode / paired; only while the card's unit is a team-up pair, see <see cref="Matchmaker.TeamUpState"/>) and
     /// <c>updateNeeded: { reason: "relay_unsupported" }</c> (the card's cab has no relay support and is kept out of rooms that need it).
+    /// [2026-12-13] <c>updateNeeded: { reason: "client_outdated" }</c> when the Client is below NetcodeCheck.MinClientVersion.
     /// Words only: no ids, codes or addresses.
     /// </summary>
-    private IActionResult Reply(object body, uint pilotId, double now)
+    private IActionResult Reply(object body, uint pilotId, double now, bool clientOutdated = false)
     {
         string? team = null;
         var update = false;
@@ -152,11 +155,13 @@ public class PresenceController : ControllerBase
             queue = _mm?.QueueCount(pilotId, now); last = _mm?.LastRoomOutcome(pilotId);   // [2026-12-10 room outcome]
         }
         catch (Exception) { /* a status line must never break presence */ }
-        if (team == null && !update && queue == null && last == null) return Ok(body);
+        if (team == null && !update && !clientOutdated && queue == null && last == null) return Ok(body);
         var node = System.Text.Json.JsonSerializer.SerializeToNode(body, WebJson) as System.Text.Json.Nodes.JsonObject;
         if (node == null) return Ok(body);
         if (team != null) node["teamUp"] = new System.Text.Json.Nodes.JsonObject { ["state"] = team };
-        if (update) node["updateNeeded"] = new System.Text.Json.Nodes.JsonObject { ["reason"] = "relay_unsupported" };
+        // [2026-12-13] Clients that know updateNeeded show their own "please update" line with an Update button for any reason
+        if (clientOutdated) node["updateNeeded"] = new System.Text.Json.Nodes.JsonObject { ["reason"] = NetcodeGate.ClientOutdatedCode };
+        else if (update) node["updateNeeded"] = new System.Text.Json.Nodes.JsonObject { ["reason"] = "relay_unsupported" };
         // [2026-12-10 room outcome] counts only (never who), and why this card's last room ended
         if (queue is { } q) node["queue"] = new System.Text.Json.Nodes.JsonObject { ["humans"] = q.Humans, ["needed"] = q.Needed };
         if (last is { } l) node["lastRoom"] = new System.Text.Json.Nodes.JsonObject { ["roomId"] = l.RoomId, ["endReason"] = l.EndReason };

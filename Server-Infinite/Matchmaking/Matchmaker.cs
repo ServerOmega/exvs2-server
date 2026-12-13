@@ -1782,13 +1782,46 @@ public sealed partial class Matchmaker
     /// A refused card refuses its whole team (a team is never split or filled with CPUs to get around it).</summary>
     private NetcodeRefusal NetcodeGateOf(Unit u)
     {
-        if (NetcodeStatusOf is null || u.Remote != null) return NetcodeRefusal.None;   // a federated unit's home server checks its own cards
+        // a federated unit's home server checks its own cards' files; here only what its ticket carries (Client version) is judged
+        if (u.Remote != null) return RemoteGateOf(u);
+        if (NetcodeStatusOf is null) return NetcodeRefusal.None;
         var all = new List<NetcodeRefusal>();
         foreach (var am in u.AmIds)
         {
             NetcodeStatus? st;
             try { st = NetcodeStatusOf(am); } catch (Exception) { st = null; }
-            all.Add(NetcodeGate.Verdict(st, RequireNetcodeActive, RequireFileChecks));
+            all.Add(NetcodeGate.Verdict(st, RequireNetcodeActive, RequireFileChecks, MinClientVersion));
+        }
+        return NetcodeGate.Worst(all);
+    }
+
+    /// <summary>[2026-12-13] NetcodeCheck.MinClientVersion: "" (default) = off.</summary>
+    public string MinClientVersion { get; set; } = "";
+
+    /// <summary>[2026-12-13] NetcodeCheck.RequireRemoteNetcode: a peer's ticket without a netcode fingerprint (and a Client version while
+    /// <see cref="MinClientVersion"/> is set) is kept out of rooms here. Off by default so older peers keep working.</summary>
+    public bool RequireRemoteNetcode { get; set; }
+
+    private static string? RemoteAt(string[]? a, int i) => a is not null && i < a.Length && a[i].Length > 0 ? a[i] : null;
+
+    /// <summary>[2026-12-13] A peer's unit: refused when one of its Clients is below the minimum version its ticket reports, or (opt-in)
+    /// when its ticket reports nothing to judge. A ticket from an older peer carries neither and is let through by default.</summary>
+    private NetcodeRefusal RemoteGateOf(Unit u)
+    {
+        var minOn = !string.IsNullOrWhiteSpace(MinClientVersion);
+        if (u.Remote is not { } t || (!minOn && !RequireRemoteNetcode)) return NetcodeRefusal.None;
+        var all = new List<NetcodeRefusal>();
+        var idx = 0;
+        foreach (var c in u.Clients)
+        {
+            var i = idx++;
+            if (!Unit.IsHuman(c)) continue;
+            var cv = RemoteAt(t.ClientVersions, i);
+            if (ClientVersionGate.IsBelow(cv, MinClientVersion)) { all.Add(NetcodeRefusal.ClientOutdated); continue; }
+            if (!RequireRemoteNetcode) continue;
+            var noNet = NetcodeFingerprint.Clean(RemoteAt(t.NetcodeProfiles, i)) is null;
+            var noVer = minOn && ClientVersionGate.Parse(cv, out var foreign) is null && !foreign;
+            if (noNet || noVer) all.Add(NetcodeRefusal.NotReported);
         }
         return NetcodeGate.Worst(all);
     }
@@ -1814,8 +1847,23 @@ public sealed partial class Matchmaker
     /// <summary>[2026-12-06] Distinct fingerprints of a unit's human players (both members of a paired team count).</summary>
     private IReadOnlyCollection<string> UnitNetcode(Unit u)
     {
-        if (NetcodeProfileOf is null) return Array.Empty<string>();
         var set = new SortedSet<string>(StringComparer.Ordinal);
+        if (u.Remote is { } rt)
+        {
+            // [2026-12-13] a peer's players: the fingerprint their home sent with the ticket; a peer that sends none is unknown (never blocks)
+            var idx = 0;
+            foreach (var (c, p) in u.Clients.Zip(u.Players))
+            {
+                var i = idx++;
+                if (!Unit.IsHuman(c)) continue;
+                var raw = NetcodeFingerprint.Clean(RemoteAt(rt.NetcodeProfiles, i));
+                if (raw is null && NetcodeProfileOf is { } look && p.BanapassportAmId != 0)
+                    try { raw = NetcodeFingerprint.Clean(look(p.BanapassportAmId)); } catch (Exception) { raw = null; }
+                if (NetcodeFingerprint.IgnoringExactMath(raw) is { } v) set.Add(v);
+            }
+            return set;
+        }
+        if (NetcodeProfileOf is null) return Array.Empty<string>();
         foreach (var am in u.AmIds)
         {
             string? v;
@@ -2599,6 +2647,7 @@ public sealed partial class Matchmaker
             if (solos.Count != 2 || !solos.All(u => !u.IsTeam && AllHuman(u))) continue;
             var all = new List<Unit> { d };
             all.AddRange(solos);
+            if (all.Any(x => NetcodeGateOf(x) != NetcodeRefusal.None)) continue;   // [2026-12-13] Client version minimum, on this path too
             // [2026-12-06] different delay settings never share a room, on this path too
             var netOk = true;
             for (var i = 0; i < all.Count && netOk; i++)

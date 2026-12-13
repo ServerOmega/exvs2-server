@@ -408,6 +408,10 @@ try
                 mm.FillAfterSeconds, fill, cfg.Federation.CrossServerAfterSeconds);
             mm.FillAfterSeconds = fill;
         }
+        if (!ServerInfinite.Matchmaking.ClientVersionGate.IsValidMinimum(cfg.NetcodeCheck.MinClientVersion))
+            logger.LogWarning("NetcodeCheck.MinClientVersion '{Value}' is not a version like 0.1.0-pre.12; no minimum Client version is enforced", cfg.NetcodeCheck.MinClientVersion);
+        else if (!string.IsNullOrWhiteSpace(cfg.NetcodeCheck.MinClientVersion))
+            logger.LogInformation("NetcodeCheck.MinClientVersion: Clients below {Min} are refused", cfg.NetcodeCheck.MinClientVersion.Trim());
         return new ServerInfinite.Matchmaking.Matchmaker(fill, mm.AllowPartialRooms,
             mm.SoftAttributeWaitSeconds, mm.ShuffleSeed)
         {
@@ -497,6 +501,10 @@ try
                 sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
             RequireNetcodeActive = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.RequireNetcodeActive,
             RequireFileChecks = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.RequireFileChecks,
+            // [2026-12-13] lowest Client version that may search ("" = off); an unreadable setting counts as off (warned at startup below)
+            MinClientVersion = ServerInfinite.Matchmaking.ClientVersionGate.IsValidMinimum(sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.MinClientVersion)
+                ? (sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.MinClientVersion ?? "").Trim() : "",
+            RequireRemoteNetcode = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.RequireRemoteNetcode,
             NetcodeProfileOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().NetcodeOf(pilot,
                 System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
                 sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
