@@ -276,6 +276,8 @@ Check("S1 static peer D on A stays static (auto=false) but marked onMasterList",
 var allLogs = servers.Concat(new[] { Z }).Where(s => s.Dir != null).SelectMany(s => ReadLog(s).Split('\n')).ToList();
 var errs = allLogs.Where(l => l.Contains("[ERR]") || l.Contains("[FTL]") || l.StartsWith("ERR ") || l.Contains("Unhandled exception")).ToList();
 Check("no ERR/FTL lines in any server log", errs.Count == 0, errs.Count + " lines" + (errs.Count > 0 ? ": " + errs[0] : ""));
+var removals = servers.Sum(s => Count(ReadLog(s), "removed (no longer on the master list)"));
+Check("only the S4 unlisting removed auto peers (A: C; B: C and D), never a restart", removals == 3, removals + " removal lines");
 var pauses = servers.Select(s => $"{s.Name}:{Count(ReadLog(s), "PAUSED")}/{Count(ReadLog(s), "RESUMED")}");
 Log("PAUSED/RESUMED lines per server: " + string.Join(" ", pauses));
 foreach (var s in servers) Stop(s);
