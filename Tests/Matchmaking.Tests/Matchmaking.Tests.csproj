@@ -21,6 +21,7 @@
     <Compile Include="..\..\MasterServer\Protocol\FedIdentity.cs" Link="Federation\FedIdentity.cs" />
     <Compile Include="..\..\Server-Infinite\Federation\FederationNode.cs" Link="Federation\FederationNode.cs" />
     <Compile Include="..\..\Server-Infinite\Federation\FedVersionGate.cs" Link="Federation\FedVersionGate.cs" />
+    <Compile Include="..\..\Server-Infinite\Federation\MasterListPeerSync.cs" Link="Federation\MasterListPeerSync.cs" />
     <Compile Include="..\..\Server-Infinite\Federation\FedMatchLog.cs" Link="Federation\FedMatchLog.cs" />
     <Compile Include="..\..\Server-Infinite\Federation\FedResultWatch.cs" Link="Federation\FedResultWatch.cs" />
     <Compile Include="..\..\Server-Infinite\Federation\FederationFillPolicy.cs" Link="Federation\FederationFillPolicy.cs" />

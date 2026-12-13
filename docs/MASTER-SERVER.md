@@ -182,7 +182,8 @@ Goal: servers that opt in (`SharedQueues`) can match players across each other w
   link. Linked servers form connected groups. List rows (and `GET /api/v1/servers/{id}`) then carry
   `"crossMatch": { "group": "<lowest list id in the group, or "" when linked to nothing>", "with": ["<list id>", ...] }`.
   A server that sends no `fedLinks` (older server, relayed row) has no `crossMatch` field: unknown, not "own players only".
-  The reply names servers by their list ids only; federation ids and addresses are never added to it. A federation id claimed
+  The reply names servers by their list ids only; federation ids and addresses are never added to it (only the opt-in
+  `Master:ListFederationIds` adds each row's own `fedId`, for matchmakers that auto-peer from the list; see FEDERATION.md). A federation id claimed
   by two servers is ignored for both.
 - Server-Infinite can publish to several masters (`MasterServer.Urls`, docs/FEDERATION.md "F1 as built").
   [2026-11-20] Settings > Master server > "Extra master servers": paste each extra master's address and the key it

@@ -75,6 +75,9 @@ public sealed class FederationConfigurations
     /// <summary>[2026-12-13 auto-pause] How often a paused peer's (public, unsigned) descriptor is read again to see whether it was updated.</summary>
     public double PausedPollSeconds { get; set; } = 15;
     public List<FederationPeer> Peers { get; set; } = new();
+    /// <summary>[2026-12-13 master-list peers] Opt-in: peer automatically with the servers listed on trusted master lists
+    /// (and, with <see cref="MasterListPeersConfigurations.ShareFriends"/>, share friends with them). Off by default.</summary>
+    public MasterListPeersConfigurations MasterListPeers { get; set; } = new();
     /// <summary>[2026-11-23 federation trust T0] Local signed match log + watch-only result check (needs Enabled).</summary>
     public FedMatchLogConfigurations MatchLog { get; set; } = new();
 }
@@ -113,4 +116,40 @@ public sealed class FederationPeer
     public string Url { get; set; } = "";
     public string Name { get; set; } = "";
     public bool Enabled { get; set; } = true;
+}
+
+/// <summary>
+/// [2026-12-13 master-list peers] (docs/FEDERATION.md "Auto peering from a master list") Off by default. On: every
+/// PollSeconds this server reads the public list of each trusted master (<see cref="Urls"/>; empty = the masters in
+/// MasterServer.Url / Urls) and adds every listed server that publishes a federation id as a peer, live, without a restart.
+/// A listed server's federation id is the hash of its key, so its self-signed descriptor (from the master, then from the
+/// server itself) must verify against exactly that id before it is used. Peers that leave the list are dropped again after
+/// <see cref="DropAfterMissedPolls"/> good polls; a failed poll never drops anyone. Static Federation.Peers are never
+/// added, changed or removed by this. Both servers must turn this on (mutual), as with static peers.
+/// </summary>
+public sealed class MasterListPeersConfigurations
+{
+    public bool Enabled { get; set; }
+    /// <summary>Also authorize master-list peers for shared friends (docs/SHARED-FRIENDS.md): an authority accepts friends
+    /// calls signed with a listed peer's federation key instead of a separately issued gateway key, and a gateway signs its
+    /// calls to the authority that way when Friends.Shared.AuthorityKey is empty. Needs <see cref="Enabled"/>.</summary>
+    public bool ShareFriends { get; set; }
+    /// <summary>Trusted master base URLs (https). Empty = the masters this server publishes to (MasterServer.Url / Urls).</summary>
+    public List<string> Urls { get; set; } = new();
+    public int PollSeconds { get; set; } = 60;
+    /// <summary>Allow http:// master URLs (tests / private LAN only).</summary>
+    public bool AllowHttp { get; set; }
+    /// <summary>Only rows the master itself verified (it reached the server's /status).</summary>
+    public bool RequireVerified { get; set; } = true;
+    /// <summary>The peer's signed descriptor endpoint must be on the same host as its master-list endpoint.</summary>
+    public bool RequireSameHost { get; set; } = true;
+    /// <summary>Also use rows a master relayed from another master's list (off: only servers registered on the master itself).</summary>
+    public bool IncludeRelayed { get; set; }
+    /// <summary>Never auto-peer with these (federation ids "srv1-..." or master-list ids).</summary>
+    public List<string> ExcludeServerIds { get; set; } = new();
+    /// <summary>Most auto peers at once.</summary>
+    public int MaxPeers { get; set; } = 64;
+    /// <summary>A peer missing from this many good polls in a row is dropped (1 = at once).</summary>
+    public int DropAfterMissedPolls { get; set; } = 2;
+    public int TimeoutSeconds { get; set; } = 10;
 }

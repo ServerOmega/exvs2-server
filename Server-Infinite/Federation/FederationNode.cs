@@ -70,6 +70,15 @@ public sealed class FedPeer
     public double RoomDataOffUntil;
     /// <summary>[2026-12-11 room issues] An older peer without /issues: don't send again until then.</summary>
     public double IssuesOffUntil;
+    /// <summary>[2026-12-13 master-list peers] Added from a trusted master list (not Federation.Peers): removed again when it leaves the list.</summary>
+    public bool Auto;
+    /// <summary>[2026-12-13 master-list peers] Listed on a trusted master list at the last good poll (static or auto).</summary>
+    public bool OnMasterList;
+    /// <summary>[2026-12-13 master-list peers] Auto peer: the host its signed descriptor endpoint must be on (null = not checked).</summary>
+    public string? MasterListHost;
+    /// <summary>[2026-12-13 master-list peers] Its public matchmaker endpoint on the master list.</summary>
+    public string MasterListEndpoint = "";
+    public int MissedPolls;
     public double? HopRttMs
     {
         get
@@ -323,6 +332,13 @@ public sealed class FederationNode
         }
         var p = Peer(info!.ServerId);
         if (p is null) return false;   // not a peer of ours: listing is not trust
+        if (!EndpointHostOk(p, info))
+        {
+            var why = $"descriptor endpoint is not on the host the master list gives ({source})";
+            if (p.LastError != why) _log?.Invoke($"federation: {Short(p.ServerId)}: {why}; refused");
+            p.LastError = why;
+            return false;
+        }
         string? logLine = null;
         var purge = false;
         lock (_gate)
@@ -439,11 +455,23 @@ public sealed class FederationNode
     {
         var arr = new JsonArray();
         foreach (var p in Peers.Where(p => p.Descriptor != null)) arr.Add(p.Descriptor!.Raw.DeepClone());
-        return new JsonObject { ["descriptors"] = arr };
+        // [2026-12-13 master-list peers] auto peers survive a restart while every master is down (last known good list)
+        var auto = new JsonArray();
+        foreach (var p in Peers.Where(p => p.Auto).OrderBy(p => p.ServerId, StringComparer.Ordinal))
+            auto.Add(new JsonObject { ["serverId"] = p.ServerId, ["name"] = p.Name, ["host"] = p.MasterListHost, ["endpoint"] = p.MasterListEndpoint });
+        return new JsonObject { ["descriptors"] = arr, ["autoPeers"] = auto };
     }
 
     public void LoadPeerCache(JsonNode? cache)
     {
+        if (_cfg.MasterListPeers.Enabled && cache?["autoPeers"] is JsonArray ap)
+        {
+            var list = new List<MasterListEntry>();
+            foreach (var n in ap.OfType<JsonObject>())
+                if ((string?)n["serverId"] is { } id && MasterListPeerSync.IsFedId(id))
+                    list.Add(new MasterListEntry(id, (string?)n["name"] ?? "", (string?)n["endpoint"] ?? "", (string?)n["host"]));
+            ApplyMasterList(list, complete: false, source: "cache");
+        }
         if (cache?["descriptors"] is JsonArray a) foreach (var d in a) OfferDescriptor(d?.DeepClone(), "cache");
         // [2026-11-26 peer refresh] the cache is a fallback for start-up: a peer may have restarted or changed settings
         // while we were down, so read every cached peer's descriptor again on the first round
@@ -1506,6 +1534,127 @@ public sealed class FederationNode
 
     private static string Short(string id) => id.Length > 10 ? id[..10] : id;
 
+    // ===================== [2026-12-13 master-list peers] =====================
+
+    /// <summary>One server from a trusted master list: its federation id (pins its key), name, public matchmaker endpoint
+    /// and the host its descriptor endpoint must be on (null = not checked).</summary>
+    public sealed record MasterListEntry(string ServerId, string Name, string Endpoint, string? Host);
+
+    private bool EndpointHostOk(FedPeer p, FedDescriptorInfo info)
+    {
+        if (!p.Auto || p.MasterListHost is not { Length: > 0 } host) return true;
+        return Uri.TryCreate(info.Endpoint, UriKind.Absolute, out var u) && string.Equals(u.Host, host, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Apply one poll of the trusted master lists. Listed servers that are not peers yet become auto peers (live, no
+    /// restart); static Federation.Peers are only marked as listed. With <paramref name="complete"/> (every master answered),
+    /// listed peers that are missing count a missed poll, and an auto peer is dropped after DropAfterMissedPolls of them. A
+    /// failed or partial poll never drops anyone. Returns the ids added and removed (transitions are logged once).</summary>
+    public (List<string> Added, List<string> Removed) ApplyMasterList(IReadOnlyList<MasterListEntry> listed, bool complete, string source = "master list")
+    {
+        var o = _cfg.MasterListPeers;
+        var added = new List<string>();
+        var removed = new List<string>();
+        var exclude = new HashSet<string>(o.ExcludeServerIds.Select(x => (x ?? "").Trim()), StringComparer.Ordinal);
+        lock (_gate)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var l in listed)
+            {
+                if (l.ServerId == SelfId || exclude.Contains(l.ServerId) || !MasterListPeerSync.IsFedId(l.ServerId) || !seen.Add(l.ServerId)) continue;
+                if (_peers.TryGetValue(l.ServerId, out var p))
+                {
+                    p.OnMasterList = true;
+                    p.MissedPolls = 0;
+                    if (l.Endpoint.Length > 0) p.MasterListEndpoint = l.Endpoint;
+                    if (!p.Auto) continue;
+                    if (l.Name.Length > 0) p.Name = l.Name;
+                    if (p.MasterListHost != l.Host)
+                    {
+                        p.MasterListHost = l.Host;
+                        if (p.Descriptor is { } d && !EndpointHostOk(p, d)) { p.Descriptor = null; p.Compatible = false; p.Incompatible = null; }
+                        p.RefetchDescriptor = true;
+                        p.NextDescriptorAt = 0;
+                    }
+                    continue;
+                }
+                if (_peers.Values.Count(x => x.Auto) >= Math.Max(0, o.MaxPeers)) continue;
+                _peers[l.ServerId] = new FedPeer
+                {
+                    ServerId = l.ServerId, Name = l.Name, Enabled = true, Auto = true, OnMasterList = true,
+                    MasterListHost = l.Host, MasterListEndpoint = l.Endpoint, RefetchDescriptor = true,
+                };
+                added.Add(l.ServerId);
+            }
+            // an excluded server that was auto-added earlier goes at once
+            foreach (var p in _peers.Values.Where(p => p.Auto && exclude.Contains(p.ServerId)).ToList())
+            {
+                _peers.Remove(p.ServerId);
+                removed.Add(p.ServerId);
+            }
+            if (complete)
+                foreach (var p in _peers.Values.Where(p => p.OnMasterList && !seen.Contains(p.ServerId)).ToList())
+                {
+                    if (++p.MissedPolls < Math.Max(1, o.DropAfterMissedPolls)) continue;
+                    p.OnMasterList = false;
+                    p.MissedPolls = 0;
+                    if (!p.Auto) continue;   // static peers stay: only their "listed" mark goes
+                    _peers.Remove(p.ServerId);
+                    removed.Add(p.ServerId);
+                }
+        }
+        foreach (var id in added) _log?.Invoke($"federation: auto peer {Short(id)} added from the {source} (its descriptor is checked before use)");
+        foreach (var id in removed) _log?.Invoke($"federation: auto peer {Short(id)} removed (no longer on the {source})");
+        return (added, removed);
+    }
+
+    /// <summary>[2026-12-13 master-list peers] Is this peer allowed to use shared friends as a gateway: ShareFriends on, the
+    /// peer listed on a trusted master list at the last good poll, and its key known from a verified descriptor.</summary>
+    public bool IsFriendsGateway(string? id) =>
+        _cfg.Enabled && _cfg.MasterListPeers.Enabled && _cfg.MasterListPeers.ShareFriends && id is { Length: > 0 } &&
+        Peer(id) is { Enabled: true, OnMasterList: true, Descriptor: not null };
+
+    /// <summary>The master-list peer whose listed (or descriptor) endpoint is on this host, when exactly one is.</summary>
+    public string? MasterListPeerByHost(string host)
+    {
+        bool On(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && string.Equals(u.Host, host, StringComparison.OrdinalIgnoreCase);
+        var hits = Peers.Where(p => p.OnMasterList && p.Descriptor is not null && (On(p.MasterListEndpoint) || On(p.Descriptor.Endpoint))).ToList();
+        return hits.Count == 1 ? hits[0].ServerId : null;
+    }
+
+    /// <summary>Headers that sign one shared-friends call to <paramref name="audience"/> with this server's federation key
+    /// (same scheme as peer calls: method, audience, path + query, time, nonce and body hash).</summary>
+    public Dictionary<string, string> SignFriendsRequest(string audience, string method, string pathAndQuery, byte[] body)
+    {
+        var ts = _utc().ToUnixTimeSeconds();
+        var nonce = FedSigning.NewNonce();
+        return new Dictionary<string, string>
+        {
+            [FedSigning.HeaderServer] = SelfId, [FedSigning.HeaderAudience] = audience,
+            [FedSigning.HeaderTimestamp] = ts.ToString(System.Globalization.CultureInfo.InvariantCulture), [FedSigning.HeaderNonce] = nonce,
+            [FedSigning.HeaderSignature] = _key.Sign(FedSigning.RequestString(method, audience, pathAndQuery, ts, nonce, body)),
+        };
+    }
+
+    /// <summary>Authority side: the master-list peer that signed this shared-friends call, or null (and why).</summary>
+    public string? VerifyFriendsGateway(string method, string pathAndQuery, IReadOnlyDictionary<string, string> headers, byte[] body, out string error)
+    {
+        string H(string k) => headers.TryGetValue(k, out var v) ? v : "";
+        var from = H(FedSigning.HeaderServer);
+        error = "";
+        if (!IsFriendsGateway(from)) { error = "not a master-list peer with shared friends"; return null; }
+        var p = Peer(from)!;
+        var nonce = H(FedSigning.HeaderNonce);
+        if (H(FedSigning.HeaderAudience) != SelfId || !long.TryParse(H(FedSigning.HeaderTimestamp), out var ts) || !FedSigning.NonceOk(nonce))
+        { error = "bad headers"; return null; }
+        var now = _utc();
+        if (Math.Abs(now.ToUnixTimeSeconds() - ts) > _cfg.MaxClockSkewSeconds) { error = "clock"; return null; }
+        if (p.Descriptor is not { } d || !FedKey.Verify(d.PublicSpki, FedSigning.RequestString(method, SelfId, pathAndQuery, ts, nonce, body), H(FedSigning.HeaderSignature)))
+        { Interlocked.Increment(ref AuthFailures); p.AuthFailures++; error = "bad signature"; return null; }
+        if (!UseNonce(from, nonce, now)) { error = "replay"; return null; }
+        return from;
+    }
+
     /// <summary>Operator / status view (no addresses of players, no keys).</summary>
     public JsonObject StatusJson()
     {
@@ -1524,6 +1673,7 @@ public sealed class FederationNode
                 ["reachable"] = now - p.LastDescriptorOk <= Math.Max(_cfg.PausedPollSeconds * 3, 60),
                 ["ticketsIn"] = p.TicketsIn, ["ticketsOut"] = p.TicketsOut, ["offers"] = p.Offers, ["offersAcked"] = p.OffersAcked,
                 ["authFailures"] = p.AuthFailures, ["remoteTickets"] = _mm.RemoteTicketCount(p.ServerId),
+                ["auto"] = p.Auto, ["onMasterList"] = p.OnMasterList,
             });
         return new JsonObject
         {
