@@ -77,7 +77,7 @@ public sealed partial class SharedFriendsTests : IAsyncLifetime
     }
 
     private async Task<Node> Start(CardServerConfig cfg, TagKeyStore? keys = null, HttpMessageHandler? authorityTransport = null,
-        Microsoft.Data.Sqlite.SqliteConnection? cards = null)
+        Microsoft.Data.Sqlite.SqliteConnection? cards = null, Action<IServiceCollection>? services = null)
     {
         keys ??= new TagKeyStore(cfg.OnlineTag.TagKeyStateFile);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -97,6 +97,7 @@ public sealed partial class SharedFriendsTests : IAsyncLifetime
         builder.Services.AddSingleton(local);
         builder.Services.AddSingleton<SharedFriendAuthority>();
         builder.Services.AddSingleton<SharedFriendReadCache>();
+        services?.Invoke(builder.Services);
         builder.Services.AddHttpClient("shared-friends").ConfigurePrimaryHttpMessageHandler(() =>
             authorityTransport ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
         builder.Services.AddControllers(o =>

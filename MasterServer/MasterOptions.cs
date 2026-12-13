@@ -48,6 +48,10 @@ public sealed class MasterOptions
     /// down. A relayed row is taken only when the server's own signed descriptor names that endpoint, and stays listed
     /// while the peer saw it recently or this master's own /status check of it succeeds (VerifyEndpoints).</summary>
     public bool RelayPeerLists { get; set; } = true;
+    /// <summary>[2026-12-13 master-list peers] Opt-in: put each row's federation id ("fedId", the hash of the server's own
+    /// descriptor key) in the public list, so matchmakers with Federation.MasterListPeers on can auto-peer with listed
+    /// servers. Off = the list carries no federation ids (as before).</summary>
+    public bool ListFederationIds { get; set; }
 
     /// <summary>[2026-12-06 combined board] Pull each verified, listed server's signed board (GET /fed/v1/board) and serve the
     /// merged "All servers" board at GET /api/v1/leaderboard/{board} (docs/COMBINED-BOARD.md). Off: that path answers 404.</summary>
