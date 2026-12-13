@@ -141,5 +141,9 @@ public sealed class MasterListPeersConfigurations
     public int MaxPeers { get; set; } = 64;
     /// <summary>A peer missing from this many good polls in a row is dropped (1 = at once).</summary>
     public int DropAfterMissedPolls { get; set; } = 2;
+    /// <summary>[2026-12-13 fed sim] ...and only once it has been missing at least this many seconds. A server that restarts leaves the
+    /// list on purpose (it deregisters when it stops) and is back after its first heartbeat; a restart or two in a row must not cost
+    /// anyone its peer, its shared-friends trust or its queued tickets. 0 = the poll count alone decides.</summary>
+    public int DropGraceSeconds { get; set; } = 90;
     public int TimeoutSeconds { get; set; } = 10;
 }

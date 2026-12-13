@@ -49,7 +49,7 @@ public sealed class MasterListPeersTests
         for (var i = 0; i < n; i++)
             list.Add(w.Add(names[i], 101 * (i + 1), tweak: c =>
             {
-                c.MasterListPeers = new MasterListPeersConfigurations { Enabled = true, ShareFriends = shareFriends, AllowHttp = true };
+                c.MasterListPeers = new MasterListPeersConfigurations { Enabled = true, ShareFriends = shareFriends, AllowHttp = true, DropGraceSeconds = 0 };
                 tweak?.Invoke(c);
             }));
         // no static peers: nodes are built with only what each config lists
@@ -173,6 +173,38 @@ public sealed class MasterListPeersTests
         m.Unlist(s[1]);
         for (var i = 0; i < 2; i++) await sync.PollAsync(CancellationToken.None);
         Assert.Null(PeerOf(s[0], s[1]));                  // really gone from the list: dropped
+    }
+
+    [Fact]
+    public async Task A_listed_peer_that_restarts_and_is_gone_from_the_list_for_a_while_is_not_dropped_but_a_real_removal_is()
+    {
+        var (w, s) = World(2, tweak: c => c.MasterListPeers.DropGraceSeconds = 90);   // the shipped default
+        var m = new FakeMaster();
+        m.List(s[0]); m.List(s[1]);
+        var sync = Sync(s[0], m);
+        await sync.PollAsync(CancellationToken.None);
+        await Sync(s[1], m).PollAsync(CancellationToken.None);
+        Assert.NotNull(PeerOf(s[0], s[1])?.Descriptor);
+
+        // bb restarts: it deregisters (row gone) and is back after its first heartbeat, 40 s and four polls later
+        m.Unlist(s[1]);
+        for (var i = 0; i < 4; i++) { w.Offset += 10; await sync.PollAsync(CancellationToken.None); }
+        Assert.NotNull(PeerOf(s[0], s[1]));                 // 4 good polls missing, but only 30 s: kept
+        Assert.True(PeerOf(s[0], s[1])!.OnMasterList);      // friends trust follows OnMasterList: it holds through the restart
+        m.List(s[1]);
+        await sync.PollAsync(CancellationToken.None);
+        Assert.NotNull(PeerOf(s[0], s[1]));
+        Assert.Equal(0, PeerOf(s[0], s[1])!.MissedPolls);   // the run of misses starts over
+
+        // really removed: gone past the grace time
+        m.Unlist(s[1]);
+        await sync.PollAsync(CancellationToken.None);
+        w.Offset += 60;
+        await sync.PollAsync(CancellationToken.None);
+        Assert.NotNull(PeerOf(s[0], s[1]));                 // 60 s, still inside the grace
+        w.Offset += 40;
+        await sync.PollAsync(CancellationToken.None);
+        Assert.Null(PeerOf(s[0], s[1]));                    // 100 s: dropped
     }
 
     [Fact]

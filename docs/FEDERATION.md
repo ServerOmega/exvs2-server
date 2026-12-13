@@ -590,6 +590,7 @@ No master URL, server address or location is built in: each operator lists the m
     "ExcludeServerIds": [],
     "MaxPeers": 64,
     "DropAfterMissedPolls": 2,
+    "DropGraceSeconds": 90,
     "TimeoutSeconds": 10
   }
 }
@@ -608,6 +609,7 @@ No master URL, server address or location is built in: each operator lists the m
 | `ExcludeServerIds` | `[]` | Never auto-peer with these federation ids (`srv1-...`) or master-list ids. |
 | `MaxPeers` | `64` | Most auto peers at once. |
 | `DropAfterMissedPolls` | `2` | Good polls in a row a peer must be missing from before it is dropped. |
+| `DropGraceSeconds` | `90` | ...and it must have been missing at least this long. A server that restarts deregisters from the list while it is down, so a restart (or two in a row) never drops a peer; 0 = the poll count alone. |
 
 How it works:
 
@@ -622,7 +624,7 @@ How it works:
    hash of the key, not expired) for exactly the pinned id, with its endpoint on the listed host. After that, the
    descriptor is read again from the peer itself, as for static peers. Cross-server matching still needs both servers
    to have each other (mutual), shared queues on, and the same game version.
-4. A server that is missing from `DropAfterMissedPolls` good polls is dropped. A failed poll never drops anyone, and
+4. A server that is missing from `DropAfterMissedPolls` good polls in a row, for at least `DropGraceSeconds`, is dropped (a restarting server leaves the list while it is down and is back after its first heartbeat). A failed poll never drops anyone, and
    neither does a poll where any master failed: the last known peers are kept (and saved in the peer cache, so they
    survive a restart). Transitions are logged once (added, removed, poll failed, works again).
 5. Static `Federation.Peers` are never added, changed or removed by this. They are only marked as listed or not.
