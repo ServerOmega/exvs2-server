@@ -73,14 +73,20 @@ public sealed record CurrentSeatView(
     [JsonPropertyName("live"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public System.Text.Json.Nodes.JsonObject? Live { get; init; }
 
-    /// <summary>[2026-12-11 room issues] Why this seat had trouble: noshow_fetch | noshow_relay | no_relay_support | dead, and, on any seat
-    /// (everyone in the room sees them), port_closed | port_remapped. Left out when none; older Clients ignore it.</summary>
+    /// <summary>[2026-12-11 room issues] Why this seat had trouble: noshow_fetch | noshow_relay | no_relay_support | dead | pair, and,
+    /// [2026-12-13] on the asking player's own seat only and only when others could not reach it, port_closed | port_remapped. Left out when none; older Clients ignore it.</summary>
     [JsonPropertyName("issues"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Issues { get; init; }
 
-    /// <summary>[2026-12-11 room issues] With "dead": "silent" (heard, then stopped) or "unreachable" (nothing came through).</summary>
+    /// <summary>[2026-12-11 room issues] With "dead": "silent" (heard, then lost), "unreachable" (nothing came through) or
+    /// [2026-12-13] "left" (its hook left the relay).</summary>
     [JsonPropertyName("deadKind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DeadKind { get; init; }
+
+    /// <summary>[2026-12-13 room disconnect v2] With "pair": the per-room key of the other seat this one could not connect with
+    /// (neither is blamed). Older Clients ignore it.</summary>
+    [JsonPropertyName("pairWith"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PairWith { get; init; }
 }
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
@@ -342,7 +348,7 @@ public sealed partial class Matchmaker
                 int? serverRtt = hidden ? null : (conn.RttMs is double rr && rr is >= 0 and <= 5000 ? (int)Math.Round(rr) : null);
                 var (relaySlot, relayed) = RelaySeatInfo(cr.RoomId, s.NodeId, now);
                 relayed |= RelayReported(relayReports, sk, relaySlot);
-                var (issues, deadKind) = IssueWordsForSeat(cr, s);   // [2026-12-11 room issues]
+                var (issues, deadKind, pairWith) = IssueWordsForSeat(cr, s, s.AmId == pilotId && !s.Foreign);   // [2026-12-11 room issues]
                 seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
                     hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
                     hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Shown),
@@ -354,7 +360,7 @@ public sealed partial class Matchmaker
                     Relayed = relayed, RelaySlot = relaySlot,
                     ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == cr.FirstDropPk,
                     Shared = SharedReportOf(cr.RoomId, s.PilotKey), Live = SharedLiveOf(cr.RoomId, sk, now),
-                    Issues = issues, DeadKind = deadKind,
+                    Issues = issues, DeadKind = deadKind, PairWith = pairWith,
                 });
             }
             string? hostName = null;
