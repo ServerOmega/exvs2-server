@@ -1295,6 +1295,22 @@ The card server and the matchmaker also write one JSON line per match step to `L
   * Size: about 182 bytes per line and about 2.5 KB per room on the matchmaker (queue churn included). On the card server, 5 events and about 0.8 KB per cab per match. That is about 8 % of the text log for the same run.
   * Per day: the 100-cab non-stop load pace is about 18,500 rooms and about 46 MB a day, so the 200 MB cap would keep about 4 days. A realistic LA day of a few hundred rooms is under 1 MB a day; 4 local cabs playing about 60 matches each is about 0.2 MB.
 
+## Players remove their own tag keys (2026-12-13, branch `feat/self-key-revoke`) — unit tests; not deployed
+
+A matchmaker hands out at most `OnlineTag.MaxKeysPerSource` (default 20) live keys per address, and `POST /tag/keys/register`
+answers `429 source-full` after that. A Client that starts with an empty `data` folder registers a new key every time, so
+test builds could lock one player out. Two new endpoints let that player clean up without the operator:
+
+- `GET /tag/keys/mine` → `{ ok, keys: [{ id, name, createdUtc, lastSeenUtc, current, inUse }], max }`
+- `POST /tag/keys/revoke` `{ ids: [...], includeInUse?: bool }` → `{ ok, revoked, skippedInUse, skippedCurrent, notFound, remaining }`
+
+They only see keys registered from the caller's own address (or the address its own valid `X-Tag-Secret` key came from);
+no key is needed, so a player stuck at `source-full` can use them. Operator-trusted and card-server keys are never listed or
+removed, the key presented is never removed, and keys seen in the last 10 minutes are skipped unless `includeInUse`.
+Both use the normal per-address `/tag` limiter and not `RegisterPerHour`. Each removal logs
+`TAG-KEY self-revoke n=K from a.b.x.x`. Details and the shared-address (CGNAT, household) caveat: `docs/TAG-KEYS.md`.
+Tests: `Server.Tests/TagKeySelfRevokeTests`. Peered servers are untouched.
+
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.
   (`BindMatchNodesToSourceIp` limits Check/Cancel to the IP that entered, but is not a login.)

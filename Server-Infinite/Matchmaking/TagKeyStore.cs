@@ -489,6 +489,86 @@ public sealed class TagKeyStore
         }
     }
 
+    // ------------------------------------------------------------------ self-service (own keys)
+
+    /// <summary>A key seen this recently counts as "in use now": self-revoke skips it unless the caller insists.</summary>
+    public TimeSpan SelfRevokeInUseWindow { get; set; } = TimeSpan.FromMinutes(10);
+    /// <summary>Most ids one self-revoke request may name.</summary>
+    public const int MaxSelfRevokeIds = 100;
+
+    /// <summary>One key as the player who owns it may see it. No hash, no address, no full key.</summary>
+    public sealed record OwnKey(string Id, string Name, DateTime CreatedUtc, DateTime? LastSeenUtc, bool Current, bool InUse);
+
+    public sealed record SelfRevokeResult(int Revoked, int SkippedInUse, int SkippedCurrent, int NotFound);
+
+    /// <summary>Source hash of an address, or null while no key was ever registered from an address (no salt yet).
+    /// Never creates the salt.</summary>
+    private string? HashOfSource(string? sourceKey)
+    {
+        if (string.IsNullOrEmpty(sourceKey) || _s.Salt is null) return null;
+        return Sha256Hex(_s.Salt + "|" + sourceKey);
+    }
+
+    /// <summary>The key records the caller may see and revoke: live, untrusted, no server id (an exvs2-client key, not a
+    /// card server's own or an operator's), registered from the caller's address, or from the same address as the
+    /// caller's own valid key. Caller holds the lock.</summary>
+    private List<TagKeyRecord> OwnKeyRecords(string? sourceKey, string? presentedKey, out TagKeyRecord? current)
+    {
+        current = null;
+        if (presentedKey is not null && KeyIdOf(presentedKey) is { } curId)
+        {
+            var r = _s.Keys.FirstOrDefault(k => k.Id == curId);
+            if (r is not null && !r.Revoked && HashEquals(r.Hash, presentedKey)) current = r;
+        }
+        var mine = new HashSet<string>(StringComparer.Ordinal);
+        if (HashOfSource(sourceKey) is { } h) mine.Add(h);
+        if (current?.SourceHash is { } ch) mine.Add(ch);
+        if (mine.Count == 0) return new();
+        return _s.Keys.Where(k => !k.Revoked && !k.Trusted && k.ServerId == 0 && k.SourceHash is not null && mine.Contains(k.SourceHash)).ToList();
+    }
+
+    /// <summary>[self-service keys] The caller's own keys (see <see cref="OwnKeyRecords"/>), oldest first.</summary>
+    public IReadOnlyList<OwnKey> OwnKeys(string? sourceKey, string? presentedKey)
+    {
+        lock (_gate)
+        {
+            MaybeReload();
+            var now = UtcNow();
+            var recs = OwnKeyRecords(sourceKey, presentedKey, out var current);
+            return recs.OrderBy(k => k.CreatedUtc).Select(k => new OwnKey(k.Id, k.Label, k.CreatedUtc, k.LastSeenUtc,
+                current is not null && k.Id == current.Id, InUse(k, now))).ToList();
+        }
+    }
+
+    private bool InUse(TagKeyRecord k, DateTime now) =>
+        k.LastSeenUtc is { } seen && now - seen <= SelfRevokeInUseWindow && seen - k.CreatedUtc > TimeSpan.FromMinutes(1);
+
+    /// <summary>[self-service keys] Forget some of the caller's own keys (same set as <see cref="OwnKeys"/>; any other id
+    /// is "not found"). The caller's current key is never removed. A key seen within <see cref="SelfRevokeInUseWindow"/> is
+    /// skipped unless <paramref name="includeInUse"/>. A removed key behaves like a reset one: a Client still holding it
+    /// gets "unknown" and registers a new one; its pilot claims are released.</summary>
+    public SelfRevokeResult SelfRevoke(string? sourceKey, string? presentedKey, IEnumerable<string> ids, bool includeInUse)
+    {
+        lock (_gate)
+        {
+            MaybeReload(force: true);
+            var now = UtcNow();
+            var own = OwnKeyRecords(sourceKey, presentedKey, out var current).ToDictionary(k => k.Id, StringComparer.Ordinal);
+            int revoked = 0, inUse = 0, cur = 0, missing = 0;
+            foreach (var id in ids.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.Trim()).Distinct(StringComparer.Ordinal).Take(MaxSelfRevokeIds))
+            {
+                if (!own.TryGetValue(id, out var rec)) { missing++; continue; }
+                if (current is not null && rec.Id == current.Id) { cur++; continue; }
+                if (!includeInUse && InUse(rec, now)) { inUse++; continue; }
+                _s.Keys.Remove(rec);
+                DropClaims(rec.Id);
+                revoked++;
+            }
+            if (revoked > 0) SaveNow();
+            return new(revoked, inUse, cur, missing);
+        }
+    }
+
     private void DropClaims(string keyId)
     {
         foreach (var p in _s.PilotClaims.Where(kv => kv.Value.KeyId == keyId).Select(kv => kv.Key).ToList())

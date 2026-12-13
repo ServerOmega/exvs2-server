@@ -15,7 +15,13 @@ namespace ServerInfinite.Controllers;
 /// <c>{ ok:false, error, message }</c> with error = invite-required / invite-invalid / registration-closed /
 /// server-id-taken / revoked / full / bad-request.</item>
 /// </list>
-/// No secret needed (SecurityGuardMiddleware skips it for /tag/keys); POST has its own per-IP hourly limit.
+/// <item><c>GET /tag/keys/mine</c> (key optional in X-Tag-Secret): <c>{ ok, keys: [{ id, name, createdUtc, lastSeenUtc, current,
+/// inUse }], max }</c>, the keys registered from the caller's own address (or from the address its own valid key was
+/// registered from). Never a key secret, hash or address.</item>
+/// <item><c>POST /tag/keys/revoke</c> <c>{ ids: [...], includeInUse? }</c>: forgets those of the caller's own keys, except the
+/// one it presents; <c>{ ok, revoked, skippedInUse, skippedCurrent, notFound, remaining }</c>. Logs <c>TAG-KEY self-revoke n=K</c>.</item>
+/// No secret needed (SecurityGuardMiddleware skips it for /tag/keys); POST register has its own per-IP hourly limit
+/// (revoke does not use it; both share the normal per-address /tag limiter).
 /// A caller that sends its current key (or the shared secret) in X-Tag-Secret rotates it / gets a trusted key.
 /// The key is in the reply only; it is never logged.
 /// </summary>
@@ -57,6 +63,48 @@ public class TagKeysController : ControllerBase
             return Ok(new { state = "shared", mode = TagAccess.Name(Mode) });
         var st = Mode == TagAccessMode.LegacyOnly || !TagKeyStore.LooksLikeKey(presented) ? TagKeyState.Unknown : _keys.StateOf(presented);
         return Ok(new { state = st.ToString().ToLowerInvariant(), mode = TagAccess.Name(Mode) });
+    }
+
+    public sealed class RevokeBody
+    {
+        public List<string>? Ids { get; set; }
+        /// <summary>true = also remove keys seen in the last few minutes (the player picked them by hand).</summary>
+        public bool IncludeInUse { get; set; }
+    }
+
+    private string? CallerSource => NetworkAccess.Normalize(HttpContext.Connection.RemoteIpAddress)?.ToString();
+
+    /// <summary>The keys the caller may manage: those registered from its own address, plus those from the address its own
+    /// valid key came from. No key needed, so a player stuck at "source-full" can still clean up.</summary>
+    [HttpGet("mine")]
+    public IActionResult Mine()
+    {
+        if (Mode == TagAccessMode.LegacyOnly)
+            return StatusCode(403, new { ok = false, error = "registration-closed", message = "This matchmaker does not hand out keys." });
+        var presented = Request.Headers[NetworkAccess.TagSecretHeader].ToString();
+        var list = _keys.OwnKeys(CallerSource, TagKeyStore.LooksLikeKey(presented) ? presented : null);
+        return Ok(new
+        {
+            ok = true,
+            keys = list.Select(k => new { id = k.Id, name = k.Name, createdUtc = k.CreatedUtc, lastSeenUtc = k.LastSeenUtc, current = k.Current, inUse = k.InUse }),
+            max = _keys.MaxKeysPerSource,
+        });
+    }
+
+    [HttpPost("revoke")]
+    public IActionResult Revoke([FromBody] RevokeBody? body)
+    {
+        if (Mode == TagAccessMode.LegacyOnly)
+            return StatusCode(403, new { ok = false, error = "registration-closed", message = "This matchmaker does not hand out keys." });
+        if (body?.Ids is null || body.Ids.Count == 0 || body.Ids.Count > TagKeyStore.MaxSelfRevokeIds)
+            return BadRequest(new { ok = false, error = "bad-request", message = "Name 1 to " + TagKeyStore.MaxSelfRevokeIds + " keys." });
+        var presented = Request.Headers[NetworkAccess.TagSecretHeader].ToString();
+        var key = TagKeyStore.LooksLikeKey(presented) ? presented : null;
+        var r = _keys.SelfRevoke(CallerSource, key, body.Ids, body.IncludeInUse);
+        if (r.Revoked > 0)
+            _log.LogInformation("TAG-KEY self-revoke n={Count} from {Source}", r.Revoked, NetworkAccess.MaskIp(CallerSource));
+        return Ok(new { ok = true, revoked = r.Revoked, skippedInUse = r.SkippedInUse, skippedCurrent = r.SkippedCurrent, notFound = r.NotFound,
+            remaining = _keys.OwnKeys(CallerSource, key).Count });
     }
 
     [HttpPost("register")]
