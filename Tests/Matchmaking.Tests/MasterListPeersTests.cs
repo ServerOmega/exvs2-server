@@ -156,6 +156,26 @@ public sealed class MasterListPeersTests
     }
 
     [Fact]
+    public async Task A_known_peer_whose_row_turns_unverified_during_a_restart_is_kept_but_a_new_unverified_row_is_not_added()
+    {
+        var (_, s) = World(3);
+        var m = new FakeMaster();
+        m.List(s[1]);
+        m.List(s[2], verified: false);
+        var sync = Sync(s[0], m);
+        await sync.PollAsync(CancellationToken.None);
+        Assert.NotNull(PeerOf(s[0], s[1])?.Descriptor);
+        Assert.Null(PeerOf(s[0], s[2]));                 // never verified: not added
+        m.List(s[1], verified: false);                    // the master's check hit bb's restart
+        for (var i = 0; i < 3; i++) await sync.PollAsync(CancellationToken.None);
+        Assert.NotNull(PeerOf(s[0], s[1]));               // kept (still listed, key known)
+        Assert.True(PeerOf(s[0], s[1])!.OnMasterList);
+        m.Unlist(s[1]);
+        for (var i = 0; i < 2; i++) await sync.PollAsync(CancellationToken.None);
+        Assert.Null(PeerOf(s[0], s[1]));                  // really gone from the list: dropped
+    }
+
+    [Fact]
     public async Task A_server_that_leaves_the_list_is_dropped_but_static_peers_stay()
     {
         var (_, s) = World(3, tweak: c => { });
