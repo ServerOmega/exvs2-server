@@ -64,6 +64,16 @@ public sealed class FederationConfigurations
     /// (the cabinet finds itself in the room by node id). Ids only ever grow, so switching it on is safe; ids stay
     /// below 2^31. False = the old 1000.. sequence (cross rooms then skip pairs whose ids collide).</summary>
     public bool NodeIdRanges { get; set; } = true;
+    /// <summary>[2026-12-13 auto-pause] On (default): a peer whose signed descriptor shows a different server version than this
+    /// server's ("0.7.0+3271299": release line + git commit) is paused. No tickets, offers or rooms go to it or are taken from it
+    /// until its descriptor shows the same version again (it is checked every <see cref="PausedPollSeconds"/> s, and at once when it
+    /// calls us), then peering resumes by itself. See <see cref="ServerInfinite.Federation.FedVersionGate"/>. Off = never pause on version.</summary>
+    public bool RequireMatchingVersion { get; set; } = true;
+    /// <summary>[2026-12-13 auto-pause] With <see cref="RequireMatchingVersion"/>: also require the same git commit when both servers
+    /// know theirs (default). Off = the release line alone ("0.7.0") decides. A commit unknown on either side is never compared.</summary>
+    public bool RequireSameBuild { get; set; } = true;
+    /// <summary>[2026-12-13 auto-pause] How often a paused peer's (public, unsigned) descriptor is read again to see whether it was updated.</summary>
+    public double PausedPollSeconds { get; set; } = 15;
     public List<FederationPeer> Peers { get; set; } = new();
     /// <summary>[2026-11-23 federation trust T0] Local signed match log + watch-only result check (needs Enabled).</summary>
     public FedMatchLogConfigurations MatchLog { get; set; } = new();

@@ -42,6 +42,15 @@ public sealed class FedPeer
     public double? ReportedRttMs;
     public bool Compatible;
     public string? Incompatible;
+    /// <summary>[2026-12-13 auto-pause] The peer runs another server version than we do: <see cref="Compatible"/> is false and nothing is
+    /// sent to or accepted from it until its descriptor shows ours again. <see cref="PauseReason"/> says how the versions differ.</summary>
+    public bool Paused;
+    public string? PauseReason;
+    public DateTimeOffset? PausedSince;
+    /// <summary>The pause was written to the log (a pause read from the start-up cache is not, so a peer that already updated shows no flip).</summary>
+    public bool PauseLogged;
+    /// <summary>Last time its descriptor was read successfully (it answers, whether paused or not).</summary>
+    public double LastDescriptorOk = double.NegativeInfinity;
     /// <summary>Descriptor fetch backoff (a peer that is down or still on the old build is asked rarely, not every tick).</summary>
     public double NextDescriptorAt;
     /// <summary>[2026-11-26 peer refresh] re-read this peer's descriptor on the next round (it restarted or changed settings).</summary>
@@ -314,21 +323,51 @@ public sealed class FederationNode
         }
         var p = Peer(info!.ServerId);
         if (p is null) return false;   // not a peer of ours: listing is not trust
+        string? logLine = null;
+        var purge = false;
         lock (_gate)
         {
             if (p.Descriptor != null && p.Descriptor.Seq > info.Seq) return false;
             p.Descriptor = info;
+            // [2026-12-13 auto-pause] same server version or no peering; judged again on every descriptor, so an update resumes it
+            var ver = _cfg.RequireMatchingVersion ? FedVersionGate.Check(Version, info.Version, _cfg.RequireSameBuild) : new FedVersionGate.Verdict(true, null);
+            var wasPaused = p.Paused;
+            var label = p.Name.Length > 0 ? p.Name : info.Name.Length > 0 ? info.Name : Short(p.ServerId);
+            if (!ver.Ok)
+            {
+                if (!wasPaused) p.PausedSince = _utc();
+                if (!(wasPaused && p.PauseReason == ver.Reason) && source != "cache")
+                {
+                    logLine = $"federation: peering with {label} PAUSED: {ver.Reason}. No tickets, offers or rooms go to or from it until it runs this build; its version is checked every {_cfg.PausedPollSeconds:0.#} s";
+                    p.PauseLogged = true;
+                }
+                purge = !wasPaused;
+            }
+            else if (wasPaused)
+            {
+                if (p.PauseLogged) logLine = $"federation: peering with {label} RESUMED: it now runs {FedVersionGate.Parse(info.Version)} (this server runs {FedVersionGate.Parse(Version)})";
+                p.PauseLogged = false;
+                p.PausedSince = null;
+            }
+            p.Paused = !ver.Ok;
+            p.PauseReason = ver.Reason;
             p.Incompatible = info.WireBlock > 0 && info.WireBlock == WireBlock ? $"same wire block {WireBlock} (OnlineTag.ServerId) as this server"
+                : !ver.Ok ? "paused: " + ver.Reason
                 : !info.Caps.Contains(FedCaps2.Queues) || !info.SharedQueues ? "no shared queues (old version or opted out)"
                 : info.GameVersion.Length > 0 && GameVersion.Length > 0 && info.GameVersion != GameVersion ? $"game version {info.GameVersion}"
                 : !_cfg.AllowHttpPeers && info.Endpoint.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "http:// endpoint (AllowHttpPeers is off)"
                 : null;
             p.Compatible = p.Incompatible is null;
         }
+        if (logLine != null) _log?.Invoke(logLine);
+        // [2026-12-13 auto-pause] its tickets here are dropped now (tickets held by an offer in flight finish or time out as usual)
+        if (purge) _mm.IngestTickets(p.ServerId, Array.Empty<FedTicketIn>(), _clock(), 0);
         return true;
     }
 
     private double _nextMasterFetch;
+
+    private double PausedPoll => Math.Max(1, _cfg.PausedPollSeconds);
 
     /// <summary>[2026-12-08 refusing peer] Longest wait between tries at a peer that refuses or does not answer our calls.</summary>
     public const double RefusingPeerRetrySeconds = 60;
@@ -338,7 +377,7 @@ public sealed class FederationNode
         var now = _clock();
         foreach (var p in Peers.Where(p => p.Enabled))
         {
-            if (!p.RefetchDescriptor && p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromMinutes(30) && now - p.LastOutOk < 60) continue;
+            if (!p.RefetchDescriptor && !p.Paused && p.Descriptor != null && _utc() - p.Descriptor.IssuedAt < TimeSpan.FromMinutes(30) && now - p.LastOutOk < 60) continue;
             if (now < p.NextDescriptorAt) continue;
             if (p.Url.Length == 0) continue;
             string? fail = null;
@@ -352,13 +391,15 @@ public sealed class FederationNode
                     try { node = JsonNode.Parse(r.Body); } catch (JsonException) { }
                     if (node is JsonObject && OfferDescriptor(node, p.Url) && p.Descriptor != null)
                     {
+                        p.LastDescriptorOk = now;
                         p.DescriptorFails = 0;
                         p.RefetchDescriptor = false;
                         // [2026-12-08 refusing peer] the descriptor is public, but a peer that has not added us refuses every
                         // signed call, so LastOutOk never moves and the skip above never applies: without this its
                         // descriptor was fetched again on every tick (beamMag's servers, Dec 8). A hint or a restart still
                         // re-reads it at once (HintRefetch resets NextDescriptorAt).
-                        if (now - p.LastOutOk >= 60) p.NextDescriptorAt = now + RefusingPeerRetrySeconds;
+                        if (p.Paused) p.NextDescriptorAt = now + PausedPoll;   // [2026-12-13 auto-pause] a paused peer is watched closely: its update is seen within one poll
+                        else if (now - p.LastOutOk >= 60) p.NextDescriptorAt = now + RefusingPeerRetrySeconds;
                         continue;
                     }
                     // 200 but no descriptor of THIS peer: an old build's web app answering any path, or another server
@@ -379,6 +420,7 @@ public sealed class FederationNode
             p.DescriptorFails++;
             // 5 s, 10 s, 20 s ... capped at 5 min; an old build is asked again every 5 min (it may get upgraded)
             p.NextDescriptorAt = now + (oldBuild ? 300 : Math.Min(300, 5 * Math.Pow(2, Math.Min(6, p.DescriptorFails - 1))));
+            if (p.Paused) p.NextDescriptorAt = now + PausedPoll;   // [2026-12-13 auto-pause] it is restarting to update: ask again soon, never back off to minutes
             if (oldBuild && p.Descriptor is null) { p.Compatible = false; p.Incompatible = fail; }
         }
         if (MasterDescriptors is null || !_cfg.DiscoverViaMasters) return;
@@ -767,6 +809,8 @@ public sealed class FederationNode
         var lan = new JsonObject();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
         {
+            // [2026-12-13 auto-pause] a paused peer's offer is not taken: "gone" makes the host forget these tickets of ours
+            if (!SharedQueues || !p.Compatible) { answers[t] = "gone"; continue; }
             var a = _mm.ReserveTicket(t, offer, p.ServerId, _clock());
             answers[t] = a.ToString().ToLowerInvariant();
             // [2026-11-27 security] LAN addresses travel only with a real room (older hosts ignore "lan")
@@ -1475,12 +1519,17 @@ public sealed class FederationNode
                 ["incompatible"] = p.Incompatible, ["up"] = now - p.LastOutOk <= _cfg.PeerDownAfterSeconds,
                 ["heardFrom"] = now - p.LastInOk <= _cfg.PeerDownAfterSeconds, ["hopRttMs"] = p.HopRttMs is double h ? Math.Round(h) : null,
                 ["hosting"] = MayHostWith(p.ServerId), ["version"] = p.Descriptor?.Version, ["error"] = p.LastError,
+                // [2026-12-13 auto-pause] paused = it runs another server version; reachable = its descriptor answered lately (the poll that ends the pause)
+                ["paused"] = p.Paused, ["pauseReason"] = p.PauseReason, ["pausedSince"] = p.PausedSince?.ToString("o"),
+                ["reachable"] = now - p.LastDescriptorOk <= Math.Max(_cfg.PausedPollSeconds * 3, 60),
                 ["ticketsIn"] = p.TicketsIn, ["ticketsOut"] = p.TicketsOut, ["offers"] = p.Offers, ["offersAcked"] = p.OffersAcked,
                 ["authFailures"] = p.AuthFailures, ["remoteTickets"] = _mm.RemoteTicketCount(p.ServerId),
             });
         return new JsonObject
         {
             ["serverId"] = SelfId, ["sharedQueues"] = SharedQueues, ["crossAfterSeconds"] = _cfg.CrossServerAfterSeconds,
+            ["version"] = Version, ["requireMatchingVersion"] = _cfg.RequireMatchingVersion, ["requireSameBuild"] = _cfg.RequireSameBuild,
+            ["pausedPeers"] = Peers.Count(p => p.Enabled && p.Paused),
             ["remoteTickets"] = c.Remote, ["pendingRooms"] = c.Pending, ["proposed"] = c.Proposed, ["committed"] = c.Committed,
             ["aborted"] = c.Aborted, ["homeCommits"] = c.HomeCommits, ["yields"] = c.Yields, ["peers"] = peers,
             ["rooms"] = new JsonObject   // [room federation]

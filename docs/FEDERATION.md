@@ -566,3 +566,45 @@ Now:
 
 Log line: `federation: re-reading <peer>'s descriptor (<why>)`. Tests: `Tests/Matchmaking.Tests/PeerRefreshTests.cs`.
 Simulation: `tools/instore-fed-sim` S8 (all off, then on with one restart each in the live order, then a plain restart of the host).
+
+## Auto-pause for peers on another build (2026-12-13)
+
+A peer that is not on the same server build as this one is **paused** until it is, then resumed. Nothing is turned off or on by
+hand, and the server that is already up to date is never restarted or reconfigured.
+
+Rule (`FedVersionGate`, judged on every peer descriptor; the descriptor's signed `version` is the server's `BuildInfo.Version`,
+"release line + short git commit", e.g. `0.7.0+3271299`):
+
+| Peer reports | Result |
+|---|---|
+| the same release line and the same commit | peering |
+| the same release line, a different commit | **paused** ("not the same build") |
+| another release line (older or newer) | **paused** |
+| no usable version (an older build) | **paused** |
+| the same release line, and a commit unknown on either side (built without git / BUILD_COMMIT) | peering: nothing to compare |
+| this server's own version unreadable (hand-made build) | nobody is paused |
+
+Settings (`Federation`):
+- `RequireMatchingVersion` (default **true**): off = never pause on version.
+- `RequireSameBuild` (default **true**): off = the release line alone decides (any commit of "0.7.0" peers with another).
+- `PausedPollSeconds` (default 15): how often a paused peer's public descriptor is read again.
+
+While a peer is paused: no tickets are sent to it (it gets an empty batch) or taken from it (its tickets here are dropped at once),
+no offers are made to it, an offer from it is answered "gone", it is left out of cross-server rooms, room federation and the
+master's link list. Kept alive: the descriptor poll (a paused peer is read every `PausedPollSeconds`, even while it is down for its
+restart, with no back-off), and the peer's own signed calls still reach us (a newer descriptor sequence in one re-reads it at once).
+
+Resume: the first descriptor that shows the same build ends the pause on that very read: the next round sends tickets again. The
+descriptor read only changes the state on a successful read, so a peer that is just restarting (down for 30 s) is never paused for it.
+
+Log (once per transition): `federation: peering with <peer> PAUSED: it runs build <x>; this server runs build <y> (not the same build). ...`
+and `federation: peering with <peer> RESUMED: it now runs <v> (this server runs <v>)`. A pause read only from the start-up cache is
+silent (the cache is re-read on the first round), so a deploy never logs a pause/resume pair for a peer that was already updated.
+
+Operator API (`GET /fed/v1/status`, loopback only): per peer `paused`, `pauseReason`, `pausedSince`, `reachable`
+(its descriptor answered lately), `version`; at the top `version`, `requireMatchingVersion`, `requireSameBuild`, `pausedPeers`.
+A paused peer also has `compatible: false` and `incompatible: "paused: ..."`.
+
+Rolling deploys: deploy every server from the same merge. During the gap the servers on the older build are paused (and pause the
+others, as they run the same rule), and each resumes within one poll after its own restart. A server that predates this change does
+not pause anyone, but the updated servers still pause it. Tests: `Tests/Matchmaking.Tests/FederationVersionGateTests.cs`.
