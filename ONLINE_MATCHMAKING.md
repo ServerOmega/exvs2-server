@@ -1116,6 +1116,32 @@ close, without changing Mix / Class / CPU-fill / CrossWorld rules.
 The operator panel (Settings > Connection filter) has the switch and the first four numbers; like the rest of
 `ConnectionFilter` they need a matchmaker restart.
 
+### Ping hard cap (2026-12-13, branch `feat/room-ping-limit`)
+
+The game checks the ping to every other player right before the battle ("RTT measure"). When it is over the game's limit
+(`LoadBlackList.ThresholdDelayedRtt`, 300 ms unless the card server's `gameData.blacklistThresholdRtt` sets another value),
+the game reports `UDPHP_FAIL_RTT_OUT_OF_LIMIT` and redoes the entry, so that room can never start. The hard cap keeps two
+players whose **measured** cab-to-cab ping is over `ConnectionFilter.PingHardCapMs` (default `260`, a margin under 300) out
+of the same room.
+
+- **Measured only:** a pre-battle sample (Client field `preRttMs` on `POST /tag/room/ping`, the game's own CheckCommunication
+  ping from the reporter's cab `pk` to that seat) or a live P2P sample, kept for `PingAwarePeerTtlSeconds`. The server-RTT
+  sum is never used, and a pair with no sample always matches, so new players are never held.
+- **Does not relax with wait** and has no max-wait drop: the game would refuse the room anyway, so holding it costs nothing.
+  Every other legal room is still tried at once (the cap only skips groupings with a measured bad pair).
+- Independent of `PingAwarePairing` (works with it on or off). Mix still needs 4 humans with no 1v1 fallback; Class
+  paired teams never meet solos; no CPU fill comes from this.
+- `preRttMs` rows also carry `rttMs` with the same number, so older matchmakers keep them as ordinary samples. A newer
+  matchmaker does not show them as a live ping.
+- Gap: the sample is kept by the matchmaker the Client reports to (its home server). A cross-server room hosted by another
+  server only uses samples that server has.
+- Log: `ROOM-PREPING room=N samples=K worst=X ms` when a report arrives; `ping-cap: held room [...] (measured X ms > Y ms cap)`
+  the first time a grouping is skipped.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `PingHardCapMs` | `260` | server.json only; 0 = off |
+
 
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
 

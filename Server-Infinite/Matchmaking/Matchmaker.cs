@@ -2004,6 +2004,7 @@ public sealed partial class Matchmaker
                     _cooldownDefers.Add((units, why, now + cdLeft));
                     continue;
                 }
+                if (!PingHardCapAllows(units, now)) continue;   // [2026-12-13 ping limit] a room the game would refuse to start
                 if (!PingAwareAllows(units, now, rttCache)) continue;
 
                 var ping = PingTerm(units, now, rttCache);

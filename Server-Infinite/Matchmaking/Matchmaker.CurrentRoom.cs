@@ -431,6 +431,35 @@ public sealed partial class Matchmaker
         }
     }
 
+    /// <summary>
+    /// [2026-12-13 ping limit] A Client reports the game's own pre-battle ping (CheckCommunication) from one of its cabs (<paramref name="reporterPk"/>,
+    /// a seat of the room) to other seats (per-room serial keys). Remembered as measured samples for pairing (<see cref="PingHardCapMs"/> and
+    /// ping-aware pairing); not shown as a live ping. Unknown rooms, reporters or keys are ignored. Returns how many samples were kept.
+    /// </summary>
+    public int NoteRoomPreBattle(uint roomId, string? reporterPk, IReadOnlyList<(string Sk, int RttMs)> seats, double now)
+    {
+        if (roomId == 0 || reporterPk is not { Length: 16 } || seats.Count == 0) return 0;
+        lock (_gate)
+        {
+            if (!_curRooms.TryGetValue(roomId, out var cr)) return 0;
+            var reporter = cr.Seats.FirstOrDefault(s => s.PilotKey == reporterPk);
+            if (reporter is not { AmId: not 0 }) return 0;
+            var ra = PeerRttKey(reporter.AmId);
+            var kept = 0; var worst = 0;
+            foreach (var (sk, rtt) in seats.Take(8))
+            {
+                if (sk is not { Length: 16 } || rtt is <= 0 or >= 5000) continue;
+                var target = cr.Seats.FirstOrDefault(s => s.Human && s.Serial.Length > 0 && SeatSerialKey(cr.RoomId, s.Serial) == sk);
+                if (target is not { AmId: not 0 } || target.AmId == reporter.AmId) continue;
+                RememberPeerRtt(ra, PeerRttKey(target.AmId), rtt, now);
+                kept++; worst = Math.Max(worst, rtt);
+            }
+            if (kept > 0)
+                Log?.Invoke($"ROOM-PREPING room={roomId} samples={kept} worst={worst} ms" + (PingHardCapMs > 0 && worst > PingHardCapMs ? $" (over the {PingHardCapMs:0} ms cap)" : ""));
+            return kept;
+        }
+    }
+
     /// <summary>Tests / diagnostics: rooms being tracked for the room view.</summary>
     public int CurrentRoomCount { get { lock (_gate) return _curRooms.Count; } }
 }

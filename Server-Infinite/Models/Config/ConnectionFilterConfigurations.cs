@@ -79,6 +79,15 @@ public class ConnectionFilterConfigurations
     /// 0 = do not reuse. Not shown on the operator panel.</summary>
     public double PingAwarePeerTtlSeconds { get; set; } = 1800;
 
+    /// <summary>
+    /// [2026-12-13 ping limit] Never put two players in the same room when their MEASURED cab-to-cab ping (the game's own pre-battle check
+    /// or a live sample a Client reported, kept for PingAwarePeerTtlSeconds) is over this many ms. The game refuses to start a match when
+    /// its pre-battle ping check is over its limit (300 ms unless gameData.blacklistThresholdRtt says otherwise), so such a room can never
+    /// start. A margin under that limit. Does not relax with wait; pairs with no measured sample still match. 0 = off. Works with or
+    /// without PingAwarePairing.
+    /// </summary>
+    public double PingHardCapMs { get; set; } = 260;
+
     public LinkProbeConfigurations Probe { get; set; } = new();
 }
 
