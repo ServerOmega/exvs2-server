@@ -17,14 +17,16 @@ public class PresenceController : ControllerBase
     private readonly ConnectionFilterService? _conn;
     private readonly Matchmaker? _mm;
     private readonly PlayerProfileStore? _profiles;
+    private readonly LeaderboardStore? _boards;
     private readonly ILogger<PresenceController>? _log;
 
     /// <summary>[2026-11-22 profiles] Presence bodies are small; the optional profile summary keeps them well under this.</summary>
     public const int MaxBodyBytes = 32 * 1024;
 
     public PresenceController(PlayerPresenceStore store, ConnectionFilterService? conn = null, Matchmaker? mm = null, PlayerProfileStore? profiles = null,
-        ILogger<PresenceController>? log = null)
+        ILogger<PresenceController>? log = null, LeaderboardStore? boards = null)
     {
+        _boards = boards;
         _log = log;
         _store = store;
         _profiles = profiles;
@@ -59,6 +61,9 @@ public class PresenceController : ControllerBase
         var netStatusBefore = _store.LastNetStatusOf(report.PilotId);
         // Use the TCP peer only (never X-Forwarded-For): a spoofed header must not change Auto region.
         _store.Upsert(report, now, HttpContext?.Connection?.RemoteIpAddress);
+        // [2026-12-14 unhide] remember the pilot's real name (presence carries it even for a card whose owner turned off
+        // "Show player level") so the leaderboards can name a row whose snapshot came from an older Client without a name
+        try { _boards?.RememberPilot(report.PilotId, report.Name, report.FavMsId ?? 0); } catch (Exception) { }
         if (!string.Equals(netBefore, report.NetcodeProfile, StringComparison.Ordinal))
             _log?.LogInformation("netcode-profile: a player's Client reported {Profile} (was {Before}; client {Client})",
                 report.NetcodeProfile ?? "none", netBefore ?? "none", BuildInfo.CleanVersion(report.ClientVersion) ?? "unknown");
