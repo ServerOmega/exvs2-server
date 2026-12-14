@@ -78,6 +78,10 @@ public static class NetworkAccess
     /// has its own per-IP limit.</summary>
     public static bool IsTagKeysPath(string? path) => Under(path, "/tag/keys");
 
+    /// <summary>Only POST /tag/keys/register uses the hourly registration bucket; listing and removing one's own keys
+    /// (/tag/keys/mine, /tag/keys/revoke) only share the normal per-address /tag limit.</summary>
+    public static bool IsTagKeysRegisterPath(string? path) => string.Equals((path ?? "").TrimEnd('/'), "/tag/keys/register", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>[exvs2-lobbies 2026-11-16] The read-only global leaderboard page and its JSON (Leaderboard.PublicPage).</summary>
     public static bool IsLeaderboardPath(string? path) => Under(path, "/leaderboard");
 

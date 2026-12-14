@@ -1306,6 +1306,22 @@ The card server and the matchmaker also write one JSON line per match step to `L
 * **Safety.** Only files inside the listed folders, only matching names, only by age. A folder outside the server folder, the server folder itself, `Data`, `Configurations`, `Certificates` and `wwwroot` are refused; links are not followed.
 * **System logs** (the journal and `/var/log/syslog`) are outside the server's reach. See `tools/ops/log-retention/` (one command, shows a dry run first).
 
+## Players remove their own tag keys (2026-12-13, branch `feat/self-key-revoke`) — unit tests; not deployed
+
+A matchmaker hands out at most `OnlineTag.MaxKeysPerSource` (default 20) live keys per address, and `POST /tag/keys/register`
+answers `429 source-full` after that. A Client that starts with an empty `data` folder registers a new key every time, so
+test builds could lock one player out. Two new endpoints let that player clean up without the operator:
+
+- `GET /tag/keys/mine` → `{ ok, keys: [{ id, name, createdUtc, lastSeenUtc, current, inUse }], max }`
+- `POST /tag/keys/revoke` `{ ids: [...], includeInUse?: bool }` → `{ ok, revoked, skippedInUse, skippedCurrent, notFound, remaining }`
+
+They only see keys registered from the caller's own address (or the address its own valid `X-Tag-Secret` key came from);
+no key is needed, so a player stuck at `source-full` can use them. Operator-trusted and card-server keys are never listed or
+removed, the key presented is never removed, and keys seen in the last 10 minutes are skipped unless `includeInUse`.
+Both use the normal per-address `/tag` limiter and not `RegisterPerHour`. Each removal logs
+`TAG-KEY self-revoke n=K from a.b.x.x`. Details and the shared-address (CGNAT, household) caveat: `docs/TAG-KEYS.md`.
+Tests: `Server.Tests/TagKeySelfRevokeTests`. Peered servers are untouched.
+
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.
   (`BindMatchNodesToSourceIp` limits Check/Cancel to the IP that entered, but is not a login.)
@@ -1345,6 +1361,7 @@ A player without a value (older Clients) is compatible with everyone, so nobody 
 Log lines (info): `netcode-profile: a player's Client reported n1-… (was none; client …)` once per new value per
 session, and `netcode-profile: node=… (n1-…) and node=… (n1-…) kept apart: different delay settings` once per
 cabinet pair. No addresses or player ids.
+
 ## Hook lock (2026-12-05, branch `feature/hook-version-lock`): unit tests; not deployed
 
 Cabs running different hook DLL builds are never put in the same room, in any mode (class, team, Mix Match, 1on1, custom
