@@ -237,8 +237,10 @@ public sealed class LeaderboardStore
                     ServerId = s.ServerId,
                     Key = key,
                     PilotId = e.PilotId is uint pid && pid / (uint)ServerInfinite.Matchmaking.PilotId.Block == s.ServerId && pid % (uint)ServerInfinite.Matchmaking.PilotId.Block != 0 ? pid : 0,
-                    Name = e.Hidden ? "" : TagInviteStore.CleanName(e.Name),
-                    Hidden = e.Hidden,
+                    // [2026-12-13 show names] the name is kept even when the sender marked the row hidden (older Clients and
+                    // card servers did): leaderboards show every pilot's real name. Hidden only when there is no name.
+                    Name = TagInviteStore.CleanName(e.Name),
+                    Hidden = string.IsNullOrEmpty(TagInviteStore.CleanName(e.Name)),
                     ClassSolo = Clean(e.ClassSolo, true),
                     ClassTeam = Clean(e.ClassTeam, true),
                     Mix = Clean(e.Mix, false),
@@ -311,8 +313,8 @@ public sealed class LeaderboardStore
                 page.Rows.Add(new LeaderboardRow
                 {
                     Rank = rank,
-                    Name = row.Hidden || string.IsNullOrEmpty(row.Name) ? null : row.Name,
-                    Hidden = row.Hidden,
+                    Name = string.IsNullOrEmpty(row.Name) ? null : row.Name,
+                    Hidden = string.IsNullOrEmpty(row.Name),
                     ClassId = st.ClassId,
                     Grade = st.Grade,
                     Rate = MathF.Round(st.Rate, 1),
@@ -351,8 +353,8 @@ public sealed class LeaderboardStore
                     page.Provisional.Add(new LeaderboardRow
                     {
                         Rank = pr,
-                        Name = row.Hidden || string.IsNullOrEmpty(row.Name) ? null : row.Name,
-                        Hidden = row.Hidden,
+                        Name = string.IsNullOrEmpty(row.Name) ? null : row.Name,
+                        Hidden = string.IsNullOrEmpty(row.Name),
                         ClassId = st.ClassId,
                         Grade = st.Grade,
                         Rate = MathF.Round(st.Rate, 1),
@@ -458,9 +460,10 @@ public sealed class LeaderboardStore
             foreach (var r in _rows.Values)
             {
                 var pid = BoardPid.Of(r.Key);
-                var name = r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name;
-                if (!identity.TryGetValue(pid, out var id)) identity[pid] = (name, r.Hidden);
-                else identity[pid] = (id.Hidden || r.Hidden ? null : id.Name ?? name, id.Hidden || r.Hidden);
+                // [2026-12-13 show names] a stored name counts even if the row was marked hidden
+                var name = string.IsNullOrEmpty(r.Name) ? null : r.Name;
+                if (!identity.TryGetValue(pid, out var id)) identity[pid] = (name, name is null);
+                else { var n2 = id.Name ?? name; identity[pid] = (n2, n2 is null); }
             }
             foreach (var r in _rows.Values)
             {
@@ -475,7 +478,7 @@ public sealed class LeaderboardStore
                 var pid = BoardPid.Of(r.Key);
                 if (!seen.Add(pid)) continue;
                 var id = identity[pid];
-                list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, shown, raw));
+                list.Add(new AggregatorRow(pid, id.Name, id.Name is null, shown, raw));
             }
             if (gate is not null)
             {
@@ -498,7 +501,7 @@ public sealed class LeaderboardStore
                     // the snapshot here has no numbers on this board, but it still names the card (Reported stays null: no card
                     // total for this board here, so the master doesn't cap the sum with it)
                     var id = identity.GetValueOrDefault(pid);
-                    list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, st, null));
+                    list.Add(new AggregatorRow(pid, id.Name, id.Name is null, st, null));
                     seen.Add(pid);
                 }
             }
@@ -508,7 +511,7 @@ public sealed class LeaderboardStore
             foreach (var (pid, id) in identity.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
                 if (seen.Contains(pid) || (id.Name is null && !id.Hidden)) continue;
-                list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, new LeaderboardStats(), null));
+                list.Add(new AggregatorRow(pid, id.Name, id.Name is null, new LeaderboardStats(), null));
                 seen.Add(pid);
             }
             return list;

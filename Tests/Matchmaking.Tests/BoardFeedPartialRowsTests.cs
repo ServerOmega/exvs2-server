@@ -54,7 +54,7 @@ public sealed class BoardFeedPartialRowsTests : IDisposable
         Assert.Equal((8u, 4u), (row.Confirmed.Wins, row.Confirmed.Losses));
         Assert.Null(row.Reported);   // no snapshot here: it says nothing about the card's own total
         Assert.Null(row.Name);                      // no name known here
-        Assert.False(row.Hidden);
+        Assert.True(row.Hidden);                    // [2026-12-13 show names] hidden only means "no name": the master shows it as unnamed
         Assert.DoesNotContain(Key(1), JsonSerializer.Serialize(row));
         // this matchmaker's own public board is unchanged: it only ever lists cards it holds a snapshot for
         Assert.Empty(s.Board(B, minMatches: 1).Rows);
