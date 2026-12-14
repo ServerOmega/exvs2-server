@@ -881,6 +881,14 @@ Card servers may add three optional numbers to `POST /tag/presence`, and `classI
   only when it belongs to that class.
 * `GET /players` rows carry `grade`, `favMsId` and `badgeId` only when known (left out = blank). Older card servers
   keep working; older UIs ignore the fields.
+* **level** (2026-12-13) – the card's player level, 1..9999 (0 / left out = unknown, or hidden by the card's own "Show player
+  level" setting). Omitted keeps the last value; an explicit 0 clears it. `GET /players` rows carry `"level"` only when known.
+  The Client draws it with its own level pictures; no pictures are served by the matchmaker.
+* **altClassId + altGrade** (2026-12-13) – the card's OTHER class board. A Client now sends the better of the solo and team
+  boards as `classId` / `grade` (higher class, then better grade; solo on a tie) and the other one as `altClassId` /
+  `altGrade`. While a cabinet searches, the class of its search still wins; the row's grade is the main board's when that is
+  the class shown, the alternate's when the search is in that class, else blank. Omitted keeps the last value, unless the
+  main class moved without a new alternate (then it is dropped). Never served on `GET /players`.
 * **Privacy.** Hidden players are still omitted entirely, and Server-Infinite sends no flair for a hidden card.
   Numbers only: never card / pilot ids, chip ids, access codes, serials, IPs or friend lists.
 * **Names.** The WebUI turns ids into names with the operator's `wwwroot/data/playerlist-labels.json`
