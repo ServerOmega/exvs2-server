@@ -566,3 +566,120 @@ Now:
 
 Log line: `federation: re-reading <peer>'s descriptor (<why>)`. Tests: `Tests/Matchmaking.Tests/PeerRefreshTests.cs`.
 Simulation: `tools/instore-fed-sim` S8 (all off, then on with one restart each in the live order, then a plain restart of the host).
+
+## Auto-pause for peers on another build (2026-12-13)
+
+A peer that is not on the same server build as this one is **paused** until it is, then resumed. Nothing is turned off or on by
+hand, and the server that is already up to date is never restarted or reconfigured.
+
+Rule (`FedVersionGate`, judged on every peer descriptor; the descriptor's signed `version` is the server's `BuildInfo.Version`,
+"release line + short git commit", e.g. `0.7.0+3271299`):
+
+| Peer reports | Result |
+|---|---|
+| the same release line and the same commit | peering |
+| the same release line, a different commit | **paused** ("not the same build") |
+| another release line (older or newer) | **paused** |
+| no usable version (an older build) | **paused** |
+| the same release line, and a commit unknown on either side (built without git / BUILD_COMMIT) | peering: nothing to compare |
+| this server's own version unreadable (hand-made build) | nobody is paused |
+
+Settings (`Federation`):
+- `RequireMatchingVersion` (default **true**): off = never pause on version.
+- `RequireSameBuild` (default **true**): off = the release line alone decides (any commit of "0.7.0" peers with another).
+- `PausedPollSeconds` (default 15): how often a paused peer's public descriptor is read again.
+
+While a peer is paused: no tickets are sent to it (it gets an empty batch) or taken from it (its tickets here are dropped at once),
+no offers are made to it, an offer from it is answered "gone", it is left out of cross-server rooms, room federation and the
+master's link list. Kept alive: the descriptor poll (a paused peer is read every `PausedPollSeconds`, even while it is down for its
+restart, with no back-off), and the peer's own signed calls still reach us (a newer descriptor sequence in one re-reads it at once).
+
+Resume: the first descriptor that shows the same build ends the pause on that very read: the next round sends tickets again. The
+descriptor read only changes the state on a successful read, so a peer that is just restarting (down for 30 s) is never paused for it.
+
+Log (once per transition): `federation: peering with <peer> PAUSED: it runs build <x>; this server runs build <y> (not the same build). ...`
+and `federation: peering with <peer> RESUMED: it now runs <v> (this server runs <v>)`. A pause read only from the start-up cache is
+silent (the cache is re-read on the first round), so a deploy never logs a pause/resume pair for a peer that was already updated.
+
+Operator API (`GET /fed/v1/status`, loopback only): per peer `paused`, `pauseReason`, `pausedSince`, `reachable`
+(its descriptor answered lately), `version`; at the top `version`, `requireMatchingVersion`, `requireSameBuild`, `pausedPeers`.
+A paused peer also has `compatible: false` and `incompatible: "paused: ..."`.
+
+Rolling deploys: deploy every server from the same merge. During the gap the servers on the older build are paused (and pause the
+others, as they run the same rule), and each resumes within one poll after its own restart. A server that predates this change does
+not pause anyone, but the updated servers still pause it. Tests: `Tests/Matchmaking.Tests/FederationVersionGateTests.cs`.
+
+
+## Auto peering from a master list (opt-in, 2026-12-13)
+
+Off by default. With it on, servers that are listed on the same trusted master list peer with each other (and, if
+chosen, share friends) as soon as they appear on that list, without editing `Federation.Peers` or restarting.
+No master URL, server address or location is built in: each operator lists the masters they trust.
+
+```json
+"Federation": {
+  "Enabled": true,
+  "SharedQueues": true,
+  "MasterListPeers": {
+    "Enabled": false,
+    "ShareFriends": false,
+    "Urls": [],
+    "PollSeconds": 60,
+    "AllowHttp": false,
+    "RequireVerified": true,
+    "RequireSameHost": true,
+    "IncludeRelayed": false,
+    "ExcludeServerIds": [],
+    "MaxPeers": 64,
+    "DropAfterMissedPolls": 2,
+    "DropGraceSeconds": 90,
+    "TimeoutSeconds": 10
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Auto-peer with the servers on the trusted master lists. Needs `Federation.Enabled`. |
+| `ShareFriends` | `false` | Also trust those servers for shared friends (see below). |
+| `Urls` | `[]` | Trusted master base URLs. Empty = the masters in `MasterServer.Url` / `Urls`. |
+| `PollSeconds` | `60` | How often the lists are read (15 to 3600). |
+| `AllowHttp` | `false` | Allow `http://` master URLs (tests / private LAN). Otherwise https only, no credentials or query. |
+| `RequireVerified` | `true` | Only rows the master itself verified (it reached the server's `/status`). |
+| `RequireSameHost` | `true` | The peer's signed descriptor endpoint must be on the host its list row gives. |
+| `IncludeRelayed` | `false` | Also use rows a master relayed from another master. |
+| `ExcludeServerIds` | `[]` | Never auto-peer with these federation ids (`srv1-...`) or master-list ids. |
+| `MaxPeers` | `64` | Most auto peers at once. |
+| `DropAfterMissedPolls` | `2` | Good polls in a row a peer must be missing from before it is dropped. |
+| `DropGraceSeconds` | `90` | ...and it must have been missing at least this long. A server that restarts deregisters from the list while it is down, so a restart (or two in a row) never drops a peer; 0 = the poll count alone. |
+
+How it works:
+
+1. The master operator opts in with `Master:ListFederationIds = true` (off by default). Then each list row carries
+   `fedId`: the federation id of the server's own self-signed descriptor (sent in its heartbeat). The id is the hash
+   of the server's public key, so it pins the key. Without it the list has no federation ids and nothing is auto-peered.
+   `fedLinks` (who links with whom) is never listed.
+2. Every poll reads `/api/v1/servers` and `/api/v1/descriptors` from each trusted master. A row is used only when it has
+   a valid `fedId`, isn't this server (id or `MasterServer.PublicEndpoint`), isn't excluded, and passes the verified /
+   relayed checks. A `fedId` claimed by two rows, or listed on two masters with different hosts, is ignored.
+3. New servers become live peers at once. A peer is used only after a descriptor that verifies (ES256 signature, id =
+   hash of the key, not expired) for exactly the pinned id, with its endpoint on the listed host. After that, the
+   descriptor is read again from the peer itself, as for static peers. Cross-server matching still needs both servers
+   to have each other (mutual), shared queues on, and the same game version.
+4. A server that is missing from `DropAfterMissedPolls` good polls in a row, for at least `DropGraceSeconds`, is dropped (a restarting server leaves the list while it is down and is back after its first heartbeat). A failed poll never drops anyone, and
+   neither does a poll where any master failed: the last known peers are kept (and saved in the peer cache, so they
+   survive a restart). Transitions are logged once (added, removed, poll failed, works again).
+5. Static `Federation.Peers` are never added, changed or removed by this. They are only marked as listed or not.
+
+### Shared friends with master-list peers
+
+With `ShareFriends` on, the friends authority (`Friends.Shared.Mode = "authority"`) accepts `/tag/friends` calls that a
+master-list peer signed with its federation key (the same signed-request scheme as peer calls: method, audience =
+the authority's federation id, path and query, time, nonce and body hash; replays are refused). Such a gateway acts as a
+restricted server-id-0 key, so card proofs, seeded identities and every other shared-friends rule still apply.
+`GatewayKeyIds` may then be empty. The trust lasts only while the gateway is on the authority's trusted master list.
+
+A gateway (`Mode = "gateway"`) with `ShareFriends` on and an empty `AuthorityKey` signs its calls this way. The audience is
+`Friends.Shared.AuthorityServerId`, or, when that is empty, the one master-list peer whose listed host is
+`AuthorityUrl`'s host. `AuthorityUrl` must still be https. Operators still choose the authority. Online enrollment
+(`Friends.Shared.Enrollment`) still uses its separately issued gateway keys.

@@ -43,7 +43,7 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
         }
         if (cfg.Friends.Shared.Mode == "authority" && context.HttpContext.Request.Path.StartsWithSegments("/tag/friends") &&
             (context.HttpContext.Items[TagCaller.ItemKey] is not TagCaller { Key: { Trusted: false, ServerId: 0 } key } ||
-                !cfg.Friends.Shared.GatewayKeyIds.Contains(key.Id, StringComparer.Ordinal)))
+                !(cfg.Friends.Shared.GatewayKeyIds.Contains(key.Id, StringComparer.Ordinal) || MasterListGateway(context.HttpContext, cfg, key.Id))))
         {
             // Refuse before the pilot filter can bind/claim an ID for an unapproved gateway.
             context.Result = new ObjectResult(new { ok = false, error = "friends-restricted-key-required",
@@ -132,12 +132,14 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
         {
             using var request = new HttpRequestMessage(new HttpMethod(http.Request.Method),
                 cfg.Friends.Shared.AuthorityUrl.TrimEnd('/') + http.Request.Path + http.Request.QueryString);
-            request.Headers.Add(NetworkAccess.TagSecretHeader, cfg.Friends.Shared.AuthorityKey);
+            var fedSigned = SharedFriends.GatewaySignsWithFederation(cfg);
+            if (!fedSigned) request.Headers.Add(NetworkAccess.TagSecretHeader, cfg.Friends.Shared.AuthorityKey);
             request.Headers.Add(PilotProof.Header, http.Request.Headers[PilotProof.Header].ToString());
             request.Headers.Add(SharedFriends.ForwardedHeader, "1");
             await FriendEnrollment.PrepareIssuedAsync(http, cfg, pilots[0], proofs[pilots[0]]);
             var enrollment = FriendEnrollment.Create(http, cfg, pilots[0], proofs[pilots[0]]);
             if (enrollment is not null) request.Headers.Add(FriendEnrollment.Header, enrollment);
+            var signedBody = Array.Empty<byte>();
             if (HttpMethods.IsPost(http.Request.Method))
             {
                 if (!http.Request.Body.CanSeek)
@@ -146,6 +148,22 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
                 var body = await ReadBounded(http.Request.Body, PilotProof.MaxBodyBytes, timeout.Token);
                 request.Content = new ByteArrayContent(body);
                 request.Content.Headers.ContentType = new("application/json");
+                signedBody = body;
+            }
+            if (fedSigned)
+            {
+                // [2026-12-13 master-list peers] no issued authority key: sign with this server's federation key; the
+                // authority accepts it only while this server is on its trusted master list
+                var node = http.RequestServices.GetService<ServerInfinite.Federation.FederationNode>();
+                var audience = cfg.Friends.Shared.AuthorityServerId is { Length: > 0 } aid ? aid
+                    : node?.MasterListPeerByHost(new Uri(cfg.Friends.Shared.AuthorityUrl).Host);
+                if (node is null || audience is null)
+                {
+                    Refuse(context, 503, "friends-authority-auth", "The shared friends authority isn't on this server's trusted master list yet. Ask its operator to check the master list settings.");
+                    return;
+                }
+                foreach (var kv in node.SignFriendsRequest(audience, http.Request.Method, http.Request.Path.ToUriComponent() + http.Request.QueryString.ToUriComponent(), signedBody))
+                    request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
             }
             var client = clients.CreateClient("shared-friends");
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -205,6 +223,11 @@ public sealed class SharedFriendsFilter(IOptions<CardServerConfig> options, IHtt
                     ? cache.Find(key, generation) : null);
         }
     }
+
+    /// <summary>[2026-12-13 master-list peers] A gateway the guard authenticated by its federation signature, still on the master list.</summary>
+    private static bool MasterListGateway(HttpContext http, CardServerConfig cfg, string keyId) =>
+        SharedFriends.MasterListTrust(cfg) && keyId.StartsWith(SharedFriends.FedGatewayKeyPrefix, StringComparison.Ordinal) &&
+        http.RequestServices.GetService<ServerInfinite.Federation.FederationNode>()?.IsFriendsGateway(keyId[SharedFriends.FedGatewayKeyPrefix.Length..]) == true;
 
     private static async Task<byte[]> ReadBounded(Stream stream, int limit, CancellationToken ct)
     {

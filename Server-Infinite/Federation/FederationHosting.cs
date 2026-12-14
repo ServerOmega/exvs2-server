@@ -111,6 +111,29 @@ public sealed class FederationService : BackgroundService
     private async Task<string> ReadCache(CancellationToken ct) => await File.ReadAllTextAsync(_cachePath, ct);
 }
 
+/// [2026-12-13 master-list peers]
+/// <summary>Polls the trusted master lists every PollSeconds (only with Federation.Enabled and MasterListPeers.Enabled).</summary>
+public sealed class MasterListPeerService : BackgroundService
+{
+    private readonly MasterListPeerSync? _sync;
+    private readonly int _seconds;
+
+    public MasterListPeerService(MasterListPeerSync? sync, int seconds) { _sync = sync; _seconds = Math.Clamp(seconds, 15, 3600); }
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        if (_sync is null || _sync.Urls.Count == 0) return;
+        try { await Task.Delay(TimeSpan.FromSeconds(2), ct); } catch (OperationCanceledException) { return; }
+        while (!ct.IsCancellationRequested)
+        {
+            try { await _sync.PollAsync(ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception) { /* logged as a failed poll next time; never fatal */ }
+            try { await Task.Delay(TimeSpan.FromSeconds(_seconds), ct); } catch (OperationCanceledException) { break; }
+        }
+    }
+}
+
 /// <summary>[F3] Descriptors from every configured master (GET /api/v1/descriptors), merged; one master down is fine.</summary>
 public static class MasterDescriptorFetcher
 {

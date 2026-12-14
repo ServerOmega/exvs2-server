@@ -69,6 +69,8 @@ public sealed class FedServer
     public Dictionary<uint, PlayerConn> Conns = new();
     public List<string> Log = new();
     public string Name = "";
+    /// <summary>Server version this node signs into its descriptor (tests of the version gate set it per server).</summary>
+    public string Version = "0.8.0-test";
 }
 
 public sealed class FedWorld
@@ -110,7 +112,7 @@ public sealed class FedWorld
             foreach (var o in Servers.Where(o => o != s))
                 if (!s.Cfg.Peers.Any(p => p.ServerId == o.Key.ServerId))
                     s.Cfg.Peers.Add(new FederationPeer { ServerId = o.Key.ServerId, Url = peerUrls ? o.Url : "", Name = o.Name });
-            s.Node = new FederationNode(s.Cfg, s.Mm, s.Key, Board.For(s.Url), s.Block, "0.8.0-test", "IB-1.13-b106547", Now, log: m => { lock (s.Log) s.Log.Add(m); });
+            s.Node = new FederationNode(s.Cfg, s.Mm, s.Key, Board.For(s.Url), s.Block, s.Version, "IB-1.13-b106547", Now, log: m => { lock (s.Log) s.Log.Add(m); });
             Board.Nodes[s.Url] = s.Node;
         }
     }
