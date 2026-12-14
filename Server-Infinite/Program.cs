@@ -992,10 +992,31 @@ try
         var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
         db.Database.Migrate();
     }
+
     catch (Exception ex)
     {
         Log.Error(ex,
             "Database migration failed; continuing to serve requests. Database operations may fail until migration succeeds");
+    }
+
+    // [2026-12-14 unhide] leaderboards: remember pilot names from the friends list and this server's own cards, so a board row
+    // whose snapshot came from an older Client without a name (card with "Show player level" off) can still be named.
+    try
+    {
+        var boards = app.Services.GetRequiredService<ServerInfinite.Matchmaking.LeaderboardStore>();
+        foreach (var (pilot, name) in app.Services.GetRequiredService<ServerInfinite.Matchmaking.FriendStore>().AllNames())
+            boards.RememberPilot(pilot, name);
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+        foreach (var c in db.CardProfiles.AsNoTracking().Select(c => new { c.Id, c.UserName }).ToList())
+        {
+            var wire = ServerInfinite.Matchmaking.PilotId.Wire(c.Id);
+            if (wire >= (uint)ServerInfinite.Matchmaking.PilotId.Block) boards.RememberPilot(wire, c.UserName);
+        }
+    }
+    catch (Exception ex)
+    {
+        Log.Warning(ex, "Leaderboard name seed skipped");
     }
 
     // exvs2-lobbies 2026-11-18: operator's first page load while setup is incomplete → /setup (pages only).

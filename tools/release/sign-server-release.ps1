@@ -1,7 +1,8 @@
 <#
-  sign-server-release.ps1 - signs an EXVS2 server (matchmaker) release for the opt-in auto-updater. No admin needed.
+  sign-server-release.ps1 - signs an EXVS2 server (matchmaker) release (Linux tar.gz for the opt-in auto-updater, plus the Windows zips). No admin needed.
   Same signature scheme and checks as the Client's sign-release.ps1 (docs/AUTO-UPDATE.md).
 
+  Pass every archive in one go (comma separated): one SHA256SUMS lists them all and one signature covers it.
   Writes, next to the archive(s):
     SHA256SUMS      one line per archive: "<sha256 hex>  <file name>" (LF line endings)
     SHA256SUMS.sig  one line: "exvs2-sig-v1 " + base64(ECDSA P-256 / SHA-256 signature, raw r||s, 64 bytes)
@@ -51,18 +52,19 @@ foreach ($a in $Archive) {
   if (-not (Test-Path -LiteralPath $a)) { Fail "archive not found: $a" }
   $full = (Resolve-Path -LiteralPath $a).Path
   $n = [IO.Path]::GetFileName($full)
-  if ($n -notmatch '^exvs2-server-(linux-x64|linux-arm64)\.tar\.gz$') { Fail "$n is not a server release asset name. Use exvs2-server-linux-x64.tar.gz or exvs2-server-linux-arm64.tar.gz" }
-  $top = $n.Substring(0, $n.Length - '.tar.gz'.Length)
+  if ($n -notmatch '^exvs2-server-(linux-x64|linux-arm64)\.tar\.gz$|^exvs2-server-(win-x64|win-arm64)\.zip$') { Fail "$n is not a server release asset name. Use exvs2-server-<linux-x64|linux-arm64>.tar.gz or exvs2-server-<win-x64|win-arm64>.zip" }
+  $isWin = $n.EndsWith('.zip')
+  $top = $n.Substring(0, $n.Length - $(if ($isWin) { '.zip'.Length } else { '.tar.gz'.Length }))
   $d = [IO.Path]::GetDirectoryName($full)
   if ($dir -eq $null) { $dir = $d } elseif ($d -ne $dir) { Fail "put every archive in the same folder (SHA256SUMS goes next to them)" }
   if ($names.ContainsKey($n)) { Fail "$n given twice" }
   $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-  try { $list = @(& $Tar -tzf $full 2>$null | ForEach-Object { "$_" } | Where-Object { -not $_.EndsWith('/') }) } finally { $ErrorActionPreference = $old }
-  if ($LASTEXITCODE -ne 0 -or $list.Count -eq 0) { Fail "$n is not a readable .tar.gz" }
+  try { $list = @(& $Tar $(if ($isWin) { '-tf' } else { '-tzf' }) $full 2>$null | ForEach-Object { "$_" } | Where-Object { -not $_.EndsWith('/') }) } finally { $ErrorActionPreference = $old }
+  if ($LASTEXITCODE -ne 0 -or $list.Count -eq 0) { Fail "$n is not a readable archive" }
   $e = @($list | ForEach-Object { $_.Replace('\','/') -replace '^\./','' } | Where-Object { $_ -ne '' })
   $tops = @($e | ForEach-Object { $_.Split('/')[0] } | Sort-Object -Unique)
   if ($tops.Count -ne 1 -or $tops[0] -ne $top) { Fail "$n must have exactly one top folder named $top (found: $($tops -join ', '))" }
-  foreach ($must in 'Server-Infinite', 'BUILD_VERSION', 'BUILD_COMMIT') {
+  foreach ($must in $(if ($isWin) { 'Server-Infinite.exe' } else { 'Server-Infinite' }), 'BUILD_VERSION', 'BUILD_COMMIT') {
     if (-not ($e -contains "$top/$must")) { Fail "$n has no $top/$must (build it with make-server-release.ps1)" }
   }
   $bad = @($e | Where-Object { $p = $_.Split('/'); $p.Length -ge 2 -and ($p[1] -match '^(Configurations|Data|Logs|backups)$' -or $p[1] -match '^appsettings.*\.json$|^ServerInfinite\.db|^tag_|^friends|^leaderboard|^custom_rooms|^lm_pair_secret|^master_server|^mms_nodeids|^identity') -or $_ -match '\.pem$|\.key$|\.pfx$|\.db$' })
