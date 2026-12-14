@@ -78,9 +78,9 @@ To go back by hand to the build before the last update: stop exvs2-mm, copy /opt
 
 The private key never leaves your PC, and nothing here uploads by itself.
 
-1. One time: decide which key signs server releases (see "Signing key" below). Put its **public** half (the
-   "MFkw..." line, and your spare key's line) into config/release/server-release-public-keys.txt, then commit. Builds
-   made after that commit trust it. Servers must run such a build, installed by hand once, before they can update themselves.
+1. Already done (2026-12-13): server releases are signed with the Client release keys, so the public halves of Client
+   key 1 and the spare key 2 are in config/release/server-release-public-keys.txt. Builds made from that commit trust
+   them. Servers must run such a build, installed by hand once, before they can update themselves.
 2. For each release, bump BuildInfo.SemVer in Server-Infinite/Matchmaking/BuildInfo.cs (for example 0.7.0 to 0.7.1), commit,
    and merge as usual. Servers compare this number, so every release needs a higher one.
 3. Build and pack the committed ref:
@@ -91,9 +91,10 @@ The private key never leaves your PC, and nothing here uploads by itself.
    doesn't match BuildInfo.SemVer or there is no key in the key file.
 4. Sign it. This uses the same scheme as the Client's sign-release.ps1, and the key is passed only to openssl:
 
-       powershell -ExecutionPolicy Bypass -File tools\release\sign-server-release.ps1 -Archive "%USERPROFILE%\exvs2-server-release\0.7.1\exvs2-server-linux-x64.tar.gz" -Key "<your .pem>"
+       powershell -ExecutionPolicy Bypass -File tools\release\sign-server-release.ps1 -Archive "%USERPROFILE%\exvs2-server-release\0.7.1\exvs2-server-linux-x64.tar.gz"
 
-   It writes SHA256SUMS and SHA256SUMS.sig, checks the signature with the public key, and refuses a key that isn't in
+   By default -Key is the Client release key 1 (exvs2-release-key-1.pem in your release-keys folder), the same key
+   that signs Client releases. It writes SHA256SUMS and SHA256SUMS.sig, checks the signature with the public key, and refuses a key that isn't in
    server-release-public-keys.txt. You can also pass -Key to make-server-release.ps1 to do steps 3 and 4 in one go.
 5. Optional: run "Server-Infinite auto-update verify <folder>" with a build that has the key. It runs the same checks a server does.
 6. Publish: "gh release create v0.7.1 --repo ServerOmega/exvs2-server --target <commit> --title "Matchmaker 0.7.1"
@@ -105,20 +106,18 @@ SHA256SUMS and SHA256SUMS.sig. Tags may be v0.7.1, server-v0.7.1 or 0.7.1.
 
 ## Signing key
 
+Server releases are signed with the **EXVS2 Client release keys**: key 1 signs, and key 2 is the spare for rotation
+(Justin decided this on 2026-12-13). These are the same public keys the released Client updater trusts. Their public
+halves are in config/release/server-release-public-keys.txt, and servers trust only keys compiled in from that file
+(or -p:ServerReleasePublicKeys=KEY1,KEY2 at build time). A feed can't bring its own key. If the Client keys ever
+rotate, update this file the same way and ship that build before signing with the new key.
+
 The format is the same as the Client's: ECDSA P-256 / SHA-256 over the exact SHA256SUMS bytes, and SHA256SUMS.sig is
-"exvs2-sig-v1 " plus base64 of the raw r||s signature. Servers trust only keys compiled in from
-config/release/server-release-public-keys.txt (or -p:ServerReleasePublicKeys=KEY1,KEY2 at build time). A feed can't
-bring its own key. With no key built in, which is how the file ships today, the updater logs "no server release
+"exvs2-sig-v1 " plus base64 of the raw r||s signature. With no key built in, the updater logs "no server release
 signing key" and installs nothing.
 
-There are two options:
-- **Reuse the Client release keys.** Paste the same key 1 and key 2 public lines. Signing then uses the key you
-  already have and back up, so there's nothing new to protect. One leaked key would affect both the Client and the servers.
-- **A separate server key pair.** Make it the same way as the Client keys (exvs2-client RELEASE-KEY-WALKTHROUGH.md,
-  steps 1-3, with a name like exvs2-server-release-key-1.pem), then back it up the same way. This keeps the blast
-  radius smaller, but it's one more key to keep safe.
-
-Either way, list a spare key too, so you can rotate without asking every operator to update by hand.
+Because the same key signs both, a leaked Client release key would also let someone sign server releases. Keep it
+protected the way the Client key walkthrough describes.
 
 ## Commands
 

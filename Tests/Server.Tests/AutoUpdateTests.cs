@@ -196,6 +196,20 @@ public sealed class AutoUpdateTests : IDisposable
         Assert.Equal("exvs2-mm", c.ServiceName);
     }
 
+    /// <summary>Server releases are signed with the Client release keys: key 1 and spare key 2 are built in (fingerprints =
+    /// SHA-256 of the DER public key, first 16 hex).</summary>
+    [Fact]
+    public void BuiltInKeys_AreTheTwoClientReleaseKeys()
+    {
+        var fps = ReleaseSignature.TrustedKeys.Select(k => Convert.ToHexString(SHA256.HashData(Convert.FromBase64String(k))).ToLowerInvariant()[..16]).ToArray();
+        Assert.Equal(new[] { "07227c891873fc23", "66969506b39f2cca" }, fps);
+        Assert.All(ReleaseSignature.TrustedKeys, k => Assert.True(ReleaseSignature.IsP256PublicKey(k)));
+        // a signature by any other key (e.g. a test key) is not accepted by the built-in list
+        var sums = Encoding.ASCII.GetBytes("abc  exvs2-server-linux-x64.tar.gz\n");
+        Assert.False(ReleaseSignature.Verify(sums, ReleaseSignature.Sign(sums, _key)));
+        Assert.False(ReleaseSignature.Verify(sums, ReleaseSignature.Sign(sums, _otherKey)));
+    }
+
     [Fact]
     public void Config_IsReadFromServerJson()
     {

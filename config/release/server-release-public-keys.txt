@@ -2,10 +2,10 @@
 # (starts with "MFkw", about 124 characters). Read at build time into Server-Infinite (Server-Infinite.csproj); the
 # auto-updater only installs releases whose SHA256SUMS.sig verifies against one of these keys.
 #
-# PUBLIC halves only. Never put a private key (.pem) here or anywhere in this repository.
-# Empty (only comments, as now) = auto-update refuses to install anything ("no server release signing key").
-#
-# Which key signs server releases is the owner's decision (docs/AUTO-UPDATE.md, "Signing key"):
-#   - reuse the EXVS2 Client release keys (key 1 and the spare key 2): paste the same two MFkw... lines the Client trusts, or
-#   - make a separate server key pair the same way (docs in exvs2-client RELEASE-KEY-WALKTHROUGH.md) and paste its public half.
-# List more than one key to allow rotation (sign with key 1, keep key 2 as the spare).
+# Server releases are signed with the EXVS2 Client release keys (key 1, then key 2 the spare), the same public
+# keys the released Client updater trusts. Justin chose this on 2026-12-13. Checked against the keys built into the
+# released Client 0.1.0-pre.12 (linux-x64).
+# The public key list in the Client repo (exvs2-card-server/config/release/release-public-keys.txt) holds only comments on
+# GitHub; the release build passes the keys in. If the Client keys rotate, update these lines the same way.
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETv0feTf2nwAO0SrsJivo7IAhP6XJpHBVVfKuvy5NBknXp6BTTEKESukbsWKCoAO5ctjx9gpG5tQB4MR8cQatSg==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5oUg7myvvrH1ktbdw0JlXXF21nQYeJ/6B17LSFBLjI+ENVHAj06NXM9OLYZX4LNXeaEvM609D0eryfaf9QY6fQ==
