@@ -18,6 +18,13 @@ if (args.Length > 0 && args[0] == "friends-import")
     Environment.Exit(ServerInfinite.Operator.SharedFriendsImport.Run(args[1..], Console.Out));
 }
 
+// [2026-12-13 auto-update] "Server-Infinite auto-update run|status|verify": the opt-in updater, run by the
+// exvs2-mm-update.timer systemd unit as its own short job, never inside the running server (docs/AUTO-UPDATE.md).
+if (args.Length > 0 && args[0] == "auto-update")
+{
+    Environment.Exit(await ServerInfinite.AutoUpdate.AutoUpdateCli.RunAsync(args[1..]));
+}
+
 // [2026-11-22 tag keys] `Server-Infinite tag-keys …` manages card server keys / invite codes and exits (docs/TAG-KEYS.md).
 if (args.Length > 0 && args[0] == "tag-keys")
 {

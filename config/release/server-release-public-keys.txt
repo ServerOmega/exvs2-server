@@ -1,0 +1,11 @@
+# EXVS2 server (matchmaker) release public keys: one per line, base64 SubjectPublicKeyInfo of an ECDSA P-256 key
+# (starts with "MFkw", about 124 characters). Read at build time into Server-Infinite (Server-Infinite.csproj); the
+# auto-updater only installs releases whose SHA256SUMS.sig verifies against one of these keys.
+#
+# PUBLIC halves only. Never put a private key (.pem) here or anywhere in this repository.
+# Empty (only comments, as now) = auto-update refuses to install anything ("no server release signing key").
+#
+# Which key signs server releases is the owner's decision (docs/AUTO-UPDATE.md, "Signing key"):
+#   - reuse the EXVS2 Client release keys (key 1 and the spare key 2): paste the same two MFkw... lines the Client trusts, or
+#   - make a separate server key pair the same way (docs in exvs2-client RELEASE-KEY-WALKTHROUGH.md) and paste its public half.
+# List more than one key to allow rotation (sign with key 1, keep key 2 as the spare).
