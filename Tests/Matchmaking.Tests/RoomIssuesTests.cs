@@ -213,40 +213,37 @@ public class RoomIssuesTests
         Assert.All(v.Seats.Where(z => z.PilotKey != Pk(r.RoomId, X)), z => Assert.Null(z.Issues));
     }
 
-    // ---------------- router words: on the affected seat, for everyone ----------------
+    // ---------------- router words: only for the seat's own player, and only when others could not reach it ----------------
 
     [Fact]
-    public void PortWords_AreOnTheAffectedSeat_ForEveryPlayerOfTheRoom()
+    public void PortWords_AreNeverShownToOtherPlayers_AndOnlyToTheOwnPlayerWhenOthersCouldNotReachThem()
     {
         var s = new Sim();
-        // X: the router changed its game port (STUN saw another port); C: the Client could not open its port on the router
+        // X: the router changed its game port (STUN saw another port); C: the Client could not open its port automatically
         s.Mm.PortMapOf = am => am == C ? new PortMapInfo("failed", null, Array.Empty<PortMapPort>()) : null;
         var r = s.Form(new[] { X, A, B, C }, new Dictionary<uint, (int, int)> { [X] = (48001, 51234) });
         s.T += 6;
         s.Dead(r, A, new[] { X });
-        s.Dead(r, B, new[] { X });   // X is named dead
+        s.Dead(r, B, new[] { X });   // X is named: nothing came through from it
 
-        // every card of the room sees X's and C's router words, on those seats only
         foreach (var who in new[] { X, A, B, C })
         {
             var v = s.Mm.LastRoomIssuesOf(who)!;
-            Assert.Contains("port_remapped", LastSeat(v, r.RoomId, X)!.Issues);
-            Assert.Contains("port_closed", LastSeat(v, r.RoomId, C)!.Issues);
+            // C's failed automatic port opening is nobody's business but C's, and C was reached: no word at all, not even for C
+            Assert.Null(LastSeat(v, r.RoomId, C));
             Assert.Null(LastSeat(v, r.RoomId, A));
-            Assert.Null(LastSeat(v, r.RoomId, B));
-            Assert.Equal(who == X, LastSeat(v, r.RoomId, X)!.You);
-            Assert.Equal(who == C, LastSeat(v, r.RoomId, C)!.You);
+            var x = LastSeat(v, r.RoomId, X)!;
+            if (who == X) Assert.Equal(new[] { "dead", "port_remapped" }, x.Issues);   // X itself gets the hint: others could not reach it
+            else Assert.Equal(new[] { "dead" }, x.Issues);
         }
-        // the words are plain codes: no address or port number anywhere in what a player is sent
         var json = System.Text.Json.JsonSerializer.Serialize(s.Mm.LastRoomIssuesOf(A));
+        Assert.DoesNotContain("port_", json);
         Assert.DoesNotContain("203.0.113", json);
-        Assert.DoesNotContain("192.168", json);
         Assert.DoesNotContain("51234", json);
-        Assert.DoesNotContain("48001", json);
     }
 
     [Fact]
-    public void PortWords_AreOnTheRoomView_ForEveryPlayer_WhileTheRoomIsShown()
+    public void PortWords_AreNotShownOnANoShowRoom()
     {
         var s = new Sim(noShowSeat: 8);
         s.Mm.PortMapOf = am => am == B ? new PortMapInfo("failed", null, Array.Empty<PortMapPort>()) : null;
@@ -254,15 +251,142 @@ public class RoomIssuesTests
         s.T += 9;
         s.Mm.Entry(Entry(3001, 1), s.T);
         Assert.Contains(s.Log, l => l.StartsWith($"NO-SHOW room={r.RoomId}"));
-        // C was the missing seat; A's and B's router words are still shown to everyone, so nobody has to guess
         foreach (var who in new[] { X, A, B })
         {
             var v = s.Mm.LastRoomIssuesOf(who);
             Assert.Equal(new[] { "noshow_fetch" }, LastSeat(v, r.RoomId, C)!.Issues);
-            Assert.Equal(new[] { "port_remapped" }, LastSeat(v, r.RoomId, A)!.Issues);
-            Assert.Equal(new[] { "port_closed" }, LastSeat(v, r.RoomId, B)!.Issues);
+            Assert.Null(LastSeat(v, r.RoomId, A));
+            Assert.Null(LastSeat(v, r.RoomId, B));
+        }
+    }
+
+    // ---------------- 2026-12-13 room disconnect v2: who is really blamed ----------------
+
+    [Fact]
+    public void MissedMyCoat_FailedAutoPortOpening_ButReachedEveryone_IsNotBlamed_TheSeatThatWentSilentIs()
+    {
+        var s = new Sim();
+        s.Mm.PortMapOf = am => am == X ? new PortMapInfo("failed", null, Array.Empty<PortMapPort>()) : null;   // X = MissedMyCoat
+        var r = s.Form(new[] { X, A, B, C });
+        s.T += 6;
+        // C (another server's player) goes silent; X, A and B all heard it and then lost it
+        s.Dead(r, X, new[] { C }, RelayWire.DeadWentSilent);
+        s.Dead(r, A, new[] { C }, RelayWire.DeadWentSilent);
+        s.T += 0.5;
+        s.Dead(r, B, new[] { C }, RelayWire.DeadWentSilent);
+        foreach (var who in new[] { X, A, B, C })
+        {
+            var v = s.Mm.LastRoomIssuesOf(who)!;
+            Assert.Equal(new[] { Pk(r.RoomId, C) }, v.Seats.Select(z => z.Pk).ToArray());   // only C, for everyone, X included
+            Assert.Equal("silent", LastSeat(v, r.RoomId, C)!.DeadKind);
+        }
+    }
+
+    [Fact]
+    public void CascadeReports_AfterTheFirstWave_NameNobody()
+    {
+        var s = new Sim();
+        var r = s.Form(new[] { X, A, B, C });
+        s.T += 6;
+        s.Dead(r, A, new[] { X }, RelayWire.DeadWentSilent);
+        s.Dead(r, B, new[] { X }, RelayWire.DeadWentSilent);
+        // A gave up and left; 9 s later the cabs still waiting say A went silent
+        s.T += 9;
+        s.Dead(r, B, new[] { A }, RelayWire.DeadWentSilent);
+        s.Dead(r, C, new[] { A }, RelayWire.DeadWentSilent);
+        var v = s.Mm.LastRoomIssuesOf(C)!;
+        Assert.Equal(new[] { Pk(r.RoomId, X) }, v.Seats.Select(z => z.Pk).ToArray());
+        Assert.Contains(s.Log, l => l.Contains("cabs giving up"));
+    }
+
+    [Fact]
+    public void ARoomLetGoBeforeAnyDeadReport_NamesNobody()
+    {
+        var s = new Sim();
+        var r = s.Form(new[] { X, A, B, C });
+        s.T += 6;
+        s.Mm.Entry(Entry(A, s.Apply(A)), s.T);   // A fetched the room and searched again: the room is let go
+        s.Dead(r, B, new[] { A }, RelayWire.DeadWentSilent);
+        s.Dead(r, C, new[] { A }, RelayWire.DeadWentSilent);
+        Assert.Null(LastSeat(s.Mm.LastRoomIssuesOf(B), r.RoomId, A));
+    }
+
+    [Fact]
+    public void PeerSaid_IsNotASecondReporter()
+    {
+        var s = new Sim();
+        var r = s.Form(new[] { X, A, B, C });
+        s.T += 6;
+        s.Dead(r, A, new[] { X }, RelayWire.DeadWentSilent);
+        s.Dead(r, B, new[] { X }, RelayWire.DeadPeerSaid);   // B only passes on what A told it
+        s.Dead(r, C, new[] { X }, RelayWire.DeadPeerSaid);
+        Assert.Null(LastSeat(s.Mm.LastRoomIssuesOf(B), r.RoomId, X));
+        Assert.Contains(s.Log, l => l.Contains("passed on from another cab"));
+    }
+
+    [Fact]
+    public void ADeadSeatsOwnReports_DoNotBlameTheOthers()
+    {
+        var s = new Sim();
+        var r = s.Form(new[] { X, A, B, C });
+        s.T += 6;
+        s.Dead(r, A, new[] { X });
+        s.Dead(r, B, new[] { X });
+        s.Dead(r, C, new[] { X });
+        s.Dead(r, X, new[] { A, B, C });   // X hears nobody: its report is not about the others
+        var v = s.Mm.LastRoomIssuesOf(A)!;
+        Assert.Equal(new[] { Pk(r.RoomId, X) }, v.Seats.Select(z => z.Pk).ToArray());
+        Assert.Equal("unreachable", LastSeat(v, r.RoomId, X)!.DeadKind);
+    }
+
+    [Fact]
+    public void TwoSeatsThatOnlyReportEachOther_AreAPair_AndNeitherIsBlamed()
+    {
+        var s = new Sim();
+        s.Mm.PortMapOf = am => am == A ? new PortMapInfo("failed", null, Array.Empty<PortMapPort>()) : null;
+        var r = s.Form(new[] { X, A, B, C });
+        s.T += 6;
+        s.Dead(r, A, new[] { B });
+        s.Dead(r, B, new[] { A });
+        foreach (var who in new[] { X, A, B, C })
+        {
+            var v = s.Mm.LastRoomIssuesOf(who)!;
+            var a = LastSeat(v, r.RoomId, A)!;
+            var b = LastSeat(v, r.RoomId, B)!;
+            Assert.DoesNotContain("dead", a.Issues);
+            Assert.DoesNotContain("dead", b.Issues);
+            Assert.Contains("pair", a.Issues);
+            Assert.Equal(Pk(r.RoomId, B), a.PairWith);
+            Assert.Equal(Pk(r.RoomId, A), b.PairWith);
+            // A's own automatic port opening failed and B could not reach it: only A gets that hint
+            Assert.Equal(who == A, a.Issues.Contains("port_closed"));
             Assert.Null(LastSeat(v, r.RoomId, X));
         }
+    }
+
+    [Fact]
+    public void APairBecomesADeadSeat_WhenAThirdCabAlsoCannotHearIt()
+    {
+        var s = new Sim();
+        var r = s.Form(new[] { X, A, B, C });
+        s.T += 6;
+        s.Dead(r, A, new[] { B });
+        s.Dead(r, B, new[] { A });
+        s.Dead(r, C, new[] { B });   // B: A and C could not hear it
+        var v = s.Mm.LastRoomIssuesOf(X)!;
+        Assert.Equal(new[] { "dead" }, LastSeat(v, r.RoomId, B)!.Issues);
+        Assert.Null(LastSeat(v, r.RoomId, A));   // B's report about A no longer counts (B is named)
+    }
+
+    [Fact]
+    public void ASeatThatLeftTheRelay_IsLeft()
+    {
+        var s = new Sim();
+        var r = s.Form(new[] { X, A, B, C });
+        s.T += 6;
+        s.Dead(r, A, new[] { X }, RelayWire.DeadRelayDropped);
+        s.Dead(r, B, new[] { X }, RelayWire.DeadRelayDropped);
+        Assert.Equal("left", LastSeat(s.Mm.LastRoomIssuesOf(C), r.RoomId, X)!.DeadKind);
     }
 
     // ---------------- cross-server forwarding ----------------
@@ -333,7 +457,7 @@ public class RoomIssuesTests
     }
 
     [Fact]
-    public async Task CrossServerRoom_RouterWords_TravelBothWays_AsCodesOnly_AndEveryoneSeesThem()
+    public async Task CrossServerRoom_RouterWords_NeverTravel_AndTheHostsDeadWordsReplaceTheHomes()
     {
         var w = new FedWorld();
         PortMapInfo Failed(uint _) => new("failed", null, Array.Empty<PortMapPort>());
@@ -357,43 +481,31 @@ public class RoomIssuesTests
         w.Offset += 21;
         foreach (var sv in w.Servers) sv.Mm.Check(sv == fr ? team.Node : s1.Node, w.Now());
 
-        // the host's words go to the other home; the home's own router words go to the host, which passes them on
         var toHome = host.Mm.TakeIssueNotices();
         Assert.NotEmpty(toHome);
         foreach (var n in toHome) Assert.True(home.Mm.ApplyPeerIssues(host.Key.ServerId, host.Block, n.RoomId, n.Seats, w.Now()));
-        var toHost = home.Mm.TakeIssueNotices();
-        Assert.NotEmpty(toHost);
-        Assert.All(toHost, n => Assert.Equal(host.Key.ServerId, n.To));
-        foreach (var n in toHost) Assert.True(host.Mm.ApplyPeerIssues(home.Key.ServerId, home.Block, n.RoomId, n.Seats, w.Now()));
-        foreach (var n in host.Mm.TakeIssueNotices()) home.Mm.ApplyPeerIssues(host.Key.ServerId, host.Block, n.RoomId, n.Seats, w.Now());
-
-        // what travelled is plain code words: no address, no port number
-        var wire = System.Text.Json.JsonSerializer.Serialize(toHome.Concat(toHost));
+        Assert.Empty(home.Mm.TakeIssueNotices());   // the other home sends nothing back (its router words stay with its own players)
+        var wire = System.Text.Json.JsonSerializer.Serialize(toHome);
+        Assert.DoesNotContain("port_", wire);
         Assert.DoesNotMatch(@"\d+\.\d+\.\d+\.\d+", wire);
-        Assert.DoesNotContain("48000", wire);
-        Assert.DoesNotContain("50000", wire);
-        Assert.Contains("port_closed", wire);
-        Assert.All(toHome.Concat(toHost).SelectMany(n => n.Seats).SelectMany(z => z.Codes), c => Assert.Matches("^[a-z_]+$", c));
 
-        // every card of the room, on either server, sees the router word on the seats of both servers (not only its own)
-        IEnumerable<(FedServer Sv, uint Am)> cards = new[] { (fr, team.Am), (fr, team.E.Groups[0].Player.BanapassportAmId), (la, s1.Am), (la, s2.Am) };
-        var seen = new List<(FedServer Sv, uint Am, HashSet<string> Pks)>();
-        foreach (var (sv, am) in cards)
-        {
-            var pks = new HashSet<string>(StringComparer.Ordinal);
-            if (sv.Mm.LastRoomIssuesOf(am) is { } last) foreach (var z in last.Seats.Where(z => z.Issues.Contains("port_closed"))) pks.Add(z.Pk);
-            if (sv.Mm.CurrentRoomOf(am, w.Now()) is { } cur) foreach (var z in cur.Seats.Where(z => z.Issues?.Contains("port_closed") == true)) pks.Add(z.PilotKey!);
-            seen.Add((sv, am, pks));
-        }
+        // a seat of the other server is never shown a router word about a seat that isn't its own
         var teamPk = Pk(room!.RoomId, team.Am);
         var s1Pk = Pk(room.RoomId, s1.Am);
-        var s2Pk = Pk(room.RoomId, s2.Am);
-        foreach (var (sv, am, pks) in seen)
+        foreach (var (sv, am, ownPk) in new[] { (fr, team.Am, teamPk), (la, s1.Am, s1Pk) })
         {
-            Assert.Contains(teamPk, pks);   // a seat of one server is shown to the cards of the other server
-            Assert.Contains(s1Pk, pks);
-            Assert.Contains(s2Pk, pks);
+            if (sv.Mm.LastRoomIssuesOf(am) is { } last)
+                Assert.All(last.Seats.Where(z => z.Pk != ownPk), z => Assert.DoesNotContain(z.Issues, c => c.StartsWith("port_")));
         }
+
+        // the host takes back a dead word (a snapshot without it): the other home drops it too
+        var anyPk = s1Pk;
+        Assert.True(home.Mm.ApplyPeerIssues(host.Key.ServerId, host.Block, room.RoomId, new[] { new SeatIssueWire(anyPk, new[] { "dead" }, "silent") }, w.Now()));
+        Assert.True(home.Mm.ApplyPeerIssues(host.Key.ServerId, host.Block, room.RoomId, Array.Empty<SeatIssueWire>(), w.Now()));
+        foreach (var am in new[] { s1.Am, s2.Am, team.Am })
+            if (home.Mm.LastRoomIssuesOf(am) is { } v) Assert.DoesNotContain(v.Seats, z => z.Pk == anyPk && z.Issues.Contains("dead"));
+        // a server of the room that is not its host can't name a dead seat
+        home.Mm.ApplyPeerIssues(home == fr ? la.Key.ServerId : fr.Key.ServerId, 0, room.RoomId, Array.Empty<SeatIssueWire>(), w.Now());
     }
 
     [Fact]

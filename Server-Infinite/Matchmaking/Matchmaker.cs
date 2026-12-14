@@ -959,6 +959,9 @@ public sealed partial class Matchmaker
         public bool Released;
         /// <summary>[2026-12-09 fast room fail] A DEAD report dropped this room.</summary>
         public bool DeadNoted;
+        /// <summary>[2026-12-13 room disconnect v2] The room was already let go (a cab searched again) when its first DEAD report came:
+        /// its reports are cabs giving up and name nobody.</summary>
+        public bool ReleasedBeforeDead;
         /// <summary>[2026-12-10 no-show seat] The room was judged (dropped for an absent seat, or all seats showed up).</summary>
         public bool NoShowDone;
         /// <summary>[2026-12-10 cross-server rooms] Host side: this room's only local cab had its run counted (judged against the
@@ -2049,6 +2052,7 @@ public sealed partial class Matchmaker
                     _cooldownDefers.Add((units, why, now + cdLeft));
                     continue;
                 }
+                if (!PingHardCapAllows(units, now)) continue;   // [2026-12-13 ping limit] a room the game would refuse to start
                 if (!PingAwareAllows(units, now, rttCache)) continue;
 
                 var ping = PingTerm(units, now, rttCache);

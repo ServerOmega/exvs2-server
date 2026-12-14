@@ -500,6 +500,8 @@ try
             PingAwareMaxMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwareMaxMs,
             PingAwareMaxWaitSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwareMaxWaitSeconds,
             PingAwarePeerTtlSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwarePeerTtlSeconds,
+            // [2026-12-13 ping limit] hard cap on a measured cab-to-cab ping (0 = off)
+            PingHardCapMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingHardCapMs,
             ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),
             // [2026-12-06] netcode settings fingerprint from fresh presence: different values never share a match
             // [2026-12-06 netcode active] exe / netcode check reported with each card's presence: a reported false never queues

@@ -1151,6 +1151,7 @@ public sealed class FederationNode
                 var codes = new JsonArray(s.Codes.Take(6).Select(c => (JsonNode)JsonValue.Create(c)!).ToArray());
                 var o = new JsonObject { ["pk"] = s.Pk, ["codes"] = codes };
                 if (s.DeadKind is { } dk) o["dead"] = dk;
+                if (s.With is { } pw) o["with"] = pw;
                 seats.Add(o);
             }
             var body = new JsonObject { ["roomId"] = n.RoomId, ["seats"] = seats };
@@ -1170,14 +1171,14 @@ public sealed class FederationNode
         var seats = new List<SeatIssueWire>();
         foreach (var x in (o["seats"] as JsonArray ?? new JsonArray()).Take(8).OfType<JsonObject>())
         {
-            string? pk = null, dead = null;
-            try { pk = (string?)x["pk"]; dead = (string?)x["dead"]; } catch (Exception) { continue; }
+            string? pk = null, dead = null, with = null;
+            try { pk = (string?)x["pk"]; dead = (string?)x["dead"]; with = (string?)x["with"]; } catch (Exception) { continue; }
             var codes = new List<string>();
             foreach (var c in (x["codes"] as JsonArray ?? new JsonArray()).Take(6))
             {
                 try { if ((string?)c is { } cs) codes.Add(cs); } catch (Exception) { }
             }
-            if (pk is not null) seats.Add(new SeatIssueWire(pk, codes, dead));
+            if (pk is not null) seats.Add(new SeatIssueWire(pk, codes, dead, with));
         }
         return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerIssues(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, seats, _clock()) };
     }
