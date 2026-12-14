@@ -194,7 +194,6 @@ public sealed class LeaderboardStore
     // the board fills it in from here. Never served as ids: only the name and suit go on a row.
     private readonly Dictionary<uint, string> _knownNames = new();
     private readonly Dictionary<uint, uint> _knownSuits = new();
-    private bool _knownDirty;
 
     public LeaderboardStore(string? path = null)
     {
@@ -297,7 +296,7 @@ public sealed class LeaderboardStore
                 // [2026-12-14 unhide] an older Client sends no name for a card that turned off "Show player level": keep the
                 // name this row already had, else the name this matchmaker last saw for that pilot.
                 var name = TagInviteStore.CleanName(e.Name);
-                if (name.Length > 0) { if (pilot != 0 && (!_knownNames.TryGetValue(pilot, out var kn) || kn != name)) { _knownNames[pilot] = name; _knownDirty = true; } }
+                if (name.Length > 0) { if (pilot != 0 && (!_knownNames.TryGetValue(pilot, out var kn) || kn != name)) { _knownNames[pilot] = name; } }
                 else if (prev is not null && !string.IsNullOrEmpty(prev.Name)) name = prev.Name;
                 else if (pilot != 0 && _knownNames.TryGetValue(pilot, out var known)) name = known;
                 var row = new StoredRow
@@ -315,14 +314,14 @@ public sealed class LeaderboardStore
                 };
                 // [2026-12-14 unhide] an older Client also leaves out the favorite suit of such a card: keep the suit the row had,
                 // else the favorite suit this matchmaker last saw for that pilot
-                foreach (var (st, was) in new[] { (row.ClassSolo, prev?.ClassSolo), (row.ClassTeam, prev?.ClassTeam), (row.Mix, prev?.Mix) })
+                foreach (var (bst, was) in new[] { (row.ClassSolo, prev?.ClassSolo), (row.ClassTeam, prev?.ClassTeam), (row.Mix, prev?.Mix) })
                 {
-                    if (st is null || st.TopSuitId != 0) continue;
-                    if (was is { TopSuitId: not 0 }) st.TopSuitId = was.TopSuitId;
-                    else if (pilot != 0 && _knownSuits.TryGetValue(pilot, out var ks)) st.TopSuitId = ks;
+                    if (bst is null || bst.TopSuitId != 0) continue;
+                    if (was is { TopSuitId: not 0 }) bst.TopSuitId = was.TopSuitId;
+                    else if (pilot != 0 && _knownSuits.TryGetValue(pilot, out var ks)) bst.TopSuitId = ks;
                 }
-                foreach (var st in new[] { row.ClassSolo, row.ClassTeam, row.Mix })
-                    if (pilot != 0 && st is { TopSuitId: not 0 } && (!_knownSuits.TryGetValue(pilot, out var os) || os != st.TopSuitId)) { _knownSuits[pilot] = st.TopSuitId; _knownDirty = true; }
+                foreach (var bst2 in new[] { row.ClassSolo, row.ClassTeam, row.Mix })
+                    if (pilot != 0 && bst2 is { TopSuitId: not 0 } && (!_knownSuits.TryGetValue(pilot, out var os) || os != bst2.TopSuitId)) { _knownSuits[pilot] = bst2.TopSuitId; }
                 _rows[rk] = row;
                 if (isNew) existingForServer++;
                 result.Accepted++;
@@ -749,7 +748,6 @@ public sealed class LeaderboardStore
             if (clean.Length > 0 && (!_knownNames.TryGetValue(pilot, out var old) || old != clean)) { _knownNames[pilot] = clean; changed = true; }
             if (favSuit is > 0 and <= 100_000_000 && (!_knownSuits.TryGetValue(pilot, out var of) || of != favSuit)) { _knownSuits[pilot] = favSuit; changed = true; }
             if (!changed) return;
-            _knownDirty = true;
             Persist();
         }
     }
@@ -826,7 +824,6 @@ public sealed class LeaderboardStore
         try
         {
             var snap = new Snapshot { Rows = _rows.Values.ToList(), Servers = _servers.Values.ToList(), KnownNames = new(_knownNames), KnownSuits = new(_knownSuits) };
-            _knownDirty = false;
             var dir = Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var tmp = _path + ".tmp";
