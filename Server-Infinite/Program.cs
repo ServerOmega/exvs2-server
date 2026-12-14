@@ -993,6 +993,12 @@ try
         db.Database.Migrate();
     }
 
+    catch (Exception ex)
+    {
+        Log.Error(ex,
+            "Database migration failed; continuing to serve requests. Database operations may fail until migration succeeds");
+    }
+
     // [2026-12-14 unhide] leaderboards: remember pilot names from the friends list and this server's own cards, so a board row
     // whose snapshot came from an older Client without a name (card with "Show player level" off) can still be named.
     try
@@ -1011,11 +1017,6 @@ try
     catch (Exception ex)
     {
         Log.Warning(ex, "Leaderboard name seed skipped");
-    }
-    catch (Exception ex)
-    {
-        Log.Error(ex,
-            "Database migration failed; continuing to serve requests. Database operations may fail until migration succeeds");
     }
 
     // exvs2-lobbies 2026-11-18: operator's first page load while setup is incomplete → /setup (pages only).
