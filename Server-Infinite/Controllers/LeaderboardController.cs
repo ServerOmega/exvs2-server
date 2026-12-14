@@ -206,6 +206,19 @@ public class PublicLeaderboardController : ControllerBase
         return Ok(_store.Board(b, limit));
     }
 
+    /// <summary>
+    /// [2026-12-13 suit usage] GET /leaderboard/usage: this server's suit and burst usage, summed over the cards that shared it
+    /// (counts only: no names, keys or ids). 200 with <c>available:false</c> and a one-line reason when too few cards shared it.
+    /// An older matchmaker answers 404 here, which a Client reads as "this server doesn't have suit usage yet".
+    /// </summary>
+    [HttpGet("usage")]
+    public IActionResult Usage()
+    {
+        if (!_cfg.Enabled || !_cfg.PublicPage) return NotFound();
+        Response.Headers.CacheControl = "public, max-age=30";
+        return Ok(_store.Usage());
+    }
+
     [HttpGet("")]
     public IActionResult Page()
     {
@@ -247,7 +260,7 @@ async function load(){
   document.getElementById("meta").textContent=(p.ranked||0)+" ranked players (at least "+p.minMatches+" matches)"+(p.updatedUtc?" · updated "+new Date(p.updatedUtc).toLocaleString():"");
   for(const r of p.rows||[]){
     const tr=document.createElement("tr");
-    tr.appendChild(td(r.rank));tr.appendChild(td(r.hidden||!r.name?"(hidden)":r.name,"n"));
+    tr.appendChild(td(r.rank));tr.appendChild(td(r.name||"(hidden)","n"));   // [2026-12-13 show names] "(hidden)" only when there is no name
     if(cls){tr.appendChild(td(CLASSES[r.classId]||"-"));tr.appendChild(td(r.grade?r.grade:"-"));tr.appendChild(td(Math.round(r.rate)));}
     tr.appendChild(td(r.wins));tr.appendChild(td(r.losses));tr.appendChild(td(r.winRate.toFixed(1)+"%"));tr.appendChild(td(r.matches));
     body.appendChild(tr);

@@ -73,14 +73,25 @@ public sealed record CurrentSeatView(
     [JsonPropertyName("live"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public System.Text.Json.Nodes.JsonObject? Live { get; init; }
 
-    /// <summary>[2026-12-11 room issues] Why this seat had trouble: noshow_fetch | noshow_relay | no_relay_support | dead, and, on any seat
-    /// (everyone in the room sees them), port_closed | port_remapped. Left out when none; older Clients ignore it.</summary>
+    /// <summary>[2026-12-11 room issues] Why this seat had trouble: noshow_fetch | noshow_relay | no_relay_support | dead | pair, and,
+    /// [2026-12-13] on the asking player's own seat only and only when others could not reach it, port_closed | port_remapped. Left out when none; older Clients ignore it.</summary>
     [JsonPropertyName("issues"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Issues { get; init; }
 
-    /// <summary>[2026-12-11 room issues] With "dead": "silent" (heard, then stopped) or "unreachable" (nothing came through).</summary>
+    /// <summary>[2026-12-11 room issues] With "dead": "silent" (heard, then lost), "unreachable" (nothing came through) or
+    /// [2026-12-13] "left" (its hook left the relay).</summary>
     [JsonPropertyName("deadKind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DeadKind { get; init; }
+
+    /// <summary>[2026-12-13 room disconnect v2] With "pair": the per-room key of the other seat this one could not connect with
+    /// (neither is blamed). Older Clients ignore it.</summary>
+    [JsonPropertyName("pairWith"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PairWith { get; init; }
+
+    /// <summary>[2026-12-13 room ipv6 tag] Whether this player's PC has usable IPv6, as its own Client said (a yes / no flag, never an
+    /// address). Left out when not reported, so older Clients ignore it and a seat nobody reported for shows nothing.</summary>
+    [JsonPropertyName("ipv6"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Ipv6 { get; init; }
 }
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
@@ -342,7 +353,7 @@ public sealed partial class Matchmaker
                 int? serverRtt = hidden ? null : (conn.RttMs is double rr && rr is >= 0 and <= 5000 ? (int)Math.Round(rr) : null);
                 var (relaySlot, relayed) = RelaySeatInfo(cr.RoomId, s.NodeId, now);
                 relayed |= RelayReported(relayReports, sk, relaySlot);
-                var (issues, deadKind) = IssueWordsForSeat(cr, s);   // [2026-12-11 room issues]
+                var (issues, deadKind, pairWith) = IssueWordsForSeat(cr, s, s.AmId == pilotId && !s.Foreign);   // [2026-12-11 room issues]
                 seats.Add(new CurrentSeatView(s.Group, s.AmId == pilotId && !s.Foreign, false, home, server,
                     hidden ? null : TagInviteStore.CleanName(pub?.Name) is { Length: > 0 } n ? n : null, hidden,
                     hidden ? null : conn.Region, Math.Clamp(conn.Bars, 0, 5), ConnectionFilter.Name(conn.Shown),
@@ -354,7 +365,8 @@ public sealed partial class Matchmaker
                     Relayed = relayed, RelaySlot = relaySlot,
                     ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), FirstDrop = s.Dropped && s.PilotKey is not null && s.PilotKey == cr.FirstDropPk,
                     Shared = SharedReportOf(cr.RoomId, s.PilotKey), Live = SharedLiveOf(cr.RoomId, sk, now),
-                    Issues = issues, DeadKind = deadKind,
+                    Issues = issues, DeadKind = deadKind, PairWith = pairWith,
+                    Ipv6 = Ipv6Of(cr.RoomId, sk, now),
                 });
             }
             string? hostName = null;
@@ -392,7 +404,7 @@ public sealed partial class Matchmaker
                     var sr = SharedFor(roomId, now);
                     var e = new System.Text.Json.Nodes.JsonObject { ["sk"] = sk, ["kind"] = "ping", ["rttMs"] = ms };
                     if (mx is int m2) e["maxRttMs"] = m2;
-                    sr.Live[sk + "|p"] = (e, now); sr.LiveDirty = true; sr.At = now;
+                    sr.Live[sk + "|p"] = (e, now, true); NoteSeen(sr, sk + "|p", e, now); sr.LiveDirty = true; sr.At = now;
                 }
             }
             // Remember measured P2P samples for later ping-aware pairing (hashed keys, never raw ids).
@@ -416,6 +428,35 @@ public sealed partial class Matchmaker
                         RememberPeerRtt(ra, PeerRttKey(target.AmId), rtt, now);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// [2026-12-13 ping limit] A Client reports the game's own pre-battle ping (CheckCommunication) from one of its cabs (<paramref name="reporterPk"/>,
+    /// a seat of the room) to other seats (per-room serial keys). Remembered as measured samples for pairing (<see cref="PingHardCapMs"/> and
+    /// ping-aware pairing); not shown as a live ping. Unknown rooms, reporters or keys are ignored. Returns how many samples were kept.
+    /// </summary>
+    public int NoteRoomPreBattle(uint roomId, string? reporterPk, IReadOnlyList<(string Sk, int RttMs)> seats, double now)
+    {
+        if (roomId == 0 || reporterPk is not { Length: 16 } || seats.Count == 0) return 0;
+        lock (_gate)
+        {
+            if (!_curRooms.TryGetValue(roomId, out var cr)) return 0;
+            var reporter = cr.Seats.FirstOrDefault(s => s.PilotKey == reporterPk);
+            if (reporter is not { AmId: not 0 }) return 0;
+            var ra = PeerRttKey(reporter.AmId);
+            var kept = 0; var worst = 0;
+            foreach (var (sk, rtt) in seats.Take(8))
+            {
+                if (sk is not { Length: 16 } || rtt is <= 0 or >= 5000) continue;
+                var target = cr.Seats.FirstOrDefault(s => s.Human && s.Serial.Length > 0 && SeatSerialKey(cr.RoomId, s.Serial) == sk);
+                if (target is not { AmId: not 0 } || target.AmId == reporter.AmId) continue;
+                RememberPeerRtt(ra, PeerRttKey(target.AmId), rtt, now);
+                kept++; worst = Math.Max(worst, rtt);
+            }
+            if (kept > 0)
+                Log?.Invoke($"ROOM-PREPING room={roomId} samples={kept} worst={worst} ms" + (PingHardCapMs > 0 && worst > PingHardCapMs ? $" (over the {PingHardCapMs:0} ms cap)" : ""));
+            return kept;
         }
     }
 

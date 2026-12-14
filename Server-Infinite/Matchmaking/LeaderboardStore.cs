@@ -69,6 +69,49 @@ public sealed class LeaderboardEntryIn
     public LeaderboardStats? ClassSolo { get; set; }
     public LeaderboardStats? ClassTeam { get; set; }
     public LeaderboardStats? Mix { get; set; }
+    /// <summary>[2026-12-13 suit usage] Optional: this card's online suit and burst counts (all boards together), counts only.
+    /// Only ever shown summed with other cards (<see cref="LeaderboardStore.Usage"/>); older Clients send none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LeaderboardUsageIn? Usage { get; set; }
+}
+
+/// <summary>
+/// [2026-12-13 suit usage] One card's suit and burst usage in a snapshot. Each row is <c>[id, battles, wins]</c> (a master suit id,
+/// or a burst type 0 Extend / 1 Fighting / 2 Shooting). Counts only: no name, key or match is attached to a row.
+/// </summary>
+public sealed class LeaderboardUsageIn
+{
+    public List<long[]>? Suits { get; set; }
+    public List<long[]>? Bursts { get; set; }
+}
+
+/// <summary>One suit or burst type in <see cref="LeaderboardUsagePage"/>: battles, wins and win rate in percent (one decimal).</summary>
+public sealed class LeaderboardUsageRow
+{
+    public uint Id { get; set; }
+    public long Battles { get; set; }
+    public long Wins { get; set; }
+    public double WinRate { get; set; }
+}
+
+/// <summary>
+/// [2026-12-13 suit usage] GET /leaderboard/usage: this matchmaker's suit and burst usage summed over the cards it holds a
+/// snapshot for. Counts only (no names, keys or ids). <see cref="Available"/> is false when fewer than <see cref="MinCards"/>
+/// cards shared usage, so a handful of players can't be told apart.
+/// </summary>
+public sealed class LeaderboardUsagePage
+{
+    public bool Available { get; set; }
+    /// <summary>One plain line when <see cref="Available"/> is false.</summary>
+    public string? Reason { get; set; }
+    public int MinCards { get; set; }
+    /// <summary>Cards that shared usage and are counted here.</summary>
+    public int Cards { get; set; }
+    /// <summary>Battles counted (the sum of the burst-type battles: every battle uses exactly one burst type).</summary>
+    public long Battles { get; set; }
+    public DateTime? UpdatedUtc { get; set; }
+    public List<LeaderboardUsageRow> Suits { get; set; } = new();
+    public List<LeaderboardUsageRow> Bursts { get; set; } = new();
 }
 
 /// <summary>POST /tag/leaderboard/submit body.</summary>
@@ -167,6 +210,13 @@ public sealed class LeaderboardStore
     public TimeSpan MaxClockSkew { get; set; } = TimeSpan.FromMinutes(10);
     public TimeSpan MaxSnapshotAge { get; set; } = TimeSpan.FromHours(24);
     public Action<string>? Log { get; set; }
+    /// <summary>[2026-12-13 suit usage] Usage is summed only over cards refreshed within this time, so a player who moved to
+    /// another server isn't counted twice for long. Null = every stored card.</summary>
+    public TimeSpan? UsageMaxAge { get; set; } = TimeSpan.FromDays(30);
+    /// <summary>[2026-12-13 suit usage] Fewer cards than this and the usage page shows nothing (privacy).</summary>
+    public int UsageMinCards { get; set; } = 3;
+    public const int MaxUsageSuits = 400, MaxUsageBursts = 8;
+    private const long MaxUsageCount = 10_000_000;
 
     /// <summary>[2026-11-23 confirmed leaderboard] When set and active, the boards show only what every cab confirmed
     /// (see <see cref="ConfirmedLeaderboard"/>). The stored rows stay the card servers' raw snapshots either way, so the
@@ -237,11 +287,14 @@ public sealed class LeaderboardStore
                     ServerId = s.ServerId,
                     Key = key,
                     PilotId = e.PilotId is uint pid && pid / (uint)ServerInfinite.Matchmaking.PilotId.Block == s.ServerId && pid % (uint)ServerInfinite.Matchmaking.PilotId.Block != 0 ? pid : 0,
-                    Name = e.Hidden ? "" : TagInviteStore.CleanName(e.Name),
-                    Hidden = e.Hidden,
+                    // [2026-12-13 show names] the name is kept even when the sender marked the row hidden (older Clients and
+                    // card servers did): leaderboards show every pilot's real name. Hidden only when there is no name.
+                    Name = TagInviteStore.CleanName(e.Name),
+                    Hidden = string.IsNullOrEmpty(TagInviteStore.CleanName(e.Name)),
                     ClassSolo = Clean(e.ClassSolo, true),
                     ClassTeam = Clean(e.ClassTeam, true),
                     Mix = Clean(e.Mix, false),
+                    Usage = CleanUsage(e.Usage),
                     UpdatedUtc = now,
                 };
                 _rows[rk] = row;
@@ -311,8 +364,8 @@ public sealed class LeaderboardStore
                 page.Rows.Add(new LeaderboardRow
                 {
                     Rank = rank,
-                    Name = row.Hidden || string.IsNullOrEmpty(row.Name) ? null : row.Name,
-                    Hidden = row.Hidden,
+                    Name = string.IsNullOrEmpty(row.Name) ? null : row.Name,
+                    Hidden = string.IsNullOrEmpty(row.Name),
                     ClassId = st.ClassId,
                     Grade = st.Grade,
                     Rate = MathF.Round(st.Rate, 1),
@@ -351,8 +404,8 @@ public sealed class LeaderboardStore
                     page.Provisional.Add(new LeaderboardRow
                     {
                         Rank = pr,
-                        Name = row.Hidden || string.IsNullOrEmpty(row.Name) ? null : row.Name,
-                        Hidden = row.Hidden,
+                        Name = string.IsNullOrEmpty(row.Name) ? null : row.Name,
+                        Hidden = string.IsNullOrEmpty(row.Name),
                         ClassId = st.ClassId,
                         Grade = st.Grade,
                         Rate = MathF.Round(st.Rate, 1),
@@ -458,9 +511,10 @@ public sealed class LeaderboardStore
             foreach (var r in _rows.Values)
             {
                 var pid = BoardPid.Of(r.Key);
-                var name = r.Hidden || string.IsNullOrEmpty(r.Name) ? null : r.Name;
-                if (!identity.TryGetValue(pid, out var id)) identity[pid] = (name, r.Hidden);
-                else identity[pid] = (id.Hidden || r.Hidden ? null : id.Name ?? name, id.Hidden || r.Hidden);
+                // [2026-12-13 show names] a stored name counts even if the row was marked hidden
+                var name = string.IsNullOrEmpty(r.Name) ? null : r.Name;
+                if (!identity.TryGetValue(pid, out var id)) identity[pid] = (name, name is null);
+                else { var n2 = id.Name ?? name; identity[pid] = (n2, n2 is null); }
             }
             foreach (var r in _rows.Values)
             {
@@ -475,7 +529,7 @@ public sealed class LeaderboardStore
                 var pid = BoardPid.Of(r.Key);
                 if (!seen.Add(pid)) continue;
                 var id = identity[pid];
-                list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, shown, raw));
+                list.Add(new AggregatorRow(pid, id.Name, id.Name is null, shown, raw));
             }
             if (gate is not null)
             {
@@ -498,7 +552,7 @@ public sealed class LeaderboardStore
                     // the snapshot here has no numbers on this board, but it still names the card (Reported stays null: no card
                     // total for this board here, so the master doesn't cap the sum with it)
                     var id = identity.GetValueOrDefault(pid);
-                    list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, st, null));
+                    list.Add(new AggregatorRow(pid, id.Name, id.Name is null, st, null));
                     seen.Add(pid);
                 }
             }
@@ -508,10 +562,75 @@ public sealed class LeaderboardStore
             foreach (var (pid, id) in identity.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
                 if (seen.Contains(pid) || (id.Name is null && !id.Hidden)) continue;
-                list.Add(new AggregatorRow(pid, id.Hidden ? null : id.Name, id.Hidden, new LeaderboardStats(), null));
+                list.Add(new AggregatorRow(pid, id.Name, id.Name is null, new LeaderboardStats(), null));
                 seen.Add(pid);
             }
             return list;
+        }
+    }
+
+    /// <summary>[2026-12-13 suit usage] Whitelist copy of one card's usage rows: ids in range, counts bounded, wins never above battles,
+    /// one row per id, at most <see cref="MaxUsageSuits"/> suits and <see cref="MaxUsageBursts"/> burst types. Null when nothing is left.</summary>
+    private static StoredUsage? CleanUsage(LeaderboardUsageIn? u)
+    {
+        if (u is null) return null;
+        static List<long[]> Rows(List<long[]>? src, long maxId, long minId, int cap)
+        {
+            var seen = new HashSet<long>();
+            var list = new List<long[]>();
+            foreach (var r in src ?? new List<long[]>())
+            {
+                if (r is null || r.Length < 3) continue;
+                var id = r[0];
+                var battles = Math.Clamp(r[1], 0, MaxUsageCount);
+                var wins = Math.Clamp(r[2], 0, battles);
+                if (id < minId || id > maxId || battles == 0 || !seen.Add(id)) continue;
+                list.Add(new[] { id, battles, wins });
+                if (list.Count >= cap) break;
+            }
+            return list;
+        }
+        var s = new StoredUsage { Suits = Rows(u.Suits, 99_999, 1, MaxUsageSuits), Bursts = Rows(u.Bursts, 7, 0, MaxUsageBursts) };
+        return s.Suits.Count == 0 && s.Bursts.Count == 0 ? null : s;
+    }
+
+    /// <summary>
+    /// [2026-12-13 suit usage] Suit and burst usage summed over the cards that shared it. A card stored under two card-server ids
+    /// counts once (its larger record). Cards not refreshed within <see cref="UsageMaxAge"/> are left out. Counts only: nothing
+    /// here names a card. With fewer than <see cref="UsageMinCards"/> cards it answers not available.
+    /// </summary>
+    public LeaderboardUsagePage Usage()
+    {
+        lock (_gate)
+        {
+            var now = UtcNow();
+            PruneExpired(now);
+            var best = new Dictionary<string, StoredRow>(StringComparer.Ordinal);
+            long Total(StoredRow r) => r.Usage is null ? 0 : r.Usage.Bursts.Sum(x => x[1]) + r.Usage.Suits.Sum(x => x[1]);
+            foreach (var r in _rows.Values)
+            {
+                if (r.Usage is null) continue;
+                if (UsageMaxAge is { } age && now - r.UpdatedUtc > age) continue;
+                var pid = BoardPid.Of(r.Key);
+                if (!best.TryGetValue(pid, out var cur) || Total(r) > Total(cur)) best[pid] = r;
+            }
+            var page = new LeaderboardUsagePage { MinCards = Math.Max(1, UsageMinCards), Cards = best.Count, UpdatedUtc = best.Count == 0 ? null : best.Values.Max(r => r.UpdatedUtc) };
+            if (best.Count < page.MinCards)
+            {
+                page.Cards = 0; page.UpdatedUtc = null;
+                page.Reason = best.Count == 0 ? "No player has shared suit usage on this server yet." : "Not enough players have shared suit usage on this server yet.";
+                return page;
+            }
+            static List<LeaderboardUsageRow> Sum(IEnumerable<long[]> rows) => rows.GroupBy(x => x[0])
+                .Select(g => (Id: g.Key, B: g.Sum(x => x[1]), W: g.Sum(x => x[2])))
+                .OrderByDescending(x => x.B).ThenBy(x => x.Id)
+                .Select(x => new LeaderboardUsageRow { Id = (uint)x.Id, Battles = x.B, Wins = x.W, WinRate = x.B == 0 ? 0 : Math.Round(100.0 * x.W / x.B, 1) })
+                .ToList();
+            page.Available = true;
+            page.Suits = Sum(best.Values.SelectMany(r => r.Usage!.Suits));
+            page.Bursts = Sum(best.Values.SelectMany(r => r.Usage!.Bursts));
+            page.Battles = page.Bursts.Count > 0 ? page.Bursts.Sum(x => x.Battles) : page.Suits.Sum(x => x.Battles);
+            return page;
         }
     }
 
@@ -594,7 +713,15 @@ public sealed class LeaderboardStore
         public LeaderboardStats? ClassSolo { get; set; }
         public LeaderboardStats? ClassTeam { get; set; }
         public LeaderboardStats? Mix { get; set; }
+        /// <summary>[2026-12-13 suit usage] The card's suit / burst counts (null = none sent). Never on a public row.</summary>
+        public StoredUsage? Usage { get; set; }
         public DateTime UpdatedUtc { get; set; }
+    }
+
+    private sealed class StoredUsage
+    {
+        public List<long[]> Suits { get; set; } = new();
+        public List<long[]> Bursts { get; set; } = new();
     }
 
     private sealed class ServerState

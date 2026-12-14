@@ -34,6 +34,13 @@
         "ResetBadgeExpOnChange": false
       }
     },
+    "Logs": {
+      "Enabled": true,
+      "RetentionDays": 14,
+      "CleanupIntervalHours": 6,
+      "Directories": "./Logs",
+      "Patterns": "*.txt;*.log;*.jsonl"
+    },
     "StructuredLog": {
       "Enabled": true,
       "Directory": "./Logs/events",

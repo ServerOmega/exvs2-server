@@ -47,10 +47,19 @@ public class CurrentRoomController : ControllerBase
     {
         if (body is null || body.RoomId == 0 || ((body.Seats is null || body.Seats.Count == 0) && (body.Self is null || body.Self.Count == 0))) return BadRequest();
         var seats = new List<(string Sk, int RttMs, int? MaxMs)>();
+        var pre = new List<(string Sk, int RttMs)>();
         foreach (var s in (body.Seats ?? new List<RoomPingSeat>()).Take(8))
         {
             if (s.Sk is not { Length: 16 }) continue;
+            // [2026-12-13 ping limit] the game's own pre-battle ping from the reporter's cab: remembered for pairing, not shown as a live ping
+            if (s.PreRttMs is int pr) { if (pr > 0) pre.Add((s.Sk, pr)); continue; }
             seats.Add((s.Sk, s.RttMs, s.MaxRttMs));
+        }
+        if (pre.Count > 0) _mm.NoteRoomPreBattle(body.RoomId, body.Pk, pre, Now());
+        if (seats.Count == 0 && pre.Count > 0 && (body.Self is null || body.Self.Count == 0))
+        {
+            Response.Headers.CacheControl = "no-store";
+            return Ok(new { ok = true, n = pre.Count });
         }
         // [2026-12-06 room data] "self": the reporting Client's own cabs' live delay / stalls (older Clients send none)
         var self = (body.Self ?? new List<JsonObject>()).Take(16).ToList();
@@ -144,4 +153,7 @@ public sealed class RoomPingSeat
     public string? Sk { get; set; }
     public int RttMs { get; set; }
     public int? MaxRttMs { get; set; }
+    /// <summary>[2026-12-13 ping limit] Optional: the game's own pre-battle ping (CheckCommunication) from the reporter's cab (<c>pk</c>) to this
+    /// seat, in ms. Newer Clients send it with <see cref="RttMs"/> set to the same number, so older matchmakers keep it as an ordinary sample.</summary>
+    public int? PreRttMs { get; set; }
 }

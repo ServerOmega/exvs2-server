@@ -881,6 +881,14 @@ Card servers may add three optional numbers to `POST /tag/presence`, and `classI
   only when it belongs to that class.
 * `GET /players` rows carry `grade`, `favMsId` and `badgeId` only when known (left out = blank). Older card servers
   keep working; older UIs ignore the fields.
+* **level** (2026-12-13) – the card's player level, 1..9999 (0 / left out = unknown, or hidden by the card's own "Show player
+  level" setting). Omitted keeps the last value; an explicit 0 clears it. `GET /players` rows carry `"level"` only when known.
+  The Client draws it with its own level pictures; no pictures are served by the matchmaker.
+* **altClassId + altGrade** (2026-12-13) – the card's OTHER class board. A Client now sends the better of the solo and team
+  boards as `classId` / `grade` (higher class, then better grade; solo on a tie) and the other one as `altClassId` /
+  `altGrade`. While a cabinet searches, the class of its search still wins; the row's grade is the main board's when that is
+  the class shown, the alternate's when the search is in that class, else blank. Omitted keeps the last value, unless the
+  main class moved without a new alternate (then it is dropped). Never served on `GET /players`.
 * **Privacy.** Hidden players are still omitted entirely, and Server-Infinite sends no flair for a hidden card.
   Numbers only: never card / pilot ids, chip ids, access codes, serials, IPs or friend lists.
 * **Names.** The WebUI turns ids into names with the operator's `wwwroot/data/playerlist-labels.json`
@@ -1116,6 +1124,32 @@ close, without changing Mix / Class / CPU-fill / CrossWorld rules.
 The operator panel (Settings > Connection filter) has the switch and the first four numbers; like the rest of
 `ConnectionFilter` they need a matchmaker restart.
 
+### Ping hard cap (2026-12-13, branch `feat/room-ping-limit`)
+
+The game checks the ping to every other player right before the battle ("RTT measure"). When it is over the game's limit
+(`LoadBlackList.ThresholdDelayedRtt`, 300 ms unless the card server's `gameData.blacklistThresholdRtt` sets another value),
+the game reports `UDPHP_FAIL_RTT_OUT_OF_LIMIT` and redoes the entry, so that room can never start. The hard cap keeps two
+players whose **measured** cab-to-cab ping is over `ConnectionFilter.PingHardCapMs` (default `260`, a margin under 300) out
+of the same room.
+
+- **Measured only:** a pre-battle sample (Client field `preRttMs` on `POST /tag/room/ping`, the game's own CheckCommunication
+  ping from the reporter's cab `pk` to that seat) or a live P2P sample, kept for `PingAwarePeerTtlSeconds`. The server-RTT
+  sum is never used, and a pair with no sample always matches, so new players are never held.
+- **Does not relax with wait** and has no max-wait drop: the game would refuse the room anyway, so holding it costs nothing.
+  Every other legal room is still tried at once (the cap only skips groupings with a measured bad pair).
+- Independent of `PingAwarePairing` (works with it on or off). Mix still needs 4 humans with no 1v1 fallback; Class
+  paired teams never meet solos; no CPU fill comes from this.
+- `preRttMs` rows also carry `rttMs` with the same number, so older matchmakers keep them as ordinary samples. A newer
+  matchmaker does not show them as a live ping.
+- Gap: the sample is kept by the matchmaker the Client reports to (its home server). A cross-server room hosted by another
+  server only uses samples that server has.
+- Log: `ROOM-PREPING room=N samples=K worst=X ms` when a report arrives; `ping-cap: held room [...] (measured X ms > Y ms cap)`
+  the first time a grouping is skipped.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `PingHardCapMs` | `260` | server.json only; 0 = off |
+
 
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
 
@@ -1295,6 +1329,33 @@ The card server and the matchmaker also write one JSON line per match step to `L
   * Size: about 182 bytes per line and about 2.5 KB per room on the matchmaker (queue churn included). On the card server, 5 events and about 0.8 KB per cab per match. That is about 8 % of the text log for the same run.
   * Per day: the 100-cab non-stop load pace is about 18,500 rooms and about 46 MB a day, so the 200 MB cap would keep about 4 days. A realistic LA day of a few hundred rooms is under 1 MB a day; 4 local cabs playing about 60 matches each is about 0.2 MB.
 
+## Log retention (2026-12-13)
+* The server deletes its own old log files on its own. A background service runs a minute after start and then every `Logs.CleanupIntervalHours`, deletes matching log files whose last write is older than `Logs.RetentionDays`, and writes one line per run ("Log cleanup: deleted N file(s), freed X MB, kept M"). It reads the config at start, so a change needs a restart.
+* **Config** is `CardServerConfig.Logs` in `Configurations/server.json`. The section may be missing; these are the defaults:
+  * `Enabled` true. false = nothing is deleted by this service.
+  * `RetentionDays` 14. Files older than this are deleted. 0 = keep forever. It is also the age limit of the `Logs/events` files (`StructuredLog.RetentionDays` is only used while `Logs.Enabled` is false; `StructuredLog.MaxTotalMegabytes` still caps that folder's size).
+  * `CleanupIntervalHours` 6 (1 to 168).
+  * `Directories` `./Logs`. Folders to clean, separated by ;, relative to the server folder.
+  * `Patterns` `*.txt;*.log;*.jsonl`. File names to delete (* and ? only). Files that start with a dot (such as `.salt`) are never deleted.
+* **Safety.** Only files inside the listed folders, only matching names, only by age. A folder outside the server folder, the server folder itself, `Data`, `Configurations`, `Certificates` and `wwwroot` are refused; links are not followed.
+* **System logs** (the journal and `/var/log/syslog`) are outside the server's reach. See `tools/ops/log-retention/` (one command, shows a dry run first).
+
+## Players remove their own tag keys (2026-12-13, branch `feat/self-key-revoke`) — unit tests; not deployed
+
+A matchmaker hands out at most `OnlineTag.MaxKeysPerSource` (default 20) live keys per address, and `POST /tag/keys/register`
+answers `429 source-full` after that. A Client that starts with an empty `data` folder registers a new key every time, so
+test builds could lock one player out. Two new endpoints let that player clean up without the operator:
+
+- `GET /tag/keys/mine` → `{ ok, keys: [{ id, name, createdUtc, lastSeenUtc, current, inUse }], max }`
+- `POST /tag/keys/revoke` `{ ids: [...], includeInUse?: bool }` → `{ ok, revoked, skippedInUse, skippedCurrent, notFound, remaining }`
+
+They only see keys registered from the caller's own address (or the address its own valid `X-Tag-Secret` key came from);
+no key is needed, so a player stuck at `source-full` can use them. Operator-trusted and card-server keys are never listed or
+removed, the key presented is never removed, and keys seen in the last 10 minutes are skipped unless `includeInUse`.
+Both use the normal per-address `/tag` limiter and not `RegisterPerHour`. Each removal logs
+`TAG-KEY self-revoke n=K from a.b.x.x`. Details and the shared-address (CGNAT, household) caveat: `docs/TAG-KEYS.md`.
+Tests: `Server.Tests/TagKeySelfRevokeTests`. Peered servers are untouched.
+
 ## Known gaps / risks
 * CheckMatching / CancelMatching are not authenticated: anyone who knows a node id can cancel that entry.
   (`BindMatchNodesToSourceIp` limits Check/Cancel to the IP that entered, but is not a login.)
@@ -1334,6 +1395,7 @@ A player without a value (older Clients) is compatible with everyone, so nobody 
 Log lines (info): `netcode-profile: a player's Client reported n1-… (was none; client …)` once per new value per
 session, and `netcode-profile: node=… (n1-…) and node=… (n1-…) kept apart: different delay settings` once per
 cabinet pair. No addresses or player ids.
+
 ## Hook lock (2026-12-05, branch `feature/hook-version-lock`): unit tests; not deployed
 
 Cabs running different hook DLL builds are never put in the same room, in any mode (class, team, Mix Match, 1on1, custom

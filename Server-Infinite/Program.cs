@@ -67,6 +67,10 @@ try
             bytesPerSecond: 80, gracePeriod: TimeSpan.FromSeconds(30));
         k.Limits.MinResponseDataRate = new Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate(
             bytesPerSecond: 80, gracePeriod: TimeSpan.FromSeconds(30));
+        // [2026-12-13 room data flood] close idle keep-alive connections sooner (default 130 s) so a burst of peer
+        // connections can't sit around in CLOSE-WAIT / fill the backlog
+        k.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(45);
+        k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
     });
     
     const string configurationsDirectory = "Configurations";
@@ -86,6 +90,9 @@ try
     builder.Host.UseSerilog((context, configuration) =>
     {
         configuration.WriteTo.Console().ReadFrom.Configuration(context.Configuration);
+        // [2026-12-13 room data flood] per-request HttpClient lines ("Start processing / Sending HTTP request") for every
+        // federation call were most of the journal: warnings only
+        configuration.MinimumLevel.Override("System.Net.Http.HttpClient", Serilog.Events.LogEventLevel.Warning);
         // exvs2-lobbies: MaskCardSecretsInLog (default true) masks ChipId / AccessCode / SessionId log properties
         if (context.Configuration.GetValue<bool?>("CardServerConfig:MaskCardSecretsInLog") ?? true)
             configuration.Enrich.With(new ServerInfinite.Lobbies.Serilog.CardSecretMaskEnricher());
@@ -493,6 +500,8 @@ try
             PingAwareMaxMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwareMaxMs,
             PingAwareMaxWaitSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwareMaxWaitSeconds,
             PingAwarePeerTtlSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwarePeerTtlSeconds,
+            // [2026-12-13 ping limit] hard cap on a measured cab-to-cab ping (0 = off)
+            PingHardCapMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingHardCapMs,
             ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),
             // [2026-12-06] netcode settings fingerprint from fresh presence: different values never share a match
             // [2026-12-06 netcode active] exe / netcode check reported with each card's presence: a reported false never queues
@@ -547,7 +556,9 @@ try
         return new ServerInfinite.Lobbies.EventLogWriter(new ServerInfinite.Lobbies.EventLogOptions
         {
             Directory = string.IsNullOrWhiteSpace(sl.Directory) ? "./Logs/events" : sl.Directory,
-            RetentionDays = Math.Max(1, sl.RetentionDays),
+            // [2026-12-13 log retention] Logs.RetentionDays is the one place for the age limit (0 = no age limit; the size cap still applies)
+            RetentionDays = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Logs is { Enabled: true, RetentionDays: > 0 } lg ? lg.RetentionDays
+                : sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Logs.Enabled ? 36500 : Math.Max(1, sl.RetentionDays),
             MaxTotalBytes = Math.Max(1, sl.MaxTotalMegabytes) * 1024L * 1024L,
             QueueCapacity = sl.QueueCapacity,
         });
@@ -557,6 +568,7 @@ try
         sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog.Gaps));
     builder.Services.AddHttpClient("mm-status");
     builder.Services.AddHostedService<ServerInfinite.Lobbies.Hosting.StructuredEventsService>();
+    builder.Services.AddHostedService<ServerInfinite.Common.LogCleanupService>();   // [2026-12-13 log retention] Logs.*
     // exvs2-lobbies 2026-11-16: public read-only GET /status (totals only, cached), Status.*
     builder.Services.AddSingleton(sp =>
     {
@@ -713,7 +725,12 @@ try
             : new ServerInfinite.Middlewares.ResponseSigner(Exvs2.Master.Protocol.FedKey.Create());
     });
     // exvs2-lobbies 2026-11-20 federation F2/F3 (docs/FEDERATION.md 13): signed peering + cross-server shared queues, off by default
-    builder.Services.AddHttpClient("federation").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
+    // [2026-12-13 room data flood] bounded connections per peer, a connect timeout and recycled idle sockets
+    builder.Services.AddHttpClient("federation").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false, UseProxy = false, MaxConnectionsPerServer = 8, ConnectTimeout = TimeSpan.FromSeconds(5),
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30), PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    });
     builder.Services.AddSingleton(sp =>
     {
         var c = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
@@ -914,6 +931,16 @@ try
     {
         options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms, " +
                                   "request host: {RequestHost}";
+        // [2026-12-13 room data flood] hot paths (peer federation calls, status / health polls) log at Debug unless they
+        // fail or are slow; everything else as before
+        options.GetLevel = (httpContext, elapsedMs, ex) =>
+        {
+            if (ex is not null || httpContext.Response.StatusCode >= 500) return Serilog.Events.LogEventLevel.Error;
+            var path = httpContext.Request.Path.Value ?? "";
+            var hot = path.StartsWith("/fed/v1/", StringComparison.Ordinal) || path == "/status" || path == "/health";
+            if (hot && elapsedMs < 2000 && httpContext.Response.StatusCode < 400) return Serilog.Events.LogEventLevel.Debug;
+            return Serilog.Events.LogEventLevel.Information;
+        };
         options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
         {
             diagnosticContext.Set("RequestHost", httpContext.Request.Host.Value);

@@ -338,6 +338,72 @@ public class PlayerListTests
     }
 
     [Fact]
+    public void Level_IsShownOnTheRowClampedAndLeftOutWhenUnknown()
+    {
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Eve", ClassId = 1, Level = 45 }, 1);
+        store.Upsert(new PresenceReport { PilotId = 1000002, Name = "Fay", ClassId = 1, Level = 70_000 }, 1);
+        store.Upsert(new PresenceReport { PilotId = 1000003, Name = "Gus", ClassId = 1 }, 1);   // an older Client: no level
+        var mm = New();
+        var list = store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow);
+        Assert.Equal(45u, list.Players.Single(p => p.Name == "Eve").Level);
+        Assert.Equal(0u, list.Players.Single(p => p.Name == "Fay").Level);
+        Assert.Equal(0u, list.Players.Single(p => p.Name == "Gus").Level);
+        var json = JsonSerializer.Serialize(list);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(json, "\"level\":"));   // only Eve's row carries one
+        Assert.Contains("\"level\":45", json);
+        AssertPrivate(json);
+
+        // omitted keeps the last value; an explicit 0 clears it
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Eve", ClassId = 1 }, 2);
+        Assert.Equal(45u, store.Build(mm.GetStatusCounts(2), mm.GetLiveCabinets(2), 2, 90, 200, "test", 5, DateTime.UtcNow).Players.Single(p => p.Name == "Eve").Level);
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Eve", ClassId = 1, Level = 0 }, 3);
+        Assert.Equal(0u, store.Build(mm.GetStatusCounts(3), mm.GetLiveCabinets(3), 3, 90, 200, "test", 5, DateTime.UtcNow).Players.Single(p => p.Name == "Eve").Level);
+    }
+
+    [Fact]
+    public void Flair_SearchingWithTheOtherBoardShowsThatBoardsGrade()
+    {
+        // the Client sends the better board (Ace 4) as the main class and the other one (Valiant 7) as the alternate
+        var store = new PlayerPresenceStore();
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Hal", ClassId = 3, Grade = 4, AltClassId = 2, AltGrade = 7 }, 1);
+        var mm = New();
+        mm.Entry(Entry(13, am: 1000001, attr2: 2), 0);   // searching in Valiant
+        var r = Assert.Single(store.Build(mm.GetStatusCounts(1), mm.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow).Players);
+        Assert.Equal((2u, 7u), (r.ClassId, r.Grade));
+
+        var idle = Assert.Single(store.Build(New().GetStatusCounts(1), New().GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow).Players);
+        Assert.Equal((3u, 4u), (idle.ClassId, idle.Grade));   // idle: the main board
+
+        // a class that is neither of the card's boards has no grade; no alternate (an older Client) keeps the old behavior
+        var mm3 = New();
+        mm3.Entry(Entry(13, am: 1000001, attr2: 4), 0);
+        var other = Assert.Single(store.Build(mm3.GetStatusCounts(1), mm3.GetLiveCabinets(1), 1, 90, 200, "test", 5, DateTime.UtcNow).Players);
+        Assert.Equal((4u, 0u), (other.ClassId, other.Grade));
+
+        // the main class moving without a new alternate drops the old alternate (it belonged to the old pair)
+        store.Upsert(new PresenceReport { PilotId = 1000001, Name = "Hal", ClassId = 4, Grade = 9 }, 2);
+        var mm4 = New();
+        mm4.Entry(Entry(13, am: 1000001, attr2: 2), 0);
+        var moved = Assert.Single(store.Build(mm4.GetStatusCounts(2), mm4.GetLiveCabinets(2), 2, 90, 200, "test", 5, DateTime.UtcNow).Players);
+        Assert.Equal((2u, 0u), (moved.ClassId, moved.Grade));
+        // an alternate is only kept with its class, and a row never carries the alternate's fields
+        var json = JsonSerializer.Serialize(store.Build(mm4.GetStatusCounts(2), mm4.GetLiveCabinets(2), 2, 90, 200, "test", 5, DateTime.UtcNow));
+        Assert.DoesNotContain("altClassId", json);
+        Assert.DoesNotContain("altGrade", json);
+    }
+
+    [Fact]
+    public void Flair_NewFieldsReadFromAReportBody()
+    {
+        var p = JsonSerializer.Deserialize<PresenceReport>("""{"pilotId":5,"classId":3,"grade":4,"level":88,"altClassId":2,"altGrade":6}""",
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Equal((88u, 2u, 6u), (p.Level!.Value, p.AltClassId!.Value, p.AltGrade!.Value));
+        var old = JsonSerializer.Deserialize<PresenceReport>("""{"pilotId":5,"classId":3}""", new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Null(old.Level); Assert.Null(old.AltClassId); Assert.Null(old.AltGrade);
+    }
+
+    [Fact]
     public void Flair_OldCardServerReportWithoutFieldsStillWorks()
     {
         var n = JsonSerializer.Deserialize<PresenceReport>("""{"pilotId":5,"name":"Old"}""",

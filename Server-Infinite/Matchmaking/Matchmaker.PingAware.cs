@@ -39,6 +39,16 @@ public sealed partial class Matchmaker
     /// 0 = do not reuse).</summary>
     public double PingAwarePeerTtlSeconds { get; set; } = 1800;
 
+    /// <summary>[2026-12-13 ping limit] Hard cap in ms on a MEASURED cab-to-cab ping (a reported pre-battle or live P2P sample) between two
+    /// players of a room (ConnectionFilter.PingHardCapMs; 0 = off). The game itself refuses to start a match when its pre-battle ping
+    /// check is over its limit (300 ms by default) and redoes the entry, so such a room can never start. Independent of
+    /// <see cref="PingAwarePairing"/>; never relaxes with wait; a pair with no measured sample is never held.</summary>
+    public double PingHardCapMs { get; set; } = 260;
+
+    /// <summary>[2026-12-13 ping limit] Times a legal room was held back by <see cref="PingHardCapMs"/> (diagnostics / tests).</summary>
+    public int PingHardCapDefers { get; private set; }
+    private readonly HashSet<(uint, uint)> _pingHardCapLogged = new();
+
     /// <summary>Times a legal room was held back for being over the ping cap (diagnostics / tests).</summary>
     public int PingAwareDefers { get; private set; }
 
@@ -126,6 +136,29 @@ public sealed partial class Matchmaker
                 if (PairLatency(units[i], units[j], now, cache) is double e && (worst is null || e > worst))
                     worst = e;
         return worst;
+    }
+
+    /// <summary>Call under <c>_gate</c>. [2026-12-13 ping limit] False when two players of this grouping have a measured ping over
+    /// <see cref="PingHardCapMs"/>. Only measured samples count (never the server-RTT estimate), and the cap does not move with wait.</summary>
+    private bool PingHardCapAllows(IReadOnlyList<Unit> units, double now)
+    {
+        if (PingHardCapMs <= 0 || units.Count < 2) return true;
+        for (var i = 0; i < units.Count; i++)
+            for (var j = i + 1; j < units.Count; j++)
+                foreach (var amA in HumanAms(units[i]))
+                    foreach (var amB in HumanAms(units[j]))
+                    {
+                        if (LookupPeerRtt(amA, amB, now) is not double r || r <= PingHardCapMs) continue;
+                        var key = (Math.Min(units[i].LeaderNode, units[j].LeaderNode), Math.Max(units[i].LeaderNode, units[j].LeaderNode));
+                        if (_pingHardCapLogged.Count > 4096) _pingHardCapLogged.Clear();
+                        if (_pingHardCapLogged.Add(key))
+                        {
+                            PingHardCapDefers++;
+                            Log?.Invoke($"ping-cap: held room [{string.Join(",", units.SelectMany(u => u.NodeIds))}] (measured {r:0} ms > {PingHardCapMs:0} ms cap)");
+                        }
+                        return false;
+                    }
+        return true;
     }
 
     /// <summary>The wait-relaxed cap for one search (null = no cap: feature off, or this search has reached the

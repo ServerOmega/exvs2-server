@@ -43,7 +43,7 @@
             </HeaderContent>
             <RowTemplate>
                 <MudTd DataLabel="#" Style="text-align:center">@context.Rank</MudTd>
-                <MudTd DataLabel="@localizer["leaderboard_player"]">@(context.Hidden || string.IsNullOrEmpty(context.Name) ? localizer["leaderboard_hidden_name"] : context.Name)</MudTd>
+                <MudTd DataLabel="@localizer["leaderboard_player"]">@(string.IsNullOrEmpty(context.Name) ? localizer["leaderboard_hidden_name"] : context.Name)</MudTd>
                 @if (IsClass)
                 {
                     <MudTd DataLabel="@localizer["leaderboard_class"]" Style="text-align:center">@GlobalLeaderboardDto.ClassName(context.ClassId)@(context.Grade > 0 ? $" {context.Grade}" : "")</MudTd>

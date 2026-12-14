@@ -96,7 +96,7 @@ public sealed class SecurityGuardMiddleware
         if (isTag && NetworkAccess.IsTagKeysPath(path))
         {
             // [2026-11-22 tag keys] registration: no secret needed; registrations (POST) have their own hourly bucket
-            if (HttpMethods.IsPost(context.Request.Method) && !(_exemptLoopback && NetworkAccess.IsLoopback(ip)) &&
+            if (HttpMethods.IsPost(context.Request.Method) && NetworkAccess.IsTagKeysRegisterPath(path) && !(_exemptLoopback && NetworkAccess.IsLoopback(ip)) &&
                 !_registerLimiter.TryAcquire(ip?.ToString() ?? "?", now))
             {
                 context.Response.Headers["Retry-After"] = "600";

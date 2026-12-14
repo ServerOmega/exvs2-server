@@ -61,6 +61,9 @@ public sealed class FedPeer
     public double RoomDataOffUntil;
     /// <summary>[2026-12-11 room issues] An older peer without /issues: don't send again until then.</summary>
     public double IssuesOffUntil;
+    /// <summary>[2026-12-13 room data flood] Outbound room data budget (token bucket) and counters.</summary>
+    public double RoomDataTokens = -1, RoomDataTokensAt;
+    public long RoomDataOut, RoomDataIn, RoomDataDropped, RoomDataFailed;
     public double? HopRttMs
     {
         get
@@ -1064,6 +1067,7 @@ public sealed class FederationNode
         await PartnersAsync(ct);
         await DropsAsync(ct);
         await RoomDataAsync(ct);
+        LogRoomDataRate();
         await IssuesAsync(ct);
     }
 
@@ -1147,6 +1151,7 @@ public sealed class FederationNode
                 var codes = new JsonArray(s.Codes.Take(6).Select(c => (JsonNode)JsonValue.Create(c)!).ToArray());
                 var o = new JsonObject { ["pk"] = s.Pk, ["codes"] = codes };
                 if (s.DeadKind is { } dk) o["dead"] = dk;
+                if (s.With is { } pw) o["with"] = pw;
                 seats.Add(o);
             }
             var body = new JsonObject { ["roomId"] = n.RoomId, ["seats"] = seats };
@@ -1166,14 +1171,14 @@ public sealed class FederationNode
         var seats = new List<SeatIssueWire>();
         foreach (var x in (o["seats"] as JsonArray ?? new JsonArray()).Take(8).OfType<JsonObject>())
         {
-            string? pk = null, dead = null;
-            try { pk = (string?)x["pk"]; dead = (string?)x["dead"]; } catch (Exception) { continue; }
+            string? pk = null, dead = null, with = null;
+            try { pk = (string?)x["pk"]; dead = (string?)x["dead"]; with = (string?)x["with"]; } catch (Exception) { continue; }
             var codes = new List<string>();
             foreach (var c in (x["codes"] as JsonArray ?? new JsonArray()).Take(6))
             {
                 try { if ((string?)c is { } cs) codes.Add(cs); } catch (Exception) { }
             }
-            if (pk is not null) seats.Add(new SeatIssueWire(pk, codes, dead));
+            if (pk is not null) seats.Add(new SeatIssueWire(pk, codes, dead, with));
         }
         return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerIssues(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, seats, _clock()) };
     }
@@ -1190,12 +1195,22 @@ public sealed class FederationNode
     /// <summary>[2026-12-06 room data] Shared post-match reports and live numbers to the other servers of each room.</summary>
     private async Task RoomDataAsync(CancellationToken ct)
     {
-        var notes = _mm.TakeRoomData(_clock());
+        var notes = CoalesceRoomData(_mm.TakeRoomData(_clock()));
         if (notes.Count == 0) return;
-        await Task.WhenAll(notes.Select(async n =>
+        var now = _clock();
+        var send = new List<(FedPeer P, RoomDataNotice N)>();
+        // reports first: they are sent once, live numbers come again every second
+        foreach (var n in notes.OrderByDescending(n => n.Reports.Count > 0))
         {
             var p = Peer(n.To);
-            if (p is null || !p.Enabled || p.RoomDataOffUntil > _clock()) return;
+            if (p is null || !p.Enabled || p.RoomDataOffUntil > now) continue;
+            if (!TakeRoomDataToken(p, now)) { Interlocked.Increment(ref p.RoomDataDropped); Interlocked.Increment(ref _rdDropped); continue; }
+            send.Add((p, n));
+        }
+        using var gate = new SemaphoreSlim(Math.Clamp(_cfg.RoomDataMaxConcurrent, 1, 32));
+        await Task.WhenAll(send.Select(async x =>
+        {
+            var (p, n) = x;
             var body = new JsonObject
             {
                 ["roomId"] = n.RoomId,
@@ -1203,14 +1218,74 @@ public sealed class FederationNode
                 ["reports"] = new JsonArray(n.Reports.Take(8).Select(r => (JsonNode)r.DeepClone()).ToArray()),
                 ["live"] = new JsonArray(n.Live.Take(16).Select(r => (JsonNode)r.DeepClone()).ToArray()),
             };
-            for (var i = 0; i < (n.Reports.Count > 0 ? 3 : 1); i++)
+            if (n.Forwarded) body["fwd"] = true;   // [2026-12-13] passed on by the host: the receiver must not pass it on again
+            try { await gate.WaitAsync(ct); } catch (OperationCanceledException) { return; }
+            try
             {
-                var (ok, reply, _) = await CallAsync(p, "/roomdata", body, _cfg.RequestTimeoutMs, ct);
-                if (ok) return;
-                if ((string?)reply?["error"] == "not found") { p.RoomDataOffUntil = _clock() + 600; return; }   // an older peer
-                try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+                for (var i = 0; i < (n.Reports.Count > 0 ? 2 : 1); i++)
+                {
+                    Interlocked.Increment(ref p.RoomDataOut); Interlocked.Increment(ref _rdOut);
+                    var (ok, reply, _) = await CallAsync(p, "/roomdata", body, Math.Min(_cfg.RequestTimeoutMs, 2500), ct);
+                    if (ok) return;
+                    if ((string?)reply?["error"] == "not found") { p.RoomDataOffUntil = _clock() + 600; return; }   // an older peer
+                    Interlocked.Increment(ref p.RoomDataFailed);
+                    try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
+                }
             }
+            finally { gate.Release(); }
         }));
+    }
+
+    /// <summary>[2026-12-13 room data flood] One message per peer, room and kind per round: the newest live entry per seat
+    /// and kind, every new report.</summary>
+    internal static List<RoomDataNotice> CoalesceRoomData(List<RoomDataNotice> notes)
+    {
+        if (notes.Count < 2) return notes;
+        var list = new List<RoomDataNotice>();
+        foreach (var g in notes.GroupBy(n => (n.To, n.RoomId, n.Forwarded)))
+        {
+            if (g.Count() == 1) { list.Add(g.First()); continue; }
+            var reports = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+            var live = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+            foreach (var n in g)
+            {
+                foreach (var r in n.Reports) reports[(string?)r["pk"] ?? ""] = r;
+                foreach (var l in n.Live) live[((string?)l["sk"] ?? "") + "|" + ((string?)l["kind"] ?? "")] = l;
+            }
+            var last = g.Last();
+            list.Add(new RoomDataNotice(last.To, last.RoomId, last.RoomPks, reports.Values.Take(8).ToList(), live.Values.Take(16).ToList(), last.Forwarded));
+        }
+        return list;
+    }
+
+    private bool TakeRoomDataToken(FedPeer p, double now)
+    {
+        lock (p)
+        {
+            var rate = Math.Max(1, _cfg.RoomDataPerSecondPerPeer);
+            if (p.RoomDataTokens < 0) p.RoomDataTokens = rate * 2;
+            else p.RoomDataTokens = Math.Min(rate * 2, p.RoomDataTokens + (now - p.RoomDataTokensAt) * rate);
+            p.RoomDataTokensAt = now;
+            if (p.RoomDataTokens < 1) return false;
+            p.RoomDataTokens -= 1;
+            return true;
+        }
+    }
+
+    private long _rdOut, _rdIn, _rdDropped;
+    private double _rdLoggedAt = double.NaN;
+    private long _rdLastOut, _rdLastIn, _rdLastDropped, _rdLastEchoes, _rdLastFwd;
+
+    /// <summary>[2026-12-13 room data flood] One summary line a minute instead of a log line per request.</summary>
+    private void LogRoomDataRate()
+    {
+        var now = _clock();
+        if (double.IsNaN(_rdLoggedAt)) { _rdLoggedAt = now; return; }
+        if (now - _rdLoggedAt < 60) return;
+        long o = Interlocked.Read(ref _rdOut), i = Interlocked.Read(ref _rdIn), d = Interlocked.Read(ref _rdDropped), e = _mm.RoomDataEchoes, f = _mm.RoomDataForwarded;
+        if (o != _rdLastOut || i != _rdLastIn || d != _rdLastDropped || e != _rdLastEchoes)
+            _log?.Invoke($"federation: room data in the last {now - _rdLoggedAt:0}s: out {o - _rdLastOut}, in {i - _rdLastIn}, dropped (rate cap) {d - _rdLastDropped}, echoes ignored {e - _rdLastEchoes}, passed on as host {f - _rdLastFwd}");
+        _rdLoggedAt = now; _rdLastOut = o; _rdLastIn = i; _rdLastDropped = d; _rdLastEchoes = e; _rdLastFwd = f;
     }
 
     private JsonObject OnRoomData(FedPeer p, JsonObject o)
@@ -1219,7 +1294,9 @@ public sealed class FederationNode
         var pks = (o["pks"] as JsonArray ?? new JsonArray()).Take(8).Select(x => { try { return (string?)x ?? ""; } catch (Exception) { return ""; } }).ToList();
         var reports = (o["reports"] as JsonArray ?? new JsonArray()).Take(8).OfType<JsonObject>().ToList();
         var live = (o["live"] as JsonArray ?? new JsonArray()).Take(16).OfType<JsonObject>().ToList();
-        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerRoomData(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, pks, reports, live, _clock()) };
+        bool fwd; try { fwd = o["fwd"] is JsonValue fv && fv.TryGetValue<bool>(out var fb) && fb; } catch (Exception) { fwd = false; }
+        Interlocked.Increment(ref p.RoomDataIn); Interlocked.Increment(ref _rdIn);
+        return new JsonObject { ["ok"] = roomId != 0 && _mm.ApplyPeerRoomData(p.ServerId, p.Descriptor?.WireBlock ?? 0, roomId, pks, reports, live, _clock(), fwd) };
     }
 
     internal static JsonObject PartnerRoomTo(PartnerRoom r) => new()
@@ -1477,6 +1554,7 @@ public sealed class FederationNode
                 ["hosting"] = MayHostWith(p.ServerId), ["version"] = p.Descriptor?.Version, ["error"] = p.LastError,
                 ["ticketsIn"] = p.TicketsIn, ["ticketsOut"] = p.TicketsOut, ["offers"] = p.Offers, ["offersAcked"] = p.OffersAcked,
                 ["authFailures"] = p.AuthFailures, ["remoteTickets"] = _mm.RemoteTicketCount(p.ServerId),
+                ["roomData"] = new JsonObject { ["out"] = p.RoomDataOut, ["in"] = p.RoomDataIn, ["dropped"] = p.RoomDataDropped, ["failed"] = p.RoomDataFailed },
             });
         return new JsonObject
         {
@@ -1494,6 +1572,12 @@ public sealed class FederationNode
                 ["peers"] = Peers.Count(p => p.Descriptor?.Caps.Contains(FedCaps2.InStore) == true),
             },
             ["matchLog"] = _watch?.StatusJson() ?? new JsonObject { ["enabled"] = false },   // [T0]
+            ["roomData"] = new JsonObject   // [2026-12-13 room data flood]
+            {
+                ["out"] = Interlocked.Read(ref _rdOut), ["in"] = Interlocked.Read(ref _rdIn), ["dropped"] = Interlocked.Read(ref _rdDropped),
+                ["echoesIgnored"] = _mm.RoomDataEchoes, ["passedOnAsHost"] = _mm.RoomDataForwarded,
+                ["perPeerPerSecond"] = Math.Max(1, _cfg.RoomDataPerSecondPerPeer),
+            },
         };
     }
 }

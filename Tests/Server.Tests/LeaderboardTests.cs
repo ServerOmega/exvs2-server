@@ -158,7 +158,7 @@ public sealed class LeaderboardTests : IDisposable
     }
 
     [Fact]
-    public void MinimumMatchesAndHiddenNames()
+    public void MinimumMatchesAndNamesAlwaysSent()
     {
         var a = NewCard("a", "ALPHA");
         var b = NewCard("b", "BRAVO");
@@ -171,14 +171,16 @@ public sealed class LeaderboardTests : IDisposable
         Assert.Single(Snapshot(id, min: 2));
 
         id.SetHidden(a.Id, true);
+        // [2026-12-13 show names] the card's leaderboard name switch no longer hides or blanks the name
         var hidden = Snapshot(id).Single(e => e.Key == id.KeyFor(a.Id));
-        Assert.True(hidden.Hidden);
-        Assert.Equal("", hidden.Name);
+        Assert.False(hidden.Hidden);
+        Assert.Equal("ALPHA", hidden.Name);
         id.SetHidden(a.Id, false);
         Assert.Equal("ALPHA", Snapshot(id).Single(e => e.Key == id.KeyFor(a.Id)).Name);
 
         var optIn = new LeaderboardIdentity(Salt, hideByDefault: true);
-        Assert.All(Snapshot(optIn), e => Assert.True(e.Hidden));
+        Assert.All(Snapshot(optIn), e => Assert.False(e.Hidden));
+        Assert.All(Snapshot(optIn), e => Assert.False(string.IsNullOrEmpty(e.Name)));
         optIn.SetHidden(b.Id, false);
         Assert.False(Snapshot(optIn).Single(e => e.Key == optIn.KeyFor(b.Id)).Hidden);
     }

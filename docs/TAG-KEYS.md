@@ -45,6 +45,11 @@ Related settings (all under `CardServerConfig.OnlineTag`):
   A card server whose `/tag` calls get 401 uses it to decide whether to register again (`unknown`, e.g. after a reset)
   or stop (`revoked`).
 
+- `GET /tag/keys/mine` → `{ "ok": true, "keys": [{ "id", "name", "createdUtc", "lastSeenUtc", "current", "inUse" }], "max": 20 }`
+  and `POST /tag/keys/revoke` with `{ "ids": ["<id>", …], "includeInUse": false }` →
+  `{ "ok": true, "revoked", "skippedInUse", "skippedCurrent", "notFound", "remaining" }`: **self-service cleanup**, see
+  "Players removing their own keys" below.
+
 Every 401 from `/tag` in `open` / `invite` mode carries `X-Tag-Key: missing | unknown | revoked`.
 
 ## A key only acts for its own players
@@ -171,3 +176,26 @@ gets a separate key from it.
 2. Set `"TagAccess": "open"` (or `"invite"`) under `OnlineTag` and restart. Keep `TagSecret` as it is so card servers
    with the pasted secret keep working.
 3. Optional, later: once every card server has its own key, remove the shared secret.
+
+## Players removing their own keys (2026-12-13, branch `feat/self-key-revoke`)
+
+Each address may hold `MaxKeysPerSource` live keys (default 20). A Client that starts with an empty data folder registers
+a fresh key every time, so test builds and reinstalls can fill the cap and then get `429 source-full`. The Client lists
+and removes its own keys itself:
+
+- **Who counts as "own":** a key registered from the caller's address (compared by the same salted hash the cap uses), or
+  from the address the caller's own valid `X-Tag-Secret` key was registered from. A caller with no key can still list and
+  remove, so a player stuck at `source-full` can clean up. Keys from any other address are invisible and "not found".
+- **Never listed or removable:** operator-trusted keys, keys with a server id (card servers), revoked keys.
+- **Reply fields:** key id, name (label), created, last seen, `current` (the key presented), `inUse` (seen in the last
+  10 minutes). Never a key secret, a hash or an address.
+- **Revoke:** up to 100 ids. The presented key itself is never removed (`skippedCurrent`). Keys seen in the last 10
+  minutes are skipped (`skippedInUse`) unless `includeInUse` is true. A removed key is forgotten like an operator
+  reset: its pilot claims are released and a Client still holding it gets `unknown` and registers a new one.
+- **Limits:** both endpoints use the normal per-address `/tag` limiter (`Security.TagRequestsPerMinute`). They do **not**
+  use `RegisterPerHour`; only `POST /tag/keys/register` does. Log line: `TAG-KEY self-revoke n=K from a.b.x.x`.
+- **Shared addresses (CGNAT, a household, a VPN):** everyone behind one address can see and remove each other's
+  Client keys, just as they already share the address's key cap. What limits the harm: in-use keys are skipped by default,
+  nothing but a Client key (no operator or card-server key) can be removed, a removed Client re-registers by itself, and
+  nobody sees an address or a secret.
+- Peered or federated servers are not involved: keys are local to each matchmaker.

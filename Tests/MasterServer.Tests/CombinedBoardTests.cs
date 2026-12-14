@@ -69,12 +69,13 @@ public class CombinedBoardTests
     }
 
     [Fact]
-    public void A_name_hidden_on_any_server_is_hidden_in_the_combined_board()
+    public void A_name_one_server_sent_is_shown_even_if_another_server_marked_it_hidden()
     {
         var p = Solo(F("la", R(1, "Secret", S(30, 10, 1, 1, 1500), S(30, 10, 1, 1, 1500))), F("tw", R(1, null, S(10, 5, 1, 1, 1500), S(40, 15, 1, 1, 1500), hidden: true)));
         var row = Assert.Single(p.Rows);
-        Assert.True(row.Hidden);
-        Assert.Null(row.Name);
+        // [2026-12-13 show names]
+        Assert.False(row.Hidden);
+        Assert.Equal("Secret", row.Name);
     }
 
     [Fact]
