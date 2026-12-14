@@ -113,6 +113,9 @@ scp -q -i "$KEY" -o BatchMode=yes "$HERE/apply-security-config.py" "root@$HOST:/
 { if [ -n "$SECRET_FILE" ]; then head -n1 "$SECRET_FILE" | tr -d '\r\n'; fi; } | \
   "${SSH[@]}" python3 /root/exvs2-apply-security-config.py /opt/exvs2-mm/Configurations/server.json
 scp -q -i "$KEY" -o BatchMode=yes "$HERE/exvs2-mm.service" "root@$HOST:/etc/systemd/system/exvs2-mm.service"
+# [2026-12-13 auto-update] install (never enable) the opt-in updater units; an operator turns it on with
+# CardServerConfig.AutoUpdate.Enabled=true + systemctl enable --now exvs2-mm-update.timer (docs/AUTO-UPDATE.md)
+scp -q -i "$KEY" -o BatchMode=yes "$HERE/exvs2-mm-update.service" "$HERE/exvs2-mm-update.timer" "root@$HOST:/etc/systemd/system/"
 "${SSH[@]}" bash -s <<'REMOTE'
 set -e
 cd /opt/exvs2-mm

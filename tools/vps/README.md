@@ -10,6 +10,8 @@ Current host: Vultr Los Angeles, `<VPS_IP>`, service `exvs2-mm`, install dir `/o
   edits never ship) and installs/updates it. `--bootstrap` does first-time host setup (apt upgrade,
   unattended-upgrades, user, ufw: OpenSSH + 28090/tcp + 3478-3479/udp, key-only SSH).
 - `exvs2-mm.service` - systemd unit (Restart=always, runs as `exvs2mm`, logs to journald).
+- `exvs2-mm-update.service` / `exvs2-mm-update.timer` - opt-in auto-update (2026-12-13). deploy.sh installs them but never enables them;
+  see `docs/AUTO-UPDATE.md`.
 - `server.vps.json` / `log.vps.json` - VPS config (`__PUBLIC_IP__` is replaced with `--host`). Existing VPS configs
   are kept unless `--force-config`.
 

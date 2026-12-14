@@ -30,6 +30,19 @@
     <Compile Include="..\MasterServer\Protocol\RegionCodes.cs" Link="MasterList\RegionCodes.cs" />
     <Compile Include="..\MasterServer\Protocol\FedIdentity.cs" Link="Federation\FedIdentity.cs" />
   </ItemGroup>
+  <!-- [2026-12-13 auto-update] server release public keys (ECDSA P-256, base64 SubjectPublicKeyInfo) built into the
+       program, from config/release/server-release-public-keys.txt or -p:ServerReleasePublicKeys=KEY1,KEY2. Public halves
+       only; the private key stays on the owner's PC (docs/AUTO-UPDATE.md). Empty = auto-update refuses to install. -->
+  <PropertyGroup>
+    <Exvs2ServerReleaseDir>$(MSBuildThisFileDirectory)..\config\release\</Exvs2ServerReleaseDir>
+    <ServerReleasePublicKeys Condition="'$(ServerReleasePublicKeys)' == '' and Exists('$(Exvs2ServerReleaseDir)server-release-public-keys.txt')">$([System.IO.File]::ReadAllText('$(Exvs2ServerReleaseDir)server-release-public-keys.txt').Replace('%0D','').Replace('%0A',';'))</ServerReleasePublicKeys>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Exvs2.ServerReleasePublicKeys</_Parameter1>
+      <_Parameter2>$(ServerReleasePublicKeys)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Server.Tests" />
     <InternalsVisibleTo Include="Matchmaking.Tests" />
