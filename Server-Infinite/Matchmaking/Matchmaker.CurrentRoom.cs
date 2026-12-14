@@ -392,7 +392,7 @@ public sealed partial class Matchmaker
                     var sr = SharedFor(roomId, now);
                     var e = new System.Text.Json.Nodes.JsonObject { ["sk"] = sk, ["kind"] = "ping", ["rttMs"] = ms };
                     if (mx is int m2) e["maxRttMs"] = m2;
-                    sr.Live[sk + "|p"] = (e, now); sr.LiveDirty = true; sr.At = now;
+                    sr.Live[sk + "|p"] = (e, now, true); NoteSeen(sr, sk + "|p", e, now); sr.LiveDirty = true; sr.At = now;
                 }
             }
             // Remember measured P2P samples for later ping-aware pairing (hashed keys, never raw ids).

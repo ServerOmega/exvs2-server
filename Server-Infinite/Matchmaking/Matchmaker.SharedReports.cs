@@ -4,7 +4,9 @@ using System.Text.Json.Nodes;
 namespace ServerInfinite.Matchmaking;
 
 /// <summary>[2026-12-06 room data] Room data to send to another server of a room (taken once by the federation loop).</summary>
-public sealed record RoomDataNotice(string To, uint RoomId, IReadOnlyList<string> RoomPks, IReadOnlyList<JsonObject> Reports, IReadOnlyList<JsonObject> Live);
+/// <para>[2026-12-13 room data flood] <paramref name="Forwarded"/>: the host passing on what another server sent (the
+/// receiver never passes it on again).</para>
+public sealed record RoomDataNotice(string To, uint RoomId, IReadOnlyList<string> RoomPks, IReadOnlyList<JsonObject> Reports, IReadOnlyList<JsonObject> Live, bool Forwarded = false);
 
 /// <summary>
 /// [2026-12-06 room data] Post-match and live numbers that one Client shares about its own players, so the other players'
@@ -33,7 +35,10 @@ public sealed partial class Matchmaker
         public readonly HashSet<string> Peers = new(StringComparer.Ordinal);
         public readonly Dictionary<string, JsonObject> Reports = new(StringComparer.Ordinal);
         /// <summary>Live numbers per serial key, and when (Stopwatch seconds).</summary>
-        public readonly Dictionary<string, (JsonObject Live, double At)> Live = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, (JsonObject Live, double At, bool Local)> Live = new(StringComparer.Ordinal);
+        /// <summary>[2026-12-13 room data flood] Values (entry key + JSON) seen lately, and when: an old value coming back
+        /// from another server is an echo, not news, and is neither stored nor passed on again.</summary>
+        public readonly Dictionary<string, double> Seen = new(StringComparer.Ordinal);
         public bool LiveDirty;
         public double LiveSentAt;
     }
@@ -227,6 +232,7 @@ public sealed partial class Matchmaker
             var sr = SharedFor(roomId, now);
             if (sr.Reports.TryGetValue(reporterPk, out var had) && JsonNode.DeepEquals(had, clean)) return true;
             sr.Reports[reporterPk] = clean;
+            NoteSeen(sr, "R|" + reporterPk, clean, now);
             sr.At = now;
             NoteRoomOutcome(roomId, "played", now);   // [2026-12-10 room outcome] a post-match report: a battle was played
             Log?.Invoke($"ROOM-REPORT room={roomId} reports={sr.Reports.Count}/{Math.Max(sr.Pks.Count, 1)}");
@@ -255,7 +261,8 @@ public sealed partial class Matchmaker
                 // [2026-12-09 relay indicator] a Client reports relay use only for the cabs it owns: seats homed on this server.
                 // A claim about another server's seat (that server's own Clients report it) or about no seat is ignored.
                 if (IsRelayEntry(c) && !own.Contains(sk)) continue;
-                sr.Live[LiveKey(c)] = (c, now);
+                sr.Live[LiveKey(c)] = (c, now, true);
+                NoteSeen(sr, LiveKey(c), c, now);
                 changed.Add(c);
             }
             if (changed.Count == 0) return;
@@ -343,12 +350,34 @@ public sealed partial class Matchmaker
 
     // ---------------------------------------------------------------- federation
 
+    /// <summary>[2026-12-13 room data flood] How long a seen value counts as an echo (s), and how many are kept per room.</summary>
+    public double RoomDataSeenTtl { get; set; } = 15;
+    public const int RoomDataSeenMax = 512;
+    /// <summary>[2026-12-13 room data flood] Diagnostics: room data passed on as the host, and echoes of old values dropped.</summary>
+    public long RoomDataForwarded, RoomDataEchoes;
+
+    private static void NoteSeen(SharedRoom sr, string key, JsonObject value, double now)
+    {
+        sr.Seen[key + "#" + value.ToJsonString()] = now;
+        if (sr.Seen.Count > RoomDataSeenMax)
+            foreach (var k in sr.Seen.OrderBy(kv => kv.Value).Take(sr.Seen.Count - RoomDataSeenMax / 2).Select(kv => kv.Key).ToList()) sr.Seen.Remove(k);
+    }
+
+    private bool SeenLately(SharedRoom sr, string key, JsonObject value, double now) =>
+        sr.Seen.TryGetValue(key + "#" + value.ToJsonString(), out var at) && now - at <= RoomDataSeenTtl;
+
+    /// <summary>Call under _gate: does this server host the room (the one that passes data between the other servers)?</summary>
+    private bool HostsRoom(uint roomId) =>
+        _curRooms.TryGetValue(roomId, out var cr) && (string.IsNullOrEmpty(cr.Host) || cr.Host == "self" || cr.Host == FedSelfId);
+
     /// <summary>Call under _gate: send new reports / live numbers to every other server of the room (not back to <paramref name="except"/>).</summary>
-    private void QueueRoomData(uint roomId, SharedRoom sr, IReadOnlyList<JsonObject> reports, IReadOnlyList<JsonObject> live, string? except)
+    private void QueueRoomData(uint roomId, SharedRoom sr, IReadOnlyList<JsonObject> reports, IReadOnlyList<JsonObject> live, string? except, bool forwarded = false)
     {
         if (!FedEnabled || string.IsNullOrEmpty(FedSelfId)) return;
         foreach (var to in sr.Peers.Where(h => h != except && h != FedSelfId))
-            _roomDataOut.Add(new RoomDataNotice(to, roomId, sr.Pks.ToList(), reports.Select(r => (JsonObject)r.DeepClone()).ToList(), live.Select(l => (JsonObject)l.DeepClone()).ToList()));
+            _roomDataOut.Add(new RoomDataNotice(to, roomId, sr.Pks.ToList(), reports.Select(r => (JsonObject)r.DeepClone()).ToList(), live.Select(l => (JsonObject)l.DeepClone()).ToList(), forwarded));
+        // a stuck peer loop can't grow the queue without bound: keep the newest
+        if (_roomDataOut.Count > 4096) _roomDataOut.RemoveRange(0, _roomDataOut.Count - 4096);
     }
 
     /// <summary>Room data to send to other servers (taken once). Live numbers go at most once a second per room.</summary>
@@ -361,7 +390,9 @@ public sealed partial class Matchmaker
                 var sr = kv.Value;
                 if (!sr.LiveDirty || now - sr.LiveSentAt < 1) continue;
                 sr.LiveDirty = false; sr.LiveSentAt = now;
-                var fresh = sr.Live.Values.Where(l => LiveFresh(l.Live, l.At, now)).Select(l => l.Live).ToList();
+                // [2026-12-13 room data flood] only the numbers this server's own Clients reported: what came from another
+                // server is that server's to send (sending it back every second kept the servers bouncing it)
+                var fresh = sr.Live.Values.Where(l => l.Local && LiveFresh(l.Live, l.At, now)).Select(l => l.Live).ToList();
                 if (fresh.Count > 0) QueueRoomData(kv.Key, sr, Array.Empty<JsonObject>(), fresh, null);
             }
             var list = _roomDataOut.ToList();
@@ -374,7 +405,9 @@ public sealed partial class Matchmaker
     /// A peer of the room sent room data. Accepted from the room's host, a home with a seat in it, the holder of a
     /// partner room, or a server already known as one of the room's servers. The host passes it on to the other homes.
     /// </summary>
-    public bool ApplyPeerRoomData(string from, int fromBlock, uint roomId, IReadOnlyList<string> roomPks, IReadOnlyList<JsonObject> reports, IReadOnlyList<JsonObject> live, double now)
+    /// <para>[2026-12-13 room data flood] Only the room's host passes data on, only data that wasn't already passed on
+    /// (<paramref name="forwarded"/>), and never a value seen lately (an echo from a server that bounced it back).</para>
+    public bool ApplyPeerRoomData(string from, int fromBlock, uint roomId, IReadOnlyList<string> roomPks, IReadOnlyList<JsonObject> reports, IReadOnlyList<JsonObject> live, double now, bool forwarded = false)
     {
         if (roomId == 0 || string.IsNullOrEmpty(from)) return false;
         lock (_gate)
@@ -396,7 +429,9 @@ public sealed partial class Matchmaker
                 var pk = S(c["pk"])!;
                 if (sr.Pks.Count > 0 && !sr.Pks.Contains(pk)) continue;
                 if (sr.Reports.TryGetValue(pk, out var old) && JsonNode.DeepEquals(old, c)) continue;
+                if (SeenLately(sr, "R|" + pk, c, now)) { RoomDataEchoes++; continue; }   // an older copy coming back
                 sr.Reports[pk] = c;
+                NoteSeen(sr, "R|" + pk, c, now);
                 newReports.Add(c);
             }
             var sks = RoomSerialKeys(roomId);
@@ -413,11 +448,20 @@ public sealed partial class Matchmaker
                 if (IsRelayEntry(c) && (sks.Count == 0 || own.Contains(sk) || !PeerMayReportSeat(roomId, from, sk))) continue;
                 var key = LiveKey(c);
                 var same = sr.Live.TryGetValue(key, out var was) && JsonNode.DeepEquals(was.Live, c);
-                sr.Live[key] = (c, now);
-                if (!same) newLive.Add(c);   // unchanged numbers are not passed on again (no loops between three servers)
+                if (same) { sr.Live[key] = (c, now, was.Local); continue; }   // unchanged: just fresher
+                // [2026-12-13 room data flood] a value seen lately that differs from the current one is an older copy bounced
+                // back by another server: keep the newer one and don't pass the old one on (that ping-pong froze a server)
+                if (SeenLately(sr, key, c, now)) { RoomDataEchoes++; continue; }
+                sr.Live[key] = (c, now, false);
+                NoteSeen(sr, key, c, now);
+                newLive.Add(c);
             }
             sr.At = now;
-            if (newReports.Count > 0 || newLive.Count > 0) QueueRoomData(roomId, sr, newReports, newLive, from);
+            if ((newReports.Count > 0 || newLive.Count > 0) && !forwarded && HostsRoom(roomId))
+            {
+                RoomDataForwarded++;
+                QueueRoomData(roomId, sr, newReports, newLive, from, forwarded: true);
+            }
             return true;
         }
     }
