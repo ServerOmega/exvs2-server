@@ -102,7 +102,9 @@ The private key never leaves your PC, and nothing here uploads by itself.
    "prerelease" channel servers take. Servers pick it up within CheckIntervalMinutes.
 
 Release assets must be named exactly exvs2-server-linux-x64.tar.gz (and/or exvs2-server-linux-arm64.tar.gz),
-SHA256SUMS and SHA256SUMS.sig. Tags may be v0.7.1, server-v0.7.1 or 0.7.1.
+SHA256SUMS and SHA256SUMS.sig. A release may also carry exvs2-server-win-x64.zip and exvs2-server-win-arm64.zip for manual
+installs on Windows: they go into the same SHA256SUMS (one signature covers every asset) and the Linux updater ignores them.
+make-server-release.ps1 builds all four by default (-Rid picks some), and sign-server-release.ps1 takes them all in one go. Tags may be v0.7.1, server-v0.7.1 or 0.7.1.
 
 ## Signing key
 
