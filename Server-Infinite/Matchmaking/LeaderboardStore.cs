@@ -188,6 +188,13 @@ public sealed class LeaderboardStore
     private readonly string? _path;
     private readonly Dictionary<(uint Server, string Key), StoredRow> _rows = new();
     private readonly Dictionary<uint, ServerState> _servers = new();
+    // [2026-12-14 unhide] wire pilot id -> the last real name (and favorite suit) this matchmaker saw for that pilot, from
+    // presence reports, friend names and snapshots that carried a name. Older Clients blank the name (and the favorite suit)
+    // of a card that turned off "Show player level" before sending their snapshot, so such a row arrives with no name;
+    // the board fills it in from here. Never served as ids: only the name and suit go on a row.
+    private readonly Dictionary<uint, string> _knownNames = new();
+    private readonly Dictionary<uint, uint> _knownSuits = new();
+    private bool _knownDirty;
 
     public LeaderboardStore(string? path = null)
     {
@@ -282,21 +289,40 @@ public sealed class LeaderboardStore
                     result.Rejected++;
                     continue;
                 }
+                _rows.TryGetValue(rk, out var prev);
+                var pilot = e.PilotId is uint pid && pid / (uint)ServerInfinite.Matchmaking.PilotId.Block == s.ServerId && pid % (uint)ServerInfinite.Matchmaking.PilotId.Block != 0 ? pid : 0;
+                if (pilot == 0 && prev is { PilotId: not 0 }) pilot = prev.PilotId;   // [2026-12-14 unhide] keep the link when a snapshot leaves it out
+                // [2026-12-13 show names] the name is kept even when the sender marked the row hidden (older Clients and
+                // card servers did): leaderboards show every pilot's real name. Hidden only when there is no name.
+                // [2026-12-14 unhide] an older Client sends no name for a card that turned off "Show player level": keep the
+                // name this row already had, else the name this matchmaker last saw for that pilot.
+                var name = TagInviteStore.CleanName(e.Name);
+                if (name.Length > 0) { if (pilot != 0 && (!_knownNames.TryGetValue(pilot, out var kn) || kn != name)) { _knownNames[pilot] = name; _knownDirty = true; } }
+                else if (prev is not null && !string.IsNullOrEmpty(prev.Name)) name = prev.Name;
+                else if (pilot != 0 && _knownNames.TryGetValue(pilot, out var known)) name = known;
                 var row = new StoredRow
                 {
                     ServerId = s.ServerId,
                     Key = key,
-                    PilotId = e.PilotId is uint pid && pid / (uint)ServerInfinite.Matchmaking.PilotId.Block == s.ServerId && pid % (uint)ServerInfinite.Matchmaking.PilotId.Block != 0 ? pid : 0,
-                    // [2026-12-13 show names] the name is kept even when the sender marked the row hidden (older Clients and
-                    // card servers did): leaderboards show every pilot's real name. Hidden only when there is no name.
-                    Name = TagInviteStore.CleanName(e.Name),
-                    Hidden = string.IsNullOrEmpty(TagInviteStore.CleanName(e.Name)),
+                    PilotId = pilot,
+                    Name = name,
+                    Hidden = string.IsNullOrEmpty(name),
                     ClassSolo = Clean(e.ClassSolo, true),
                     ClassTeam = Clean(e.ClassTeam, true),
                     Mix = Clean(e.Mix, false),
                     Usage = CleanUsage(e.Usage),
                     UpdatedUtc = now,
                 };
+                // [2026-12-14 unhide] an older Client also leaves out the favorite suit of such a card: keep the suit the row had,
+                // else the favorite suit this matchmaker last saw for that pilot
+                foreach (var (st, was) in new[] { (row.ClassSolo, prev?.ClassSolo), (row.ClassTeam, prev?.ClassTeam), (row.Mix, prev?.Mix) })
+                {
+                    if (st is null || st.TopSuitId != 0) continue;
+                    if (was is { TopSuitId: not 0 }) st.TopSuitId = was.TopSuitId;
+                    else if (pilot != 0 && _knownSuits.TryGetValue(pilot, out var ks)) st.TopSuitId = ks;
+                }
+                foreach (var st in new[] { row.ClassSolo, row.ClassTeam, row.Mix })
+                    if (pilot != 0 && st is { TopSuitId: not 0 } && (!_knownSuits.TryGetValue(pilot, out var os) || os != st.TopSuitId)) { _knownSuits[pilot] = st.TopSuitId; _knownDirty = true; }
                 _rows[rk] = row;
                 if (isNew) existingForServer++;
                 result.Accepted++;
@@ -364,8 +390,8 @@ public sealed class LeaderboardStore
                 page.Rows.Add(new LeaderboardRow
                 {
                     Rank = rank,
-                    Name = string.IsNullOrEmpty(row.Name) ? null : row.Name,
-                    Hidden = string.IsNullOrEmpty(row.Name),
+                    Name = ShownName(row) is { Length: > 0 } sn ? sn : null,
+                    Hidden = ShownName(row).Length == 0,
                     ClassId = st.ClassId,
                     Grade = st.Grade,
                     Rate = MathF.Round(st.Rate, 1),
@@ -373,7 +399,7 @@ public sealed class LeaderboardStore
                     Losses = st.Losses,
                     Matches = st.Matches,
                     WinRate = st.Matches == 0 ? 0 : Math.Round(100.0 * st.Wins / st.Matches, 1),
-                    TopSuitId = st.TopSuitId,
+                    TopSuitId = ShownSuit(row, st.TopSuitId),
                 });
             }
             page.ShowProvisional = ShowProvisional;
@@ -404,8 +430,8 @@ public sealed class LeaderboardStore
                     page.Provisional.Add(new LeaderboardRow
                     {
                         Rank = pr,
-                        Name = string.IsNullOrEmpty(row.Name) ? null : row.Name,
-                        Hidden = string.IsNullOrEmpty(row.Name),
+                        Name = ShownName(row) is { Length: > 0 } spn ? spn : null,
+                        Hidden = ShownName(row).Length == 0,
                         ClassId = st.ClassId,
                         Grade = st.Grade,
                         Rate = MathF.Round(st.Rate, 1),
@@ -413,7 +439,7 @@ public sealed class LeaderboardStore
                         Losses = st.Losses,
                         Matches = st.Matches,
                         WinRate = st.Matches == 0 ? 0 : Math.Round(100.0 * st.Wins / st.Matches, 1),
-                        TopSuitId = st.TopSuitId,
+                        TopSuitId = ShownSuit(row, st.TopSuitId),
                     });
                 }
             }
@@ -512,7 +538,7 @@ public sealed class LeaderboardStore
             {
                 var pid = BoardPid.Of(r.Key);
                 // [2026-12-13 show names] a stored name counts even if the row was marked hidden
-                var name = string.IsNullOrEmpty(r.Name) ? null : r.Name;
+                var name = ShownName(r) is { Length: > 0 } shn ? shn : null;
                 if (!identity.TryGetValue(pid, out var id)) identity[pid] = (name, name is null);
                 else { var n2 = id.Name ?? name; identity[pid] = (n2, n2 is null); }
             }
@@ -700,6 +726,34 @@ public sealed class LeaderboardStore
     private static LeaderboardSubmitResult Fail(int status, string error) =>
         new() { Ok = false, Status = status, Error = error };
 
+    /// <summary>[2026-12-14 unhide] The row's own name, else the last name seen for its pilot.</summary>
+    private string ShownName(StoredRow r) =>
+        !string.IsNullOrEmpty(r.Name) ? r.Name
+        : r.PilotId != 0 && _knownNames.TryGetValue(r.PilotId, out var n) ? n : "";
+
+    /// <summary>[2026-12-14 unhide] The board's suit, else the pilot's last reported favorite suit when the sender left it out.</summary>
+    private uint ShownSuit(StoredRow r, uint suit) =>
+        suit != 0 ? suit : r.PilotId != 0 && _knownSuits.TryGetValue(r.PilotId, out var f) ? f : 0;
+
+    /// <summary>
+    /// [2026-12-14 unhide] Remembers a pilot's real name (and favorite suit) as seen elsewhere on this matchmaker, such as a
+    /// presence report or the friends list. Older Clients send the name in presence even for a card hidden on the boards.
+    /// </summary>
+    public void RememberPilot(uint pilot, string? name, uint favSuit = 0)
+    {
+        if (pilot == 0) return;
+        var clean = TagInviteStore.CleanName(name);
+        lock (_gate)
+        {
+            var changed = false;
+            if (clean.Length > 0 && (!_knownNames.TryGetValue(pilot, out var old) || old != clean)) { _knownNames[pilot] = clean; changed = true; }
+            if (favSuit is > 0 and <= 100_000_000 && (!_knownSuits.TryGetValue(pilot, out var of) || of != favSuit)) { _knownSuits[pilot] = favSuit; changed = true; }
+            if (!changed) return;
+            _knownDirty = true;
+            Persist();
+        }
+    }
+
     // ---------------- persistence ----------------
 
     private sealed class StoredRow
@@ -736,6 +790,9 @@ public sealed class LeaderboardStore
         public int Version { get; set; } = 1;
         public List<StoredRow> Rows { get; set; } = new();
         public List<ServerState> Servers { get; set; } = new();
+        /// <summary>[2026-12-14 unhide] pilot id -> last known name / favorite suit (absent in older files).</summary>
+        public Dictionary<uint, string>? KnownNames { get; set; }
+        public Dictionary<uint, uint>? KnownSuits { get; set; }
     }
 
     private void Load()
@@ -747,6 +804,12 @@ public sealed class LeaderboardStore
             if (snap == null) return;
             foreach (var r in snap.Rows.Where(r => r.ServerId != 0 && KeyFormat.IsMatch(r.Key ?? "")))
                 _rows[(r.ServerId, r.Key)] = r;
+            foreach (var kv in snap.KnownNames ?? new())
+                if (kv.Key != 0 && !string.IsNullOrEmpty(kv.Value)) _knownNames[kv.Key] = kv.Value;
+            foreach (var kv in snap.KnownSuits ?? new())
+                if (kv.Key != 0 && kv.Value != 0) _knownSuits[kv.Key] = kv.Value;
+            foreach (var r in _rows.Values)   // names stored on rows are known names too
+                if (r.PilotId != 0 && !string.IsNullOrEmpty(r.Name)) _knownNames.TryAdd(r.PilotId, r.Name);
             foreach (var s in snap.Servers.Where(s => s.ServerId != 0))
                 _servers[s.ServerId] = s;
             ReindexPilots();
@@ -762,7 +825,8 @@ public sealed class LeaderboardStore
         if (_path == null) return;
         try
         {
-            var snap = new Snapshot { Rows = _rows.Values.ToList(), Servers = _servers.Values.ToList() };
+            var snap = new Snapshot { Rows = _rows.Values.ToList(), Servers = _servers.Values.ToList(), KnownNames = new(_knownNames), KnownSuits = new(_knownSuits) };
+            _knownDirty = false;
             var dir = Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var tmp = _path + ".tmp";

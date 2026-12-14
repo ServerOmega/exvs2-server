@@ -564,6 +564,12 @@ public sealed class FriendStore
         lock (_gate) return _names.TryGetValue(pilot, out var n) ? n : "";
     }
 
+    /// <summary>[2026-12-14 unhide] Every pilot name this list knows (a copy).</summary>
+    public Dictionary<uint, string> AllNames()
+    {
+        lock (_gate) return new Dictionary<uint, string>(_names);
+    }
+
     /// <summary>A sharing pilot's profile key, cleaned; null if not sharing, unknown, or the hook throws.</summary>
     private string? LookupProfileKey(uint pilot, double now)
     {
