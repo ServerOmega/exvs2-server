@@ -28,7 +28,7 @@ install -m 0644 $D/exvs2-syslog-rotate /etc/logrotate.d/exvs2-syslog
 logrotate -d /etc/logrotate.conf >/dev/null 2>$BK/logrotate-check.txt || { echo "logrotate config check failed, see $BK/logrotate-check.txt"; exit 2; }
 rsyslogd -N1 2>&1 | tail -1
 systemctl restart systemd-journald; systemctl restart rsyslog
-journalctl --vacuum-size=1G --vacuum-time=14d 2>&1 | tail -1
+journalctl --vacuum-size=1G --vacuum-time=14d 2>&1 | grep -i freed | tail -3
 logrotate -f /etc/logrotate.d/exvs2-syslog
 [ $PURGE = 1 ] && rm -f /var/log/syslog.[0-9]* && echo "old rotated syslog files deleted"
 echo "disk after: $(df -h / | tail -1)"; echo "journal after: $(journalctl --disk-usage)"; echo "backup: $BK"

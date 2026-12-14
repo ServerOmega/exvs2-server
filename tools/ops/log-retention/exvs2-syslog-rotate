@@ -2,6 +2,7 @@
 # (it replaces the weekly rule for these files in /etc/logrotate.d/rsyslog, see apply.sh).
 /var/log/syslog
 {
+	su root syslog
 	rotate 3
 	daily
 	maxsize 200M
