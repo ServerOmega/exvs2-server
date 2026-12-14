@@ -18,6 +18,13 @@ if (args.Length > 0 && args[0] == "friends-import")
     Environment.Exit(ServerInfinite.Operator.SharedFriendsImport.Run(args[1..], Console.Out));
 }
 
+// [2026-12-13 auto-update] "Server-Infinite auto-update run|status|verify": the opt-in updater, run by the
+// exvs2-mm-update.timer systemd unit as its own short job, never inside the running server (docs/AUTO-UPDATE.md).
+if (args.Length > 0 && args[0] == "auto-update")
+{
+    Environment.Exit(await ServerInfinite.AutoUpdate.AutoUpdateCli.RunAsync(args[1..]));
+}
+
 // [2026-11-22 tag keys] `Server-Infinite tag-keys …` manages card server keys / invite codes and exits (docs/TAG-KEYS.md).
 if (args.Length > 0 && args[0] == "tag-keys")
 {
@@ -807,6 +814,25 @@ try
     builder.Services.AddHostedService(sp => new ServerInfinite.Federation.FederationService(
         sp.GetRequiredService<ServerInfinite.Federation.FederationNode>(), sp.GetRequiredService<IOptions<CardServerConfig>>(),
         builder.Environment.ContentRootPath, sp.GetRequiredService<ILogger<ServerInfinite.Federation.FederationService>>()));
+    // [2026-12-13 master-list peers] opt-in: peer (and optionally share friends) with the servers on trusted master lists
+    builder.Services.AddHttpClient("master-list-peers").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
+    builder.Services.AddSingleton<ServerInfinite.Federation.MasterListPeerSync?>(sp =>
+    {
+        var c = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var ml = c.Federation.MasterListPeers;
+        if (!c.Federation.Enabled || !ml.Enabled) return null;
+        var mlog = sp.GetRequiredService<ILoggerFactory>().CreateLogger("Federation");
+        var urls = ml.Urls.Count > 0 ? ml.Urls : ServerInfinite.MasterList.MasterPublisher.Targets(c.MasterServer).Select(t => t.Url).ToList();
+        var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("master-list-peers");
+        http.Timeout = TimeSpan.FromSeconds(Math.Clamp(ml.TimeoutSeconds, 2, 60));
+        http.MaxResponseContentBufferSize = ServerInfinite.Federation.MasterListPeerSync.MaxBytes;
+        var sync = new ServerInfinite.Federation.MasterListPeerSync(sp.GetRequiredService<ServerInfinite.Federation.FederationNode>(), ml, urls,
+            (u, ct) => http.GetStringAsync(u, ct), m => mlog.LogInformation("{Message}", m), c.MasterServer.PublicEndpoint);
+        mlog.LogInformation("Federation: MasterListPeers on, {Count} trusted master list(s), ShareFriends={Share}", sync.Urls.Count, ml.ShareFriends);
+        return sync;
+    });
+    builder.Services.AddHostedService(sp => new ServerInfinite.Federation.MasterListPeerService(
+        sp.GetService<ServerInfinite.Federation.MasterListPeerSync>(), sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Federation.MasterListPeers.PollSeconds));
     builder.Services.AddHttpContextAccessor();
     
     var app = builder.Build();

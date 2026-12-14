@@ -237,4 +237,16 @@ public sealed class CrossMatchLinksApiTests : IDisposable
         Assert.DoesNotContain("srv1-", text);
         Assert.DoesNotContain("fedLinks", text);
     }
+
+    [Fact]
+    public async Task Federation_ids_are_listed_only_when_the_operator_opts_in()
+    {
+        using var f2 = _f.WithWebHostBuilder(b => b.UseSetting("Master:ListFederationIds", "true"));
+        var c = f2.CreateClient();
+        var la = new Srv(f2.Services.GetRequiredService<KeyStore>().Add("LA"), FedKey.Create(), "LA", 28090);
+        await Beat(c, la, null);
+        var text = await c.GetStringAsync(MasterSigning.ListPath);
+        Assert.Contains("\"fedId\":\"" + la.Fed.ServerId + "\"", text);
+        Assert.DoesNotContain("fedLinks", text);   // which peers it links with stays private
+    }
 }

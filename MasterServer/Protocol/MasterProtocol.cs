@@ -188,6 +188,9 @@ public sealed class ServerListEntry
     [JsonPropertyName("crossMatch"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public CrossMatchInfo? CrossMatch { get; set; }
     /// <summary>[2026-11-23 fed-release] Null = registered on this master; else the peer master's host it came from.</summary>
     [JsonPropertyName("relayedBy"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? RelayedBy { get; set; }
+    /// <summary>[2026-12-13 master-list peers] The federation id ("srv1-...", the hash of its key) from the server's own
+    /// self-signed descriptor in its heartbeat; null = none. Matchmakers that auto-peer from this list pin the key by it.</summary>
+    [JsonPropertyName("fedId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? FedId { get; set; }
 }
 
 /// <summary>[2026-12-08 cross-match links] Public link info of one listed server. <c>group</c> is the same for every server in one

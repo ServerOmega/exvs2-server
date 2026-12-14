@@ -69,7 +69,20 @@ public sealed class FederationConfigurations
     /// (the cabinet finds itself in the room by node id). Ids only ever grow, so switching it on is safe; ids stay
     /// below 2^31. False = the old 1000.. sequence (cross rooms then skip pairs whose ids collide).</summary>
     public bool NodeIdRanges { get; set; } = true;
+    /// <summary>[2026-12-13 auto-pause] On (default): a peer whose signed descriptor shows a different server version than this
+    /// server's ("0.7.0+3271299": release line + git commit) is paused. No tickets, offers or rooms go to it or are taken from it
+    /// until its descriptor shows the same version again (it is checked every <see cref="PausedPollSeconds"/> s, and at once when it
+    /// calls us), then peering resumes by itself. See <see cref="ServerInfinite.Federation.FedVersionGate"/>. Off = never pause on version.</summary>
+    public bool RequireMatchingVersion { get; set; } = true;
+    /// <summary>[2026-12-13 auto-pause] With <see cref="RequireMatchingVersion"/>: also require the same git commit when both servers
+    /// know theirs (default). Off = the release line alone ("0.7.0") decides. A commit unknown on either side is never compared.</summary>
+    public bool RequireSameBuild { get; set; } = true;
+    /// <summary>[2026-12-13 auto-pause] How often a paused peer's (public, unsigned) descriptor is read again to see whether it was updated.</summary>
+    public double PausedPollSeconds { get; set; } = 15;
     public List<FederationPeer> Peers { get; set; } = new();
+    /// <summary>[2026-12-13 master-list peers] Opt-in: peer automatically with the servers listed on trusted master lists
+    /// (and, with <see cref="MasterListPeersConfigurations.ShareFriends"/>, share friends with them). Off by default.</summary>
+    public MasterListPeersConfigurations MasterListPeers { get; set; } = new();
     /// <summary>[2026-11-23 federation trust T0] Local signed match log + watch-only result check (needs Enabled).</summary>
     public FedMatchLogConfigurations MatchLog { get; set; } = new();
 }
@@ -108,4 +121,44 @@ public sealed class FederationPeer
     public string Url { get; set; } = "";
     public string Name { get; set; } = "";
     public bool Enabled { get; set; } = true;
+}
+
+/// <summary>
+/// [2026-12-13 master-list peers] (docs/FEDERATION.md "Auto peering from a master list") Off by default. On: every
+/// PollSeconds this server reads the public list of each trusted master (<see cref="Urls"/>; empty = the masters in
+/// MasterServer.Url / Urls) and adds every listed server that publishes a federation id as a peer, live, without a restart.
+/// A listed server's federation id is the hash of its key, so its self-signed descriptor (from the master, then from the
+/// server itself) must verify against exactly that id before it is used. Peers that leave the list are dropped again after
+/// <see cref="DropAfterMissedPolls"/> good polls; a failed poll never drops anyone. Static Federation.Peers are never
+/// added, changed or removed by this. Both servers must turn this on (mutual), as with static peers.
+/// </summary>
+public sealed class MasterListPeersConfigurations
+{
+    public bool Enabled { get; set; }
+    /// <summary>Also authorize master-list peers for shared friends (docs/SHARED-FRIENDS.md): an authority accepts friends
+    /// calls signed with a listed peer's federation key instead of a separately issued gateway key, and a gateway signs its
+    /// calls to the authority that way when Friends.Shared.AuthorityKey is empty. Needs <see cref="Enabled"/>.</summary>
+    public bool ShareFriends { get; set; }
+    /// <summary>Trusted master base URLs (https). Empty = the masters this server publishes to (MasterServer.Url / Urls).</summary>
+    public List<string> Urls { get; set; } = new();
+    public int PollSeconds { get; set; } = 60;
+    /// <summary>Allow http:// master URLs (tests / private LAN only).</summary>
+    public bool AllowHttp { get; set; }
+    /// <summary>Only rows the master itself verified (it reached the server's /status).</summary>
+    public bool RequireVerified { get; set; } = true;
+    /// <summary>The peer's signed descriptor endpoint must be on the same host as its master-list endpoint.</summary>
+    public bool RequireSameHost { get; set; } = true;
+    /// <summary>Also use rows a master relayed from another master's list (off: only servers registered on the master itself).</summary>
+    public bool IncludeRelayed { get; set; }
+    /// <summary>Never auto-peer with these (federation ids "srv1-..." or master-list ids).</summary>
+    public List<string> ExcludeServerIds { get; set; } = new();
+    /// <summary>Most auto peers at once.</summary>
+    public int MaxPeers { get; set; } = 64;
+    /// <summary>A peer missing from this many good polls in a row is dropped (1 = at once).</summary>
+    public int DropAfterMissedPolls { get; set; } = 2;
+    /// <summary>[2026-12-13 fed sim] ...and only once it has been missing at least this many seconds. A server that restarts leaves the
+    /// list on purpose (it deregisters when it stops) and is back after its first heartbeat; a restart or two in a row must not cost
+    /// anyone its peer, its shared-friends trust or its queued tickets. 0 = the poll count alone decides.</summary>
+    public int DropGraceSeconds { get; set; } = 90;
+    public int TimeoutSeconds { get; set; } = 10;
 }

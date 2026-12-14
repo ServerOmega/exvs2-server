@@ -107,6 +107,9 @@ public class CardServerConfig
     /// <summary>[exvs2-lobbies 2026-11-19] Operator game folders editor (docs/WEBUI-LAUNCHER-PARITY.md).</summary>
     public GameFoldersConfigurations GameFolders { get; set; } = new();
 
+    // [2026-12-13] opt-in self-update for Linux matchmakers, read by the separate updater only (docs/AUTO-UPDATE.md)
+    public AutoUpdateConfigurations AutoUpdate { get; set; } = new();
+
     public override string ToString()
     {
         var options = new JsonSerializerOptions

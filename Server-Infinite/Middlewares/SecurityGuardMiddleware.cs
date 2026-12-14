@@ -115,7 +115,25 @@ public sealed class SecurityGuardMiddleware
         if (isTag)
         {
             var presented = context.Request.Headers[NetworkAccess.TagSecretHeader].ToString();
-            if (_keys is not null && _tagAccess != ServerInfinite.Matchmaking.TagAccessMode.LegacyOnly &&
+            if (presented.Length == 0 && context.Request.Headers.ContainsKey(Exvs2.Master.Protocol.FedSigning.HeaderServer) &&
+                _options.Value.Friends.Shared.Mode == "authority" && ServerInfinite.Common.Friends.SharedFriends.MasterListTrust(_options.Value) &&
+                path.StartsWith("/tag/friends", StringComparison.Ordinal))
+            {
+                // [2026-12-13 master-list peers] a shared-friends gateway signed with its federation key (no issued key)
+                var gw = await VerifyFedGateway(context);
+                if (gw is null)
+                {
+                    Refuse(context, StatusCodes.Status401Unauthorized, ip, "/tag/friends with a federation signature that is not a master-list peer's", now);
+                    return;
+                }
+                context.Items[ServerInfinite.Matchmaking.TagCaller.ItemKey] = new ServerInfinite.Matchmaking.TagCaller(new ServerInfinite.Matchmaking.TagKeyRecord
+                {
+                    Id = ServerInfinite.Common.Friends.SharedFriends.FedGatewayKeyPrefix + gw, ServerId = 0, Trusted = false, Label = "master-list gateway",
+                });
+                if (context.Request.Headers.ContainsKey(ServerInfinite.Matchmaking.PilotProof.Header))
+                    await HashBodyForProof(context);
+            }
+            else if (_keys is not null && _tagAccess != ServerInfinite.Matchmaking.TagAccessMode.LegacyOnly &&
                 ServerInfinite.Matchmaking.TagKeyStore.LooksLikeKey(presented))
             {
                 var rec = _keys.Validate(presented);
@@ -162,6 +180,30 @@ public sealed class SecurityGuardMiddleware
         }
 
         await _next(context);
+    }
+
+    /// <summary>[2026-12-13 master-list peers] The federation id of the master-list peer that signed this call, else null.</summary>
+    private static async Task<string?> VerifyFedGateway(HttpContext context)
+    {
+        var node = context.RequestServices.GetService<ServerInfinite.Federation.FederationNode>();
+        if (node is null) return null;
+        var req = context.Request;
+        var max = Exvs2.Master.Protocol.FedSigning.MaxBodyBytes;
+        if (req.ContentLength is { } cl && cl > max) return null;
+        req.EnableBuffering(max);
+        using var ms = new MemoryStream();
+        var buf = new byte[16 * 1024];
+        int n;
+        while ((n = await req.Body.ReadAsync(buf, context.RequestAborted)) > 0)
+        {
+            if (ms.Length + n > max) { req.Body.Position = 0; return null; }
+            ms.Write(buf, 0, n);
+        }
+        req.Body.Position = 0;
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var h in req.Headers) headers[h.Key] = h.Value.ToString();
+        var who = node.VerifyFriendsGateway(req.Method, req.Path.ToUriComponent() + req.QueryString.ToUriComponent(), headers, ms.ToArray(), out _);
+        return who;
     }
 
     internal static async Task HashBodyForProof(HttpContext context)

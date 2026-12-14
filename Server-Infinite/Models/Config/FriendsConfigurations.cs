@@ -62,6 +62,9 @@ public sealed class SharedFriendsConfigurations
     /// <summary>A separately issued, restricted server-id-0 /tag key on the authority, never the regional shared secret.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string AuthorityKey { get; set; } = "";
+    /// <summary>[2026-12-13 master-list peers] Gateway with Federation.MasterListPeers.ShareFriends and no AuthorityKey: the
+    /// authority's federation id ("srv1-..."). Empty = the master-list peer whose listed host is AuthorityUrl's host.</summary>
+    public string AuthorityServerId { get; set; } = "";
     /// <summary>Authority only: separate state; existing regional Friends.StateFile is never imported or overwritten.</summary>
     public string StateFile { get; set; } = "shared_friends.json";
     /// <summary>Authority only: explicitly allowed IDs of separately issued restricted gateway keys. Empty grants nothing.</summary>

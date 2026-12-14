@@ -95,6 +95,7 @@ public static class MasterApi
             var reply = cache.Get(key, now, o.ListCacheSeconds, () =>
             {
                 var rows = reg.Query(f, id => keys.Find(id)?.Enabled == true);
+                if (!o.ListFederationIds) foreach (var row in rows) row.FedId = null;   // [2026-12-13 master-list peers] opt-in
                 return new ServerListReply { UpdatedAt = new DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc), Count = rows.Count, Servers = rows };
             });
             h.Response.Headers.CacheControl = $"public, max-age={Math.Max(0, o.ListCacheSeconds)}";
@@ -107,9 +108,10 @@ public static class MasterApi
             h.Response.Headers.AccessControlAllowOrigin = "*";
             if (!lim.List.TryTake(ClientAddress(h, o))) return Results.StatusCode(429);
             var e = reg.All().FirstOrDefault(x => x.Id == id);
-            if (e is null && reg.FindRelayed(id) is { } relayed && (!o.RequireVerified || relayed.Verified)) return Results.Json(ServerRegistry.ToPublic(relayed), Json);   // [fed-release]
+            ServerListEntry Fed(ServerListEntry row) { if (!o.ListFederationIds) row.FedId = null; return row; }   // [2026-12-13 master-list peers] opt-in
+            if (e is null && reg.FindRelayed(id) is { } relayed && (!o.RequireVerified || relayed.Verified)) return Results.Json(Fed(ServerRegistry.ToPublic(relayed)), Json);   // [fed-release]
             if (e is null || !e.Data.Listed || reg.IsStale(e) || keys.Find(id)?.Enabled != true || (o.RequireVerified && !e.Verified)) return Results.NotFound();
-            return Results.Json(reg.ToPublicWithLinks(e, kid => keys.Find(kid)?.Enabled == true), Json);
+            return Results.Json(Fed(reg.ToPublicWithLinks(e, kid => keys.Find(kid)?.Enabled == true)), Json);
         });
 
         // ---------- [2026-12-06 combined board] the merged "All servers" board: one row per player, no ids ----------

@@ -198,6 +198,7 @@ public sealed class ServerRegistry
                 have.LastSeen = have.VerifiedAt is { } va && va > originSeen ? va : originSeen;
                 have.ReceivedAt = now;
                 have.RelayedBy = Clean(via, 80);
+                have.FedId = d.ServerId;   // [2026-12-13 master-list peers] the descriptor that vouches for the row
                 n++;
             }
         }
@@ -354,6 +355,7 @@ public sealed class ServerRegistry
         Caps = FedCaps.Clean(e.Data.Caps),
         Hub = e.Data.Hub?.Cleaned(),
         RelayedBy = e.RelayedBy,
+        FedId = e.FedId,
     };
 
     /// <summary>[fed-release] A relayed row by id (for GET /api/v1/servers/{id}), when alive.</summary>

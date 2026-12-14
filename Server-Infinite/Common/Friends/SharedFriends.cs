@@ -13,6 +13,18 @@ public static class SharedFriends
     internal const int MaxResponseBytes = 1024 * 1024;
     public static bool Active(CardServerConfig cfg) => cfg.Friends.Shared.Mode != "off";
 
+    /// <summary>[2026-12-13 master-list peers] Shared friends trusts master-list peers by their federation key
+    /// (Federation.Enabled + MasterListPeers.Enabled + MasterListPeers.ShareFriends).</summary>
+    /// <summary>Key id given to a gateway authenticated by its federation signature ("fedgw:" + its federation id).</summary>
+    public const string FedGatewayKeyPrefix = "fedgw:";
+
+    public static bool MasterListTrust(CardServerConfig cfg) =>
+        cfg.Federation.Enabled && cfg.Federation.MasterListPeers.Enabled && cfg.Federation.MasterListPeers.ShareFriends;
+
+    /// <summary>[2026-12-13 master-list peers] Gateway signs its calls with its federation key instead of an authority key.</summary>
+    public static bool GatewaySignsWithFederation(CardServerConfig cfg) =>
+        cfg.Friends.Shared.Mode == "gateway" && string.IsNullOrEmpty(cfg.Friends.Shared.AuthorityKey) && MasterListTrust(cfg);
+
     public static bool Valid(CardServerConfig cfg)
     {
         var s = cfg.Friends.Shared;
@@ -28,7 +40,7 @@ public static class SharedFriends
         if (s.Mode == "authority")
             return string.IsNullOrEmpty(s.AuthorityUrl) && string.IsNullOrEmpty(s.AuthorityKey) &&
                 TagAccess.Parse(cfg.OnlineTag.TagAccess) != TagAccessMode.LegacyOnly &&
-                s.GatewayKeyIds.Count is > 0 and <= 100 && s.GatewayKeyIds.All(k => !string.IsNullOrWhiteSpace(k)) &&
+                (s.GatewayKeyIds.Count > 0 || MasterListTrust(cfg)) && s.GatewayKeyIds.Count <= 100 && s.GatewayKeyIds.All(k => !string.IsNullOrWhiteSpace(k)) &&
                 !string.IsNullOrWhiteSpace(s.StateFile) &&
                 !string.Equals(Path.GetFullPath(s.StateFile),
                     Path.GetFullPath(string.IsNullOrWhiteSpace(cfg.Friends.StateFile) ? "friends.json" : cfg.Friends.StateFile),
@@ -36,7 +48,9 @@ public static class SharedFriends
         return Uri.TryCreate(s.AuthorityUrl, UriKind.Absolute, out var u) &&
             (u.Scheme == "https" || (s.AllowHttpLoopback && u.Scheme == "http" && u.IsLoopback)) &&
             u.AbsolutePath == "/" && string.IsNullOrEmpty(u.Query) && string.IsNullOrEmpty(u.Fragment) &&
-            string.IsNullOrEmpty(u.UserInfo) && TagKeyStore.LooksLikeKey(s.AuthorityKey);
+            string.IsNullOrEmpty(u.UserInfo) &&
+            (TagKeyStore.LooksLikeKey(s.AuthorityKey) || (GatewaySignsWithFederation(cfg) &&
+                (string.IsNullOrEmpty(s.AuthorityServerId) || ServerInfinite.Federation.MasterListPeerSync.IsFedId(s.AuthorityServerId))));
     }
 }
 

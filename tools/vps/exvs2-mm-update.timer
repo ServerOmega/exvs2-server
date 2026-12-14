@@ -1,0 +1,13 @@
+[Unit]
+Description=EXVS2 matchmaker auto-update check every 5 minutes (opt-in; docs/AUTO-UPDATE.md)
+
+[Timer]
+# The updater itself checks the release feed only every CheckIntervalMinutes (default 60); the 5-minute tick is so a
+# downloaded, verified update is installed soon after the server goes idle.
+OnBootSec=10min
+OnUnitActiveSec=5min
+RandomizedDelaySec=60
+Persistent=false
+
+[Install]
+WantedBy=timers.target

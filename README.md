@@ -123,6 +123,10 @@ For a public matchmaker, use `Security.AccessMode: PublicMatchmaker`. The intern
 
 See `tools/vps/README.md` for the full steps.
 
+### Auto-update (opt-in)
+
+A Linux matchmaker can install new signed server releases by itself while it is idle. It verifies each release's signature and checksum, never downgrades, never touches configuration or data, and puts the previous build back if the new one fails its health check. It is off by default. To turn it on, add `CardServerConfig.AutoUpdate` and enable the `exvs2-mm-update.timer` unit. `docs/AUTO-UPDATE.md` covers how to turn it on and how to publish a signed release.
+
 ## Auto region and GeoIP
 
 A player's **Auto** region comes from [DB-IP IP to Country Lite](https://db-ip.com/db/lite.php) (CC BY 4.0).

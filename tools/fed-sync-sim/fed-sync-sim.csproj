@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- [2026-12-13 federation sync sim] box-only: a MasterServer + 4 matchmakers (+1 for a forged list) on 127.0.0.1.
+       Config sync via master-list auto peering, shared-friends trust, version auto-pause, rolling updates. Never touches a live server. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS8618;CS8632;CS1998</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Server-Infinite/Proto/Match.cs" Link="Proto/Match.cs" />
+    <Compile Include="../../MasterServer/Protocol/FedIdentity.cs" Link="Fed/FedIdentity.cs" />
+    <PackageReference Include="protobuf-net" Version="3.2.45" />
+  </ItemGroup>
+</Project>
