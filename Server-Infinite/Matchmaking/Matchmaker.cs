@@ -1401,6 +1401,7 @@ public sealed partial class Matchmaker
                             extra: $"by={e.Myclient.NodeId} apply={e.ApplyId} was-apply={prevApply} " +
                                    $"waited={now - old.Created:0.#}s"));
                     NetEntry(e.Myclient, sourceIp, "resume");
+                    PairTransportKeep(old, pairTransport);
                     DiagUnit("entry-guard", "EntryMatching", "cancel-grace-resumed", old, now, e.Myclient.NodeId);
                     return ErrorCode.Success;
                 }
@@ -1411,6 +1412,7 @@ public sealed partial class Matchmaker
                     old.LastSeen = now;
                     if (!string.IsNullOrEmpty(sourceIp)) old.SourceByNode[e.Myclient.NodeId] = NetDiag.Norm(sourceIp);
                     NetEntry(e.Myclient, sourceIp, "merge");
+                    PairTransportKeep(old, pairTransport);
                     DiagUnit("entry-guard", "EntryMatching", "merged-existing-search", old, now, e.Myclient.NodeId);
                     return ErrorCode.Success;
                 }
@@ -1434,7 +1436,7 @@ public sealed partial class Matchmaker
                 Log?.Invoke($"NO-SHOW priority nodes=[{string.Join(",", t.NodeIds)}] apply={t.ApplyId}: searching again after a dropped room, waited {now - t.Created:0.#}s counts, front of the queue");
             }
             else _queue.Add(t);
-            if (pairTransport != null) _pairTransports[t] = pairTransport;
+            PairTransportKeep(t, pairTransport);
             EvQueueStart(t, sourceIp);
             ReleaseQuarantineIfNewNode(t, now);
             NoteBenchedEntry(t, now);   // [2026-12-07 repeat-failure bench]

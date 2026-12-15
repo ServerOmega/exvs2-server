@@ -72,7 +72,7 @@ public class CurrentRoomControllerTests
         Assert.Equal(Binding(originalGrant!), Binding(grant));
         var expires = long.Parse(grant.Split('\n').Single(l => l.StartsWith("expires="))[8..]);
         Assert.Equal(expires * 1000, transport.GetProperty("expiresAtUnixMs").GetInt64());
-        Assert.InRange(expires, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 1, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 10);
+        Assert.InRange(expires, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 1, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + Matchmaker.PairTransportRenewSeconds);
         mm.Cancel(901, now + 0.02, applyId: 2);
         var canceled = Json(c.Get("70001"));
         Assert.False(canceled.GetProperty("inRoom").GetBoolean());

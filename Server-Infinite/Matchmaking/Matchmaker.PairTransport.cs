@@ -32,6 +32,9 @@ public sealed partial class Matchmaker
         PairTransportSeat[] Seats);
 
     private const int PairTransportMax = 2048;
+    /// <summary>Longest single renewal. The Client checks the room about every 5 s, so a 30 s renewal survives a few missed or
+    /// slow checks; the lease itself lasts as long as the queued search, never past the original relay authorization.</summary>
+    internal const int PairTransportRenewSeconds = 30;
     private readonly Dictionary<Unit, PairTransportLease> _pairTransports = new();
     private readonly HashSet<uint> _pairTransportInvalidRooms = new();
 
@@ -86,9 +89,29 @@ public sealed partial class Matchmaker
             if (!PairTransportSameSeat(unit, seat)) return null;
             seats.Add(seat);
         }
+        // No fixed ceiling: the lease ends with this search (match, cancel, partner change, card out, stale, timeout) and
+        // never outlives the original room's relay authorization, which the hub also enforces on every renewal.
+        var untilUnix = seats.Min(s => GrantExpiry(s.Grant));
+        var unixNow = PairTransportUnixNow();
+        if (untilUnix <= unixNow) return null;
         return new PairTransportLease(Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant(),
-            room, hub, now + 120, PairTransportUnixNow() + 120, seats.ToArray());
+            room, hub, now + (untilUnix - unixNow), untilUnix, seats.ToArray());
     }
+
+    /// <summary>Keep a lease captured on this entry for the queued unit that now carries the search (the new unit, or the
+    /// existing one on a cancel-grace resume or a partner's merged entry), only when it is still the same two cabinets.</summary>
+    private void PairTransportKeep(Unit unit, PairTransportLease? lease)
+    {
+        if (lease == null || !IsLoneDuo(unit) || !lease.Seats.All(s => PairTransportSameSeat(unit, s))) return;
+        foreach (var (other, held) in _pairTransports.ToArray())
+            if (!ReferenceEquals(other, unit) && held.Seats.Any(s => lease.Seats.Any(n => n.Pilot == s.Pilot || n.Node == s.Node)))
+                _pairTransports.Remove(other);
+        _pairTransports[unit] = lease;
+    }
+
+    private static long GrantExpiry(string grant) => long.Parse(
+        grant.Split('\n').Single(l => l.StartsWith("expires=", StringComparison.Ordinal)).AsSpan(8),
+        System.Globalization.CultureInfo.InvariantCulture);
 
     private void PairTransportValidateEntry(Unit incoming)
     {
@@ -149,7 +172,7 @@ public sealed partial class Matchmaker
                 return null;
             }
             var unix = PairTransportUnixNow();
-            var expires = Math.Min(unix + 10, Math.Min(lease.UntilUnix, unix + (long)Math.Floor(lease.Until - now)));
+            var expires = Math.Min(unix + PairTransportRenewSeconds, lease.UntilUnix);
             var self = lease.Seats.Single(s => s.Pilot == pilotId);
             var partner = lease.Seats.Single(s => s.Pilot != pilotId);
             var grant = lease.Hub.GrantText(lease.Room, self.Node, now, expires);
@@ -159,8 +182,7 @@ public sealed partial class Matchmaker
                 return null;
             }
             // The hub may narrow further to its original authorization's hard expiry.
-            var expiryLine = grant.Split('\n').Single(l => l.StartsWith("expires=", StringComparison.Ordinal));
-            expires = long.Parse(expiryLine.AsSpan(8), System.Globalization.CultureInfo.InvariantCulture);
+            expires = GrantExpiry(grant);
             return new PairTransportView(1, "queued", lease.Id, lease.Room, self.Sk, self.Pk, partner.Pk,
                 expires * 1000, new PairTransportRelayView(lease.Room, self.Sk, grant));
         }

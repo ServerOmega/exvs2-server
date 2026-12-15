@@ -89,7 +89,7 @@ public sealed class PairTransportTests
         var other = Assert.IsType<PairTransportView>(s.Lease(120));
         Assert.Equal(s.Room.RoomId, lease.RoomId);
         Assert.Equal(Identity(s.Original), Identity(lease.Relay.Grant));
-        Assert.Equal(s.Unix + 10, Expiry(lease.Relay.Grant));
+        Assert.Equal(s.Unix + Matchmaker.PairTransportRenewSeconds, Expiry(lease.Relay.Grant));
         Assert.Equal(Expiry(lease.Relay.Grant) * 1000, lease.ExpiresAtUnixMs);
         Assert.Equal(lease.LeaseId, other.LeaseId);
         Assert.Equal(lease.PartnerPk, other.SelfPk);
@@ -118,24 +118,49 @@ public sealed class PairTransportTests
     }
 
     [Fact]
-    public void RenewalAndRetriesNeverResetFixed120SecondCeiling()
+    public void LeaseLastsAsLongAsTheQueuedSearchWithNoFixedCeiling()
     {
         var s = new Scenario();
         s.Queue(120);
         var first = s.Lease()!;
-        for (var now = 125; now < 240; now += 5)
+        for (var now = 125; now < 400; now += 5)   // well past the old 120 s cap; the search itself times out at 420
         {
             s.Now = now;
             s.Mm.Entry(Entry(10, 20, apply: 2), s.Now);
             var lease = Assert.IsType<PairTransportView>(s.Lease());
             Assert.Equal(first.LeaseId, lease.LeaseId);
-            Assert.InRange(lease.ExpiresAtUnixMs, s.Unix * 1000 + 1, (1_800_000_000L + 240) * 1000);
-            Assert.True(lease.ExpiresAtUnixMs <= (s.Unix + 10) * 1000);
+            Assert.InRange(lease.ExpiresAtUnixMs, s.Unix * 1000 + 1, (s.Unix + Matchmaker.PairTransportRenewSeconds) * 1000);
         }
-        s.Now = 240;
+        s.Now = 421;
         Assert.Null(s.Lease());
-        s.Mm.Entry(Entry(10, 20, apply: 2), s.Now);
-        Assert.Null(s.Lease());
+        Assert.Null(s.Lease(120));
+    }
+
+    [Fact]
+    public void MissedChecksDoNotEndTheLeaseWhileTheSameSearchContinues()
+    {
+        var s = new Scenario();
+        s.Queue(120);
+        var first = s.Lease()!;
+        s.Now = 120 + Matchmaker.PairTransportRenewSeconds + 15;   // the Client missed several checks and its short lease ran out
+        var later = Assert.IsType<PairTransportView>(s.Lease());
+        Assert.Equal(first.LeaseId, later.LeaseId);
+        Assert.Equal(first.LeaseId, s.Lease(120)!.LeaseId);
+    }
+
+    [Fact]
+    public void CancelGraceResumeKeepsTheLeaseForTheResumedSearch()
+    {
+        var s = new Scenario();
+        s.Queue();
+        var lease = s.Lease()!;
+        s.Now += 3;
+        s.Mm.Cancel(10, s.Now, applyId: 2);   // swallowed: Team Up cancel grace
+        Assert.Contains(s.Log, l => l.Contains("ignored-cancel-grace"));
+        s.Now += 1;
+        Assert.Equal(ErrorCode.Success, s.Mm.Entry(Entry(10, 20, apply: 3), s.Now));
+        Assert.Equal(lease.LeaseId, s.Lease()!.LeaseId);
+        Assert.Equal(lease.LeaseId, s.Lease(120)!.LeaseId);
     }
 
     [Theory]
@@ -286,15 +311,20 @@ public sealed class PairTransportTests
     }
 
     [Fact]
-    public void FractionalTransitionRoundsDeadlineDownAndHubExpiryCannotBeLocallyExtended()
+    public void LeaseNeverOutlivesTheOriginalRelayAuthorizationAndHubExpiryCannotBeLocallyExtended()
     {
-        var s = new Scenario();
+        var s = new Scenario(sessionSeconds: 141);   // the room's relay authorization ends 141 s after it was granted at 100
         s.Queue(120.9);
         s.Now = 240.8;
-        Assert.Null(s.Lease()); // Less than one full second remains: no valid integer-second lease.
-        Assert.Null(s.Hub.GrantText(s.Room.RoomId, 10, s.Now, s.Unix));
+        var last = Assert.IsType<PairTransportView>(s.Lease());
+        Assert.Equal(Expiry(s.Original), Expiry(last.Relay.Grant));
         var extended = s.Hub.GrantText(s.Room.RoomId, 10, s.Now, long.MaxValue - 1)!;
         Assert.Equal(Expiry(s.Original), Expiry(extended));
         Assert.Equal(Identity(s.Original), Identity(extended));
+        s.Now = 241;
+        Assert.Null(s.Lease());   // no whole second left on the original authorization
+        Assert.Null(s.Hub.GrantText(s.Room.RoomId, 10, s.Now, s.Unix));
+        s.Mm.Entry(Entry(10, 20, apply: 2), s.Now);
+        Assert.Null(s.Lease());
     }
 }

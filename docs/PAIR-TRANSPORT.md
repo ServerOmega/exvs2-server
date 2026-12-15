@@ -69,10 +69,15 @@ roster; it validates the issuer, room, self/partner keys and every grant line ex
 - Keep authorization only for that accepted queue `Unit`, not merely two remembered
   names, IDs or a presence status. A partner's matching merged request and an ignored
   old-apply/grace cancel do not revoke an unchanged queued duo.
-- Issue at most ten seconds from the current server clock. Renewals keep the same
-  lease ID, original hub session, slot, key and peer lines. The fixed overall cap is
-  120 seconds from the **actual server transition**, not the first HTTP request or
-  latest renewal. Wall-clock and monotonic bounds both apply.
+- Issue at most 30 seconds from the current server clock, so a Client that checks the
+  room about every 5 seconds survives a few missed or slow checks. Renewals keep the
+  same lease ID, original hub session, slot, key and peer lines. There is no fixed
+  overall cap: the lease lasts as long as that queued search and ends when the pair
+  matches, cancels, changes partner, cards out, goes stale or times out. It never
+  lasts past the original room's relay authorization (the hub's own expiry, checked
+  on both the wall clock and the monotonic clock on every renewal).
+- A lease captured on an entry is stored for the unit that carries the search, also
+  when that entry resumes a cancel-grace search or merges into the partner's entry.
 - Serialize only a narrower integer-second `expires`, rounded down and no later
   than the original hub expiry or either lease bound. `expiresAtUnixMs` equals
   that exact grant expiry times 1000. With less than one second remaining, omit
