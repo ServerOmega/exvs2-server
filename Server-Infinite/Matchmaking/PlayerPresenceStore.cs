@@ -257,6 +257,11 @@ public sealed record PlayerListRow(
     /// <summary>[2026-12-08 presence] true = between two searches (waiting in practice), still waiting for a match.</summary>
     [JsonPropertyName("waiting"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Waiting { get; init; }
+
+    /// <summary>[2026-12-15 player list filter note] The wire pilot id of this row's player (0 = not known). Never serialized: only
+    /// <see cref="PlayerFilterNote"/> reads it, to answer a viewer's POST /tag/players/filtered. A test keeps it out of the JSON.</summary>
+    [JsonIgnore]
+    public uint PilotId { get; init; }
 }
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
@@ -673,6 +678,7 @@ public sealed class PlayerPresenceStore
                     cab.ClassId, Measured(cab.AmId, h, now), RowRegion(h, region)) with
                 {
                     ProfileKey = h is null ? null : PKey(cab.AmId, now),
+                    PilotId = h is null ? 0 : cab.AmId,
                     Room = RoomRow(cab.RoomTag, utc),
                     PrivateRoom = PrivateRow(cab.RoomTag, utc),
                     Waiting = cab.HeldSince > 0 ? true : null,
@@ -688,6 +694,7 @@ public sealed class PlayerPresenceStore
                 idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), RowRegion(kv.Value, region)) with
                 {
                     ProfileKey = PKey(kv.Key, now),
+                    PilotId = kv.Key,
                     Activity = kv.Value.Activity,
                 });
             }
