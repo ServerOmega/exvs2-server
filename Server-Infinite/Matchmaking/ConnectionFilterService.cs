@@ -39,6 +39,9 @@ public sealed class ConnectionFilterService
             };
     }
 
+    /// <summary>[2026-12-15 player list filter note] The presence store this service reads (see <see cref="PlayerFilterNote"/>).</summary>
+    public PlayerPresenceStore Presence => _presence;
+
     public bool ProbesOn => Options.Enabled && Options.Probe.Enabled;
 
     /// <summary>[2026-12-10 bars] The link probes run: while the connection filter is on (as before), or, with the filter off,

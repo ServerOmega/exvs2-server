@@ -1223,6 +1223,23 @@ who have a card in (reported by their card server) or who are searching / in a m
   then card servers and relays. `PublicPlayerList` can be set to false to 404 the list. Existing
   `/status` clients are unchanged.
 
+## Player list filter note (2026-12-15, branch `feat/player-filter-note`): unit tests; not deployed
+
+Which listed players a viewer can't be matched with because of **their** connection filters (connection type, minimum bars, same region
+only), so the Client can say "You can't connect to this player because of a filter." next to their row.
+
+* **Not on the public list.** `GET /players` rows carry no filters, and no pilot ids (the row's pilot id is a `[JsonIgnore]` field only this
+  endpoint reads). Anyone who can read the list learns nothing new.
+* **`POST /tag/players/filtered`**, body `{"pilotId": n}`, behind the same `X-Tag-Secret`, rate limit and allowlist as the rest of `/tag`.
+  Reply `{"ok": true, "enabled": true, "blocked": [{"name": "...", "profileKey": "..."}]}`: names and profile keys exactly as the public
+  list shows them, nothing else (no filter values, no ids). `{"ok": true, "enabled": false}` when the connection filter is off here or the
+  pilot has no fresh presence: a Client then shows no note. 400 for a missing pilot id. `Cache-Control: no-store`.
+* **Rules** (`PlayerFilterNote`): the pair rules of `ConnectionFilter`, looking only at the other player's side: their connection filter
+  against the viewer's effective connection word, their minimum bars against the viewer's bars, their same-region filter against both
+  regions. A player who is searching is judged with their search widening applied, like the matchmaker does, so a search that has widened
+  stops blocking. Anything not measured yet never counts: bars 0, a region of None, a wired claim still being probed.
+* The viewer's own filter is not looked at.
+
 ## Public status endpoint (2026-11-16, branch `status-endpoint`) — unit + local e2e tests, not yet on a VPS
 
 `GET /status` on the matchmaker returns totals only, for launchers and status pages:
