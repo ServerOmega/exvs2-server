@@ -28,6 +28,7 @@ Old servers (no `/tag/relay`), old Clients and old hooks all mean direct play.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `Enabled` | `true` | Run the relay. |
+| `PairTransportEnabled` | `false` | Opt into bounded queued-pair transport leases. Enable only with the matching Client consumer and a hook enforcing grant expiry on both send and receive; see [queued-pair transport](PAIR-TRANSPORT.md). No effect without a relay hub and hole-punch or IPv6 signaling. |
 | `Port` | `28093` | UDP port. Open it for UDP in the firewall; without it every pair plays direct. |
 | `PublicIp` | `""` | Address cabs send relay traffic to. Empty = `OnlineMatching.StunHost` when it is an IPv4 address. |
 | `BindIp` | `""` | Local bind address (empty = any). |

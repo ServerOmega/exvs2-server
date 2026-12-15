@@ -1376,6 +1376,8 @@ public sealed partial class Matchmaker
             }
             foreach (var c in t.Humans) StatusContact(c, now, searching: true, amId: AmOf(t, c), world: t.WorldName, classId: ClassOf(t));
             foreach (var c in t.Humans) NoteSearchSeen(c, now, AmOf(t, c), t.WorldName, ClassOf(t), RoomTagOf(t));   // [2026-12-08 presence]
+            PairTransportValidateEntry(t);
+            var pairTransport = PairTransportCapture(t, now);
             CurEndForSearch(t);   // [2026-11-20 current room] searching again: the last room is over
             foreach (var n in t.NodeIds)
             {
@@ -1432,6 +1434,7 @@ public sealed partial class Matchmaker
                 Log?.Invoke($"NO-SHOW priority nodes=[{string.Join(",", t.NodeIds)}] apply={t.ApplyId}: searching again after a dropped room, waited {now - t.Created:0.#}s counts, front of the queue");
             }
             else _queue.Add(t);
+            if (pairTransport != null) _pairTransports[t] = pairTransport;
             EvQueueStart(t, sourceIp);
             ReleaseQuarantineIfNewNode(t, now);
             NoteBenchedEntry(t, now);   // [2026-12-07 repeat-failure bench]
@@ -1479,6 +1482,7 @@ public sealed partial class Matchmaker
         if (ids.Count < 2 && string.IsNullOrEmpty(sourceIp)) return;
         lock (_gate)
         {
+            PairTransportRegistration(ids, sourceIp);
             DiagIssued(ids, now);
             if (ids.Count >= 2)
             {
@@ -3134,6 +3138,7 @@ public sealed partial class Matchmaker
 
     private void RememberRoom(Unit u, Room room)
     {
+        _pairTransports.Remove(u);
         DiagRememberRoom(u, room);
         NotePairMates(u, room);   // [2026-12-12 pair re-entry hold]
         EvRoomCreated(u, room);
@@ -3593,6 +3598,7 @@ public sealed partial class Matchmaker
     /// fixed pair) get MATCH_CANCELED on their next poll instead of ERR_MATCH_NOENTRY.</summary>
     private void Drop(Unit t, double? now = null, uint? except = null, string? reason = null)
     {
+        _pairTransports.Remove(t);
         DiagDrop(t, now ?? t.LastSeen, reason);
         if (now != null) MaybeQuarantineDroppedDuo(t, now.Value, reason);
         if (reason != null && t.Room == null) StatusSearchEnded(t);
@@ -3623,6 +3629,7 @@ public sealed partial class Matchmaker
 
     private void Sweep(double now)
     {
+        PairTransportPrune(now);
         if (FedEnabled) FedSweep(now);
         ExpireQuarantine(now);
         ExpireBench(now);   // [2026-12-07 repeat-failure bench]

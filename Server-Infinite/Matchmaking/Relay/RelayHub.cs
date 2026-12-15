@@ -253,10 +253,16 @@ public sealed class RelayHub
     /// relay for that seat. Peers without a usable IPv4 address are left out (that pair stays direct).
     /// </summary>
     public string? GrantText(uint roomId, uint nodeId, double now)
+        => GrantText(roomId, nodeId, now, long.MaxValue);
+
+    /// <summary>Narrow only the serialized hook expiry; never extend or rotate the hub authorization.</summary>
+    public string? GrantText(uint roomId, uint nodeId, double now, long expiresNoLaterThanUnix)
     {
         lock (_gate)
         {
             if (!_rooms.TryGetValue(roomId, out var r) || now > r.Expires) return null;
+            var expires = Math.Min(r.ExpiresUnix, expiresNoLaterThanUnix);
+            if (expiresNoLaterThanUnix != long.MaxValue && expires <= _unix()) return null;
             var me = r.Members.FirstOrDefault(m => m.NodeId == nodeId);
             if (me is null || r.Keys[me.Slot] is not { } key) return null;
             var sb = new StringBuilder();
@@ -264,7 +270,7 @@ public sealed class RelayHub
               .Append("session=").Append(r.Session.ToString("x16")).Append('\n')
               .Append("slot=").Append(me.Slot).Append('\n')
               .Append("key=").Append(Convert.ToHexString(key).ToLowerInvariant()).Append('\n')
-              .Append("expires=").Append(r.ExpiresUnix).Append('\n');
+              .Append("expires=").Append(expires).Append('\n');
             var first = Enumerable.Range(0, RelayWire.MaxSlots).Where(i => (r.First[me.Slot] >> i & 1) != 0).ToList();
             if (first.Count > 0) sb.Append("first=").Append(string.Join(',', first)).Append('\n');
             foreach (var p in r.Members)
