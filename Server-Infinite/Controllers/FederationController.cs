@@ -38,6 +38,11 @@ public class FederationController : ControllerBase
     [RequestSizeLimit(Exvs2.Master.Protocol.FedSigning.MaxBodyBytes)]
     public Task<IActionResult> PostLog(string op) => Handle("POST", "log/" + op);
 
+    /// <summary>[2026-12-14 federated friends] Signed friend operations between players' friends homes (docs/FEDERATED-FRIENDS.md).</summary>
+    [HttpPost("friends/{op}")]
+    [RequestSizeLimit(Exvs2.Master.Protocol.FedSigning.MaxBodyBytes)]
+    public Task<IActionResult> PostFriends(string op) => Handle("POST", "friends/" + op);
+
     private async Task<IActionResult> Handle(string method, string op)
     {
         byte[] body = Array.Empty<byte>();

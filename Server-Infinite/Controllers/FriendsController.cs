@@ -3,6 +3,8 @@ using Microsoft.Extensions.Options;
 using ServerInfinite.Matchmaking;
 using ServerInfinite.Models.Config;
 using ServerInfinite.Common.Friends;
+using ServerInfinite.Common.Friends.Federated;
+using System.Text.Json.Nodes;
 
 namespace ServerInfinite.Controllers;
 
@@ -38,6 +40,7 @@ public class FriendsController : ControllerBase
     {
         if (!_cfg.Enabled) return NotFound();
         var shared = _cfg.Shared.Mode != "off";
+        if (FedLayer() is { } fed) return Ok(fed.Capabilities(!shared && _cfg.AutoCreateTagTeam));
         return Ok(new { sharedAuthority = shared, autoCreateTagTeam = !shared && _cfg.AutoCreateTagTeam,
             deleteTagTeams = !shared, cardProofRequired = shared });
     }
@@ -60,28 +63,49 @@ public class FriendsController : ControllerBase
     }
 
     [HttpPost("request")]
-    public IActionResult SendRequest([FromBody] RequestBody body)
+    public async Task<IActionResult> SendRequest([FromBody] RequestBody body)
     {
         if (!_cfg.Enabled) return NotFound();
         if (body.FromPilotId == 0 || body.ToPilotId == 0) return BadRequest(new { error = "fromPilotId and toPilotId are required." });
         if ((body.FromName?.Length ?? 0) > 2 * TagInviteStore.MaxNameLength) return BadRequest(new { error = "name is too long." });
-        return Run(body.FromPilotId, s => s.Request(body.FromPilotId, body.FromName, body.ToPilotId, Src(body.Source)));
+        return await Fed("request", body.FromPilotId, null,
+            () => Run(body.FromPilotId, s => s.Request(body.FromPilotId, body.FromName, body.ToPilotId, Src(body.Source))));
     }
 
     [HttpPost("accept")]
-    public IActionResult Accept([FromBody] BulkBody b) => Bulk(b, (s, o) => s.Accept(b.PilotId, b.Name, o));
+    public Task<IActionResult> Accept([FromBody] BulkBody b) => Bulk("accept", b, (s, o) => s.Accept(b.PilotId, b.Name, o));
 
     [HttpPost("decline")]
-    public IActionResult Decline([FromBody] BulkBody b) => Bulk(b, (s, o) => s.Decline(b.PilotId, o));
+    public Task<IActionResult> Decline([FromBody] BulkBody b) => Bulk("decline", b, (s, o) => s.Decline(b.PilotId, o));
 
     [HttpPost("remove")]
-    public IActionResult Remove([FromBody] BulkBody b) => Bulk(b, (s, o) => s.Remove(b.PilotId, o, b.DeleteTagTeams));
+    public Task<IActionResult> Remove([FromBody] BulkBody b) => Bulk("remove", b, (s, o) => s.Remove(b.PilotId, o, b.DeleteTagTeams));
 
     [HttpPost("block")]
-    public IActionResult Block([FromBody] BulkBody b) => Bulk(b, (s, o) => s.Block(b.PilotId, o, Src(b.Source), b.DeleteTagTeams));
+    public Task<IActionResult> Block([FromBody] BulkBody b) => Bulk("block", b, (s, o) => s.Block(b.PilotId, o, Src(b.Source), b.DeleteTagTeams));
 
     [HttpPost("unblock")]
-    public IActionResult Unblock([FromBody] BulkBody b) => Bulk(b, (s, o) => s.Unblock(b.PilotId, o));
+    public Task<IActionResult> Unblock([FromBody] BulkBody b) => Bulk("unblock", b, (s, o) => s.Unblock(b.PilotId, o));
+
+    public sealed class HomeBody
+    {
+        public uint PilotId { get; set; }
+        public string ServerId { get; set; } = "";
+    }
+
+    /// <summary>[2026-12-14 federated friends] The player (card-signed) makes this server their friends home. The old home
+    /// hands the list over; accepted friendships and blocks move with it.</summary>
+    [HttpPost("home")]
+    public async Task<IActionResult> SetHome([FromBody] HomeBody b)
+    {
+        if (!_cfg.Enabled) return NotFound();
+        if (FedLayer() is not { } fed) return NotFound(new { ok = false, error = "friends-cross-server-off" });
+        if (b.PilotId == 0 || !fed.Eligible(b.PilotId)) return BadRequest(new { ok = false, error = "friends-home-not-eligible" });
+        var bundle = await Bundle(b.PilotId);
+        if (bundle is null) return StatusCode(403, new { ok = false, error = "friends-proof-required", message = "A verified card proof is required." });
+        var (status, body) = await fed.SetHomeAsync(b.PilotId, bundle.Value.Bundle, HttpContext.RequestAborted);
+        return StatusCode(status, body);
+    }
 
     public sealed class PlayedRequest
     {
@@ -94,12 +118,12 @@ public class FriendsController : ControllerBase
     /// partner and foes from that result (humans only). Stamps last played on their friendships.
     /// </summary>
     [HttpPost("played")]
-    public IActionResult Played([FromBody] PlayedRequest body)
+    public async Task<IActionResult> Played([FromBody] PlayedRequest body)
     {
         if (!_cfg.Enabled) return NotFound();
         if (body.PilotId == 0) return BadRequest(new { error = "pilotId is required." });
         if ((body.Others?.Length ?? 0) > FriendStore.MaxPlayedOthers) return BadRequest(new { error = $"at most {FriendStore.MaxPlayedOthers} ids per result." });
-        return Run(body.PilotId, s => new { ok = true, updated = s.RecordPlayed(body.PilotId, body.Others) });
+        return await Fed("played", body.PilotId, null, () => Run(body.PilotId, s => new { ok = true, updated = s.RecordPlayed(body.PilotId, body.Others) }));
     }
 
     /// <summary>
@@ -108,29 +132,79 @@ public class FriendsController : ControllerBase
     /// Older Clients ignore the field.
     /// </summary>
     [HttpGet("{pilotId}")]
-    public IActionResult List(uint pilotId, [FromQuery] string? tab, [FromQuery] string? q, [FromQuery] string? sort,
+    public async Task<IActionResult> List(uint pilotId, [FromQuery] string? tab, [FromQuery] string? q, [FromQuery] string? sort,
         [FromQuery] string? dir, [FromQuery] int page = 1, [FromQuery] int pageSize = 25)
     {
         if (!_cfg.Enabled) return NotFound();
         if (pilotId == 0) return BadRequest(new { error = "pilotId is required." });
-        return Run(pilotId, s => s.List(pilotId, new FriendQuery { Tab = tab ?? "", Q = q, Sort = sort ?? "", Dir = dir, Page = page, PageSize = pageSize }));
+        var args = new JsonObject { ["tab"] = tab ?? "", ["q"] = q, ["sort"] = sort ?? "", ["dir"] = dir, ["page"] = page, ["pageSize"] = pageSize };
+        return await Fed("list", pilotId, args,
+            () => Run(pilotId, s => s.List(pilotId, new FriendQuery { Tab = tab ?? "", Q = q, Sort = sort ?? "", Dir = dir, Page = page, PageSize = pageSize })));
     }
 
     /// <summary>Block list ids, newest first (LoadCard NG list).</summary>
     [HttpGet("{pilotId}/blocked")]
-    public IActionResult Blocked(uint pilotId, [FromQuery] int max = 100)
+    public async Task<IActionResult> Blocked(uint pilotId, [FromQuery] int max = 100)
     {
         if (!_cfg.Enabled) return NotFound();
-        return Run(pilotId, s => s.BlockedIds(pilotId, Math.Clamp(max, 0, 1000)));
+        return await Fed("blocked", pilotId, new JsonObject { ["max"] = max }, () => Run(pilotId, s => s.BlockedIds(pilotId, Math.Clamp(max, 0, 1000))));
     }
 
-    private IActionResult Bulk(BulkBody b, Func<FriendStore, uint, FriendOutcome> f)
+    private async Task<IActionResult> Bulk(string kind, BulkBody b, Func<FriendStore, uint, FriendOutcome> f)
     {
         if (!_cfg.Enabled) return NotFound();
         if (b.PilotId == 0) return BadRequest(new { error = "pilotId is required." });
         if ((b.Others?.Length ?? 0) > FriendLimits.MaxBulk) return BadRequest(new { error = $"at most {FriendLimits.MaxBulk} ids per call." });
         if ((b.Name?.Length ?? 0) > 2 * TagInviteStore.MaxNameLength) return BadRequest(new { error = "name is too long." });
-        return Run(b.PilotId, s => new { ok = true, results = FriendLimits.CleanIds(b.Others).Select(o => f(s, o)).ToList() });
+        return await Fed(kind, b.PilotId, null,
+            () => Run(b.PilotId, s => new { ok = true, results = FriendLimits.CleanIds(b.Others).Select(o => f(s, o)).ToList() }));
+    }
+
+    // ---------------------------------------------------------------- [2026-12-14] federated friends
+
+    private FederatedFriends? FedLayer() =>
+        HttpContext?.RequestServices?.GetService<FederatedFriendsHolder>()?.Value is { Enabled: true } f && _cfg.Shared.Mode == "off" ? f : null;
+
+    /// <summary>The player's verified card proof plus the exact request it signed (null = no proof for this pilot).</summary>
+    private async Task<(ProofBundle Bundle, string Card)?> Bundle(uint pilot)
+    {
+        if (HttpContext?.Items[PilotProof.VerifiedItem] is not Dictionary<uint, string> proofs || !proofs.TryGetValue(pilot, out var card)) return null;
+        var item = ProofBundle.ItemFor(Request.Headers[PilotProof.Header].ToString(), pilot);
+        if (item is null) return null;
+        byte[] raw = Array.Empty<byte>();
+        if (Request.Body.CanSeek)
+        {
+            Request.Body.Position = 0;
+            using var ms = new MemoryStream();
+            await Request.Body.CopyToAsync(ms, HttpContext.RequestAborted);
+            raw = ms.ToArray();
+            Request.Body.Position = 0;
+        }
+        return (ProofBundle.Of(Request.Method, Request.Path.Value ?? "", raw, item), card);
+    }
+
+    /// <summary>Eligible players with a verified card proof use their friends home (here, or forwarded to it). Everyone
+    /// else (older Clients without proofs, cabinet calls, legacy and test ids) keeps the single-server path.</summary>
+    private async Task<IActionResult> Fed(string kind, uint pilot, JsonObject? args, Func<IActionResult> legacy)
+    {
+        if (FedLayer() is not { } fed || !fed.Eligible(pilot)) return legacy();
+        var b = await Bundle(pilot);
+        if (b is null) return legacy();
+        var (bundle, card) = b.Value;
+        if (args is null)
+        {
+            try { args = JsonNode.Parse(bundle.Body) as JsonObject; } catch (System.Text.Json.JsonException) { args = null; }
+            if (args is null) return BadRequest(new { error = "body is required." });
+        }
+        var ct = HttpContext.RequestAborted;
+        var home = await fed.HomeForAsync(pilot, card, bundle, ct);
+        if (home == fed.SelfId)
+        {
+            var (status, body) = await fed.ExecuteAsync(kind, pilot, args, bundle, ct);
+            return StatusCode(status, body);
+        }
+        var (st, reply) = await fed.ProxyAsync(home, kind, pilot, args, bundle, ct);
+        return StatusCode(st, reply);
     }
 
     private IActionResult Run(uint pilot, Func<FriendStore, object> action)

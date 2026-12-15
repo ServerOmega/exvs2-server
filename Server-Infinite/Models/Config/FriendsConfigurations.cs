@@ -11,6 +11,9 @@ public class FriendsConfigurations
 {
     /// <summary>Optional proof-preserving friends authority, independent of room/tag federation. Off by default.</summary>
     public SharedFriendsConfigurations Shared { get; set; } = new();
+    /// <summary>[2026-12-14] Peer-to-peer friends between players' home servers over federation (docs/FEDERATED-FRIENDS.md).
+    /// Off by default. Can't be on together with <see cref="Shared"/> (the server refuses to start).</summary>
+    public FederatedFriendsConfigurations Federated { get; set; } = new();
 
     /// <summary>Handle RegisterOption (306) and serve the Friends page. false = upstream behaviour (306 is
     /// "Unhandled case" unless PostMatchStubs is on) and the Friends API answers 404.</summary>
@@ -110,4 +113,45 @@ public sealed class FriendEnrollmentGateway
     [System.Text.Json.Serialization.JsonIgnore]
     public string Secret { get; set; } = "";
     public int MaxIdentities { get; set; } = 500;
+}
+
+/// <summary>[2026-12-14] Peer-to-peer federated friends (docs/FEDERATED-FRIENDS.md). Every player has one friends home: a
+/// server the player picked (signed by the player's card). Cross-server requests, accepts, removals and presence go
+/// straight to the other player's home over the signed federation channel. No central server, no keys to exchange.</summary>
+public sealed class FederatedFriendsConfigurations
+{
+    /// <summary>Master switch (needs Federation.Enabled). Advertises the fed-friends-v1 capability.</summary>
+    public bool Enabled { get; set; }
+    /// <summary>Durable federated state: homes, cross-server link phases, outbox, seen operations.</summary>
+    public string StateFile { get; set; } = "friends_federated.json";
+    /// <summary>Answer and ask online status for mutual friends.</summary>
+    public bool Presence { get; set; } = true;
+    public int PresenceTtlSeconds { get; set; } = 30;
+    /// <summary>A peer may ask for presence at most this often.</summary>
+    public int PresenceMinIntervalSeconds { get; set; } = 5;
+    /// <summary>A remote home record is re-checked after this long.</summary>
+    public int LocateCacheSeconds { get; set; } = 600;
+    /// <summary>Undelivered friend requests are dropped after this many days; other operations after <see cref="OpExpiryDays"/>.</summary>
+    public double RequestExpiryDays { get; set; } = 7;
+    public double OpExpiryDays { get; set; } = 30;
+    /// <summary>New cross-server requests a peer may deliver to this server per hour.</summary>
+    public int MaxNewRequestsPerPeerPerHour { get; set; } = 60;
+    /// <summary>New cross-server requests one player may send (and receive from one sender) per hour.</summary>
+    public int MaxNewRequestsPerSenderPerHour { get; set; } = 10;
+    /// <summary>Pending incoming requests from one peer's players, in total.</summary>
+    public int MaxIncomingPerPeer { get; set; } = 2000;
+    /// <summary>Locate calls a peer may make per minute.</summary>
+    public int MaxLocatesPerPeerPerMinute { get; set; } = 120;
+    /// <summary>Peers (federation ids) whose friend operations are refused. Matchmaking federation is untouched.</summary>
+    public List<string> MutedPeers { get; set; } = new();
+    /// <summary>false = this server's players can't receive cross-server requests.</summary>
+    public bool AcceptRemoteRequests { get; set; } = true;
+    /// <summary>Wire-pilot blocks (id / 1,000,000) left out of cross-server friends: legacy, test and cab-side ids.
+    /// Ids below one block (unprefixed) are always left out.</summary>
+    public List<int> ExcludedBlocks { get; set; } = new() { 0, 3, 4, 884 };
+
+    public static string? Conflict(CardServerConfig cfg) =>
+        cfg.Friends.Federated.Enabled && cfg.Friends.Shared.Mode != "off"
+            ? "Friends.Federated.Enabled and Friends.Shared.Mode=\"" + cfg.Friends.Shared.Mode + "\" are both on. Use one: set Friends.Shared.Mode to \"off\" or Friends.Federated.Enabled to false."
+            : null;
 }

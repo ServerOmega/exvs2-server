@@ -434,6 +434,9 @@ Config: `CardServerConfig.Security` and `CardServerConfig.OnlineTag` in `Configu
 Optional proof-preserving friends sharing across independent matchmakers is described in
 [Shared friends](docs/SHARED-FRIENDS.md). It is off by default and requires reviewed identity/data
 migration and explicit operator-selected authority/gateway permissions before participation.
+Peer-to-peer cross-server friends (each player's card picks a friends home; homes confirm friendships with each
+other directly) are described in [Federated friends](docs/FEDERATED-FRIENDS.md). Also off by default; it can't be on
+together with shared friends.
 
 **What the game sends.** Results screen → hold Start → フレンド申請 (friend request) or NG sends RegisterOption (306)
 from the requester's cabinet only: `mobile_user_id` = sender's wire pilot id, `friend_pilot_id` = partner's wire pilot

@@ -221,6 +221,40 @@ public sealed class FederationNode
     }
 
     public IReadOnlyList<FedPeer> Peers { get { lock (_gate) return _peers.Values.ToList(); } }
+
+    private bool _friendsCap;
+    /// <summary>[2026-12-14 federated friends] Advertise <see cref="FedCaps2.Friends"/> (rebuilds the descriptor).</summary>
+    public bool FriendsCap
+    {
+        get { lock (_gate) return _friendsCap; }
+        set
+        {
+            lock (_gate)
+            {
+                if (_friendsCap == value) return;
+                _friendsCap = value;
+                _descriptor = BuildDescriptor(); _descriptorAt = _utc(); _descSeq = (long?)_descriptor["seq"] ?? 0;
+            }
+        }
+    }
+
+    /// <summary>[2026-12-14 federated friends] Handler for signed <c>/fed/v1/friends/{op}</c> calls: (peer id, op, body) -> reply.
+    /// Null = friends federation off here (peers get "not found").</summary>
+    public Func<string, string, JsonObject, Task<JsonObject>>? FriendsHandler { get; set; }
+
+    /// <summary>[2026-12-14 federated friends] Enabled peers with a verified descriptor that advertise <see cref="FedCaps2.Friends"/>.
+    /// A master-list peer counts only with MasterListPeers.ShareFriends; a peer configured in Federation.Peers always counts.</summary>
+    public IReadOnlyList<string> FriendPeerIds() =>
+        Peers.Where(p => IsFriendPeer(p)).Select(p => p.ServerId).ToList();
+
+    public bool IsFriendPeer(string id) => Peer(id) is { } p && IsFriendPeer(p);
+
+    private bool IsFriendPeer(FedPeer p) =>
+        _cfg.Enabled && p.Enabled && p.Descriptor is { } d && d.Caps.Contains(FedCaps2.Friends) &&
+        (_cfg.Peers.Any(c => c.ServerId == p.ServerId) || (p.OnMasterList && _cfg.MasterListPeers.Enabled && _cfg.MasterListPeers.ShareFriends));
+
+    /// <summary>[2026-12-14 federated friends] The peer answered one of our calls lately.</summary>
+    public bool PeerAnswering(string id) => Peer(id) is { } p && _clock() - p.LastOutOk <= _cfg.PeerDownAfterSeconds;
     private FedPeer? Peer(string id) { lock (_gate) return _peers.TryGetValue(id, out var p) ? p : null; }
 
     private JsonObject BuildDescriptor()
@@ -229,6 +263,7 @@ public sealed class FederationNode
         if (SharedQueues) caps.Add(FedCaps2.Queues);
         if (SharedQueues && _cfg.SharedInStore) caps.Add(FedCaps2.InStore);
         if (SharedQueues && _mm.Relay != null) caps.Add(FedCaps2.Relay);   // [2026-12-09 relay fallback]
+        if (_cfg.Enabled && _friendsCap) caps.Add(FedCaps2.Friends);   // [2026-12-14 federated friends]
         return FedDescriptor.Build(_key, _utc().ToUnixTimeSeconds(), _utc(), _cfg.PublicUrl.TrimEnd('/'), _cfg.Name, Version, GameVersion,
             WireBlock, caps, SharedQueues);
     }
@@ -569,7 +604,10 @@ public sealed class FederationNode
         JsonObject reply;
         try
         {
-            reply = path[Prefix.Length..] switch
+            var sub = path[Prefix.Length..];
+            reply = sub.StartsWith("/friends/", StringComparison.Ordinal)
+                ? (FriendsHandler is { } fh ? await fh(p.ServerId, sub["/friends/".Length..], o) : new JsonObject { ["error"] = "not found" })   // [2026-12-14 federated friends]
+                : sub switch
             {
                 "/tickets" => OnTickets(p, o),
                 "/offer" => OnOffer(p, o),

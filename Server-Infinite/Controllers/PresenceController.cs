@@ -61,6 +61,8 @@ public class PresenceController : ControllerBase
         var netStatusBefore = _store.LastNetStatusOf(report.PilotId);
         // Use the TCP peer only (never X-Forwarded-For): a spoofed header must not change Auto region.
         _store.Upsert(report, now, HttpContext?.Connection?.RemoteIpAddress);
+        // [2026-12-14 federated friends] tell a player's friends home (on another server) they're online here
+        try { HttpContext?.RequestServices?.GetService<ServerInfinite.Common.Friends.Federated.FederatedFriendsHolder>()?.Value?.NoteSeen(report.PilotId); } catch (Exception) { }
         // [2026-12-14 unhide] remember the pilot's real name (presence carries it even for a card whose owner turned off
         // "Show player level") so the leaderboards can name a row whose snapshot came from an older Client without a name
         try { _boards?.RememberPilot(report.PilotId, report.Name, report.FavMsId ?? 0); } catch (Exception) { }

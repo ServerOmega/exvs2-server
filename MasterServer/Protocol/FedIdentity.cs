@@ -139,6 +139,8 @@ public static class FedCaps2
     /// <summary>[2026-12-09] Per-room UDP relay for cabs that can't connect directly (relay part in /commit; the
     /// relay-v1 capability). A cross-server room uses the relay only when every server in it says so.</summary>
     public const string Relay = "fed-relay-v1";
+    /// <summary>[2026-12-14 federated friends] Peer-to-peer friends between players' home servers (docs/FEDERATED-FRIENDS.md).</summary>
+    public const string Friends = "fed-friends-v1";
     /// <summary>Master: stores descriptors and gossips them with other masters.</summary>
     public const string Gossip = "fed-gossip-v1";
 }

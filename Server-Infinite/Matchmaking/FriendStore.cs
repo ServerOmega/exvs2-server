@@ -117,6 +117,15 @@ public sealed class FriendEntry
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ProfileKey { get; set; }
+    /// <summary>[2026-12-14 federated friends] Name of the other player's friends home when it's another server. Optional.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Home { get; set; }
+    /// <summary>[2026-12-14] Mutual friends only: online | offline | unknown. Optional.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Presence { get; set; }
+    /// <summary>[2026-12-14] Cross-server progress: queued | sent | confirming | failed. Optional.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Delivery { get; set; }
 }
 
 public sealed class FriendCounts
@@ -207,6 +216,9 @@ public sealed class FriendStore
     public int MaxIncoming { get; set; } = 200;
     /// <summary>Unanswered requests expire after this long. Null / zero = never.</summary>
     public TimeSpan? PendingTtl { get; set; } = TimeSpan.FromDays(30);
+
+    /// <summary>[2026-12-14 federated friends] Adds home / presence / delivery to each listed row (null = off).</summary>
+    public Action<uint, FriendEntry>? Decorate { get; set; }
 
     /// <summary>Optional log sink (no names, no codes: ids and results only).</summary>
     public Action<string>? Log { get; set; }
@@ -543,6 +555,9 @@ public sealed class FriendStore
             foreach (var e in items)
                 e.ProfileKey = LookupProfileKey(e.PilotId, now);
         }
+        if (Decorate != null)
+            foreach (var e in items)
+                try { Decorate(pilot, e); } catch (Exception) { }
         return new FriendPage
         {
             Tab = q.Tab, Q = q.Q, Sort = q.Sort, Dir = q.Dir!, Page = page, PageSize = q.PageSize,
@@ -576,6 +591,160 @@ public sealed class FriendStore
         if (ProfileKeyOf is null || pilot == 0) return null;
         try { return PlayerProfileStore.CleanKey(ProfileKeyOf(pilot, now)); }
         catch (Exception) { return null; }
+    }
+
+    // ---------------------------------------------------------------- [2026-12-14] federated friends (Common/Friends/Federated)
+
+    /// <summary>A remote player's request arrives at <paramref name="to"/>'s home: an incoming pending row, never an instant
+    /// friendship (a cross-server friendship needs both homes to confirm). Blocked senders are dropped silently.</summary>
+    internal FriendResult ApplyRemoteRequest(uint from, string? fromName, uint to)
+    {
+        if (from == 0 || to == 0 || from == to) return FriendResult.RefusedInvalid;
+        lock (_gate)
+        {
+            PruneExpired();
+            SetName(from, fromName);
+            if (IsBlockedLocked(to, from) || IsBlockedLocked(from, to)) return FriendResult.Sent;   // no block leak across servers
+            var link = GetLink(from, to);
+            if (link != null) return link.State == FriendLinkState.Friends ? FriendResult.AlreadyFriends
+                : link.RequestedBy == from ? FriendResult.AlreadyPending : FriendResult.AlreadyPending;
+            if (CountIncoming(to) >= MaxIncoming || CountFriends(to) >= MaxFriends) return FriendResult.RefusedLimit;
+            AddLink(new FriendLink
+            {
+                A = Math.Min(from, to), B = Math.Max(from, to), State = FriendLinkState.Pending, RequestedBy = from,
+                CreatedUtc = UtcNow(), Source = "fed",
+            });
+            Persist();
+            return FriendResult.Sent;
+        }
+    }
+
+    /// <summary>A local player's outgoing request to a remote player: a pending row only (never turns mutual here).</summary>
+    internal FriendResult AddOutgoing(uint from, string? fromName, uint to, string source)
+    {
+        if (from == 0 || to == 0 || from == to) return FriendResult.RefusedInvalid;
+        lock (_gate)
+        {
+            PruneExpired();
+            SetName(from, fromName);
+            if (IsBlockedLocked(from, to)) return FriendResult.RefusedYouBlocked;
+            var link = GetLink(from, to);
+            if (link != null) return link.State == FriendLinkState.Friends ? FriendResult.AlreadyFriends : FriendResult.AlreadyPending;
+            if (CountOutgoing(from) >= MaxOutgoing || CountFriends(from) >= MaxFriends) return FriendResult.RefusedLimit;
+            AddLink(new FriendLink
+            {
+                A = Math.Min(from, to), B = Math.Max(from, to), State = FriendLinkState.Pending, RequestedBy = from,
+                CreatedUtc = UtcNow(), LastPlayedUtc = source == "game" ? UtcNow() : null, Source = source == "game" ? "game" : "web",
+            });
+            Persist();
+            return FriendResult.Sent;
+        }
+    }
+
+    /// <summary>Both homes confirmed: the pending row becomes a friendship (no online tag team: teams stay regional).</summary>
+    internal bool FinalizeFriends(uint a, uint b)
+    {
+        lock (_gate)
+        {
+            var link = GetLink(a, b);
+            if (link == null) return false;
+            if (link.State == FriendLinkState.Friends) return true;
+            if (CountFriends(a) >= MaxFriends || CountFriends(b) >= MaxFriends) return false;
+            link.State = FriendLinkState.Friends;
+            link.AcceptedUtc = UtcNow();
+            Persist();
+            return true;
+        }
+    }
+
+    internal bool DropLink(uint a, uint b)
+    {
+        lock (_gate)
+        {
+            var link = GetLink(a, b);
+            if (link == null) return false;
+            RemoveLink(link);
+            Persist();
+            return true;
+        }
+    }
+
+    /// <summary>State, who asked (pending) and source of the pair's row, or null.</summary>
+    internal (FriendLinkState State, uint RequestedBy)? LinkInfo(uint a, uint b)
+    {
+        lock (_gate) return GetLink(a, b) is { } l ? (l.State, l.RequestedBy) : null;
+    }
+
+    /// <summary>Accepted friends of <paramref name="pilot"/> (id, name, since).</summary>
+    internal List<(uint Other, string Name, DateTime Since)> FriendsOf(uint pilot)
+    {
+        lock (_gate)
+            return _links.TryGetValue(pilot, out var m)
+                ? m.Values.Where(l => l.State == FriendLinkState.Friends)
+                    .Select(l => (l.Other(pilot), NameOf(l.Other(pilot)), l.AcceptedUtc ?? l.CreatedUtc)).ToList()
+                : new();
+    }
+
+    /// <summary>Every pair that involves <paramref name="pilot"/> (other, state, requested by).</summary>
+    internal List<(uint Other, FriendLinkState State, uint RequestedBy)> LinksOf(uint pilot)
+    {
+        lock (_gate)
+            return _links.TryGetValue(pilot, out var m) ? m.Values.Select(l => (l.Other(pilot), l.State, l.RequestedBy)).ToList() : new();
+    }
+
+    /// <summary>Merge one accepted friendship from another server's list (home move / older per-server lists). Never over a block.</summary>
+    internal bool MergeFriendship(uint a, uint b, string? nameB, DateTime? since = null)
+    {
+        if (a == 0 || b == 0 || a == b) return false;
+        lock (_gate)
+        {
+            if (IsBlockedLocked(a, b) || IsBlockedLocked(b, a)) return false;
+            if (CountFriends(a) >= MaxFriends) return false;
+            SetName(b, nameB);
+            var link = GetLink(a, b);
+            if (link != null)
+            {
+                if (link.State == FriendLinkState.Friends) return false;
+                link.State = FriendLinkState.Friends;
+                link.AcceptedUtc = since ?? UtcNow();
+            }
+            else
+                AddLink(new FriendLink
+                {
+                    A = Math.Min(a, b), B = Math.Max(a, b), State = FriendLinkState.Friends, RequestedBy = a,
+                    CreatedUtc = since ?? UtcNow(), AcceptedUtc = since ?? UtcNow(), Source = "merge",
+                });
+            Persist();
+            return true;
+        }
+    }
+
+    internal bool MergeBlock(uint by, uint target)
+    {
+        if (by == 0 || target == 0 || by == target) return false;
+        lock (_gate)
+        {
+            if (IsBlockedLocked(by, target)) return false;
+            AddBlock(new FriendBlock { By = by, Target = target, CreatedUtc = UtcNow(), Source = "merge" });
+            if (GetLink(by, target) is { } l) RemoveLink(l);
+            Persist();
+            return true;
+        }
+    }
+
+    internal List<uint> BlocksOf(uint by)
+    {
+        lock (_gate) return _blocks.TryGetValue(by, out var m) ? m.Keys.ToList() : new();
+    }
+
+    internal bool IsBlocked(uint by, uint target)
+    {
+        lock (_gate) return IsBlockedLocked(by, target);
+    }
+
+    internal void NoteName(uint pilot, string? name)
+    {
+        lock (_gate) if (SetName(pilot, name)) Persist();
     }
 
     // ---------------------------------------------------------------- internals (lock held)
