@@ -28,6 +28,59 @@ public class CurrentRoomControllerTests
     }
 
     [Fact]
+    public void QueuedPairHasAdditiveBoundedAuthorization_AndCancellationRestoresLegacyNotInRoom()
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        var mm = new Matchmaker(allowPartial: false, seed: 1)
+        {
+            StaleAfter = 1000, CardIn = (_, _) => true, PairTransportEnabled = true, PairPracticeSearch = true,
+            TeamUpCancelGraceSeconds = 0,
+            Relay = new ServerInfinite.RelayFallback.RelayHub(new byte[32],
+                new System.Net.IPEndPoint(System.Net.IPAddress.Parse("198.51.100.1"), 28093)) { ForwardData = false },
+        };
+        var a = Entry(901, 70001);
+        var b = Entry(902, 70002);
+        foreach (var e in new[] { a, b })
+        {
+            e.World.WorldId = 5;
+            e.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 2, parameter = 70001 });
+            mm.Entry(e, now);
+        }
+        Assert.NotNull(mm.Check(901, now).Room);
+        Assert.NotNull(mm.Check(902, now).Room);
+        var c = new CurrentRoomController(mm) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        var live = Json(c.Get("70001"));
+        Assert.True(live.GetProperty("inRoom").GetBoolean());
+        var originalGrant = live.GetProperty("relay").GetProperty("grant").GetString();
+        a = Entry(901, 70001);
+        a.World.WorldId = 23;
+        a.ApplyId = 2;
+        a.Groups.Add(new Request.EntryMatching.Group { Client = b.Myclient, Player = b.Myplayer });
+        mm.Entry(a, now + 0.01);
+        var queued = Json(c.Get("70001"));
+        Assert.False(queued.GetProperty("inRoom").GetBoolean());
+        Assert.False(queued.TryGetProperty("room", out _));
+        Assert.False(queued.TryGetProperty("relay", out _));
+        var transport = queued.GetProperty("pairTransport");
+        Assert.Equal(1, transport.GetProperty("v").GetInt32());
+        Assert.Equal("queued", transport.GetProperty("state").GetString());
+        var relay = transport.GetProperty("relay");
+        Assert.Equal(transport.GetProperty("roomId").GetUInt32(), relay.GetProperty("roomId").GetUInt32());
+        Assert.Equal(transport.GetProperty("selfSk").GetString(), relay.GetProperty("sk").GetString());
+        var grant = relay.GetProperty("grant").GetString()!;
+        static string Binding(string text) => string.Join('\n', text.Split('\n').Where(l => !l.StartsWith("expires=")));
+        Assert.Equal(Binding(originalGrant!), Binding(grant));
+        var expires = long.Parse(grant.Split('\n').Single(l => l.StartsWith("expires="))[8..]);
+        Assert.Equal(expires * 1000, transport.GetProperty("expiresAtUnixMs").GetInt64());
+        Assert.InRange(expires, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 1, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + Matchmaker.PairTransportRenewSeconds);
+        mm.Cancel(901, now + 0.02, applyId: 2);
+        var canceled = Json(c.Get("70001"));
+        Assert.False(canceled.GetProperty("inRoom").GetBoolean());
+        Assert.False(canceled.TryGetProperty("pairTransport", out _));
+        Assert.Equal("no-store", c.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
     public void InRoom_SeatsWithNamesAndKeys_NoIdsOrAddresses()
     {
         var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;

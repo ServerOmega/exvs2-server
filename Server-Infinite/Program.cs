@@ -433,6 +433,7 @@ try
             // [2026-12-09 relay fallback] per-room UDP relay (Relay.*, on by default)
             Relay = ServerInfinite.RelayFallback.RelayService.Create(cfg, builder.Environment.ContentRootPath,
                 message => logger.LogInformation("{Message}", message), message => logger.LogWarning("{Message}", message)),
+            PairTransportEnabled = cfg.Relay.Enabled && cfg.Relay.PairTransportEnabled,
             FirstRoomId = ServerInfinite.Matchmaking.Matchmaker.LocalRoomSeed(DateTimeOffset.UtcNow.ToUnixTimeSeconds()),   // [fed-release]
             Log = message => logger.LogInformation("{Message}", message),
             Warn = message => logger.LogWarning("{Message}", message),

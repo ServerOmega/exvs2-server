@@ -49,6 +49,7 @@ public sealed partial class Matchmaker
         lock (_gate)
         {
             if (!DeadSeatReports) return;
+            PairTransportRevokeRoom(rep.RoomId);
             if (!_rooms.TryGetValue(rep.RoomId, out var tr))
             {
                 Log?.Invoke($"ROOM-DEAD room={rep.RoomId} from seat {rep.ReporterSlot} reason={RelayWire.DeadReasonText(rep.Reason)}: room not tracked here, ignored");
