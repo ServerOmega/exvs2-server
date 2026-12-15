@@ -30,7 +30,15 @@ public class CurrentRoomController : ControllerBase
         var room = _mm.CurrentRoomOf(id, Now());
         Response.Headers.CacheControl = "no-store";
         // [2026-12-11 room issues] the room view is gone (the cab searched again) but the matchmaker still remembers who was missing and why
-        if (room is null) return _mm.LastRoomIssuesOf(id) is { } last ? Ok(new { inRoom = false, lastRoom = last }) : Ok(new { inRoom = false });
+        if (room is null)
+        {
+            var pairTransport = _mm.PairTransportFor(id, Now());
+            if (pairTransport != null)
+                return _mm.LastRoomIssuesOf(id) is { } issues
+                    ? Ok(new { inRoom = false, lastRoom = issues, pairTransport })
+                    : Ok(new { inRoom = false, pairTransport });
+            return _mm.LastRoomIssuesOf(id) is { } last ? Ok(new { inRoom = false, lastRoom = last }) : Ok(new { inRoom = false });
+        }
         // [2026-12-09 relay fallback] the asking card's own relay grant rides along (no extra request); older Clients ignore it
         var relay = _mm.RelayGrantFor(id, Now());
         return relay is null ? Ok(new { inRoom = true, room })

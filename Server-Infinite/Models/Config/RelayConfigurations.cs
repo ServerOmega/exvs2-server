@@ -9,6 +9,10 @@ namespace ServerInfinite.Models.Config;
 public class RelayConfigurations
 {
     public bool Enabled { get; set; } = true;
+    /// <summary>Opt-in queued two-human partner transport leases (30s renewals for as long as the queued search lasts, never past
+    /// the original room's relay authorization).
+    /// Requires the matching Client consumer and a hook enforcing grant expiry on both send and receive.</summary>
+    public bool PairTransportEnabled { get; set; } = false;
     /// <summary>UDP port of the relay (one port for every room).</summary>
     public int Port { get; set; } = 28093;
     /// <summary>Address cabs send relay traffic to (an IPv4 literal). Empty = OnlineMatching.StunHost when that is an IPv4
