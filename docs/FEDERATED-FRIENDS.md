@@ -1,6 +1,6 @@
 # Federated friends (peer to peer)
 
-Cross-server friends without a central friends server. Off by default.
+Cross-server friends without a central friends server. On by default since 0.7.3 for federated servers.
 
 ## Short version
 
@@ -110,7 +110,7 @@ sender's outbox and is delivered later.
 
     "Friends": {
       "Federated": {
-        "Enabled": false,
+        "Enabled": true,
         "StateFile": "friends_federated.json",
         "Presence": true,
         "ExcludedBlocks": [0, 3, 4, 884]
@@ -120,8 +120,11 @@ sender's outbox and is delivered later.
 Peers taking part: configured Federation.Peers, and master-list peers when MasterListPeers.ShareFriends is on. Each
 must advertise fed-friends-v1 in its descriptor (servers with Friends.Federated.Enabled do).
 
-**Friends.Federated and Friends.Shared can't both be on.** If Friends.Federated.Enabled is set while Friends.Shared.Mode
-isn't "off", the server logs the conflict and refuses to start. The shared-friends code stays in place and off.
+Friends.Federated.Enabled is on by default since 0.7.3. It only takes effect with Federation.Enabled, so a server that
+isn't federated is unchanged. Set it to false to turn peer-to-peer friends off.
+
+**Friends.Federated and Friends.Shared can't both be on.** If Friends.Shared.Mode isn't "off", shared mode wins: the
+server logs a warning and peer-to-peer friends stay off. The shared-friends code stays in place and off by default.
 
 ## Client
 

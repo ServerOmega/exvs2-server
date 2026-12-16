@@ -48,16 +48,17 @@ public sealed class FederatedFriendsWorker : Microsoft.Extensions.Hosting.Backgr
 
 public static class FederatedFriendsSetup
 {
-    /// <summary>Builds the federated friends layer when Friends.Federated.Enabled (null otherwise). Refuses to start when
-    /// Friends.Shared is on too.</summary>
+    /// <summary>Builds the federated friends layer when Friends.Federated.Enabled (null otherwise). When Friends.Shared is
+    /// on too, shared mode wins: this logs a warning and returns null (peer-to-peer friends are on by default since
+    /// 0.7.3, so an existing shared-mode server must keep starting).</summary>
     public static FederatedFriends? Create(IServiceProvider sp)
     {
         var cfg = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<CardServerConfig>>().Value;
         var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("FederatedFriends");
         if (FederatedFriendsConfigurations.Conflict(cfg) is { } conflict)
         {
-            log.LogCritical("{Conflict}", conflict);
-            throw new InvalidOperationException(conflict);
+            log.LogWarning("{Conflict}", conflict);
+            return null;
         }
         var f = cfg.Friends.Federated;
         if (!cfg.Friends.Enabled || !f.Enabled) return null;
