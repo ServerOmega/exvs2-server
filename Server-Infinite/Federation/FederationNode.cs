@@ -226,7 +226,7 @@ public sealed class FederationNode
     private JsonObject BuildDescriptor()
     {
         var caps = new List<string> { FedCaps2.Sign };
-        if (SharedQueues) caps.Add(FedCaps2.Queues);
+        if (SharedQueues) { caps.Add(FedCaps2.Queues); caps.Add("fed-failed-room-retry-v1"); }
         if (SharedQueues && _cfg.SharedInStore) caps.Add(FedCaps2.InStore);
         if (SharedQueues && _mm.Relay != null) caps.Add(FedCaps2.Relay);   // [2026-12-09 relay fallback]
         return FedDescriptor.Build(_key, _utc().ToUnixTimeSeconds(), _utc(), _cfg.PublicUrl.TrimEnd('/'), _cfg.Name, Version, GameVersion,
@@ -681,7 +681,9 @@ public sealed class FederationNode
                 : null;
             list.Add(new FedTicketIn((string?)t["id"] ?? "", e, (double?)t["waited"] ?? 0, conns, tags, pubs)
             { ShopTag = shop, HookKeys = Keys(t["hooks"]), CardDllKeys = Keys(t["cardDlls"]), LmDllKeys = Keys(t["lmDlls"]),
-              NetcodeProfiles = Strings(t["nets"], s => NetcodeFingerprint.Clean(s)), ClientVersions = Strings(t["cvs"], s => BuildInfo.CleanVersion(s)) });
+              NetcodeProfiles = Strings(t["nets"], s => NetcodeFingerprint.Clean(s)), ClientVersions = Strings(t["cvs"], s => BuildInfo.CleanVersion(s)),
+              SearchAge = t["searchAge"] is JsonValue age && age.TryGetValue<double>(out var seconds) && double.IsFinite(seconds) ? seconds : null,
+              FailedPairs = ReadFailedPairAvoidances(t["failedPairs"] as JsonArray) });
         }
         p.TicketsIn += list.Count;
         _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0, gone);
@@ -711,6 +713,9 @@ public sealed class FederationNode
             if (t.LmDllKeys != null) o["lmDlls"] = new JsonArray(t.LmDllKeys.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
             if (t.NetcodeProfiles != null) o["nets"] = new JsonArray(t.NetcodeProfiles.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());   // [2026-12-13]
             if (t.ClientVersions != null) o["cvs"] = new JsonArray(t.ClientVersions.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
+            if (t.SearchAge != null) o["searchAge"] = t.SearchAge;
+            if (t.FailedPairs.Length > 0) o["failedPairs"] = new JsonArray(t.FailedPairs.Select(x => (JsonNode)new JsonObject
+                { ["seat"] = x.Seat, ["peer"] = x.Peer, ["seconds"] = x.Seconds }).ToArray());
             arr.Add(o);
         }
         p.TicketsOut += arr.Count;
@@ -887,6 +892,13 @@ public sealed class FederationNode
         return new JsonObject { ["answers"] = answers };
     }
 
+    private static FailedPairAvoidance[] ReadFailedPairAvoidances(JsonArray? array) =>
+        (array ?? new JsonArray()).OfType<JsonObject>().Take(32)
+            .Where(x => x["seat"] is JsonValue s && s.TryGetValue<int>(out _) &&
+                x["peer"] is JsonValue p && p.TryGetValue<string>(out _) &&
+                x["seconds"] is JsonValue t && t.TryGetValue<double>(out var d) && double.IsFinite(d))
+            .Select(x => new FailedPairAvoidance((int)x["seat"]!, (string)x["peer"]!, (double)x["seconds"]!)).ToArray();
+
     private JsonObject OnAbort(FedPeer p, JsonObject o)
     {
         var offer = (string?)o["offerId"] ?? "";
@@ -897,8 +909,19 @@ public sealed class FederationNode
         // [2026-12-10 team partner] "noshowseats" = "ticket/seat" strings: the seats that did not show up (older hosts never send it)
         var noShowSeats = (o["noshowseats"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToList() ?? new List<string>();
         var noRelay = (o["norelay"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToList() ?? new List<string>();
+        var retry = o["retry"] is JsonValue rv && rv.TryGetValue<uint>(out var rid) ? rid : 0;
+        var retryRelease = o["retryRelease"] is JsonValue release && release.TryGetValue<bool>(out var shouldRelease) && shouldRelease;
+        var excluded = (o["retryExcluded"] as JsonArray)?.Select(x => (string?)x ?? "").Take(4).ToHashSet() ?? new HashSet<string>();
+        var pairs = (o["retryPairs"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().Take(12)
+            .Select(x => new FailedPairNotice((int?)x["a"] ?? -1, (int?)x["b"] ?? -1,
+                (string?)x["keyA"] ?? "", (string?)x["keyB"] ?? "")).ToArray();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
         {
+            if (retry != 0)
+            {
+                _mm.NoteFailedRoomRetry(t, offer, p.ServerId, retry, excluded.Contains(t), pairs, _clock(), retryRelease);
+                if (dead == 0) continue; // additive credit/evidence notice, not an offer cancellation
+            }
             var seats = noRelay.Where(x => x.StartsWith(t + "/", StringComparison.Ordinal)).Select(x => int.TryParse(x[(t.Length + 1)..], out var i) ? i : -1).Where(i => i >= 0).Take(4).ToList();
             var named = noShowSeats.Where(x => x.StartsWith(t + "/", StringComparison.Ordinal)).Select(x => int.TryParse(x[(t.Length + 1)..], out var i) ? i : -1).Where(i => i >= 0).Take(4).ToList();
             _mm.AbortTicket(t, offer, p.ServerId, _clock(), roomDead: dead != 0, noShow: noShow.Contains(t), noRelaySeats: seats, noShowSeats: named);
@@ -1562,6 +1585,8 @@ public sealed class FederationNode
         {
             var h = Peer(kv.Key);
             if (h is null) return;
+            var supportsRetry = h.Descriptor?.Caps.Contains("fed-failed-room-retry-v1") == true;
+            if (pr.RetryFailure && !pr.RoomDead && !supportsRetry) return;
             var body = new JsonObject
             {
                 ["offerId"] = pr.OfferId, ["host"] = SelfId,
@@ -1576,6 +1601,14 @@ public sealed class FederationNode
                 if (nr.Count > 0) body["norelay"] = new JsonArray(nr.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
                 var ns = pr.NoShowSeats.Where(x => kv.Value.Any(t => x.StartsWith(t + "/", StringComparison.Ordinal))).ToList();
                 if (ns.Count > 0) body["noshowseats"] = new JsonArray(ns.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+            }
+            if (pr.RetryFailure && supportsRetry)
+            {
+                body["retry"] = pr.RoomId;
+                body["retryRelease"] = pr.RetryRelease;
+                body["retryExcluded"] = new JsonArray(kv.Value.Where(pr.RetryExcludedTickets.Contains).Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+                body["retryPairs"] = new JsonArray(pr.RetryPairs.Select(x => (JsonNode)new JsonObject
+                    { ["a"] = x.A, ["b"] = x.B, ["keyA"] = x.KeyA, ["keyB"] = x.KeyB }).ToArray());
             }
             for (var i = 0; i < 3; i++)
             {

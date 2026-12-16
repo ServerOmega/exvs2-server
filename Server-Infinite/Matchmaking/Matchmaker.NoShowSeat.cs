@@ -32,8 +32,6 @@ public sealed partial class Matchmaker
     public double NoShowPriorityMaxSeconds { get; set; } = 60;
     public int NoShowRoomCount { get; private set; }
 
-    private readonly Dictionary<uint, (double Created, double Until)> _noShowPriority = new();
-
     /// <summary>Under _gate, from Sweep: judge the rooms that are old enough.</summary>
     private void NoShowCheck(double now)
     {
@@ -187,6 +185,10 @@ public sealed partial class Matchmaker
         // [2026-12-10 team hold] a paired team whose seat did not show up is not sent to other servers for a short time (it still matches here)
         foreach (var tu in absentUnits) NoteTeamFail(tu, now, $"its seat never showed up in room {roomId}");
         NoteNoShowIssues(tr, absentNodes, noRelay, byFetch, now);   // [2026-12-11 room issues] which seat, and why (before the room view is forgotten)
+        var excludedSlots = room.Clients.Select((rc, i) => (rc, i)).Where(x => absentNodes.Contains(x.rc.Client.NodeId))
+            .Select(x => x.i).ToArray();
+        FailedRoomRetry(tr, excludedSlots, excludedSlots.SelectMany(i => Enumerable.Range(0, room.Clients.Count)
+            .Where(j => !excludedSlots.Contains(j)).Select(j => (i, j))).ToArray(), now);
         NoteRoomOutcome(roomId, "noshow", now);   // [2026-12-10 room outcome]
         ForgetDeadRoomState(room);
         foreach (var u in units)
@@ -227,6 +229,9 @@ public sealed partial class Matchmaker
     {
         u.Room = null;
         u.Created = now;
+        u.RetrySince = null;
+        u.RetryUntil = 0;
+        u.RetryRoom = 0;
         u.NoShowHold = true;
         foreach (var n in u.NodeIds) { _lastRoomByNode.Remove(n); _ended.Remove(n); }
         if (!_queue.Contains(u)) _queue.Add(u);
@@ -239,10 +244,7 @@ public sealed partial class Matchmaker
     /// room) and its wait is remembered for that search, which goes to the front of the queue.</summary>
     private void ReleaseDeadRoomUnit(Unit u, double now, bool keepQueued)
     {
-        var carried = Math.Max(u.Created, now - NoShowPriorityMaxSeconds);
-        foreach (var n in u.NodeIds) _noShowPriority[n] = (carried, now + 90);
-        if (_noShowPriority.Count > 512)
-            foreach (var k in _noShowPriority.Where(kv => kv.Value.Until < now).Select(kv => kv.Key).ToList()) _noShowPriority.Remove(k);
+        if (u.Room is { } room) SaveRetryCredit(u, room.RoomId, now);
         u.Room = null;
         if (keepQueued) return;
         _queue.Remove(u);
@@ -255,16 +257,7 @@ public sealed partial class Matchmaker
 
     /// <summary>Under _gate, from EntryMatching: a cab released from a dead room searches with the wait it had, at the front of the queue.</summary>
     private bool ApplyNoShowPriority(Unit t, double now)
-    {
-        var any = false;
-        foreach (var n in t.NodeIds)
-        {
-            if (!_noShowPriority.Remove(n, out var p) || p.Until < now) continue;
-            if (p.Created < t.Created) t.Created = p.Created;
-            any = true;
-        }
-        return any;
-    }
+        => ApplyRetryCredit(t, now);
 
     /// <summary>Home side of a cross-server room, from the host's abort message that names the room dead: release this server's
     /// seat (the no-show seat searches again held back, the others go first). False when there is nothing of ours to release.</summary>

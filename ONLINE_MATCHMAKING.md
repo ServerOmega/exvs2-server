@@ -10,6 +10,9 @@
 > **2v2 matches only form with at least 4 human players**, except a lone all-human pair that has waited `ContinuePairSeconds` (default **18 s**, `ContinuePairMode=VsCpu`): that pair is sent a room against two CPU stand-ins, so the game's ~30 s pair timer does not cancel the search. With `NoCpuPartner` (default on), 2v2 modes never give a solo a CPU *teammate*. Fewer than 4 searchers who are not a waiting pair wait until each cabinet's own matching timeout (~150 s), then return to practice mode and can search again. Fes 1on1 (world 20) still needs only 2 players.
 
 
+Failed pre-battle rooms and repeated connection-pair retries: see
+[queue recovery and soft pair avoidance](docs/FAILED-ROOM-RETRY.md).
+
 ## What this changes
 | Area | Upstream | This patch |
 |---|---|---|

@@ -1,0 +1,138 @@
+# Failed-room queue recovery and soft pair avoidance
+
+These policies address two reports: losing a queue position after a pre-battle
+connection failure, and repeatedly getting matched into failing rooms with the same
+people. Neither policy identifies a guilty player or creates a ban list. The
+reported session included both failed and completed rooms with overlapping players;
+there is no evidence that one person explains all failures.
+
+## What was missing
+
+The no-show path already remembered a player's wait for their next search.
+Authenticated relay DEAD reports and several other early room-ending paths did
+not. A fresh `EntryMatching` normally appended a new unit, losing that ordering
+and starting the local-first federation wait again. The ordinary rematch delay
+could also hold former room members apart even when their previous room never
+connected. There is no global “wait one battle round” admission gate: depleted
+compatible queues and these delays can look like waiting a whole round.
+
+## Queue recovery
+
+For four-human public-queue rooms, the server snapshots each unit's original queue
+priority when assigning the room. A known early failure can restore that priority
+on the next accepted entry, without changing who may match or extending the fresh
+search's timeout:
+
+- Supported signals: an unfetched-room cancel, an early accepted cancel/drop, a
+  no-show decision, and a first-hand authenticated relay DEAD report.
+- Recovery is limited to the first 60 seconds after room creation and never
+  awarded after a known played/result outcome. Time alone cannot establish
+  whether a short battle actually started.
+- On a DEAD relationship, the named missing targets get no priority bonus.
+  The first-hand reporter and other unaffected units can recover their earned
+  wait. A report is not a fault verdict: the two-recovery/fixed-expiry limit and
+  all existing bench/freshness checks also apply to reporters, so reporting
+  trouble cannot create unlimited priority.
+- A canceled/no-show/reported-drop unit gets no bonus. Fixed teams stay intact:
+  if one member is involved, the team's unit gets no priority bonus.
+- Credit is bound to the exact original player(s), cabinet serial/source tuple,
+  node epoch, team composition and matching key/mode. It cannot be stolen by
+  guessing a node ID, carried to another mode or used after changing partner.
+- Carry at most `NoShowPriorityMaxSeconds` (existing default 60 seconds). A credit
+  is consumed once and expires after 90 seconds; subsequent recoveries in the
+  same chain cannot extend that deadline. At most two distinct failed rooms
+  award credit to the same exact unit identity in five minutes. Duplicate
+  reports do not replenish it.
+- The fresh search keeps its own creation time and timeout. Recovered priority
+  controls local ordering and the wait exported to federation; a separate
+  `searchAge` keeps widening/timeout and soft-fallback age distinct. Old waiting
+  players still outrank a smaller recovered credit.
+- Credited units do not serve the previous failed room's ordinary rematch delay
+  or repeat the federation local-first wait they already earned. Existing
+  compatibility, ping, source, netcode, bench/quarantine, reservation, freshness,
+  no-CPU and team-integrity rules remain in force.
+
+This makes an innocent player eligible for the **next available compatible room**,
+not a promise to produce missing opponents or override filters. It does not undo
+a room already assigned before that player re-enters.
+
+## Soft pair avoidance
+
+`CardServerConfig.OnlineMatching` settings:
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `FailedPairThreshold` | `2` | Distinct failed rooms within the window needed to activate avoidance. `0` disables avoidance, not queue recovery. Clamped to 1-32 when enabled. |
+| `FailedPairWindowSeconds` | `600` | Failure-counting window (1-3600 seconds). |
+| `FailedPairCooldownSeconds` | `1800` | Avoidance period after reaching the threshold (up to 3600 seconds; nonpositive disables avoidance). |
+| `FailedPairFallbackSeconds` | `90` | Fresh wait before an avoided relationship may match if no alternative can form (0-300 seconds). Recovered priority does not satisfy this wait. |
+
+The unconfigured `Matchmaker` engine leaves avoidance off, like other optional
+production policies; `Program` applies these operator defaults.
+
+Only observed relationships are recorded, not every pair of people who happened
+to be in a failed room. A first-hand DEAD reporter/target edge records that
+relationship. An explicitly absent, canceled or reported-dropped seat records its
+relationships to the other units in the room. The same room counts once per pair,
+and second-hand relay reports do not invent evidence.
+
+The first matching pass searches without avoided pairs, including federated
+alternatives. A fallback pass allows them only after the configured fresh wait;
+an available alternative still wins even after that wait. Fixed human partners
+who deliberately queue together are not split or banned from teaming up. The
+policy controls pairings **between queue units**, not a team's chosen composition.
+
+Known played rooms are excluded. Explicit failed-battle drop reports can add pair
+evidence later in a tracked room's lifetime, but never mint old-battle queue credit.
+If an apparently failed room recovers and later supplies a valid local or
+authorized peer result report, its provisional failure evidence and unused retry
+credit are retracted. A DEAD report followed by a completed battle is not retained
+as a failed encounter.
+There is no authoritative game-process or battle-start telemetry in the matchmaker:
+silent mid-battle disconnects, unreported crashes and completed-room exits are not
+guessed from timing or used as evidence.
+
+All state is in-memory and bounded. Pair identities are pseudonymous hashes of
+the serving home plus wire pilot claim, independent of node re-registration.
+They are not names, public account ratings or claims of intentional misconduct.
+Changing serving home or restarting a server does not migrate historical state.
+
+## Federation
+
+Updated peers advertise signed capability `fed-failed-room-retry-v1`.
+
+- A committed host uses the existing signed `/abort` channel for an additive
+  `retry` notice naming the exact committed room/offer/tickets, excluded tickets
+  and observed seat relationships. `retryRelease` carries the host's existing
+  release decision; awarding credit does not itself dissolve an otherwise
+  fetched room. Credit-only notices are not ordinary aborts
+  and are never sent to older peers that might misinterpret them.
+- A home accepts a notice only from the host recorded for that exact committed
+  ticket/room/offer. Duplicate evidence is idempotent. Local state decides
+  original queue age, exact unit identity and credit limits; the host cannot
+  supply an arbitrary wait or bypass local compatibility checks.
+- Pair evidence accepted by a home must include one of that ticket's own seats
+  and its exact expected identity. The other participant is a bounded assertion
+  of the pinned, signed room host, not a public accusation.
+- Active avoidance records travel with authenticated home tickets as optional
+  `failedPairs` entries (own seat index, pseudonymous other-player key, remaining
+  seconds). New hosts honor them, so selecting another host does not immediately
+  lose an active cooldown. Inputs and remaining durations are bounded; cached
+  tickets refresh this metadata without resetting the search's age.
+- Recovered queue wait remains in the existing `waited` field. Optional
+  `searchAge` carries the independent fresh search age. Older peers ignore the
+  new fields and retain their legacy behavior.
+
+All participating hosts/homes need the update for full guarantees. An old host
+cannot produce new retry notices, and an old home/host cannot retain/honor new
+pair-avoidance metadata. Existing no-show abort semantics remain compatible.
+Late cross-server evidence additionally needs the still-retained committed
+offer/receipt (currently five minutes); it is not reconstructed from arbitrary
+player reports after that authorization record is gone.
+
+## Limits
+
+This is not a diagnosis of the specific externally hosted reported room: its
+private logs were not accessed. No packet loss percentage, single-player blame
+or guaranteed next-round match is inferred. No production config, binaries,
+services, hooks or player state are changed by submitting this code.

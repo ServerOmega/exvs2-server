@@ -337,6 +337,7 @@ public sealed partial class Matchmaker
                 foreach (var l in units.Where(u => u.Remote == null))
                     foreach (var h in l.Humans.Where(h => f.LocalNodes.Contains(h.NodeId) || f.LocalCabs.Contains(StatusKey(h))))
                     {
+                        if (l.RetryRoom == f.Room) continue;
                         var n = h.NodeId;
                         pairs.Add($"{n}+{c.NodeId}@{HomeShort(r.Remote.Home)}");
                         if (left > worst) { worst = left; room = f.Room; }

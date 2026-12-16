@@ -302,6 +302,14 @@ public sealed partial class Matchmaker
         }
         if (changed)
         {
+            if (_rooms.TryGetValue(cr.RoomId, out var failedRoom))
+            {
+                var excluded = failedRoom.Room.Clients.Select((rc, i) => (rc, i))
+                    .Where(x => list.Any(s => s.NodeId == x.rc.Client.NodeId)).Select(x => x.i).ToArray();
+                if (excluded.Length > 0)
+                    FailedRoomRetry(failedRoom, excluded, excluded.SelectMany(i => Enumerable.Range(0, failedRoom.Room.Clients.Count)
+                        .Where(j => !excluded.Contains(j)).Select(j => (i, j))).ToArray(), now, allowLatePairEvidence: true);
+            }
             PairTransportRevokeRoom(cr.RoomId);
             Relay?.Checkpoint(cr.RoomId, "drop");
             Log?.Invoke($"ROOM-DROP room={cr.RoomId} {cr.WorldName} {why} dropped={cr.Seats.Count(s => s.Dropped)}/{cr.Seats.Count(s => s.Human)} first={(cr.FirstDropPk ?? "-")}");

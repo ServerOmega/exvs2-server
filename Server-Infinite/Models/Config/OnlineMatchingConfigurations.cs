@@ -253,6 +253,12 @@ public class OnlineMatchingConfigurations
     /// (continued duo regrouping, after-CPU duo, cross-world) forms as before, and pair worlds are exempt. Other players
     /// are matched as usual meanwhile; once the cooldown has passed the same group may meet again. 0 = off.</summary>
     public double RematchCooldownSeconds { get; set; } = 30;
+    /// <summary>Distinct early failed rooms needed to softly avoid an observed problem pair. 0 disables avoidance (not retry credit).</summary>
+    public int FailedPairThreshold { get; set; } = 2;
+    public double FailedPairWindowSeconds { get; set; } = 600;
+    public double FailedPairCooldownSeconds { get; set; } = 1800;
+    /// <summary>Fresh search wait before a problem pair may match when no alternative full room can form.</summary>
+    public double FailedPairFallbackSeconds { get; set; } = 90;
     /// <summary>Log ROOM-END (one line per cabinet node: re-entry / cancel / timeout, seconds since the match and when it
     /// first fetched the room) and ROOM-SUMMARY (once every node of the room is accounted for). Logging only.</summary>
     public bool LogRoomEnd { get; set; } = true;
