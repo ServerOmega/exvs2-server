@@ -1507,6 +1507,17 @@ public sealed partial class Matchmaker
             _localCabinets.Clear();
     }
 
+    /// <summary>Pilot ids on the search or room that owns this node, for a card ban checked on each poll.</summary>
+    public uint[] AmIdsFor(uint nodeId)
+    {
+        lock (_gate)
+        {
+            if (_byNode.TryGetValue(nodeId, out var t)) return t.AmIds.ToArray();
+            var remote = _remote.Values.FirstOrDefault(u => u.NodeIds.Contains(nodeId));
+            return remote?.AmIds.ToArray() ?? Array.Empty<uint>();
+        }
+    }
+
     public (ErrorCode Code, Room? Room, uint ApplyId) Check(uint nodeId, double now, string? sourceIp = null)
     {
         if (ForeignSource(nodeId, sourceIp, "check", now)) return (ErrorCode.ErrMatchNoentry, null, 0);

@@ -12,6 +12,8 @@
   async function load() {
     const r = await fetch("/api/operator/state"); if (r.status === 403) return me();
     const d = await r.json();
+    const br = await fetch("/api/operator/bans");
+    d.bans = br.ok ? ((await br.json()).rows || []) : [];
     const live = d.servers.filter(s => !s.stale), listed = live.filter(s => s.listed && s.keyEnabled);
     $("stats").replaceChildren(
       el("span", { class: "stat" }, el("b", {}, listed.length), "listed"), el("span", { class: "stat" }, el("b", {}, live.length), "live"),
@@ -37,6 +39,21 @@
         el("td", {}, status), el("td", {}, ago(s.lastSeen), el("div", { class: "muted" }, s.heartbeats + " beats")),
         el("td", {}, el("button", { class: "small", onclick: async () => { await post(`/api/operator/servers/${s.id}/forget`); load(); } }, "Forget"))));
     }
+    const bb = $("bans"); bb.replaceChildren();
+    const brows = d.bans || [];
+    $("nobans").classList.toggle("hidden", brows.length > 0);
+    for (const b of brows) {
+      const kind = b.kind === "card-timeout" ? "Timeout" : b.kind === "ip-ban" ? "IP ban" : "Card ban";
+      bb.append(el("tr", {},
+        el("td", {}, kind, b.ended ? chip("ended", "warn") : chip("active", "ok")),
+        el("td", {}, b.where || ""),
+        el("td", { class: "mono" }, b.subject || "(shared)"),
+        el("td", {}, b.reason || ""),
+        el("td", {}, b.until || "Until removed"),
+        el("td", {}, el("button", { class: "small", onclick: async () => {
+          await post("/api/operator/bans/remove", { issuer: b.issuer, id: b.id }); load();
+        } }, b.kind === "card-timeout" ? "Remove timeout" : "Unban"))));
+    }
     const kb = $("keys"); kb.replaceChildren();
     for (const k of d.keys) kb.append(el("tr", {},
       el("td", { class: "mono" }, k.id), el("td", {}, k.label), el("td", {}, k.enabled ? chip("enabled", "ok") : chip("disabled", "bad")),
@@ -57,6 +74,15 @@
     box.replaceChildren(el("div", {}, el("b", {}, `Key ${d.id} (${d.label}) issued. `), "Copy this credential now; it is not shown again:"),
       el("div", { class: "mono", style: "margin-top:6px" }, d.credential));
     load();
+  });
+  $("addban").addEventListener("click", async () => {
+    const r = await post("/api/operator/bans", {
+      kind: $("bankind").value, subject: $("bansubject").value, reason: $("banreason").value, minutes: Number($("banminutes").value || 0),
+    });
+    const d = await r.json().catch(() => ({}));
+    $("banerr").classList.toggle("hidden", r.ok);
+    if (!r.ok) $("banerr").textContent = d.error || "Could not add that.";
+    else { $("bansubject").value = ""; $("banreason").value = ""; load(); }
   });
   me(); setInterval(() => { if (!$("app").classList.contains("hidden")) load(); }, 10000);
 })();
