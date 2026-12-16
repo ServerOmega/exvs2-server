@@ -836,7 +836,12 @@ try
         sp.GetService<ServerInfinite.Federation.MasterListPeerSync>(), sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Federation.MasterListPeers.PollSeconds));
     builder.Services.AddHttpContextAccessor();
     
+    // [2026-12-14] peer-to-peer federated friends (off by default; refuses to start together with Friends.Shared)
+    builder.Services.AddSingleton(sp => new ServerInfinite.Common.Friends.Federated.FederatedFriendsHolder(
+        ServerInfinite.Common.Friends.Federated.FederatedFriendsSetup.Create(sp)));
+    builder.Services.AddHostedService<ServerInfinite.Common.Friends.Federated.FederatedFriendsWorker>();
     var app = builder.Build();
+    _ = app.Services.GetRequiredService<ServerInfinite.Common.Friends.Federated.FederatedFriendsHolder>();
     
     var config = app.Services.GetRequiredService<IOptions<CardServerConfig>>().Value;
     // [2026-11-20 status] /status and /players count from the card servers' presence too: a card that went out stops
