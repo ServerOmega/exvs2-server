@@ -66,6 +66,8 @@ public sealed class FedPeer
     public int TicketsIn, TicketsOut, Offers, OffersAcked, Commits, Aborts, AuthFailures;
     /// <summary>[2026-11-22 batch] An older peer without /partners and /drop: don't ask again until then.</summary>
     public double PartnersOffUntil;
+    /// <summary>An older peer without /bans: don't ask again until then.</summary>
+    public double BanOffUntil;
     /// <summary>[2026-12-06 room data] An older peer without /roomdata: don't send again until then.</summary>
     public double RoomDataOffUntil;
     /// <summary>[2026-12-11 room issues] An older peer without /issues: don't send again until then.</summary>
@@ -115,6 +117,12 @@ public sealed class FederationNode
     private readonly List<JsonObject> _records = new();
 
     public string SelfId => _key.ServerId;
+
+    /// <summary>Master-scope bans to send a peer (null = nothing to say). Set by the moderation sync.</summary>
+    public Func<string, JsonObject>? BanOffer;
+    /// <summary>Inbound signed /bans. Returns the rows to send back.</summary>
+    public Func<string, JsonObject, JsonObject>? BanAnswer;
+    private double _nextBanAt;
     public int WireBlock { get; }
     public string Version { get; }
     public string GameVersion { get; }
@@ -624,6 +632,7 @@ public sealed class FederationNode
                 "/rooms" => RoomsHandler is { } rh && SharedQueues && _cfg.SharedRooms ? rh(p, o) : new JsonObject { ["error"] = "rooms off" },   // [room federation]
                 "/log/head" => OnLogHead(),
                 "/log/entries" => OnLogEntries(o),
+                "/bans" => BanAnswer?.Invoke(p.ServerId, o) ?? new JsonObject { ["records"] = new JsonArray(), ["relayed"] = new JsonArray() },
                 _ => new JsonObject { ["error"] = "not found" },
             };
         }
@@ -1183,6 +1192,28 @@ public sealed class FederationNode
 
     // ===================== the loop =====================
 
+    /// <summary>Exchange master-scope bans with every peer that can sign, including while shared queues are off.
+    /// An older peer that answers "not found" is left alone for a while.</summary>
+    private async Task BansAsync(CancellationToken ct)
+    {
+        if (BanOffer is null || _clock() < _nextBanAt) return;
+        _nextBanAt = _clock() + 20;
+        var peers = Peers.Where(p => p.Enabled && p.Descriptor is not null && p.Url.Length > 0 && _clock() >= p.BanOffUntil).ToList();
+        if (peers.Count == 0) return;
+        await Task.WhenAll(peers.Select(async p =>
+        {
+            var body = BanOffer(p.ServerId);
+            if (body is null) return;
+            var (ok, reply, _) = await CallAsync(p, "/bans", body, _cfg.RequestTimeoutMs, ct);
+            if (!ok)
+            {
+                if ((string?)reply?["error"] == "not found") p.BanOffUntil = _clock() + 600;
+                return;
+            }
+            if (reply is JsonObject o && BanAnswer is not null) BanAnswer(p.ServerId, o);
+        }));
+    }
+
     /// <summary>One round: descriptors, ticket exchange with every peer, new proposals, stuck reservations.</summary>
     public async Task TickAsync(CancellationToken ct)
     {
@@ -1193,6 +1224,7 @@ public sealed class FederationNode
             _watch.Pump();
             await ForwardClaimsAsync(ct);
         }
+        await BansAsync(ct);
         if (!SharedQueues) return;
         var now = _clock();
         // [2026-12-08 refusing peer] a peer in push backoff is skipped, so one that refuses us (403) or hangs until the

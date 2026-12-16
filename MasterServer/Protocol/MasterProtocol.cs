@@ -229,6 +229,8 @@ public static class MasterSigning
     public const string ListPath = "/api/v1/servers";
     /// <summary>[2026-11-20 F3] Verified self-signed server descriptors this master knows (own heartbeats + gossip).</summary>
     public const string DescriptorsPath = "/api/v1/descriptors";
+    /// <summary>Shared ban list (hashes, reasons, timeout ends). GET is the list; POST publishes one server's own rows.</summary>
+    public const string BansPath = "/api/v1/bans";
 
     public static string BodyHash(ReadOnlySpan<byte> body) => Convert.ToHexString(SHA256.HashData(body)).ToLowerInvariant();
 

@@ -20,16 +20,19 @@ public class GameController : BaseController<GameController>
     private readonly ServerInfinite.Models.Config.CardServerConfig config;
     private readonly IServiceScopeFactory scopeFactory;
     private readonly ServerInfinite.Lobbies.CardEventTracker? events;
+    private readonly ServerInfinite.Moderation.ModerationGate? _moderation;
     
     public GameController(IMediator mediator, ServerDbContext context,
         IOptions<ServerInfinite.Models.Config.CardServerConfig> options, IServiceScopeFactory scopeFactory,
-        ServerInfinite.Lobbies.CardEventTracker? events = null)
+        ServerInfinite.Lobbies.CardEventTracker? events = null,
+        ServerInfinite.Moderation.ModerationGate? moderation = null)
     {
         this.events = events;
         this.mediator = mediator;
         this.context = context;
         this.config = options.Value;
         this.scopeFactory = scopeFactory;
+        _moderation = moderation;
     }
     
     private static readonly ServerInfinite.Lobbies.ResultGapTrace ResultGap = new();
@@ -42,6 +45,20 @@ public class GameController : BaseController<GameController>
         // exvs2-lobbies: MaskCardSecretsInLog (default true) hides card codes in this upstream dump
         Logger.LogInformation("Request is {Request}",
             config.MaskCardSecretsInLog ? ServerInfinite.Lobbies.LogMask.Mask(request.Stringify()) : request.Stringify());
+
+        var blocked = _moderation?.ForGame(request, ServerInfinite.Moderation.ModerationGate.Source(HttpContext), context);
+        if (blocked is not null)
+        {
+            blocked.WriteHeaders(Response);
+            Logger.LogInformation("moderation: refused a game call ({Code})", blocked.Error);
+            return Ok(new Response
+            {
+                Type = request.Type,
+                RequestId = request.RequestId,
+                Error = Error.ErrUserLocked,
+                ErrorMsg = blocked.Message,
+            });
+        }
         
         var baseAddress = Request.Host.ToString();
 

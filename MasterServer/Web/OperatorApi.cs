@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using Exvs2.Master.Auth;
+using Exvs2.Master.Protocol;
 using Exvs2.Master.Registry;
 using Microsoft.Extensions.Options;
 
@@ -13,6 +15,8 @@ public static class OperatorApi
 
     private sealed record LoginBody(string? Password);
     private sealed record LabelBody(string? Label);
+    private sealed record BanBody(string? Kind, string? Subject, string? Reason, int Minutes);
+    private sealed record BanRemoveBody(string? Issuer, string? Id);
 
     private static bool Csrf(HttpContext h) => h.Request.Headers[OperatorAuth.CsrfHeader] == "1";
 
@@ -114,6 +118,40 @@ public static class OperatorApi
             if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
             cache.Clear();
             return reg.Remove(id) ? Results.Json(new { ok = true }, Json) : Results.NotFound();
+        });
+
+        g.MapGet("/bans", (HttpContext h, OperatorAuth auth, BanLog bans) =>
+        {
+            if (!auth.IsOperator(h)) return Results.StatusCode(403);
+            var now = DateTimeOffset.UtcNow;
+            var rows = bans.Snapshot().Where(r => r.Kind != BanLog.KindLift && !r.Revoked && (r.Until is null || r.Until > now)).OrderByDescending(r => r.Updated).Select(r => new
+            {
+                r.Id, r.Issuer, r.Scope, r.Kind, r.Subject, r.Reason,
+                until = r.Until?.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                ended = r.Revoked || (r.Until is { } end && end <= now),
+                own = r.Issuer == bans.Issuer,
+                where = r.Issuer == bans.Issuer ? "This master" : "Another server",
+            });
+            return Results.Json(new { rows }, Json);
+        });
+
+        g.MapPost("/bans", async (HttpContext h, OperatorAuth auth, BanLog bans) =>
+        {
+            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            BanBody? b;
+            try { b = await JsonSerializer.DeserializeAsync<BanBody>(h.Request.Body, Json); } catch (JsonException) { b = null; }
+            DateTimeOffset? until = b?.Kind == BanLog.KindCardTimeout ? DateTimeOffset.UtcNow.AddMinutes(Math.Clamp(b.Minutes, 0, 525600)) : null;
+            var (ok, error, _) = bans.Add(BanLog.ScopeMaster, b?.Kind ?? "", b?.Subject ?? "", b?.Reason ?? "", until);
+            return ok ? Results.Json(new { ok = true }, Json) : Results.Json(new { ok = false, error }, Json, statusCode: 400);
+        });
+
+        g.MapPost("/bans/remove", async (HttpContext h, OperatorAuth auth, BanLog bans) =>
+        {
+            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            BanRemoveBody? b;
+            try { b = await JsonSerializer.DeserializeAsync<BanRemoveBody>(h.Request.Body, Json); } catch (JsonException) { b = null; }
+            var (ok, error, _) = bans.Remove(b?.Issuer ?? "", b?.Id ?? "");
+            return ok ? Results.Json(new { ok = true }, Json) : Results.Json(new { ok = false, error }, Json, statusCode: 400);
         });
     }
 }

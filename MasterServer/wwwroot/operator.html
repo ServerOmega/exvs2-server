@@ -29,6 +29,25 @@
   <div id="issued" class="credential hidden"></div>
   <table style="margin-top:12px"><thead><tr><th>Key id</th><th>Label</th><th>State</th><th>Created</th><th>Last heartbeat</th><th></th></tr></thead><tbody id="keys"></tbody></table>
 </section>
+<section>
+  <h2>Ban list</h2>
+  <p class="muted">Time a card out, ban a card, or ban an address. A ban here is a master-server ban: other masters you gossip with, and the matchmakers that publish here, pick it up. An unban or a removed timeout travels the same way. The reason is shown to the player.</p>
+  <div class="row">
+    <select id="bankind">
+      <option value="card-ban">Ban card</option>
+      <option value="card-timeout">Time out card</option>
+      <option value="ip-ban">Ban IP</option>
+    </select>
+    <input id="bansubject" placeholder="Access code, pilot id, or IP" maxlength="64">
+    <input id="banreason" placeholder="Reason" maxlength="200">
+    <input id="banminutes" type="number" min="1" max="525600" value="60" style="width:7em" title="Minutes, for a timeout">
+    <button id="addban">Add</button>
+    <span id="banerr" class="chip bad hidden"></span>
+  </div>
+  <table style="margin-top:12px"><thead><tr><th>Kind</th><th>Where</th><th>Card or address</th><th>Reason</th><th>Until (UTC)</th><th></th></tr></thead>
+  <tbody id="bans"></tbody></table>
+  <p class="muted hidden" id="nobans">No bans or timeouts.</p>
+</section>
 </div>
 </main>
 <script src="/dom.js"></script>

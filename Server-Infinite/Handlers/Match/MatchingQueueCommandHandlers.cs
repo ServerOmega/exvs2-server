@@ -33,12 +33,15 @@ public class EntryMatchingCommandHandler : IRequestHandler<EntryMatchingCommand,
     private readonly Matchmaker _mm;
     private readonly OnlineMatchingConfigurations _cfg;
     private readonly IHttpContextAccessor? _http;
+    private readonly ServerInfinite.Moderation.ModerationGate? _moderation;
 
-    public EntryMatchingCommandHandler(Matchmaker mm, IOptions<CardServerConfig> options, IHttpContextAccessor? http = null)
+    public EntryMatchingCommandHandler(Matchmaker mm, IOptions<CardServerConfig> options, IHttpContextAccessor? http = null,
+        ServerInfinite.Moderation.ModerationGate? moderation = null)
     {
         _mm = mm;
         _cfg = options.Value.OnlineMatching;
         _http = http;
+        _moderation = moderation;
     }
 
     public Task<Response> Handle(EntryMatchingCommand request, CancellationToken cancellationToken)
@@ -54,6 +57,15 @@ public class EntryMatchingCommandHandler : IRequestHandler<EntryMatchingCommand,
         // request source IP for the address diagnostics (no proxy headers are trusted)
         var src = _http?.HttpContext?.Connection.RemoteIpAddress;
         if (src is { IsIPv4MappedToIPv6: true }) src = src.MapToIPv4();
+        var blocked = _moderation?.ForMatch(src?.ToString(), e.Myclient.GlobalIpaddress,
+            e.Groups.Select(g => g.Player?.BanapassportAmId ?? 0));
+        if (blocked is not null && _http?.HttpContext is { } http)
+        {
+            blocked.WriteHeaders(http.Response);
+            response.Code = ErrorCode.ErrMaintenance;
+            response.entry_matching = new Response.EntryMatching { PolingInterval = Math.Max(1u, _cfg.PollingIntervalSeconds), ApplyId = e.ApplyId };
+            return Task.FromResult(response);
+        }
         response.Code = _mm.Entry(e, MmsClock.Now, src?.ToString());
         // The game only reads poling_interval (seconds); apply_id is proto2-required so echo it.
         response.entry_matching = new Response.EntryMatching
@@ -69,16 +81,25 @@ public class CheckMatchingCommandHandler : IRequestHandler<CheckMatchingCommand,
 {
     private readonly Matchmaker _mm;
     private readonly IHttpContextAccessor? _http;
+    private readonly ServerInfinite.Moderation.ModerationGate? _moderation;
 
-    public CheckMatchingCommandHandler(Matchmaker mm, IHttpContextAccessor? http = null)
+    public CheckMatchingCommandHandler(Matchmaker mm, IHttpContextAccessor? http = null,
+        ServerInfinite.Moderation.ModerationGate? moderation = null)
     {
         _mm = mm;
         _http = http;
+        _moderation = moderation;
     }
 
     public Task<Response> Handle(CheckMatchingCommand request, CancellationToken cancellationToken)
     {
         var req = request.Request;
+        var blocked = _moderation?.ForMatch(MmsClock.Source(_http), null, _mm.AmIdsFor(req.check_matching?.NodeId ?? 0));
+        if (blocked is not null && _http?.HttpContext is { } http)
+        {
+            blocked.WriteHeaders(http.Response);
+            return Task.FromResult(new Response { Type = req.Type, RequestId = req.RequestId ?? "", Code = ErrorCode.ErrMaintenance, check_matching = new Response.CheckMatching() });
+        }
         var (code, room, applyId) = _mm.Check(req.check_matching?.NodeId ?? 0, MmsClock.Now, MmsClock.Source(_http));
         var body = new Response.CheckMatching();
         if (room != null)

@@ -816,6 +816,33 @@ try
         }
         return node;
     });
+    builder.Services.AddSingleton(sp =>
+    {
+        var c = sp.GetRequiredService<IOptions<CardServerConfig>>().Value;
+        var node = sp.GetRequiredService<ServerInfinite.Federation.FederationNode>();
+        string? preferred = c.Federation.Enabled ? node.SelfId : null;
+        if (preferred is null)
+        {
+            foreach (var t in ServerInfinite.MasterList.MasterPublisher.Targets(c.MasterServer))
+            {
+                if (ServerInfinite.MasterList.MasterPublisher.ReadCredential(builder.Environment.ContentRootPath, t.KeyFile, out var cred) is null && cred is { } found)
+                {
+                    preferred = found.Id;
+                    break;
+                }
+            }
+        }
+        return Exvs2.Master.Protocol.BanLog.Load(Path.Combine(builder.Environment.ContentRootPath, "moderation.json"), preferred);
+    });
+    builder.Services.AddSingleton<ServerInfinite.Moderation.ModerationGate>();
+    builder.Services.AddSingleton(sp => new ServerInfinite.Moderation.ModerationSync(
+        sp.GetRequiredService<Exvs2.Master.Protocol.BanLog>(),
+        sp.GetRequiredService<ServerInfinite.Federation.FederationNode>(),
+        sp.GetRequiredService<IHttpClientFactory>(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>(),
+        builder.Environment.ContentRootPath,
+        sp.GetRequiredService<ILogger<ServerInfinite.Moderation.ModerationSync>>()));
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.Moderation.ModerationSync>());
     builder.Services.AddHostedService(sp => new ServerInfinite.Federation.FederationService(
         sp.GetRequiredService<ServerInfinite.Federation.FederationNode>(), sp.GetRequiredService<IOptions<CardServerConfig>>(),
         builder.Environment.ContentRootPath, sp.GetRequiredService<ILogger<ServerInfinite.Federation.FederationService>>()));

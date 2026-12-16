@@ -3542,4 +3542,36 @@
   <data name="mlog_lb_reasons" xml:space="preserve">
     <value>Withheld because</value>
   </data>
+  <data name="mod_nav" xml:space="preserve"><value>Bans</value></data>
+  <data name="mod_title" xml:space="preserve"><value>Ban list</value></data>
+  <data name="mod_help" xml:space="preserve"><value>Time a card out, ban a card, or ban an IP address. A master-server ban is shared with the other servers you peer with, and an unban or a removed timeout is shared the same way. The player is told the reason. A timeout also tells them when it ends.</value></data>
+  <data name="mod_scope" xml:space="preserve"><value>Applies to</value></data>
+  <data name="mod_scope_local" xml:space="preserve"><value>This server only</value></data>
+  <data name="mod_scope_master" xml:space="preserve"><value>Master server list (shared)</value></data>
+  <data name="mod_kind" xml:space="preserve"><value>Action</value></data>
+  <data name="mod_kind_card" xml:space="preserve"><value>Ban card</value></data>
+  <data name="mod_kind_timeout" xml:space="preserve"><value>Time out card</value></data>
+  <data name="mod_kind_ip" xml:space="preserve"><value>Ban IP</value></data>
+  <data name="mod_subject" xml:space="preserve"><value>Card or address</value></data>
+  <data name="mod_subject_ph" xml:space="preserve"><value>Access code, pilot id, or IP</value></data>
+  <data name="mod_reason" xml:space="preserve"><value>Reason</value></data>
+  <data name="mod_minutes" xml:space="preserve"><value>Minutes</value></data>
+  <data name="mod_add" xml:space="preserve"><value>Add</value></data>
+  <data name="mod_empty" xml:space="preserve"><value>No bans or timeouts.</value></data>
+  <data name="mod_col_kind" xml:space="preserve"><value>Kind</value></data>
+  <data name="mod_col_where" xml:space="preserve"><value>Where</value></data>
+  <data name="mod_col_subject" xml:space="preserve"><value>Card or address</value></data>
+  <data name="mod_col_reason" xml:space="preserve"><value>Reason</value></data>
+  <data name="mod_col_until" xml:space="preserve"><value>Until (UTC)</value></data>
+  <data name="mod_until_removed" xml:space="preserve"><value>Until removed</value></data>
+  <data name="mod_unban" xml:space="preserve"><value>Unban</value></data>
+  <data name="mod_untimeout" xml:space="preserve"><value>Remove timeout</value></data>
+  <data name="mod_shared" xml:space="preserve"><value>Shared card or address</value></data>
+  <data name="mod_ended" xml:space="preserve"><value>Ended</value></data>
+  <data name="mod_refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="mod_saved" xml:space="preserve"><value>Saved.</value></data>
+  <data name="mod_failed" xml:space="preserve"><value>Could not update the ban list.</value></data>
+  <data name="mod_where_local" xml:space="preserve"><value>This server</value></data>
+  <data name="mod_where_master_own" xml:space="preserve"><value>Master list (this server)</value></data>
+  <data name="mod_where_master" xml:space="preserve"><value>Master list</value></data>
 </root>

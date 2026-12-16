@@ -183,15 +183,54 @@ public static class MasterApi
             return Results.Json(new HeartbeatReply { Ok = true, ServerId = check.ServerId!, Listed = false }, Json);
         });
 
+        // Shared ban list. GET is hashes, reasons and timeout ends (no card code or address). POST is one server's own rows.
+        app.MapGet(MasterSigning.BansPath, (HttpContext h, BanLog bans, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
+        {
+            if (!lim.List.TryTake(ClientAddress(h, opt.CurrentValue))) { h.Response.Headers.RetryAfter = "10"; return Results.StatusCode(429); }
+            h.Response.Headers.CacheControl = "no-store";
+            var records = bans.Snapshot().Where(r => r.Scope == BanLog.ScopeMaster).Select(Wire).ToList();
+            return Results.Json(new { records }, Json);
+        });
+
+        app.MapPost(MasterSigning.BansPath, async (HttpContext h, BanLog bans, ServerRegistry reg, SignatureVerifier sig, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
+        {
+            var (fail, body, check) = await Authenticate(h, sig, lim, opt.CurrentValue, 256 * 1024);
+            if (fail is not null) return fail;
+            BanPost? posted;
+            try { posted = JsonSerializer.Deserialize<BanPost>(body, Json); }
+            catch (JsonException) { posted = null; }
+            if (posted?.Records is null) return Error(400, "bad ban list");
+            var fed = reg.All().FirstOrDefault(e => e.Id == check!.ServerId)?.FedId;
+            var n = 0;
+            foreach (var row in posted.Records.Take(BanLog.MaxRecords))
+            {
+                if (row.Issuer != check!.ServerId && (fed is null || row.Issuer != fed)) continue;
+                if (bans.Merge(row)) n++;
+            }
+            return Results.Json(new { ok = true, stored = n }, Json);
+        });
+
         OperatorApi.Map(app);
     }
 
-    private static async Task<(IResult? Fail, byte[] Body, SignatureVerifier.Result? Check)> Authenticate(HttpContext h, SignatureVerifier sig, MasterLimiters lim, MasterOptions o)
+    private static BanRecord Wire(BanRecord r) => new()
+    {
+        Id = r.Id, Issuer = r.Issuer, Seq = r.Seq, Scope = BanLog.ScopeMaster, Kind = r.Kind,
+        Hashes = r.Hashes, Reason = r.Reason, Until = r.Until, Revoked = r.Revoked,
+        TargetIssuer = r.TargetIssuer, TargetId = r.TargetId, TargetSeq = r.TargetSeq, Updated = r.Updated,
+    };
+
+    private sealed class BanPost
+    {
+        public List<BanRecord>? Records { get; set; }
+    }
+
+    private static async Task<(IResult? Fail, byte[] Body, SignatureVerifier.Result? Check)> Authenticate(HttpContext h, SignatureVerifier sig, MasterLimiters lim, MasterOptions o, int? maxBody = null)
     {
         var ip = ClientAddress(h, o);
         if (lim.AuthFailures.IsEmpty(ip)) { h.Response.Headers.RetryAfter = "60"; return (Error(429, "too many failed requests"), Array.Empty<byte>(), null); }
         if (!lim.SignedPerIp.TryTake(ip)) { h.Response.Headers.RetryAfter = "10"; return (Error(429, "too many requests"), Array.Empty<byte>(), null); }
-        var max = Math.Clamp(o.MaxBodyBytes, 1024, 1 << 20);
+        var max = maxBody ?? Math.Clamp(o.MaxBodyBytes, 1024, 1 << 20);
         if (h.Request.ContentLength > max) return (Error(413, "body too large"), Array.Empty<byte>(), null);
         using var ms = new MemoryStream();
         var buf = new byte[8192];

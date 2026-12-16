@@ -1,6 +1,7 @@
 // exvs2-lobbies 2026-11-20 federation F3 (docs/FEDERATION.md 13): self-signed server descriptors, kept by highest seq,
 // served at GET /api/v1/descriptors and pulled from other masters (gossip). A master can withhold descriptors but never
 // forge or roll one back: each is signed by the server's own key and its id is the hash of that key.
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Exvs2.Master.Protocol;
 
@@ -70,7 +71,9 @@ public sealed class GossipService : BackgroundService
     private readonly ILogger<GossipService> _log;
     private readonly ServerRegistry? _registry;
     private readonly HttpClient _http;
-    public int Rounds, Stored, Failures, Relayed;
+    /// <summary>When set, each gossip round also pulls that peer's ban list and merges it.</summary>
+    public Exvs2.Master.Protocol.BanLog? Bans { get; set; }
+    public int Rounds, Stored, Failures, Relayed, BansMerged;
 
     public GossipService(DescriptorStore store, Microsoft.Extensions.Options.IOptionsMonitor<MasterOptions> opt, ILogger<GossipService> log,
         ServerRegistry? registry = null, HttpMessageHandler? handler = null)
@@ -97,6 +100,26 @@ public sealed class GossipService : BackgroundService
                     var list = await _http.GetStringAsync(url.TrimEnd('/') + MasterSigning.ListPath + "?limit=500", ct);
                     if (list.Length <= 4_000_000 && System.Text.Json.JsonSerializer.Deserialize<ServerListReply>(list) is { } reply)
                         Relayed += _registry.OfferRelayed(reply.Servers.Take(500), PeerName(url), _store);
+                }
+                if (Bans is not null)
+                {
+                    var bans = await _http.GetStringAsync(url.TrimEnd('/') + MasterSigning.BansPath, ct);
+                    if (bans.Length <= 512_000 && System.Text.Json.Nodes.JsonNode.Parse(bans)?["records"] is System.Text.Json.Nodes.JsonArray arr)
+                    {
+                        var rows = new List<BanRecord>();
+                        var camel = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+                        foreach (var item in arr.Take(BanLog.MaxRecords))
+                        {
+                            if (item is null) continue;
+                            try
+                            {
+                                var row = item.Deserialize<BanRecord>(camel);
+                                if (row is not null) rows.Add(row);
+                            }
+                            catch (JsonException) { }
+                        }
+                        BansMerged += Bans.MergeAll(rows);
+                    }
                 }
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
