@@ -12,7 +12,8 @@ public class FriendsConfigurations
     /// <summary>Optional proof-preserving friends authority, independent of room/tag federation. Off by default.</summary>
     public SharedFriendsConfigurations Shared { get; set; } = new();
     /// <summary>[2026-12-14] Peer-to-peer friends between players' home servers over federation (docs/FEDERATED-FRIENDS.md).
-    /// Off by default. Can't be on together with <see cref="Shared"/> (the server refuses to start).</summary>
+    /// On by default since 0.7.3 (it still needs Federation.Enabled). When <see cref="Shared"/> is on, shared mode wins
+    /// and peer-to-peer friends stay off (logged at startup).</summary>
     public FederatedFriendsConfigurations Federated { get; set; } = new();
 
     /// <summary>Handle RegisterOption (306) and serve the Friends page. false = upstream behaviour (306 is
@@ -120,8 +121,9 @@ public sealed class FriendEnrollmentGateway
 /// straight to the other player's home over the signed federation channel. No central server, no keys to exchange.</summary>
 public sealed class FederatedFriendsConfigurations
 {
-    /// <summary>Master switch (needs Federation.Enabled). Advertises the fed-friends-v1 capability.</summary>
-    public bool Enabled { get; set; }
+    /// <summary>Master switch (needs Federation.Enabled). Advertises the fed-friends-v1 capability. On by default since
+    /// 0.7.3; set false to turn peer-to-peer friends off. Ignored (off) while Friends.Shared.Mode isn't "off".</summary>
+    public bool Enabled { get; set; } = true;
     /// <summary>Durable federated state: homes, cross-server link phases, outbox, seen operations.</summary>
     public string StateFile { get; set; } = "friends_federated.json";
     /// <summary>Answer and ask online status for mutual friends.</summary>
@@ -152,6 +154,6 @@ public sealed class FederatedFriendsConfigurations
 
     public static string? Conflict(CardServerConfig cfg) =>
         cfg.Friends.Federated.Enabled && cfg.Friends.Shared.Mode != "off"
-            ? "Friends.Federated.Enabled and Friends.Shared.Mode=\"" + cfg.Friends.Shared.Mode + "\" are both on. Use one: set Friends.Shared.Mode to \"off\" or Friends.Federated.Enabled to false."
+            ? "Friends.Federated.Enabled and Friends.Shared.Mode=\"" + cfg.Friends.Shared.Mode + "\" are both on. Shared mode wins and peer-to-peer friends stay off. To use peer-to-peer friends, set Friends.Shared.Mode to \"off\"."
             : null;
 }

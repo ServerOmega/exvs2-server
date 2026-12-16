@@ -537,7 +537,7 @@ public sealed class FederatedFriendsTests
     // ------------------------------------------------------------------ both modes
 
     [Fact]
-    public void BothFriendsModesRefuseToStart()
+    public void SharedModeWinsOverFederatedFriends()
     {
         var cfg = new CardServerConfig();
         cfg.Friends.Enabled = true;
@@ -555,15 +555,19 @@ public sealed class FederatedFriendsTests
         services.AddLogging();
         services.AddSingleton(Options.Create(cfg));
         using var sp = services.BuildServiceProvider();
-        Assert.Throws<InvalidOperationException>(() => FederatedFriendsSetup.Create(sp));
+        Assert.Null(FederatedFriendsSetup.Create(sp));
     }
 
     [Fact]
-    public void FederatedFriendsAreOffByDefault()
+    public void FederatedFriendsAreOnByDefaultButNeedFederation()
     {
         var cfg = new CardServerConfig();
-        Assert.False(cfg.Friends.Federated.Enabled);
+        Assert.True(cfg.Friends.Federated.Enabled);
+        Assert.Equal("off", cfg.Friends.Shared.Mode);
+        Assert.Null(FederatedFriendsConfigurations.Conflict(cfg));
         Assert.Equal(new[] { 0, 3, 4, 884 }, cfg.Friends.Federated.ExcludedBlocks);
+        // Federation is off by default, so a default config still builds no federated layer.
+        Assert.False(cfg.Federation.Enabled);
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(Options.Create(cfg));
