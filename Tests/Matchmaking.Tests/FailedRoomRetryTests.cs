@@ -1,0 +1,341 @@
+using System.Text.Json.Nodes;
+using nue.protocol.mms;
+using ServerInfinite.Matchmaking;
+using ServerInfinite.RelayFallback;
+using Xunit;
+
+namespace Matchmaking.Tests;
+
+public sealed class FailedRoomRetryTests
+{
+    private static Request.EntryMatching Entry(uint node, uint apply = 1) => new()
+    {
+        ApplyId = apply, Myclient = FedWorld.Cl(node), Myplayer = new Player { BanapassportAmId = node + 100000 },
+        World = new World { MuchaGameId = "synthetic", Version = 1, WorldId = 23 }, MatchingTimeout = 150,
+    };
+
+    private static Matchmaker New() => new(allowPartial: false, seed: 1)
+    {
+        StaleAfter = 1000, DeadSeatReports = true, RoomEndLog = true, RematchCooldownSeconds = 30,
+        ReleaseRoomOnReentry = true,
+        FedEnabled = true, FedSelfId = "local", CrossAfterSeconds = 0, FailedPairThreshold = 0,
+    };
+
+    private static Matchmaker.Room Form(Matchmaker mm, Request.EntryMatching[] es, double at)
+    {
+        for (var i = 0; i < es.Length; i++) Assert.Equal(ErrorCode.Success, mm.Entry(es[i], at - 30 + i * 10));
+        var room = Assert.IsType<Matchmaker.Room>(mm.Check(es[0].Myclient.NodeId, at + 1).Room);
+        foreach (var e in es) Assert.Equal(room.RoomId, mm.Check(e.Myclient.NodeId, at + 1).Room!.RoomId);
+        return room;
+    }
+
+    private static int Slot(Matchmaker.Room room, uint node) =>
+        room.Clients.ToList().FindIndex(c => c.Client.NodeId == node);
+
+    private static void Dead(Matchmaker mm, Matchmaker.Room room, uint reporter, uint target, double now) =>
+        mm.ReportDeadSeats(new RelayDeadReport(room.RoomId, Slot(room, reporter),
+            new[] { (Slot(room, target), 1) }, RelayWire.DeadWentSilent), now);
+
+    private static uint Node(FedTicketOut ticket)
+    {
+        using var stream = new MemoryStream(ticket.Entry);
+        return ProtoBuf.Serializer.Deserialize<Request.EntryMatching>(stream).Myclient.NodeId;
+    }
+
+    [Fact]
+    public void DeadRoomInnocentKeepsWaitAcrossReentryAndExportsImmediatelyWithoutRestartingSearchTimeout()
+    {
+        var mm = New();
+        mm.CrossAfterSeconds = 30;
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var room = Form(mm, es, 130);
+        Dead(mm, room, 10, 11, 140);
+        foreach (var e in es) { e.ApplyId++; mm.Entry(e, 141); }
+        // All four could immediately rematch, so inspect a separate one-person retry instead.
+        Assert.NotEqual(room.RoomId, mm.Check(12, 142).Room?.RoomId);
+        var other = New();
+        var second = Form(other, es, 300);
+        Dead(other, second, 10, 11, 310);
+        var retry = Entry(12, 3);
+        other.CrossAfterSeconds = 15;
+        other.Entry(retry, 311);
+        var ticket = Assert.Single(other.ExportTickets(312), t => Node(t) == 12);
+        Assert.InRange(ticket.Waited, 21, 23);
+        Assert.Equal(1, ticket.SearchAge);
+        other.Entry(Entry(11, 3), 311); // A reported missing seat gets no bonus; this is not a permanent blame verdict.
+        Assert.DoesNotContain(other.ExportTickets(312), t => Node(t) == 11);
+        other.Entry(Entry(10, 3), 311);
+        Assert.Contains(other.ExportTickets(312), t => Node(t) == 10); // The first-hand reporter recovers its earned wait.
+    }
+
+    [Fact]
+    public void UnfetchedCancelReturnsInnocentPlayersAheadOfNewArrivalsInTheVeryNextMatch()
+    {
+        var mm = New();
+        var old = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        foreach (var e in old) mm.Entry(e, 100);
+        foreach (var n in new uint[] { 20, 21, 22 }) mm.Entry(Entry(n), 105);
+        mm.Cancel(10, 106, applyId: 1);
+        var room = Assert.IsType<Matchmaker.Room>(mm.Check(11, 106).Room);
+        var nodes = room.Clients.Select(c => c.Client.NodeId).ToArray();
+        Assert.All(new uint[] { 11, 12, 13 }, n => Assert.Contains(n, nodes));
+        Assert.Contains(20u, nodes);
+        Assert.DoesNotContain(10u, nodes);
+    }
+
+    [Theory]
+    [InlineData("source")]
+    [InlineData("pilot")]
+    [InlineData("node")]
+    [InlineData("mode")]
+    [InlineData("expired")]
+    public void CreditIsOneShotAndBoundToExactCabinetPlayerModeAndLifetime(string change)
+    {
+        var mm = New();
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var room = Form(mm, es, 130);
+        Dead(mm, room, 10, 11, 140);
+        var retry = Entry(12, 2);
+        switch (change)
+        {
+            case "source": retry.Myclient.GlobalIpaddress = "198.51.100.90"; break;
+            case "pilot": retry.Myplayer.BanapassportAmId = 123456; break;
+            case "node": retry.Myclient.NodeId = 90; break;
+            case "mode": retry.World.WorldId = 25; break;
+        }
+        var now = change == "expired" ? 231 : 141;
+        mm.Entry(retry, now);
+        Assert.InRange(Assert.Single(mm.ExportTickets(now + 1)).Waited, 0, 2);
+    }
+
+    [Theory]
+    [InlineData("played")]
+    [InlineData("late")]
+    [InlineData("passed-on")]
+    public void CompletedLateOrSecondHandFailuresDoNotMintPriority(string kind)
+    {
+        var mm = New();
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var room = Form(mm, es, 130);
+        if (kind == "played")
+        {
+            var pk = Matchmaker.SeatPilotKey(room.RoomId, es[0].Myplayer.BanapassportAmId);
+            Assert.True(mm.NoteRoomReport(room.RoomId, pk, new JsonObject { ["pk"] = pk, ["suitId"] = 1 }, 135));
+        }
+        var now = kind == "late" ? 195 : 140;
+        if (kind == "passed-on")
+            mm.ReportDeadSeats(new RelayDeadReport(room.RoomId, Slot(room, 10),
+                new[] { (Slot(room, 11), 1) }, RelayWire.DeadPeerSaid), now);
+        else Dead(mm, room, 10, 11, now);
+        mm.Entry(Entry(12, 2), now + 1);
+        Assert.InRange(Assert.Single(mm.ExportTickets(now + 2)).Waited, 0, 2);
+    }
+
+    [Fact]
+    public void RepeatedProblemPairSoftlyAvoidedButAlternativeWinsEvenAfterFallbackWait()
+    {
+        var mm = New();
+        mm.FailedPairThreshold = 2;
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var first = Form(mm, es, 130);
+        Dead(mm, first, 10, 11, 140);
+        foreach (var e in es) e.ApplyId++;
+        var second = Form(mm, es, 200);
+        Dead(mm, second, 10, 11, 210);
+        foreach (var e in es) { e.ApplyId++; mm.Entry(e, 220); }
+        Assert.Null(mm.Check(10, 221).Room);
+        // A different player can fill the room: a/b are a relationship, neither is globally banned.
+        mm.Entry(Entry(30), 311);
+        var room = mm.Check(12, 312).Room!;
+        Assert.NotNull(room);
+        var ids = room.Clients.Select(c => c.Client.NodeId).ToArray();
+        Assert.Contains(30u, ids);
+        Assert.False(ids.Contains(10u) && ids.Contains(11u));
+    }
+
+    [Fact]
+    public void NoAlternativeAllowsPairAfterFreshSearchWaitAndDuplicateReportsDoNotMeetThreshold()
+    {
+        var mm = New();
+        mm.FailedPairThreshold = 2;
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var first = Form(mm, es, 130);
+        Dead(mm, first, 10, 11, 140);
+        Dead(mm, first, 10, 11, 141);
+        foreach (var e in es) e.ApplyId++;
+        var second = Form(mm, es, 200); // Duplicate same-room reports did not trigger avoidance.
+        Dead(mm, second, 10, 11, 210);
+        foreach (var e in es) { e.ApplyId++; mm.Entry(e, 220); }
+        Assert.Null(mm.Check(10, 309).Room);
+        Assert.NotNull(mm.Check(10, 311).Room);
+    }
+
+    [Fact]
+    public void RetryCreditCannotAccumulateThroughEndlessFailedRooms()
+    {
+        var mm = New();
+        mm.RematchCooldownSeconds = 0; // Isolate the retry budget from the independent ordinary rematch delay.
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var room = Form(mm, es, 130);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var at = 140 + attempt * 10;
+            Dead(mm, room, 10, 11, at);
+            foreach (var e in es) e.ApplyId++;
+            mm.Entry(es[2], at + 1);
+            var ticket = Assert.Single(mm.ExportTickets(at + 2), t => Node(t) == 12);
+            if (attempt < 2) Assert.True(ticket.Waited >= 20);
+            else Assert.InRange(ticket.Waited, 0, 2);
+            foreach (var e in new[] { es[0], es[1], es[3] }) mm.Entry(e, at + 2);
+            room = Assert.IsType<Matchmaker.Room>(mm.Check(12, at + 3).Room);
+            foreach (var e in es) mm.Check(e.Myclient.NodeId, at + 3);
+        }
+    }
+
+    [Fact]
+    public void ExplicitEarlyDropRestoresOtherSeatsButNotTheReportedSeat()
+    {
+        var mm = New();
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var room = Form(mm, es, 130);
+        Assert.True(mm.NoteRoomDrop(room.RoomId, new[] { Matchmaker.SeatPilotKey(room.RoomId, es[0].Myplayer.BanapassportAmId) },
+            Matchmaker.SeatPilotKey(room.RoomId, es[1].Myplayer.BanapassportAmId), 140));
+        mm.Entry(Entry(12, 2), 141);
+        Assert.True(Assert.Single(mm.ExportTickets(142), t => Node(t) == 12).Waited >= 20);
+        mm.Entry(Entry(10, 2), 141);
+        Assert.InRange(Assert.Single(mm.ExportTickets(142), t => Node(t) == 10).Waited, 0, 2);
+    }
+
+    [Fact]
+    public void AQueuedRetryExpiresWithoutExtendingFreshMatchingTimeout()
+    {
+        var mm = New();
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var room = Form(mm, es, 130);
+        Dead(mm, room, 10, 11, 140);
+        mm.Entry(Entry(12, 2), 141);
+        Assert.True(Assert.Single(mm.ExportTickets(142)).Waited >= 20);
+        var afterExpiry = Assert.Single(mm.ExportTickets(231));
+        Assert.Equal(90, afterExpiry.SearchAge);
+        Assert.Equal(90, afterExpiry.Waited);
+        Assert.Null(mm.Check(12, 250).Room);
+        Assert.Equal(ErrorCode.MatchCanceled, mm.Check(12, 292).Code);
+    }
+
+    [Fact]
+    public async Task SignedThreeHomeDeadNoticeRestoresPriorityAndExportsPairAvoidanceToOtherHosts()
+    {
+        var w = new FedWorld();
+        void Tweak(Matchmaker mm) { mm.DeadSeatReports = true; mm.RoomEndLog = true; mm.FailedPairThreshold = 1; }
+        var la = w.Add("la", 101, crossAfter: 0, mmTweak: Tweak);
+        var va = w.Add("va", 202, crossAfter: 0, mmTweak: Tweak);
+        var taipei = w.Add("taipei", 303, crossAfter: 0, mmTweak: Tweak);
+        w.Start();
+        var a = w.Enter(la, 23, waited: 40);
+        var b = w.Enter(va, 23, waited: 40);
+        var c = w.Enter(taipei, 23, waited: 40);
+        var d = w.Enter(va, 23, waited: 40);
+        await w.Pump(6);
+        var entries = new[] { (Server: la, Entry: a), (Server: va, Entry: b), (Server: taipei, Entry: c), (Server: va, Entry: d) };
+        var room = Assert.IsType<Matchmaker.Room>(w.Room(la, a.Node));
+        foreach (var e in entries) Assert.Equal(room.RoomId, w.Room(e.Server, e.Entry.Node)!.RoomId);
+        var host = Assert.Single(w.Servers, s => s.Mm.FedCounters().Committed == 1);
+        var actualHostRoom = host.Mm.Check(entries.First(e => e.Server == host).Entry.Node, w.Now()).Room!;
+        Dead(host.Mm, actualHostRoom, a.Node, b.Node, w.Now());
+        await w.Pump(4);
+        foreach (var e in entries)
+        {
+            e.Entry.E.ApplyId++;
+            Assert.Equal(ErrorCode.Success, e.Server.Mm.Entry(e.Entry.E, w.Now()));
+        }
+        var ct = Assert.Single(taipei.Mm.ExportTickets(w.Now()), t => Node(t) == c.Node);
+        Assert.True(ct.Waited >= 39);
+        Assert.InRange(ct.SearchAge!.Value, 0, 2);
+        var aticket = Assert.Single(la.Mm.ExportTickets(w.Now()), t => Node(t) == a.Node);
+        Assert.NotEmpty(aticket.FailedPairs);
+        await w.Pump(3);
+        // Every host now knows this relationship either locally or from authenticated home tickets.
+        Assert.Null(w.Room(la, a.Node));
+        Assert.Null(w.Room(va, b.Node));
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("expired")]
+    [InlineData("outside-window")]
+    public void AvoidanceCanBeDisabledExpiresAndDoesNotCountOldFailures(string change)
+    {
+        var mm = New();
+        mm.RematchCooldownSeconds = 0;
+        mm.FailedPairThreshold = change == "outside-window" ? 2 : 1;
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var first = Form(mm, es, 130);
+        Dead(mm, first, 10, 11, 140);
+        var next = change == "expired" ? 1941 : change == "outside-window" ? 800 : 220;
+        if (change == "disabled") mm.FailedPairThreshold = 0;
+        foreach (var e in es) e.ApplyId++;
+        var second = Form(mm, es, next);
+        if (change == "outside-window")
+        {
+            Dead(mm, second, 10, 11, next + 1);
+            foreach (var e in es) { e.ApplyId++; mm.Entry(e, next + 2); }
+            Assert.NotNull(mm.Check(10, next + 3).Room);
+        }
+    }
+
+    [Fact]
+    public void ExplicitLaterAbortedRoomRecordsPairEvidenceButNeverAwardsOldBattleWait()
+    {
+        var mm = New();
+        mm.FailedPairThreshold = 1;
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var room = Form(mm, es, 130);
+        var target = Matchmaker.SeatPilotKey(room.RoomId, es[0].Myplayer.BanapassportAmId);
+        var reporter = Matchmaker.SeatPilotKey(room.RoomId, es[1].Myplayer.BanapassportAmId);
+        Assert.True(mm.NoteRoomDrop(room.RoomId, new[] { target }, reporter, 260));
+        mm.Entry(Entry(12, 2), 261);
+        Assert.InRange(Assert.Single(mm.ExportTickets(262)).Waited, 0, 2);
+        mm.Entry(Entry(11, 2), 261);
+        Assert.NotEmpty(Assert.Single(mm.ExportTickets(262), t => Node(t) == 11).FailedPairs);
+    }
+
+    [Fact]
+    public async Task AnotherPeerOrWrongRoomCannotAwardRetryCreditOrInvalidateCommittedRoom()
+    {
+        var w = new FedWorld();
+        var a = w.Add("a", 101, crossAfter: 0);
+        var b = w.Add("b", 202, crossAfter: 0);
+        w.Start();
+        var x = w.Enter(a, 23);
+        var y = w.Enter(a, 23);
+        var z = w.Enter(b, 23);
+        var q = w.Enter(b, 23);
+        var ticketIds = w.Servers.ToDictionary(s => s, s => s.Mm.ExportTickets(w.Now()).ToArray());
+        await w.Pump(5);
+        var host = Assert.Single(w.Servers, s => s.Mm.FedCounters().Committed == 1);
+        var home = w.Servers.Single(s => s != host);
+        var node = home == a ? x.Node : z.Node;
+        var room = w.Room(home, node)!;
+        var localTicket = ticketIds[home].Single(t => Node(t) == node);
+        var offer = room.FedOffer!;
+        home.Mm.NoteFailedRoomRetry(localTicket.TicketId, offer, "not-the-host", room.RoomId, false, Array.Empty<FailedPairNotice>(), w.Now(), true);
+        home.Mm.NoteFailedRoomRetry(localTicket.TicketId, offer, host.Key.ServerId, room.RoomId + 1, false, Array.Empty<FailedPairNotice>(), w.Now(), true);
+        Assert.Equal(room.RoomId, w.Room(home, node)!.RoomId);
+    }
+
+    [Fact]
+    public void BattleThatRecoversAndReportsAResultRetractsItsProvisionalFailureAndRetryCredit()
+    {
+        var mm = New();
+        mm.FailedPairThreshold = 1;
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var room = Form(mm, es, 130);
+        Dead(mm, room, 10, 11, 140);
+        var pk = Matchmaker.SeatPilotKey(room.RoomId, es[0].Myplayer.BanapassportAmId);
+        Assert.True(mm.NoteRoomReport(room.RoomId, pk, new JsonObject { ["pk"] = pk, ["suitId"] = 1 }, 250));
+        mm.Entry(Entry(10, 2), 251);
+        var ticket = Assert.Single(mm.ExportTickets(252));
+        Assert.Empty(ticket.FailedPairs);
+        Assert.InRange(ticket.Waited, 0, 2);
+    }
+}

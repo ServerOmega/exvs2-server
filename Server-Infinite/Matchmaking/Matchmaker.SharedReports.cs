@@ -454,6 +454,7 @@ public sealed partial class Matchmaker
                 NoteSeen(sr, "R|" + pk, c, now);
                 newReports.Add(c);
             }
+            if (newReports.Count > 0) NoteRoomOutcome(roomId, "played", now);
             var sks = RoomSerialKeys(roomId);
             var newLive = new List<JsonObject>();
             var own = LocalSerialKeys(roomId);

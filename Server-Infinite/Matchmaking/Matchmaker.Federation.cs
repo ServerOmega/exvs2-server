@@ -28,6 +28,8 @@ public sealed class RemoteTicket
 /// cabinet sent, its wait, and the home's connection view of each player).</summary>
 public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null)
 {
+    public double? SearchAge { get; init; }
+    public FailedPairAvoidance[] FailedPairs { get; init; } = Array.Empty<FailedPairAvoidance>();
     /// <summary>[2026-11-23 room federation] A search in another server's custom room: sent to that home only.</summary>
     public string? OnlyTo { get; init; }
     /// <summary>[in-store federation] An in-store search: the shop's tag (sent only to peers that share in-store queues).</summary>
@@ -45,6 +47,8 @@ public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, 
 /// <summary>[federation] A ticket as received from a peer (already parsed).</summary>
 public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null)
 {
+    public double? SearchAge { get; init; }
+    public FailedPairAvoidance[] FailedPairs { get; init; } = Array.Empty<FailedPairAvoidance>();
     /// <summary>[in-store federation] The home's shop tag for an in-store search (null from older peers).</summary>
     public string? ShopTag { get; init; }
     /// <summary>[2026-12-05 hook lock] The home's hook / bngrw.dll / lmgrw.dll key per client (null from older peers or a home with the lock off).</summary>
@@ -80,6 +84,10 @@ public sealed class CrossProposal
     public long CustomRoomId;
     /// <summary>[2026-12-10 no-show seat] The host dropped this committed room: the abort that goes to the homes says so.</summary>
     public bool RoomDead;
+    public bool RetryFailure;
+    public bool RetryRelease;
+    public HashSet<string> RetryExcludedTickets = new();
+    public FailedPairNotice[] RetryPairs = Array.Empty<FailedPairNotice>();
     /// <summary>[2026-12-10 no-show seat] The tickets whose seat did not show up (the rest of the room's tickets showed up).</summary>
     public HashSet<string> NoShowTickets = new();
     /// <summary>[2026-12-10 relay support] "ticket/seat": the no-show seats (index among that ticket's clients) whose hook has no relay support.</summary>
@@ -213,7 +221,7 @@ public sealed partial class Matchmaker
     private readonly Queue<CrossProposal> _newProposals = new();
     private readonly Queue<CrossProposal> _yieldAborts = new();
     // keyed by (offer, ticket): one offer can hold several of our tickets (two solos from here in one room)
-    private readonly Dictionary<(string Offer, string Ticket), (uint RoomId, string Ticket, double At, Room Room)> _homeCommits = new();
+    private readonly Dictionary<(string Offer, string Ticket), (uint RoomId, string Ticket, double At, Room Room, string Host)> _homeCommits = new();
     /// <summary>[2026-11-23 fed-lab S6] Cross-server room ids are block + a 19-bit sequence. Starting the sequence at 0 on
     /// every boot reused the previous boot's room ids right after a restart, so the match log (and the confirmed
     /// leaderboard), which match claims by room id, attached claims for the new room to the old match. Seeded from the
@@ -372,7 +380,7 @@ public sealed partial class Matchmaker
         u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
         !IsQuarantinedUnit(u, now) && !Lagging(u, now) && !TeamCrossHeld(u, now) && !HeldForTeammate(u, now) && u.Clients.All(Unit.IsHuman) &&
         (FedRoomUnit(u, now) || FedInStoreUnit(u) ||
-         ((IsSplitHomeTeam(u) || now - u.Created >= CrossAfterSeconds) &&
+         ((IsSplitHomeTeam(u) || now - QueueSince(u) >= CrossAfterSeconds) &&
           !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&
           !(u.Pair && u.World == OnlineTagWorld && u.Attr2 == 0 && u.TagCodes.Length == 0) &&
           !(u.Pair && u.Slots > 1) && !(u.OneOnOne && u.Slots > 1)));
@@ -391,6 +399,7 @@ public sealed partial class Matchmaker
         var list = new List<FedTicketOut>();
         lock (_gate)
         {
+            RetryPrune(now);
             if (!FedEnabled) return list;
             foreach (var u in _queue)
             {
@@ -413,8 +422,9 @@ public sealed partial class Matchmaker
                 }).ToArray();
                 using var ms = new MemoryStream();
                 ProtoBuf.Serializer.Serialize(ms, u.Entry!);
-                list.Add(new FedTicketOut(u.FedTicketId, ms.ToArray(), Math.Round(now - u.Created, 1), conns,
+                list.Add(new FedTicketOut(u.FedTicketId, ms.ToArray(), Math.Round(now - QueueSince(u), 1), conns,
                     u.TagCodes.Select(FedTagHash).ToArray(), UnitProfiles(u, now)) { OnlyTo = onlyTo, ShopTag = FedInStoreUnit(u) ? u.ShopTag : null,
+                    SearchAge = Math.Round(now - u.Created, 1), FailedPairs = ExportFailedPairs(u, now),
                     HookKeys = HookLockEnabled ? ExportHookKeys(u) : null,
                     CardDllKeys = HookLockEnabled ? ExportCardDllKeys(u) : null,
                     LmDllKeys = HookLockEnabled ? ExportLmDllKeys(u) : null,
@@ -450,6 +460,7 @@ public sealed partial class Matchmaker
                     have.Remote.HookKeys = t.HookKeys;
                     have.Remote.CardDllKeys = t.CardDllKeys;
                     have.Remote.LmDllKeys = t.LmDllKeys;
+                    RefreshRemoteRetry(have, t, now);
                     have.LastSeen = now;
                     accepted++;
                     continue;
@@ -516,7 +527,9 @@ public sealed partial class Matchmaker
                 if (_queue.Any(l => l.Remote == null && l.Room == null && l.AmIds.Overlaps(u.AmIds))
                     && !FedTeamReplacesLocal(u, now)) continue;
                 ReleaseLocalMembersOfFedTeam(u, home, now);
-                u.Created = now - Math.Clamp(t.Waited, 0, 900);
+                RefreshRemoteRetry(u, t, now);
+                u.Created = now - Math.Clamp(t.SearchAge is double searchAge && double.IsFinite(searchAge) ? searchAge :
+                    double.IsFinite(t.Waited) ? t.Waited : 0, 0, 900);
                 u.Timeout = Math.Max(u.Timeout, now - u.Created + FedTicketTtl);
                 if (Realms != null)
                     u.Realms = u.Humans.Select(c => NetDiag.Realm(c.GlobalIpaddress, Realms)).Where(r => r != "unknown").ToHashSet();
@@ -637,7 +650,7 @@ public sealed partial class Matchmaker
             if (remotes.Count == 0) return;
             if (locals.Count == 0 && !remotes.Any(u => u.CustomRoomId > 0)) return;
             foreach (var bucket in locals.Concat(remotes).GroupBy(BucketKey)
-                         .Select(g => g.OrderBy(u => u.Created).ThenBy(u => u.Remote == null ? 0 : 1).ToList()))
+                         .Select(g => g.OrderBy(QueueSince).ThenBy(u => u.Remote == null ? 0 : 1).ToList()))
             {
                 // a room of ours may be all peers' players (nobody from here): any member can anchor the room
                 var roomBucket = bucket[0].CustomRoomId > 0 && IsOwnFedRoom(bucket[0].CustomRoomId);
@@ -895,7 +908,7 @@ public sealed partial class Matchmaker
             u.Reserved = null;
             u.Room = room;
             RememberRoom(u, room);
-            _homeCommits[(offerId, ticketId)] = (roomId, ticketId, now, room);
+            _homeCommits[(offerId, ticketId)] = (roomId, ticketId, now, room, hostId);
             FedHomeCommits++;
             Log?.Invoke($"XMATCH room={roomId} {u.WorldName} committed (home) host={Short(hostId)} offer={offerId[..8]} nodes=[{string.Join(",", u.NodeIds)}]");
             return true;

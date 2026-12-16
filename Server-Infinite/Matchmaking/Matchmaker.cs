@@ -109,6 +109,11 @@ public sealed partial class Matchmaker
         public HashSet<uint> BlAm = new();
         public HashSet<string> BlLoc = new();
         public double Timeout, Created, LastSeen;
+        internal double? RetrySince;
+        internal double RetryUntil;
+        internal uint RetryRoom;
+        internal FailedPairAvoidance[] FailedPairAvoidances = Array.Empty<FailedPairAvoidance>();
+        internal double FailedPairReceivedAt;
         /// <summary>
         /// When this class-team (or other team-world) search came from a Find-a-Partner 2-human pair room,
         /// the time leftover practice could start: first CheckMatching fetch of that 2-player room, else the
@@ -1628,6 +1633,13 @@ public sealed partial class Matchmaker
                     DissolveUnfetchedRoom(t, nodeId, now, applyId);
                     return;
                 }
+                if (t?.Room is { } canceledRoom && _rooms.TryGetValue(canceledRoom.RoomId, out var canceledTrack))
+                {
+                    var excluded = canceledRoom.Clients.Select((rc, i) => (rc, i))
+                        .Where(x => t.NodeIds.Contains(x.rc.Client.NodeId)).Select(x => x.i).ToArray();
+                    FailedRoomRetry(canceledTrack, excluded, excluded.SelectMany(i => Enumerable.Range(0, canceledRoom.Clients.Count)
+                        .Where(j => !excluded.Contains(j)).Select(j => (i, j))).ToArray(), now);
+                }
                 // ROOM-END: a CancelMatching from a node that is (or just was) in a fetched room
                 if (t?.Room != null) RoomEnd(t.Room.RoomId, nodeId, now, $"cancel-after-match apply={applyId}");
                 // [2026-11-22 batch] the room view marks that seat as dropped (normal ends re-enter or card out, never cancel)
@@ -1956,6 +1968,7 @@ public sealed partial class Matchmaker
         if (a.AmIds.Overlaps(b.AmIds)) return false;                     // same card twice
         if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) return false;
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
+        if (!FailedPairAllowed(a, b, now)) return false;
         if (NetcodeGateOf(a) != NetcodeRefusal.None || NetcodeGateOf(b) != NetcodeRefusal.None) return false;   // [2026-12-06 netcode active] exe / netcode check
         if (!NetcodeAllowed(a, b)) return false;                         // [2026-12-06] different delay settings
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
@@ -2104,7 +2117,8 @@ public sealed partial class Matchmaker
                 continue;
             }
             // [room federation] a search in another server's room waits for that home (never a local room here)
-            foreach (var bucket in _queue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&
+            var orderedQueue = _queue.Any(u => u.RetrySince != null) ? _queue.OrderBy(QueueSince).ToList() : _queue;
+            foreach (var bucket in orderedQueue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&
                                                      !(u.CustomRoomId > 0 && FedEnabled && IsForwarded(u, now)))
                          .GroupBy(BucketKey).Select(g => g.ToList()))
             {
@@ -2284,6 +2298,14 @@ public sealed partial class Matchmaker
             }
         } while (made);
         if (FedEnabled) TryCrossMatch(now);   // [federation] after every local chance (local first)
+        if (!_failedPairFallbackPass && _queue.Concat(_remote.Values).Any(u => now - u.Created >= Math.Clamp(FailedPairFallbackSeconds, 0, 300)) &&
+            _failedPairHistory.Count + _queue.Sum(u => u.FailedPairAvoidances.Length) +
+            _remote.Values.Sum(u => u.FailedPairAvoidances.Length) > 0)
+        {
+            _failedPairFallbackPass = true;
+            try { TryMatch(now); }
+            finally { _failedPairFallbackPass = false; }
+        }
         FlushCooldownDefers(now);
     }
 
@@ -2491,6 +2513,13 @@ public sealed partial class Matchmaker
         var others = _byNode.Values.Distinct().Where(u => u.Room != null && u.Room.RoomId == roomId
                                                           && !ReferenceEquals(u, cancelled)).ToList();
         var returned = others.SelectMany(u => u.NodeIds).Distinct().OrderBy(n => n).ToList();
+        if (_rooms.TryGetValue(roomId, out var retryTrack))
+        {
+            var excluded = room.Clients.Select((rc, i) => (rc, i))
+                .Where(x => cancelled.NodeIds.Contains(x.rc.Client.NodeId)).Select(x => x.i).ToArray();
+            FailedRoomRetry(retryTrack, excluded, excluded.SelectMany(i => Enumerable.Range(0, room.Clients.Count)
+                .Where(j => !excluded.Contains(j)).Select(j => (i, j))).ToArray(), now);
+        }
         Log?.Invoke($"UNFETCHED-CANCEL room={roomId} node={nodeId} apply={applyId}: dissolved, " +
                     $"returned [{string.Join(",", returned)}] to queue");
 
@@ -2522,7 +2551,9 @@ public sealed partial class Matchmaker
 
         foreach (var u in others)
         {
+            SaveRetryCredit(u, roomId, now);
             u.Room = null;
+            ApplyRetryCredit(u, now);
             if (!_queue.Contains(u)) _queue.Add(u);
         }
 
@@ -3140,6 +3171,7 @@ public sealed partial class Matchmaker
 
     private void RememberRoom(Unit u, Room room)
     {
+        RememberRetrySnapshot(u, room);
         _pairTransports.Remove(u);
         DiagRememberRoom(u, room);
         NotePairMates(u, room);   // [2026-12-12 pair re-entry hold]
@@ -3631,6 +3663,7 @@ public sealed partial class Matchmaker
 
     private void Sweep(double now)
     {
+        RetryPrune(now);
         PairTransportPrune(now);
         if (FedEnabled) FedSweep(now);
         ExpireQuarantine(now);

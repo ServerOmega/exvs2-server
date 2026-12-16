@@ -84,6 +84,14 @@ public sealed partial class Matchmaker
                 }
             }
             NoteDeadIssues(tr, rep, now);   // [2026-12-11 room issues] a seat two or more cabs could not hear is named in the room card
+            if (IsFirstHandDeadReason(rep.Reason) && rep.ReporterSlot >= 0 && rep.ReporterSlot < room.Clients.Count)
+            {
+                var targets = rep.Dead.Where(x => x.Slot >= 0 && x.Slot < room.Clients.Count && x.Slot != rep.ReporterSlot)
+                    .Select(x => x.Slot).Distinct().ToArray();
+                if (targets.Length > 0)
+                    FailedRoomRetry(tr, targets,
+                        targets.Select(s => (rep.ReporterSlot, s)).ToArray(), now);
+            }
             if (!BenchOn || DeadSeatBenchReporters <= 0) return;
             foreach (var (slot, reporters) in rep.Dead)
             {
