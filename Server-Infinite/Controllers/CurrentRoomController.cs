@@ -94,6 +94,22 @@ public class CurrentRoomController : ControllerBase
     }
 
     /// <summary>
+    /// [2026-12-16 load exit] POST /tag/room/load-exit: a Client saw its own player's game leave while the match was loading.
+    /// <c>pk</c> = that player's per-room pilot key (must be a seat of the room on this server's own card),
+    /// <c>kind</c> = "quit" (closed normally), "killed" (process ended, no crash recorded) or "closed" (exit code unreadable).
+    /// The room view then shows <c>loadExit</c> on that seat, and <c>loadExitCount</c> (2-99) for recent quit / killed reports.
+    /// The other servers of the room are told. Same X-Tag-Secret as GET. Older Clients never call this.
+    /// </summary>
+    [HttpPost("load-exit")]
+    public IActionResult LoadExit([FromBody] RoomLoadExitBody? body)
+    {
+        if (body is null || body.RoomId == 0 || body.Pk is not { Length: 16 } || Matchmaker.CleanLoadExitKind(body.Kind) is null) return BadRequest();
+        var ok = _mm.NoteRoomLoadExit(body.RoomId, body.Pk, body.Kind, Now());
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new { ok });
+    }
+
+    /// <summary>
     /// [2026-12-06 room data] POST /tag/room/report: a Client shares the post-match report of one of its players
     /// (<c>pk</c> = that player's per-room pilot key, a seat of the room). Whitelisted numbers, per-room keys and a suit
     /// name only. The other servers of the room are told. Same X-Tag-Secret as GET.
@@ -143,6 +159,13 @@ public sealed class RoomDropBody
     public uint RoomId { get; set; }
     public string? Pk { get; set; }
     public List<string>? Dropped { get; set; }
+}
+
+public sealed class RoomLoadExitBody
+{
+    public uint RoomId { get; set; }
+    public string? Pk { get; set; }
+    public string? Kind { get; set; }
 }
 
 public sealed class RoomPingBody

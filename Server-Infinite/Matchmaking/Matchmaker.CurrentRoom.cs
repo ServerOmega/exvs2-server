@@ -92,6 +92,16 @@ public sealed record CurrentSeatView(
     /// address). Left out when not reported, so older Clients ignore it and a seat nobody reported for shows nothing.</summary>
     [JsonPropertyName("ipv6"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Ipv6 { get; init; }
+
+    /// <summary>[2026-12-16 load exit] "quit", "killed" or "closed": this seat's own Client saw its game leave while the match
+    /// was loading (POST /tag/room/load-exit). Left out when nobody reported it; never inferred from a lost connection.</summary>
+    [JsonPropertyName("loadExit"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LoadExit { get; init; }
+
+    /// <summary>[2026-12-16 load exit] How many "quit" and "killed" reports were accepted for this player in the last 6 hours
+    /// (one per room), 2-99. Left out below 2. "closed" is not counted.</summary>
+    [JsonPropertyName("loadExitCount"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LoadExitCount { get; init; }
 }
 
 /// <summary>[2026-11-20 current room] The room a pilot is in right now (from the room being formed until the cab searches
@@ -367,6 +377,9 @@ public sealed partial class Matchmaker
                     Shared = SharedReportOf(cr.RoomId, s.PilotKey), Live = SharedLiveOf(cr.RoomId, sk, now),
                     Issues = issues, DeadKind = deadKind, PairWith = pairWith,
                     Ipv6 = Ipv6Of(cr.RoomId, sk, now),
+                    LoadExit = LoadExitOf(cr.RoomId, s.PilotKey, now),
+                    LoadExitCount = LoadExitCountOf(cr.RoomId, s.PilotKey, !s.Foreign && s.AmId != 0 ? s.AmId : 0,
+                        hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), now),
                 });
             }
             string? hostName = null;

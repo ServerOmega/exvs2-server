@@ -455,6 +455,9 @@ public sealed partial class Matchmaker
                 newReports.Add(c);
             }
             if (newReports.Count > 0) NoteRoomOutcome(roomId, "played", now);
+            // [2026-12-16 load exit] load-exit reports travel as live entries of kind "loadexit"; kept apart from live numbers
+            var loadExits = live.Where(l => S(l["kind"]) == "loadexit").ToList();
+            if (loadExits.Count > 0) { ApplyPeerLoadExits(from, roomId, loadExits, now, forwarded); live = live.Where(l => S(l["kind"]) != "loadexit").ToList(); }
             var sks = RoomSerialKeys(roomId);
             var newLive = new List<JsonObject>();
             var own = LocalSerialKeys(roomId);

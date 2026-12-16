@@ -197,6 +197,9 @@ public sealed partial class Matchmaker
                 // [2026-12-06 room data] what the players' own Clients shared (reports outlive the partner room)
                 Shared = SharedReportOf(r.RoomId, s.PilotKey), Live = SharedLiveOf(r.RoomId, s.SerialKey, now),
                 Ipv6 = Ipv6Of(r.RoomId, s.SerialKey, now),
+                LoadExit = LoadExitOf(r.RoomId, s.PilotKey, now),
+                LoadExitCount = LoadExitCountOf(r.RoomId, s.PilotKey, you ? pilotId : 0,
+                    hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), now),
             });
             // [2026-12-11 room issues] the seat's trouble words (a team's partner card sees them here)
             if (!s.Cpu && IssueWordsOf(r.RoomId, s.PilotKey, you) is var (pis, pdk, ppw) && pis is not null)
