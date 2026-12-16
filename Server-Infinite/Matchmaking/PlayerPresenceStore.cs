@@ -97,7 +97,7 @@ public sealed class PresenceReport
     /// <summary>[2026-12-10 file checks] Optional: the cab's bngrw.dll is a supported one. false = refused; omitted = not known.</summary>
     public bool? ReaderOk { get; set; }
     /// <summary>[2026-12-08 presence] Optional: what the cab is doing when it isn't searching or in a match, from the Client's own
-    /// card server: "menu" (card in, at the mode select), "offline" (an offline mode: CPU, training, local versus) or "practice".
+    /// card server: "menu" (card in, at the mode select), "offline" (an offline mode: CPU, local versus), "practice" or "training" (after a training result).
     /// Anything else = not known. Older Clients don't send it. Display only.</summary>
     public string? Activity { get; set; }
     /// <summary>[2026-12-08 presence] Optional: seconds since <see cref="Activity"/> started (0-3600).</summary>
@@ -107,10 +107,10 @@ public sealed class PresenceReport
 /// <summary>[2026-12-08 presence] Activity words a Client may report (see <see cref="PresenceReport.Activity"/>).</summary>
 public static class PresenceActivity
 {
-    public const string Menu = "menu", Offline = "offline", Practice = "practice";
+    public const string Menu = "menu", Offline = "offline", Practice = "practice", Training = "training";
     public static string? Clean(string? v) => (v ?? "").Trim().ToLowerInvariant() switch
     {
-        Menu => Menu, Offline => Offline, Practice => Practice, _ => null,
+        Menu => Menu, Offline => Offline, Practice => Practice, Training => Training, _ => null,
     };
 }
 
@@ -235,7 +235,7 @@ public sealed record PlayerListRow(
     [JsonPropertyName("profileKey"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ProfileKey { get; init; }
 
-    /// <summary>[2026-12-08 presence] Idle rows: what the cab is doing ("menu", "offline", "practice"; null = not known).</summary>
+    /// <summary>[2026-12-08 presence] Idle rows: what the cab is doing ("menu", "offline", "practice", "training"; null = not known).</summary>
     [JsonPropertyName("activity"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Activity { get; init; }
 
