@@ -81,14 +81,12 @@ public class OnlinePlayersBanListTests : IDisposable
     }
 
     [Fact]
-    public void Public_Player_Json_Carries_The_Pilot_Id_As_Friend_Id()
+    public void Public_Player_Json_Omits_The_Pilot_Id()
     {
-        // [2026-12-17 friend id] the Friend ID is sent so the Client's profile viewer can show it and offer Add friend
         var row = new PlayerListRow("Ace", "idle", null, "unknown", "unknown") { PilotId = 424242 };
         var json = JsonSerializer.Serialize(row);
-        Assert.Equal(424242u, JsonDocument.Parse(json).RootElement.GetProperty("pilotId").GetUInt32());
-        var unknown = JsonSerializer.Serialize(new PlayerListRow("Ace", "idle", null, "unknown", "unknown"));
-        Assert.DoesNotContain("pilotId", unknown, StringComparison.OrdinalIgnoreCase);   // left out when not known
+        Assert.DoesNotContain("pilotId", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("424242", json);
     }
 
     [Fact]

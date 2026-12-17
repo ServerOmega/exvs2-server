@@ -203,7 +203,12 @@ public class PublicLeaderboardController : ControllerBase
         var b = LeaderboardBoards.Normalize(board ?? LeaderboardBoards.ClassSolo);
         if (b == null) return BadRequest(new { error = "board must be class-solo, class-team or mix." });
         Response.Headers.CacheControl = "public, max-age=15";
-        return Ok(_store.Board(b, limit));
+        var page = _store.Board(b, limit);
+        // [2026-12-17 friend id] this page is readable from the internet without auth: no Friend IDs here (only the tag-secret
+        // board and the profile lookup carry them)
+        foreach (var row in page.Rows) row.PilotId = 0;
+        foreach (var row in page.Provisional) row.PilotId = 0;
+        return Ok(page);
     }
 
     /// <summary>

@@ -13,7 +13,7 @@ public class PlayerListTests
     private uint _node = 800;
 
     private static readonly string[] Forbidden = {
-        "chipid", "chip_id", "accesscode", "access_code", "cardid", "card_id",
+        "chipid", "chip_id", "accesscode", "access_code", "cardid", "card_id", "pilotid", "pilot_id",
         "amid", "am_id", "banapassport", "banapassportamid", "pcbserial", "pcb_serial", "serial",
         "nodeid", "node_id", "ip", "ipaddress", "ip_address", "globalip", "global_ip", "globalipaddress",
         "localip", "local_ip", "localipaddress", "port", "globalport", "localport", "locid", "loc_id",
@@ -57,7 +57,7 @@ public class PlayerListTests
         Assert.DoesNotContain("198.51.100", json);
         Assert.DoesNotContain("PCB_SECRET", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("SHOP", json);
-        // [2026-12-17 friend id] the row's pilot id (Friend ID) is sent on purpose; ids and addresses above are still forbidden
+        Assert.DoesNotContain("1000001", json); // wire pilot id used in these tests
     }
 
     private static void Walk(JsonElement e, string path)
