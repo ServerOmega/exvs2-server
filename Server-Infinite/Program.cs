@@ -41,25 +41,13 @@ Log.Logger = new LoggerConfiguration()
     .WriteTo.Console()
     .CreateBootstrapLogger();
 
-Log.Information("+=====================================+");
-Log.Information("+      SERVER-INFINITE FOR IBv13      +");
-Log.Information("+            BY LAZYSHEEP             +");
-Log.Information("+           VERSION: 1.2.0            +");
-Log.Information("+        FORKED FROM EXVS2-POC        +");
-Log.Information("+                                     +");
-Log.Information("+ Disclaimer:                         +");
-Log.Information("+ FREE SOFTWARE, BEWARE OF SCAMMERS!  +");
-Log.Information("+ IF YOU PAID, YOU ARE BEING SCAMMED! +");
-Log.Information("+=====================================+");
+Log.Information("{Line}", ServerInfinite.Common.StartupBanner.Line());
 
 Log.Information("Server starting...");
 var failed = false;
 
 try
 {
-#if !LINUX_HOST
-    DisclaimerMessageBox.Start();
-#endif
     SQLitePCL.Batteries_V2.Init();
     
     // exvs2-lobbies 2026-11-18: --no-browser (don't open /setup in the browser) isn't a configuration key.
@@ -885,6 +873,7 @@ try
     builder.Services.AddSingleton(sp => new ServerInfinite.Common.Friends.Federated.FederatedFriendsHolder(
         ServerInfinite.Common.Friends.Federated.FederatedFriendsSetup.Create(sp)));
     builder.Services.AddHostedService<ServerInfinite.Common.Friends.Federated.FederatedFriendsWorker>();
+    builder.Services.AddSingleton<ServerInfinite.CardEngine.CleanRoomCardServer>();
     var app = builder.Build();
     _ = app.Services.GetRequiredService<ServerInfinite.Common.Friends.Federated.FederatedFriendsHolder>();
     
@@ -919,6 +908,13 @@ try
         config.OnlineMatching.SamePublicIpUseLan, config.OnlineMatching.TeamUpWaitPracticeRoster, config.OnlineMatching.TeamUpWaitPracticeCpuBattle);
     var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
     ServerInfinite.Matchmaking.PilotId.Initialize(config.OnlineTag.ServerId, serverIdFile, s => Log.Information("{Message}", s));
+    // CardEngine.Mode = CleanRoom: open our own card server now (after PilotId: the first-run import keeps pilot ids).
+    // Legacy (default): nothing happens here. docs/CARD-ENGINE.md
+    {
+        var cardEngine = app.Services.GetRequiredService<ServerInfinite.CardEngine.CleanRoomCardServer>();
+        Log.Information("Card engine: {Mode}", cardEngine.Enabled ? "clean-room card server" : "legacy");
+        if (cardEngine.Enabled) cardEngine.Start();
+    }
     if (config.Federation.Enabled)
     {
         // after PilotId: the descriptor carries this server's wire block

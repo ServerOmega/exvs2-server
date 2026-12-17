@@ -11,6 +11,9 @@ public class CardServerConfig
 
     public GameConfigurations GameConfigurations { get; set; } = new();
 
+    /// <summary>Which card server answers the cabinets (Legacy by default). docs/CARD-ENGINE.md</summary>
+    public CardEngineConfigurations CardEngine { get; set; } = new();
+
     // exvs2-lobbies: online matchmaking (experimental)
     public OnlineMatchingConfigurations OnlineMatching { get; set; } = new();
 
