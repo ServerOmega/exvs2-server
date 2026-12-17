@@ -25,7 +25,7 @@ public static class OperatorApi
         var g = app.MapGroup("/api/operator");
 
         g.MapGet("/me", (HttpContext h, OperatorAuth auth) =>
-            Results.Json(new { @operator = auth.IsOperator(h), loopback = auth.IsLoopback(h), passwordSet = auth.PasswordSet }, Json));
+            Results.Json(new { @operator = auth.SignedIn(h), loopback = auth.IsLoopback(h), passwordSet = auth.PasswordSet }, Json));
 
         g.MapPost("/login", async (HttpContext h, OperatorAuth auth, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
         {
@@ -53,7 +53,7 @@ public static class OperatorApi
 
         g.MapGet("/state", (HttpContext h, OperatorAuth auth, KeyStore keys, ServerRegistry reg, IOptionsMonitor<MasterOptions> opt, IClock clock) =>
         {
-            if (!auth.IsOperator(h)) return Results.StatusCode(403);
+            if (!auth.SignedIn(h)) return Results.StatusCode(403);
             var o = opt.CurrentValue;
             var now = clock.UtcNow;
             var entries = reg.All();
@@ -85,7 +85,7 @@ public static class OperatorApi
 
         g.MapPost("/keys", async (HttpContext h, OperatorAuth auth, KeyStore keys) =>
         {
-            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            if (!auth.SignedIn(h) || !Csrf(h)) return Results.StatusCode(403);
             LabelBody? b;
             try { b = await JsonSerializer.DeserializeAsync<LabelBody>(h.Request.Body, Json); } catch (JsonException) { b = null; }
             var issued = keys.Add(b?.Label);
@@ -95,7 +95,7 @@ public static class OperatorApi
 
         g.MapPost("/keys/{id}/{action}", async (HttpContext h, string id, string action, OperatorAuth auth, KeyStore keys, ServerRegistry reg, ListCache cache) =>
         {
-            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            if (!auth.SignedIn(h) || !Csrf(h)) return Results.StatusCode(403);
             bool ok;
             switch (action)
             {
@@ -115,14 +115,14 @@ public static class OperatorApi
 
         g.MapPost("/servers/{id}/forget", (HttpContext h, string id, OperatorAuth auth, ServerRegistry reg, ListCache cache) =>
         {
-            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            if (!auth.SignedIn(h) || !Csrf(h)) return Results.StatusCode(403);
             cache.Clear();
             return reg.Remove(id) ? Results.Json(new { ok = true }, Json) : Results.NotFound();
         });
 
         g.MapGet("/bans", (HttpContext h, OperatorAuth auth, BanLog bans) =>
         {
-            if (!auth.IsOperator(h)) return Results.StatusCode(403);
+            if (!auth.SignedIn(h)) return Results.StatusCode(403);
             var now = DateTimeOffset.UtcNow;
             var rows = bans.Snapshot().Where(r => r.Kind != BanLog.KindLift && !r.Revoked && (r.Until is null || r.Until > now)).OrderByDescending(r => r.Updated).Select(r => new
             {
@@ -137,7 +137,7 @@ public static class OperatorApi
 
         g.MapPost("/bans", async (HttpContext h, OperatorAuth auth, BanLog bans) =>
         {
-            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            if (!auth.SignedIn(h) || !Csrf(h)) return Results.StatusCode(403);
             BanBody? b;
             try { b = await JsonSerializer.DeserializeAsync<BanBody>(h.Request.Body, Json); } catch (JsonException) { b = null; }
             DateTimeOffset? until = b?.Kind == BanLog.KindCardTimeout ? DateTimeOffset.UtcNow.AddMinutes(Math.Clamp(b.Minutes, 0, 525600)) : null;
@@ -147,7 +147,7 @@ public static class OperatorApi
 
         g.MapPost("/bans/remove", async (HttpContext h, OperatorAuth auth, BanLog bans) =>
         {
-            if (!auth.IsOperator(h) || !Csrf(h)) return Results.StatusCode(403);
+            if (!auth.SignedIn(h) || !Csrf(h)) return Results.StatusCode(403);
             BanRemoveBody? b;
             try { b = await JsonSerializer.DeserializeAsync<BanRemoveBody>(h.Request.Body, Json); } catch (JsonException) { b = null; }
             var (ok, error, _) = bans.Remove(b?.Issuer ?? "", b?.Id ?? "");

@@ -1,0 +1,12 @@
+@page "/operator/lm"
+@using WebUIInfinite.Client.Pages.Components.Operator
+
+<PageTitle>LM setup</PageTitle>
+<h1>LM setup</h1>
+<p class="hint">Lobby machines this server lists, and the relay hub that serves them. This server can edit that list. It starts and stops the hub only when LM hub is set to managed and the hub program is installed. A join code is never shown after you save it. Status refreshes every 5 seconds while this page is open.</p>
+
+<OperatorGate Permission="lmhub">
+    <section class="card">
+        <LmHubPanel ShowAddresses="true" />
+    </section>
+</OperatorGate>

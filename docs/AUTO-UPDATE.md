@@ -31,6 +31,10 @@ your server runs whatever the ServerOmega release owner publishes and signs, so 
 
 Downtime is the normal restart (a few seconds), and it only happens while nobody is in a match or searching.
 
+## From the web UI
+
+An operator who is signed in can open **Update**. It shows this server's version, the latest stable GitHub release, whether auto-update is on, and the last lines of the updater log. **Check now** reads the release list. **Update now** starts the same signed update the timer runs. It never installs an unsigned build. If players or matches are active, it asks first. Turning auto-update on or off writes `AutoUpdate.Enabled` in server.json, which is the switch the timer already reads.
+
 ## Turn it on (operators)
 
 1. Be on a build that has auto-update and a server release key built in. "sudo /opt/exvs2-mm/Server-Infinite

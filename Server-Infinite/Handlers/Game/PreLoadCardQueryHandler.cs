@@ -93,6 +93,13 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
     private async Task<Response> ReadAndReturn(Request.PreLoadCard preLoadCardRequest, CardProfile cardProfile,
         string sessionId, Response response)
     {
+        if (cardProfile.OperatorLocked)
+        {
+            _logger.LogInformation("Operator card: locked card refused, pilot {PilotId}", cardProfile.Id);
+            response.Error = Error.ErrServer;
+            return response;
+        }
+
         _logger.LogInformation("Card exists for ChipId = {ChipId}, Now reading from Database",
             preLoadCardRequest.ChipId);
         

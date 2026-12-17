@@ -1,5 +1,8 @@
+using System.Net;
 using System.Text;
 using Exvs2.Master;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
 using Exvs2.Master.Auth;
 using Exvs2.Master.Protocol;
 using Exvs2.Master.Registry;
@@ -489,9 +492,33 @@ public class OperatorPasswordTests
     }
 
     [Fact]
+    public void Web_Ui_Needs_A_Password_Session_Even_On_This_Machine()
+    {
+        using var d = new TempDir();
+        OperatorAuth.SetPassword(Path.Combine(d.Path, "operator.json"), "a long operator password");
+        var auth = new OperatorAuth(new PasswordMonitor(new MasterOptions { DataDir = d.Path, LoopbackIsOperator = true }), new FakeClock());
+        var h = new DefaultHttpContext();
+        h.Connection.RemoteIpAddress = IPAddress.Loopback;
+        Assert.True(auth.IsLoopback(h));
+        Assert.True(auth.IsOperator(h));
+        Assert.False(auth.SignedIn(h));
+        var tok = auth.Login("a long operator password");
+        Assert.NotNull(tok);
+        h.Request.Headers.Cookie = OperatorAuth.Cookie + "=" + tok;
+        Assert.True(auth.SignedIn(h));
+    }
+
+    [Fact]
     public void Short_password_refused()
     {
         using var d = new TempDir();
         Assert.Throws<ArgumentException>(() => OperatorAuth.SetPassword(Path.Combine(d.Path, "op.json"), "short"));
+    }
+
+    private sealed class PasswordMonitor(MasterOptions options) : IOptionsMonitor<MasterOptions>
+    {
+        public MasterOptions CurrentValue => options;
+        public MasterOptions Get(string? name) => options;
+        public IDisposable? OnChange(Action<MasterOptions, string?> listener) => null;
     }
 }

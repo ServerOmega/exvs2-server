@@ -67,9 +67,13 @@ public static class OperatorPermissions
     public const string Federation = "federation";
     /// <summary>Security page: own sessions, sign out everywhere, two-factor sign-in.</summary>
     public const string Security = "security";
+    /// <summary>[#30] Cards page: find a card and see it.</summary>
+    public const string Cards = "cards";
+    /// <summary>[#30] Cards page: edit, lock, delete or import a card.</summary>
+    public const string CardsManage = "cards_manage";
 
     /// <summary>Every permission an admin can give an operator, in the order the Accounts page lists them.</summary>
-    public static readonly IReadOnlyList<string> All = new[] { Players, PlayersManage, Moderation, PlayerIps, Settings, GameFolders, LmHub, MasterList, TagKeys, MatchLog, ConfigView, ConfigMatchmaking, ConfigLm, ConfigCard, Restart, Dashboard, Logs, Updates, Backups, Maintenance, Federation, Security };
+    public static readonly IReadOnlyList<string> All = new[] { Players, PlayersManage, Moderation, PlayerIps, Settings, GameFolders, LmHub, MasterList, TagKeys, MatchLog, ConfigView, ConfigMatchmaking, ConfigLm, ConfigCard, Restart, Dashboard, Logs, Updates, Backups, Maintenance, Federation, Security, Cards, CardsManage };
 
     public static bool IsKnown(string? p) => p is not null && All.Contains(p);
 

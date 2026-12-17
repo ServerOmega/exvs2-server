@@ -339,6 +339,18 @@ try
         sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerListStatus>(),
         sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds,
         () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency));
+    // [#30] operator Update page service and Cards page service
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorUpdateService(
+        sp.GetRequiredService<IOptions<CardServerConfig>>(),
+        sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(),
+        sp.GetRequiredService<ILogger<ServerInfinite.Operator.OperatorUpdateService>>(),
+        AppContext.BaseDirectory,
+        () =>
+        {
+            var s = sp.GetRequiredService<ServerInfinite.Matchmaking.MatchmakerStatus>().Get();
+            return (s.Online, s.Searching, s.InMatch, s.Matches);
+        }));
+    builder.Services.AddScoped<ServerInfinite.Operator.OperatorCardService>();
     builder.Services.AddSingleton<ServerInfinite.Operator.IImageLabeler, ServerInfinite.Operator.NotBuiltImageLabeler>(); // STUB until the labeler exists
     builder.Services.AddSingleton<ServerInfinite.Operator.OutboundTagSecret>();
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorSettingsService(
@@ -515,6 +527,7 @@ try
             TeamUpWaitPracticeRoster = mm.TeamUpWaitPracticeRoster,
             TeamUpWaitPracticeCpuBattle = mm.TeamUpWaitPracticeCpuBattle,
             RematchCooldownSeconds = mm.RematchCooldownSeconds,
+            MinimizeHumanWait = mm.MinimizeHumanWait,
             FailedPairThreshold = mm.FailedPairThreshold,
             FailedPairWindowSeconds = mm.FailedPairWindowSeconds,
             FailedPairCooldownSeconds = mm.FailedPairCooldownSeconds,

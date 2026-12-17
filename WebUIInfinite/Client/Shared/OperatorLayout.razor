@@ -1,0 +1,265 @@
+@inherits LayoutComponentBase
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Operator
+@inject NavigationManager NavMan
+@inject IJSRuntime JS
+@implements IDisposable
+
+<MudThemeProvider Theme="_theme" IsDarkMode="_dark" />
+<MudPopoverProvider />
+<MudDialogProvider BackdropClick="false" />
+<MudSnackbarProvider />
+
+<div class="opshell">
+@if (Operator.Status is not { IsOperator: true })
+{
+    <header class="top">
+        <a class="brand" href="operator">
+            <span class="logo">EX</span>
+            <span class="bt"><b>EXVS2</b><small>Operator</small></span>
+        </a>
+        <div class="hud">
+            <button type="button" class="ghost" @onclick="ToggleTheme" aria-label="@ThemeAria">@_themeLabel</button>
+        </div>
+    </header>
+    <div class="signin">
+        <section class="card">
+            <h1>Sign in</h1>
+            @if (Operator.Status is { PasswordSet: false, IsLoopback: true })
+            {
+                <p class="hint">Create the operator password for this server. Nothing else is shown until you sign in with it.</p>
+                <label>New password
+                    <input type="password" @bind="_pw1" autocomplete="new-password" />
+                </label>
+                <label>Confirm password
+                    <input type="password" @bind="_pw2" autocomplete="new-password" />
+                </label>
+                @if (!string.IsNullOrEmpty(_error)) { <p class="banner bad">@_error</p> }
+                <div class="row"><button type="button" disabled="@(_busy || _pw1.Length < 8 || _pw1 != _pw2)" @onclick="CreatePassword">Create password</button></div>
+            }
+            else if (Operator.Status is { PasswordSet: false })
+            {
+                <p class="hint">No operator password is set. Create one on the PC running the server, then sign in here.</p>
+            }
+            else
+            {
+                <p class="hint">Enter the operator password. Player lists, bans, and server status stay hidden until you sign in.</p>
+                <label>Operator password
+                    <input type="password" @bind="_pw1" autocomplete="current-password" @onkeyup="OnKey" />
+                </label>
+                @if (!string.IsNullOrEmpty(_error)) { <p class="banner bad">@_error</p> }
+                <div class="row"><button type="button" disabled="@(_busy || _pw1.Length == 0)" @onclick="SignIn">Sign in</button></div>
+            }
+        </section>
+    </div>
+}
+else
+{
+    <header class="top">
+        <a class="brand" href="operator">
+            <span class="logo">EX</span>
+            <span class="bt">
+                <b>@(string.IsNullOrWhiteSpace(Operator.Status?.ServerName) ? "EXVS2" : Operator.Status!.ServerName)</b>
+                <small>Operator</small>
+            </span>
+        </a>
+        <div class="hud">
+            <span class="who">@Who</span>
+            <button type="button" class="ghost" @onclick="ToggleTheme" aria-label="@ThemeAria">@_themeLabel</button>
+            <button type="button" class="ghost" @onclick="SignOut">Sign out</button>
+            <a class="btn ghost" href="">Player pages</a>
+        </div>
+    </header>
+    <div class="shell">
+        <aside class="side">
+            <div class="side-in">
+                <div class="side-h">Operator</div>
+                <nav class="sidenav" aria-label="Operator sections">
+                    @foreach (var item in Items)
+                    {
+                        <a href="@item.Href" class="@(On(item.Href) ? "on" : null)">
+                            <span><b>@item.Title</b><small>@item.Help</small></span>
+                        </a>
+                    }
+                </nav>
+            </div>
+        </aside>
+        <div class="page">
+            <main>
+                @Body
+            </main>
+        </div>
+    </div>
+}
+</div>
+
+@code {
+    private static readonly (string Href, string Title, string Help)[] Items =
+    {
+        ("operator", "Overview", "Status of this server"),
+        ("operator/players", "Players online", "Who is connected right now"),
+        ("operator/rooms", "Rooms", "Custom rooms today"),
+        ("operator/lm", "LM setup", "Lobby machines and the hub"),
+        ("operator/cards", "Cards", "Find and edit a card"),
+        ("moderation", "Moderation", "Ban or time out a player"),
+        ("operator/federation", "Federation", "Linked servers and the master list"),
+        ("settings", "Settings", "Name, password, and matchmaking"),
+        ("operator/update", "Update", "Version and signed updates"),
+        ("operator/logs", "Logs", "Recent server events"),
+    };
+
+    private readonly MudTheme _theme = new()
+    {
+        PaletteLight = new PaletteLight
+        {
+            Primary = "#0a6e96",
+            Secondary = "#0a3040",
+            Tertiary = "#2b738c",
+            Background = "#e8f4f8",
+            Surface = "#ffffff",
+            AppbarBackground = "#0a3040",
+            AppbarText = "#f4fbff",
+            DrawerBackground = "#ffffff",
+            DrawerText = "#06181c",
+            TextPrimary = "#06181c",
+            TextSecondary = "#3a5a66",
+            ActionDefault = "#06181c",
+            Divider = "#b3d7e4",
+            DividerLight = "#b3d7e4",
+            TableLines = "#b3d7e4",
+            LinesDefault = "#b3d7e4",
+            Success = "#1a8247",
+            Warning = "#9a6700",
+            Error = "#c63b3b",
+            Info = "#0a6e96",
+        },
+        PaletteDark = new PaletteDark
+        {
+            Primary = "#2db7e5",
+            Secondary = "#0a3040",
+            Tertiary = "#1a5f73",
+            Background = "#01040b",
+            Surface = "#06181c",
+            AppbarBackground = "#0a3040",
+            AppbarText = "#f4fbff",
+            DrawerBackground = "#06181c",
+            DrawerText = "#f4fbff",
+            TextPrimary = "#f4fbff",
+            TextSecondary = "#9ab0b6",
+            ActionDefault = "#f4fbff",
+            Divider = "#1a5f73",
+            DividerLight = "#1a5f73",
+            TableLines = "#1a5f73",
+            LinesDefault = "#1a5f73",
+            Success = "#1a8247",
+            Warning = "#d0e070",
+            Error = "#d04545",
+            Info = "#2db7e5",
+        },
+        Typography = new Typography
+        {
+            Default = new DefaultTypography { FontFamily = new[] { "M PLUS 1p", "system-ui", "sans-serif" } },
+        },
+    };
+
+    private string _pw1 = "";
+    private string _pw2 = "";
+    private string? _error;
+    private bool _busy;
+    private bool _dark;
+    private string _themeLabel = "Theme";
+    private string ThemeAria => _dark ? "Switch to light" : "Switch to dark";
+
+    private string Who => Operator.Status switch
+    {
+        { IsOperator: true, IsLoopback: true } => "This machine",
+        { IsOperator: true } => "Signed in",
+        { PasswordSet: true } => "Sign in required",
+        _ => "",
+    };
+
+    private bool On(string href)
+    {
+        var path = NavMan.ToBaseRelativePath(NavMan.Uri).Split('?', '#')[0].Trim('/');
+        if (href == "operator") return path.Equals("operator", StringComparison.OrdinalIgnoreCase);
+        return path.Equals(href, StringComparison.OrdinalIgnoreCase) || path.StartsWith(href + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Operator.Changed += Refresh;
+        NavMan.LocationChanged += LocationChanged;
+        if (Operator.Status is null) await Operator.RefreshStatus();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try { await JS.InvokeVoidAsync("document.body.classList.add", "op-mode"); } catch (JSException) { }
+            await SyncTheme();
+        }
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    private void LocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
+
+    private async Task SignOut() => await Operator.Logout();
+
+    private async Task SyncTheme()
+    {
+        try
+        {
+            _dark = await JS.InvokeAsync<bool>("exvs2OperatorTheme.isDark");
+            _themeLabel = _dark ? "Dark" : "Light";
+            StateHasChanged();
+        }
+        catch (JSException) { }
+    }
+
+    private async Task ToggleTheme()
+    {
+        try
+        {
+            _dark = await JS.InvokeAsync<bool>("exvs2OperatorTheme.toggle");
+            _themeLabel = _dark ? "Dark" : "Light";
+        }
+        catch (JSException) { }
+    }
+
+    private async Task OnKey(KeyboardEventArgs e) { if (e.Key == "Enter") await SignIn(); }
+
+    private async Task SignIn()
+    {
+        _busy = true;
+        _error = null;
+        var r = await Operator.Login("", _pw1);
+        _pw1 = "";
+        _busy = false;
+        if (!r.Success) _error = r.Message ?? r.Status;
+    }
+
+    private async Task CreatePassword()
+    {
+        _busy = true;
+        _error = null;
+        var res = await Operator.Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/first-password", new { password = _pw1 });
+        _busy = false;
+        if (res is { Success: true })
+        {
+            var pw = _pw1;
+            _pw1 = _pw2 = "";
+            var login = await Operator.Login("", pw);
+            if (!login.Success) _error = login.Message ?? "Password saved. Sign in to continue.";
+        }
+        else _error = res?.Message ?? "Could not save that password.";
+    }
+
+    public void Dispose()
+    {
+        Operator.Changed -= Refresh;
+        NavMan.LocationChanged -= LocationChanged;
+        try { _ = JS.InvokeVoidAsync("document.body.classList.remove", "op-mode"); } catch (JSException) { }
+    }
+}

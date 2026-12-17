@@ -19,6 +19,8 @@ using System.ComponentModel.DataAnnotations;
 
 [Table("exvs2ob_card_profile")]
 [Index(nameof(Id))]
+[Index(nameof(UserName))]
+[Index(nameof(AccessCode))]
 public class CardProfile : BaseEntity
 {
     [Key]
@@ -42,6 +44,9 @@ public class CardProfile : BaseEntity
 
     [Required] 
     public bool IsNewCard { get; set; } = true;
+
+    /// <summary>Set from the operator card page. A locked card cannot be loaded by a cabinet.</summary>
+    public bool OperatorLocked { get; set; }
     
     [Required]
     public string UploadToken { get; set; } = string.Empty;

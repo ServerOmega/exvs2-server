@@ -2,7 +2,7 @@
 
 Operators can time a card out, ban a card, or ban an IP address. Each can apply to this server only, or to the master server list, which is shared with the other servers this one trusts. Every ban and timeout has a reason. A timeout also has an end time. Unban, and removing a timeout, are on the same list.
 
-The ban list is in the server web UI at **Bans** (`/moderation`), for an operator on this PC or a person signed in with an account that has the **Bans and timeouts** permission (see [SERVER-ACCOUNTS.md](SERVER-ACCOUNTS.md)). The master server's operator page has the same list. A ban added there is a master-server ban.
+The ban list is in the server web UI at **Moderation** (`/moderation`). The operator web UI shows a sign-in screen first. Opening it on the server's own PC is not enough: every operator page, and every read it uses (including `GET /ui/operator/online`), answers only after an operator password session. That page lists every player currently online (name, pilot ID, the server they are on, and their status), with a search box and a Ban button on each row. Ban asks for a reason and a confirm step. The master server's operator page has the shared ban list and the same sign-in rule. A ban added there is a master-server ban. Player names are not on the master; ban someone who is online from that matchmaker's Moderation page.
 
 ## What is stored
 

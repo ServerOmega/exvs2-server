@@ -153,6 +153,14 @@ public sealed record CustomRoomResult(CustomRoomStatus Status, CustomRoom? Room 
     [JsonIgnore] public bool Ok => Status == CustomRoomStatus.Ok;
 }
 
+/// <summary>One person in an operator room row. No room code.</summary>
+public readonly record struct OperatorRoomPerson(uint PilotId, string Name);
+
+/// <summary>A custom room as the operator page shows it. <see cref="CustomRoom.Code"/> is not a field here.</summary>
+public sealed record OperatorRoomInfo(
+    uint RoomId, string Name, string Kind, string Mode, string Place, int Members, bool Open,
+    IReadOnlyList<OperatorRoomPerson> People);
+
 /// <summary>
 /// In-memory + JSON-backed Custom Match room registry. Rooms expire at the end of the day (the configured reset hour
 /// in the configured zone); a pilot's LM pick (RegisterRoom) is kept until its room expires. Thread-safe.
@@ -510,6 +518,33 @@ public sealed class CustomRoomStore
             PruneRemote();
             var x = _remote.FirstOrDefault(r => r.RoomId == roomId && r.Copy != null);
             return x?.Copy is { } c ? Clone(c) : null;
+        }
+    }
+
+    /// <summary>Rooms for the operator page. Names and pilot ids only. The room code is never copied out.</summary>
+    public IReadOnlyList<OperatorRoomInfo> ForOperator(int max = 100)
+    {
+        lock (_gate)
+        {
+            Prune();
+            var now = UtcNow();
+            return _byCode.Values.OrderBy(r => r.RoomId).Take(Math.Clamp(max, 1, 200)).Select(r =>
+            {
+                var people = new List<OperatorRoomPerson>();
+                if (r.MemberNames is { Count: > 0 })
+                    foreach (var kv in r.MemberNames) people.Add(new OperatorRoomPerson(kv.Key, kv.Value ?? ""));
+                else
+                    foreach (var id in r.Members) people.Add(new OperatorRoomPerson(id, ""));
+                return new OperatorRoomInfo(
+                    r.RoomId,
+                    r.Name ?? "",
+                    r.TagType == 4 ? "Public" : r.TagType == 1 ? "Event" : "Private",
+                    r.MatchingType == 2 ? "Team" : r.MatchingType == 3 ? "Mix" : "Solo",
+                    r.HomeServer ?? "",
+                    r.Members.Count > 0 ? r.Members.Count : r.MemberCount,
+                    r.IsOpenAt(now),
+                    people);
+            }).ToList();
         }
     }
 

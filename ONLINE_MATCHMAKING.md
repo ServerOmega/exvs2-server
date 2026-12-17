@@ -14,6 +14,9 @@ Failed pre-battle rooms and repeated connection-pair retries: see
 [queue recovery and soft pair avoidance](docs/FAILED-ROOM-RETRY.md).
 
 ## What this changes
+Ready full-human rooms take priority over soft wait timers and CPU fill by default:
+see [human-first matching and timer audit](docs/HUMAN-FIRST-MATCHING.md).
+
 | Area | Upstream | This patch |
 |---|---|---|
 | RegisterPcb | SRV_MATCH `"{host}/match"`, no STUN | when `OnlineMatching.Enabled`: SRV_MATCH = full URL (`MatchUrl` or `http://{host}/match`) + **SRV_STUN** entry (`StunHost`/`StunPort`) |

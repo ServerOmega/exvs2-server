@@ -80,8 +80,14 @@ public sealed class OperatorAuth
     public bool IsOperator(HttpContext h)
     {
         if (IsLoopback(h)) return true;
+        return SignedIn(h);
+    }
+
+    /// <summary>The operator web UI. A password session is required. Being on this machine is not enough.</summary>
+    public bool SignedIn(HttpContext h)
+    {
         var tok = h.Request.Cookies[Cookie];
-        if (string.IsNullOrEmpty(tok)) return false;
+        if (string.IsNullOrEmpty(tok) || !PasswordSet) return false;
         lock (_gate) return _sessions.TryGetValue(tok, out var exp) && exp > _clock.UtcNow;
     }
 

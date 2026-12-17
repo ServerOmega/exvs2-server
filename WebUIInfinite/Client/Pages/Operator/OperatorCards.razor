@@ -1,0 +1,276 @@
+@page "/operator/cards"
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Forms
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject IJSRuntime JS
+
+<PageTitle>Cards</PageTitle>
+<h1>Cards</h1>
+<p class="hint">Search by the start of a name, a pilot ID, or a full access code. This page does not read every card at once. A locked card cannot be used at a cabinet until you unlock it.</p>
+
+<OperatorGate OnOperator="Search" Permission="cards">
+    <section class="card">
+        <h2>Find a card</h2>
+        <div class="row">
+            <input type="search" @bind="_query" @bind:event="onchange" placeholder="Name, pilot ID, or access code" aria-label="Search cards" @onkeyup="OnKey" />
+            <button type="button" @onclick="() => Search()">Search</button>
+        </div>
+        @if (_page is null)
+        {
+            <p class="muted">Search to list cards.</p>
+        }
+        else if (_page.Cards.Count == 0)
+        {
+            <p class="muted">No cards match that.</p>
+        }
+        else
+        {
+            <div class="scroll">
+                <table class="tbl">
+                    <thead><tr><th>Pilot ID</th><th>Name</th><th>Access code ends</th><th>Lock</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var card in _page.Cards)
+                        {
+                            <tr>
+                                <td class="mono">@card.PilotId</td>
+                                <td>@card.Name</td>
+                                <td class="mono">@card.AccessTail</td>
+                                <td>@(card.Locked ? "Locked" : "Open")</td>
+                                <td><button type="button" class="ghost small" @onclick="() => Open(card.PilotId)">Open</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="row">
+                <button type="button" class="ghost" disabled="@(_page.Page == 0)" @onclick="Prev">Previous</button>
+                <span class="muted">Page @(_page.Page + 1)</span>
+                <button type="button" class="ghost" disabled="@(!_page.More)" @onclick="Next">Next</button>
+            </div>
+        }
+    </section>
+
+    @if (_detail is not null)
+    {
+        <section class="card">
+            <h2>@_detail.Name</h2>
+            <p class="muted">Pilot ID <span class="mono">@_detail.PilotId</span></p>
+            <p>Access code <span class="mono">@_detail.AccessCode</span>
+                <button type="button" class="ghost small" @onclick="() => Copy(_detail.AccessCode)">Copy</button>
+            </p>
+            @if (!string.IsNullOrEmpty(_note)) { <p class="banner">@_note</p> }
+            @if (!string.IsNullOrEmpty(_error)) { <p class="banner bad">@_error</p> }
+            <label>Name
+                <input @bind="_edit.Name" maxlength="16" />
+            </label>
+            <label>Marker color
+                <input type="number" min="0" max="99" @bind="_edit.MarkerColorId" />
+            </label>
+            <label>Favourite suit ids
+                <input @bind="_suits" placeholder="Numbers, separated by spaces" />
+            </label>
+            <p class="hint">Up to six suit ids. Leave this blank to clear the favourites.</p>
+            <label class="check"><input type="checkbox" @bind="_edit.FixPositionRadar" /> Fix the radar position</label>
+            <label class="check"><input type="checkbox" @bind="_edit.EnableQuickStart" /> Quick start</label>
+            <label class="check"><input type="checkbox" @bind="_edit.Locked" /> Locked</label>
+            <div class="row">
+                <button type="button" disabled="@_busy" @onclick="Save">Save</button>
+                <button type="button" class="ghost" disabled="@_busy" @onclick="Export">Export</button>
+                <button type="button" class="danger" disabled="@_busy" @onclick="AskDelete">Delete</button>
+            </div>
+            <h2>Import</h2>
+            <p class="hint">An export file updates the card named in the file. It does not change the access code. You confirm before it is applied.</p>
+            <InputFile accept=".json,application/json" OnChange="PickImport" />
+        </section>
+    }
+
+    @if (_confirmLock)
+    {
+        <div class="modalback" role="presentation">
+            <div class="modal" role="dialog" aria-modal="true">
+                <h2>@(_edit.Locked ? "Lock this card?" : "Unlock this card?")</h2>
+                <p>@(_edit.Locked ? "A locked card cannot be used at a cabinet." : "This card can be used at a cabinet again.")</p>
+                <div class="row end">
+                    <button type="button" class="ghost" @onclick="() => _confirmLock = false">Cancel</button>
+                    <button type="button" disabled="@_busy" @onclick="() => Save(true)">@(_edit.Locked ? "Lock" : "Unlock")</button>
+                </div>
+            </div>
+        </div>
+    }
+    @if (_pendingImport is not null)
+    {
+        <div class="modalback" role="presentation">
+            <div class="modal" role="dialog" aria-modal="true">
+                <h2>Import this card?</h2>
+                <p>@_pendingImport.Name (pilot @_pendingImport.PilotId) will be updated. The access code stays as it is.</p>
+                <div class="row end">
+                    <button type="button" class="ghost" @onclick="() => _pendingImport = null">Cancel</button>
+                    <button type="button" disabled="@_busy" @onclick="ApplyImport">Import</button>
+                </div>
+            </div>
+        </div>
+    }
+    @if (_confirmDelete)
+    {
+        <div class="modalback" role="presentation">
+            <div class="modal" role="dialog" aria-modal="true">
+                <h2>Delete this card?</h2>
+                <p>@(_detail?.Name) (pilot @(_detail?.PilotId)) is removed from this server. This cannot be undone.</p>
+                <div class="row end">
+                    <button type="button" class="ghost" @onclick="() => _confirmDelete = false">Cancel</button>
+                    <button type="button" class="danger" disabled="@_busy" @onclick="Delete">Delete card</button>
+                </div>
+            </div>
+        </div>
+    }
+</OperatorGate>
+
+@code {
+    private string _query = "";
+    private OperatorCardPageDto? _page;
+    private OperatorCardDetailDto? _detail;
+    private OperatorCardEditRequest _edit = new();
+    private string _suits = "";
+    private string? _note;
+    private string? _error;
+    private bool _busy;
+    private bool _confirmDelete;
+    private bool _confirmLock;
+    private OperatorCardImportRequest? _pendingImport;
+
+    private Task OnKey(KeyboardEventArgs e) => e.Key == "Enter" ? Search() : Task.CompletedTask;
+
+    private async Task Search() => await LoadPage(0);
+    private async Task Prev() => await LoadPage(Math.Max(0, (_page?.Page ?? 0) - 1));
+    private async Task Next() => await LoadPage((_page?.Page ?? 0) + 1);
+
+    private async Task LoadPage(int page)
+    {
+        var q = Uri.EscapeDataString(_query.Trim());
+        _page = await Api.Send<OperatorCardPageDto>(HttpMethod.Get, $"ui/operator/cards?q={q}&page={page}", null) ?? new OperatorCardPageDto();
+    }
+
+    private async Task Open(int id)
+    {
+        _note = _error = null;
+        _confirmDelete = false;
+        var card = await Api.Send<OperatorCardDetailDto>(HttpMethod.Get, "ui/operator/cards/" + id, null);
+        if (card is null) { _error = "Could not open that card."; return; }
+        Show(card);
+    }
+
+    private void Show(OperatorCardDetailDto card)
+    {
+        _detail = card;
+        _edit = new OperatorCardEditRequest
+        {
+            Name = card.Name,
+            Locked = card.Locked,
+            FixPositionRadar = card.FixPositionRadar,
+            EnableQuickStart = card.EnableQuickStart,
+            MarkerColorId = card.MarkerColorId,
+            FavouriteSuits = card.FavouriteSuits,
+        };
+        _suits = string.Join(" ", card.FavouriteSuits);
+    }
+
+    private void ReadSuits()
+    {
+        _edit.FavouriteSuits = _suits.Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => uint.TryParse(s, out var n) ? n : 0u).Where(n => n > 0).Distinct().Take(6).ToList();
+    }
+
+    private Task Save() => Save(false);
+
+    private async Task Save(bool lockConfirmed)
+    {
+        if (_detail is null) return;
+        ReadSuits();
+        if (!lockConfirmed && _edit.Locked != _detail.Locked)
+        {
+            _confirmLock = true;
+            return;
+        }
+        _confirmLock = false;
+        _busy = true;
+        _note = _error = null;
+        var saved = await Api.Send<OperatorCardSaveDto>(HttpMethod.Post, "ui/operator/cards/" + _detail.PilotId, _edit);
+        _busy = false;
+        if (saved is { Success: true, Card: not null }) { Show(saved.Card); _note = saved.Message; await LoadPage(_page?.Page ?? 0); }
+        else _error = saved?.Message ?? "Could not save that card.";
+    }
+
+    private async Task Export()
+    {
+        if (_detail is null) return;
+        var card = await Api.Send<OperatorCardDetailDto>(HttpMethod.Get, "ui/operator/cards/" + _detail.PilotId + "/export", null);
+        if (card is null) { _error = "Could not export that card."; return; }
+        var json = JsonSerializer.Serialize(new OperatorCardImportRequest
+        {
+            PilotId = card.PilotId,
+            Name = card.Name,
+            Locked = card.Locked,
+            FixPositionRadar = card.FixPositionRadar,
+            EnableQuickStart = card.EnableQuickStart,
+            MarkerColorId = card.MarkerColorId,
+            FavouriteSuits = card.FavouriteSuits,
+        }, new JsonSerializerOptions { WriteIndented = true });
+        try { await JS.InvokeVoidAsync("exvs2Download", "card-" + card.PilotId + ".json", json); }
+        catch (JSException) { _error = "Could not download the file."; }
+    }
+
+    private async Task PickImport(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        var file = e.File;
+        if (file.Size > 64 * 1024) { _error = "That file is too large."; return; }
+        string text;
+        using (var reader = new StreamReader(file.OpenReadStream(64 * 1024)))
+            text = await reader.ReadToEndAsync();
+        try
+        {
+            _pendingImport = JsonSerializer.Deserialize<OperatorCardImportRequest>(text, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (JsonException) { _pendingImport = null; }
+        if (_pendingImport is null || _pendingImport.PilotId <= 0) { _pendingImport = null; _error = "That file is not a card export."; }
+    }
+
+    private async Task ApplyImport()
+    {
+        if (_pendingImport is null) return;
+        _busy = true;
+        var saved = await Api.Send<OperatorCardSaveDto>(HttpMethod.Post, "ui/operator/cards/import", _pendingImport);
+        _busy = false;
+        _pendingImport = null;
+        if (saved is { Success: true, Card: not null }) { Show(saved.Card); _note = "Imported."; await LoadPage(_page?.Page ?? 0); }
+        else _error = saved?.Message ?? "Could not import that file.";
+    }
+
+    private void AskDelete() { _confirmDelete = true; _error = null; }
+
+    private async Task Delete()
+    {
+        if (_detail is null) return;
+        _busy = true;
+        var saved = await Api.Send<OperatorCardSaveDto>(HttpMethod.Post, "ui/operator/cards/" + _detail.PilotId + "/delete", new OperatorCardDeleteRequest { Confirm = true });
+        _busy = false;
+        _confirmDelete = false;
+        if (saved is { Success: true })
+        {
+            _detail = null;
+            _note = saved.Message;
+            await LoadPage(_page?.Page ?? 0);
+        }
+        else _error = saved?.Message ?? "Could not delete that card.";
+    }
+
+    private async Task Copy(string text)
+    {
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", text); }
+        catch (JSException) { _error = "Could not copy that."; }
+    }
+}

@@ -210,7 +210,7 @@ public sealed class OperatorPermissionTests : IDisposable
     [Fact]
     public void PermissionList_IsKnownAndStable()
     {
-        Assert.Equal(new[] { "players", "players_manage", "moderation", "player_ips", "settings", "games", "lmhub", "masterlist", "tagkeys", "matchlog", "config_view", "config_matchmaking", "config_lm", "config_card", "restart", "dashboard", "logs", "updates", "backups", "maintenance", "federation", "security" }, OperatorPermissions.All);
+        Assert.Equal(new[] { "players", "players_manage", "moderation", "player_ips", "settings", "games", "lmhub", "masterlist", "tagkeys", "matchlog", "config_view", "config_matchmaking", "config_lm", "config_card", "restart", "dashboard", "logs", "updates", "backups", "maintenance", "federation", "security", "cards", "cards_manage" }, OperatorPermissions.All);
         Assert.Equal(new[] { "settings", "matchlog" }, OperatorPermissions.Normalize(new[] { "matchlog", "x", "Settings" }));
     }
 

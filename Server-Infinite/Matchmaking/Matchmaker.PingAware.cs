@@ -138,6 +138,12 @@ public sealed partial class Matchmaker
         return worst;
     }
 
+    /// <summary>True when this pair skips the measured ping cap, exactly as #31 on main: both in a player-created room, or the
+    /// wait fallback when either side has searched longer than <see cref="QualityFallbackSeconds"/>.</summary>
+    private bool PingCapExempt(Unit a, Unit b, double now) =>
+        a.CustomRoomId > 0 && b.CustomRoomId > 0 ||
+        _qualityFallbackPass && (QualityOverdue(a, now) || QualityOverdue(b, now));
+
     /// <summary>Call under <c>_gate</c>. [2026-12-13 ping limit] False when two players of this grouping have a measured ping over
     /// <see cref="PingHardCapMs"/>. Only measured samples count (never the server-RTT estimate), and the cap does not move with wait.</summary>
     private bool PingHardCapAllows(IReadOnlyList<Unit> units, double now)
@@ -146,7 +152,9 @@ public sealed partial class Matchmaker
         for (var i = 0; i < units.Count; i++)
             for (var j = i + 1; j < units.Count; j++)
             {
-                if (IgnoreQualityLimits(units[i], units[j], now)) continue;
+                // #31 exemptions stay as on main: custom rooms at once, and the wait fallback after 30 s.
+                // The human-first relaxed pass (before 30 s) still applies the measured cap.
+                if (PingCapExempt(units[i], units[j], now)) continue;
                 foreach (var amA in HumanAms(units[i]))
                     foreach (var amB in HumanAms(units[j]))
                     {
@@ -184,6 +192,7 @@ public sealed partial class Matchmaker
     private bool PingAwareAllows(IReadOnlyList<Unit> units, double now, Dictionary<Unit, double?>? cache = null)
     {
         if (units.Count < 2) return true;
+        if (_humanFirstRelax) return true;
         if (units.All(u => u.CustomRoomId > 0)) return true;
         if (_qualityFallbackPass && units.Any(u => QualityOverdue(u, now))) return true;
         if (!PingAwarePairing) return true;

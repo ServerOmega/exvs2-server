@@ -743,6 +743,7 @@ public sealed class OperatorControllerTests : IDisposable
 
     private static int Code<T>(ActionResult<T> r) => r.Result is ObjectResult o ? o.StatusCode ?? 200 : 200;
     private static T? Body<T>(ActionResult<T> r) where T : class => r.Value ?? (r.Result as ObjectResult)?.Value as T;
+    private static OperatorStatusResponse? Body(ActionResult<OperatorStatusResponse> r) => Body<OperatorStatusResponse>(r);
 
     [Fact]
     public async Task Lan_WithoutSession_IsRefusedEverywhere_PublicStatusHasNoValues()
@@ -756,10 +757,14 @@ public sealed class OperatorControllerTests : IDisposable
         Assert.Equal(403, Code(await c.Label(default)));
         Assert.Equal(403, Code(c.GenerateTagSecret()));
         Assert.Null(Body<OperatorGenerateTagSecretResponse>(c.GenerateTagSecret())?.TagSecret);
-        var st = c.Status().Value!;
+        var status = c.Status();
+        Assert.Equal(403, Code(status));
+        var st = Body(status)!;
         Assert.False(st.IsOperator);
         Assert.True(st.PasswordSet);
-        Assert.False(_svc.SetupCompleted);
+        Assert.Equal("", st.ServerName);
+        Assert.Equal("", st.ServerVersion);
+        Assert.False(st.SetupCompleted);
     }
 
     [Fact]

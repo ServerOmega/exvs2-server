@@ -1,0 +1,188 @@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+@inject IJSRuntime JS
+
+<div class="ssearch">
+    <input type="search" @bind="_query" @bind:event="oninput" placeholder="Search name, pilot ID, server, or status" aria-label="Search players" />
+</div>
+@{
+    var shown = (_players ?? new List<OnlinePlayerDto>()).Where(p => OnlinePlayerSearch.Matches(p, _query)).ToList();
+}
+@if (_players is null)
+{
+    <p class="muted">Loading players…</p>
+}
+else if (_players.Count == 0)
+{
+    <p class="muted">No players are online.</p>
+}
+else if (shown.Count == 0)
+{
+    <p class="muted">No players match that search.</p>
+}
+else
+{
+    <p class="hint">@shown.Count of @_players.Count online.</p>
+    <div class="scroll">
+        <table class="tbl">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Pilot ID</th>
+                    <th>Server</th>
+                    <th>Status</th>
+                    <th>Public address</th>
+                    <th>IPv6</th>
+                    @if (AllowBan) { <th></th> }
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var player in shown)
+                {
+                    <tr>
+                        <td>@player.Name</td>
+                        <td class="mono">@(player.PilotId == 0 ? "—" : player.PilotId.ToString())</td>
+                        <td>@player.Place</td>
+                        <td>@player.Status</td>
+                        <td class="mono">
+                            @if (string.IsNullOrEmpty(player.PublicAddress) && string.IsNullOrEmpty(player.SeenFrom))
+                            {
+                                <span class="muted">Not in a search</span>
+                            }
+                            else
+                            {
+                                var address = string.IsNullOrEmpty(player.PublicAddress) ? player.SeenFrom : player.PublicAddress;
+                                <span>@address</span>
+                                <button type="button" class="ghost small" @onclick="() => Copy(address)">Copy</button>
+                                @if (!string.IsNullOrEmpty(player.SeenFrom) && player.SeenFrom != address)
+                                {
+                                    <div class="muted">Seen from @player.SeenFrom</div>
+                                }
+                            }
+                        </td>
+                        <td class="mono">
+                            @if (string.IsNullOrEmpty(player.Ipv6))
+                            {
+                                <span class="muted">—</span>
+                            }
+                            else
+                            {
+                                @player.Ipv6
+                                <button type="button" class="ghost small" @onclick="() => Copy(player.Ipv6)">Copy</button>
+                            }
+                        </td>
+                        @if (AllowBan)
+                        {
+                            <td>
+                                <button type="button" class="danger small" disabled="@(_busy || player.PilotId == 0)" @onclick="() => Open(player)">Ban</button>
+                            </td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (_pending is not null)
+{
+    <div class="modalback" role="presentation">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ban-title">
+            <h2 id="ban-title">Ban this player?</h2>
+            <p>@_pending.Name <span class="mono">(@_pending.PilotId)</span> on @_pending.Place. @_pending.Status.</p>
+            <p class="hint">The player is told the reason. A ban stays until you remove it. A timeout ends at the time you set.</p>
+            <div class="row">
+                <label>Where
+                    <select @bind="_scope">
+                        <option value="local">This server only</option>
+                        <option value="master">Master server list</option>
+                    </select>
+                </label>
+                <label>Kind
+                    <select @bind="_kind">
+                        <option value="card-ban">Ban</option>
+                        <option value="card-timeout">Time out</option>
+                    </select>
+                </label>
+                @if (_kind == "card-timeout")
+                {
+                    <label>Minutes
+                        <input type="number" min="1" max="525600" @bind="_minutes" />
+                    </label>
+                }
+            </div>
+            <label>Reason
+                <input @bind="_reason" maxlength="200" placeholder="What the player will see" />
+            </label>
+            @if (!string.IsNullOrEmpty(_error)) { <p class="banner bad">@_error</p> }
+            <div class="row end">
+                <button type="button" class="ghost" @onclick="Close">Cancel</button>
+                <button type="button" class="danger" disabled="@(_busy || string.IsNullOrWhiteSpace(_reason))" @onclick="Confirm">@(_kind == "card-timeout" ? "Time out" : "Ban")</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public List<OnlinePlayerDto>? Players { get; set; }
+    [Parameter] public bool AllowBan { get; set; } = true;
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private List<OnlinePlayerDto>? _players;
+    private string _query = "";
+    private OnlinePlayerDto? _pending;
+    private string _scope = "local";
+    private string _kind = "card-ban";
+    private string _reason = "";
+    private int _minutes = 60;
+    private string? _error;
+    private bool _busy;
+
+    protected override void OnParametersSet() => _players = Players;
+
+    private void Open(OnlinePlayerDto player)
+    {
+        _pending = player;
+        _reason = "";
+        _error = null;
+        _kind = "card-ban";
+        _scope = "local";
+        _minutes = 60;
+    }
+
+    private void Close() { _pending = null; _error = null; }
+
+    private async Task Copy(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", text); }
+        catch (JSException) { Snackbar.Add("Could not copy that address.", Severity.Warning); }
+    }
+
+    private async Task Confirm()
+    {
+        if (_pending is null || _pending.PilotId == 0) return;
+        _busy = true;
+        _error = null;
+        var res = await Api.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/moderation", new ModerationAddRequest
+        {
+            Scope = _scope,
+            Kind = _kind,
+            Subject = _pending.PilotId.ToString(),
+            Reason = _reason,
+            Minutes = _minutes,
+        });
+        _busy = false;
+        if (res is { Status: "Ok" })
+        {
+            Snackbar.Add(_kind == "card-timeout" ? "Timeout saved." : "Ban saved.", Severity.Success);
+            _pending = null;
+            _reason = "";
+            await OnChanged.InvokeAsync();
+        }
+        else _error = res?.Messages.FirstOrDefault() ?? "Could not save that ban.";
+    }
+}

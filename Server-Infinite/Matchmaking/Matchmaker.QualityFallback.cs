@@ -31,6 +31,7 @@ public sealed partial class Matchmaker
 
     /// <summary>True when this pair's connection-quality limits are not applied. Custom rooms always; the wait fallback when either side is overdue.</summary>
     private bool IgnoreQualityLimits(Unit a, Unit b, double now) =>
+        _humanFirstRelax ||
         a.CustomRoomId > 0 && b.CustomRoomId > 0 ||
         _qualityFallbackPass && (QualityOverdue(a, now) || QualityOverdue(b, now));
 
