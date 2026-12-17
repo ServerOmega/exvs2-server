@@ -27,13 +27,13 @@ public class LmHubOperatorController : BaseController<LmHubOperatorController>
 
     private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
     private string? Session => Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault();
-    private bool IsOperator => _access.IsOperator(Remote, Session);
+    private bool IsOperator => _access.Can(HttpContext, OperatorPermissions.LmHub);
     private bool IsLoopback => _access.IsLoopbackOperator(Remote);
 
     private ObjectResult NotOperator() => StatusCode(403, new LmCatalogSaveResponse
     {
         Status = "NotOperator",
-        Messages = { _access.PasswordSet ? "Sign in with the operator password." : "Open this page on the PC running the server (http://localhost)." },
+        Messages = { _access.DeniedMessage(HttpContext) },
     });
 
     [HttpGet]

@@ -21,7 +21,7 @@ public sealed class OperatorSettingsService
 {
     public const string TagSecretEnvVar = "CardServerConfig__OnlineTag__TagSecret";
     public const int ServerNameMax = 40;
-    public static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "connfilter", "master", "password" };
+    public static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "connfilter", "master" };
     public static readonly string[] Days = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
 
     // Names shown in RestartNeeded / Applied.
@@ -60,15 +60,37 @@ public sealed class OperatorSettingsService
     private static ServerInfinite.MasterList.RegionSuggest.Suggestion Suggest(CardServerConfig f) =>
         ServerInfinite.MasterList.RegionSuggest.Offline(f, ServerInfinite.MasterList.RegionSuggest.SystemZone());
 
-    public OperatorStatusResponse Status(IPAddress? remote, string? session) => new()
+    public OperatorStatusResponse Status(IPAddress? remote, string? session)
     {
-        IsOperator = _access.IsOperator(remote, session),
-        IsLoopback = _access.IsLoopbackOperator(remote),
-        PasswordSet = _access.PasswordSet,
-        SetupCompleted = _live.WebSetup.Completed,
-        ServerName = _live.ServerName ?? "",
-        ServerVersion = ServerInfinite.Matchmaking.BuildInfo.Version,
-    };
+        var p = _access.Resolve(remote, session);
+        return new()
+        {
+            IsOperator = p is not null,
+            IsLoopback = _access.IsLoopbackOperator(remote),
+            PasswordSet = _access.PasswordSet,
+            SetupCompleted = _live.WebSetup.Completed,
+            NeedsFirstAdmin = _access.NeedsFirstAdmin,
+            LegacyPasswordSet = _access.LegacyPasswordSet,
+            FromThisPc = OperatorAccess.IsLoopbackAddress(remote),
+            Username = p?.Username ?? "",
+            IsAdmin = p?.IsAdmin == true,
+            Permissions = p is null ? new() : OperatorPermissions.All.Where(p.Can).ToList(),
+            ServerName = _live.ServerName ?? "",
+            ServerVersion = ServerInfinite.Matchmaking.BuildInfo.Version,
+        };
+    }
+
+    /// <summary>[2026-12-17 server accounts] Once the first admin account exists the old single operator password is
+    /// retired: removed from server.json (with the usual backup) and from the running config.</summary>
+    public bool RetireLegacyPassword()
+    {
+        if (string.IsNullOrEmpty(_live.WebSetup.OperatorPasswordHash)) return true;
+        var res = _store.Update(s => ServerJsonStore.Obj(s, "WebSetup")["OperatorPasswordHash"] = "");
+        _live.WebSetup.OperatorPasswordHash = "";
+        if (!res.Ok) _log.LogWarning("OPERATOR couldn't remove the old operator password from server.json: {Error}", res.Error);
+        else _log.LogInformation("OPERATOR the old operator password was retired (accounts are used now)");
+        return res.Ok;
+    }
 
     public OperatorSettingsView View(bool isLoopback)
     {
@@ -86,7 +108,7 @@ public sealed class OperatorSettingsService
             TagSecretFromEnvironment = TagSecretFromEnvironment,
             CanGenerateTagSecret = string.IsNullOrWhiteSpace(m.MatchUrl) && !TagSecretFromEnvironment,
             ImagesFolder = f.WebSetup.ImagesFolder ?? "",
-            PasswordSet = !string.IsNullOrEmpty(f.WebSetup.OperatorPasswordHash),
+            PasswordSet = _access.AccountsExist,
             LoopbackIsOperator = f.WebSetup.LoopbackIsOperator,
             IsLoopback = isLoopback,
             SetupCompleted = f.WebSetup.Completed,
@@ -176,7 +198,7 @@ public sealed class OperatorSettingsService
     {
         var msgs = new List<string>();
         var applied = new List<string>();
-        var problem = Validate(r, isLoopback, out var match, out var passwordHash);
+        var problem = Validate(r, isLoopback, out var match);
         if (problem is not null) return Fail("Invalid", problem);
 
         var res = _store.Update(s =>
@@ -213,7 +235,6 @@ public sealed class OperatorSettingsService
             }
             var ws = ServerJsonStore.Obj(s, "WebSetup");
             if (r.ImagesFolder is not null) ws["ImagesFolder"] = r.ImagesFolder.Trim();
-            if (passwordHash is not null) ws["OperatorPasswordHash"] = passwordHash;
             if (r.LoopbackIsOperator is { } lo) ws["LoopbackIsOperator"] = lo;
             var gc = ServerJsonStore.Obj(s, "GameConfigurations");
             if (r.TrainingMinutes is { } tm) gc["TrainingMinutes"] = tm;
@@ -264,12 +285,6 @@ public sealed class OperatorSettingsService
         if (r.ServerName is not null) { _live.ServerName = r.ServerName.Trim(); applied.Add("Server name"); }
         if (r.RegionCode is not null) { _live.RegionCode = Exvs2.Master.Protocol.RegionCodes.Clean(r.RegionCode); applied.Add("Region"); }
         if (r.ImagesFolder is not null) { _live.WebSetup.ImagesFolder = r.ImagesFolder.Trim(); applied.Add("Images folder"); }
-        if (passwordHash is not null)
-        {
-            _live.WebSetup.OperatorPasswordHash = passwordHash;
-            _access.EndAllSessions();
-            applied.Add(passwordHash.Length == 0 ? "Operator password removed" : "Operator password");
-        }
         if (r.LoopbackIsOperator is { } lo2) { _live.WebSetup.LoopbackIsOperator = lo2; applied.Add("Operator access from this PC"); }
         if (r.TrainingMinutes is { } tm2) { _live.GameConfigurations.TrainingMinutes = tm2; applied.Add("Training minutes"); }
         if (r.Fes is { Count: > 0 })
@@ -302,10 +317,9 @@ public sealed class OperatorSettingsService
         };
     }
 
-    private string? Validate(OperatorSettingsRequest r, bool isLoopback, out (string url, string? stun, string? warn)? match, out string? passwordHash)
+    private string? Validate(OperatorSettingsRequest r, bool isLoopback, out (string url, string? stun, string? warn)? match)
     {
         match = null;
-        passwordHash = null;
         if (r.ConnFilter is { } cfv && ConnFilterProblem(cfv) is { } cfp) return cfp;
         if (!string.IsNullOrWhiteSpace(r.RegionCode) && Exvs2.Master.Protocol.RegionCodes.Clean(r.RegionCode).Length == 0)
             return "Pick a region from the list (docs/REGIONS.md).";
@@ -360,24 +374,11 @@ public sealed class OperatorSettingsService
         if (r.ThresholdDelayedRtt is < 50 or > 1000) return "The online RTT limit must be 50-1000 ms.";
         if (r.ThresholdDelayedFrame is < 1 or > 30) return "The online delay limit must be 1-30 frames.";
 
-        var hasPassword = _access.PasswordSet;
+        // [2026-12-17 server accounts] Each person has their own password now (Accounts page).
         if (!string.IsNullOrEmpty(r.NewPassword) || r.RemovePassword)
-        {
-            // Changing or removing an existing password needs the current one, except from this PC.
-            if (hasPassword && !isLoopback && !OperatorPassword.Verify(r.CurrentPassword, _live.WebSetup.OperatorPasswordHash))
-                return "The current operator password isn't right.";
-            if (r.RemovePassword) passwordHash = "";
-            else
-            {
-                var p = OperatorPassword.Problem(r.NewPassword);
-                if (p is not null) return "Operator password: " + p;
-                passwordHash = OperatorPassword.Hash(r.NewPassword!);
-            }
-        }
-        if (r.LoopbackIsOperator == false && !hasPassword && string.IsNullOrEmpty(passwordHash))
-            return "Set an operator password first, or nobody could open Settings.";
-        if (r.RemovePassword && _live.WebSetup.LoopbackIsOperator == false && r.LoopbackIsOperator != true)
-            return "Turn on access from this PC before removing the password, or nobody could open Settings.";
+            return "Passwords belong to accounts now. Use the Accounts page to change one.";
+        if (r.LoopbackIsOperator == false && !_access.AccountsExist)
+            return "Create the admin account first, or nobody could open Settings.";
         return null;
     }
 
@@ -441,9 +442,6 @@ public sealed class OperatorSettingsService
                 case "master":
                     // [2026-11-19] The master server panel saves itself (ui/operator/master); this step just records it.
                     break;
-                case "password":
-                    if (string.IsNullOrEmpty(r.NewPassword)) return Fail("Invalid", "Enter a password, or skip this step.");
-                    only.NewPassword = r.NewPassword; only.CurrentPassword = r.CurrentPassword; break;
             }
             result = Save(only, isLoopback, step);
             if (!result.Success) return result;

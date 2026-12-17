@@ -1,0 +1,48 @@
+namespace ServerInfinite.Operator;
+
+/// <summary>
+/// [2026-12-17 server accounts] What an operator account may do. The admin role has every permission plus account
+/// management (and the "access from this PC" switch); an operator has only the permissions an admin ticked. Each name
+/// maps to existing operator pages and APIs, and the server checks it on every request (hiding a button is never the
+/// gate). docs/SERVER-ACCOUNTS.md has the full map.
+/// </summary>
+public static class OperatorPermissions
+{
+    /// <summary>Settings page and setup wizard: server name, region, matchmaking server, server list, connection filter,
+    /// game settings, online tag secret, images folder (ui/operator/settings, setup, servers, use-server, tag-secret,
+    /// images) and checking LAN servers in the server browser.</summary>
+    public const string Settings = "settings";
+
+    /// <summary>Game folders: add or change the cabs' game folders on the server PC and browse its folders (ui/operator/games).</summary>
+    public const string GameFolders = "games";
+
+    /// <summary>Bans and timeouts (ui/operator/moderation). IP bans also need <see cref="PlayerIps"/>.</summary>
+    public const string Moderation = "moderation";
+
+    /// <summary>See player IP addresses (IP bans in the moderation list; adding or removing an IP ban).</summary>
+    public const string PlayerIps = "player_ips";
+
+    /// <summary>LM hub catalog and the managed hub (ui/operator/lmhub).</summary>
+    public const string LmHub = "lmhub";
+
+    /// <summary>Master server listing, region lookup and publish (ui/operator/master).</summary>
+    public const string MasterList = "masterlist";
+
+    /// <summary>Tag keys and invites (ui/operator/tag-keys).</summary>
+    public const string TagKeys = "tagkeys";
+
+    /// <summary>Federation match log counts and chain check (ui/operator/matchlog).</summary>
+    public const string MatchLog = "matchlog";
+
+    /// <summary>Every permission an admin can give an operator, in the order the Accounts page lists them.</summary>
+    public static readonly IReadOnlyList<string> All = new[] { Settings, GameFolders, Moderation, PlayerIps, LmHub, MasterList, TagKeys, MatchLog };
+
+    public static bool IsKnown(string? p) => p is not null && All.Contains(p);
+
+    /// <summary>Known names only, no duplicates, in <see cref="All"/> order. Unknown names are dropped.</summary>
+    public static List<string> Normalize(IEnumerable<string>? permissions)
+    {
+        var set = new HashSet<string>(permissions?.Select(p => (p ?? "").Trim().ToLowerInvariant()) ?? Enumerable.Empty<string>());
+        return All.Where(set.Contains).ToList();
+    }
+}

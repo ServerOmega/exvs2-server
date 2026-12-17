@@ -76,6 +76,8 @@ public class OperatorSetupStepRequest : OperatorSettingsRequest
 
 public class OperatorLoginRequest
 {
+    /// <summary>[2026-12-17 server accounts] The account's username.</summary>
+    public string Username { get; set; } = "";
     public string Password { get; set; } = "";
 }
 

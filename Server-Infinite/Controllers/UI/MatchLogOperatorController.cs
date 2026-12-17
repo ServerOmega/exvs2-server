@@ -29,7 +29,7 @@ public class MatchLogOperatorController : ControllerBase
     [HttpGet]
     public IActionResult Get([FromQuery] bool verify = false)
     {
-        if (!_access.IsOperator(Remote, Session))
+        if (!_access.Can(HttpContext, OperatorPermissions.MatchLog))
             return StatusCode(403, new { ok = false, error = "not-operator" });
         Response.Headers.CacheControl = "no-store";
         var json = _node?.Watch?.StatusJson(verify) ?? new System.Text.Json.Nodes.JsonObject { ["enabled"] = false };

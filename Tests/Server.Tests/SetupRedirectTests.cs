@@ -78,7 +78,7 @@ public class SetupRedirectMiddlewareTests
     private static (int status, string? location, bool nextCalled) Run(CardServerConfig cfg, string method, string path, string? accept,
         IPAddress remote, string? session = null, OperatorAccess? access = null)
     {
-        access ??= new OperatorAccess(Options.Create(cfg));
+        access ??= TestOperators.Empty(cfg);
         var called = false;
         var mw = new SetupRedirectMiddleware(_ => { called = true; return Task.CompletedTask; });
         var ctx = new DefaultHttpContext();
@@ -118,9 +118,8 @@ public class SetupRedirectMiddlewareTests
     public void SignedInOperator_WithSessionHeader_IsRedirected()
     {
         var cfg = new CardServerConfig();
-        cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("correct horse battery");
-        var access = new OperatorAccess(Options.Create(cfg));
-        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Parse("192.168.1.20"), "correct horse battery", out var session));
+        var access = TestOperators.With(cfg, password: "correct horse battery");
+        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Parse("192.168.1.20"), "admin", "correct horse battery", out var session));
         var r = Run(cfg, "GET", "/", Html, IPAddress.Parse("192.168.1.20"), session, access);
         Assert.Equal(302, r.status);
         var bad = Run(cfg, "GET", "/", Html, IPAddress.Parse("192.168.1.20"), "00", access);
@@ -132,7 +131,7 @@ public class SetupRedirectMiddlewareTests
     {
         var cfg = new CardServerConfig();
         cfg.WebSetup.LoopbackIsOperator = false;
-        Assert.True(Run(cfg, "GET", "/", Html, IPAddress.Loopback).nextCalled);
+        Assert.True(Run(cfg, "GET", "/", Html, IPAddress.Loopback, access: TestOperators.With(cfg)).nextCalled);
     }
 
     [Fact]
@@ -140,7 +139,16 @@ public class SetupRedirectMiddlewareTests
     {
         var cfg = new CardServerConfig();
         cfg.WebSetup.Completed = true;
-        Assert.True(Run(cfg, "GET", "/", Html, IPAddress.Loopback).nextCalled);
+        Assert.True(Run(cfg, "GET", "/", Html, IPAddress.Loopback, access: TestOperators.With(cfg)).nextCalled);
+    }
+
+    [Fact]
+    public void NoAdminYet_ThisPcGoesToSetup_EvenAfterOldSetupFinished()
+    {
+        var cfg = new CardServerConfig();
+        cfg.WebSetup.Completed = true; // upgraded server
+        Assert.Equal(302, Run(cfg, "GET", "/", Html, IPAddress.Loopback).status);
+        Assert.True(Run(cfg, "GET", "/", Html, IPAddress.Parse("192.168.1.20")).nextCalled); // never players or LAN
     }
 
     [Fact]

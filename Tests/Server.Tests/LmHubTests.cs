@@ -644,7 +644,7 @@ public sealed class LmHubOperatorControllerTests : IDisposable
         var store = new ServerJsonStore(path);
         var live = store.ReadConfig();
         live.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        _access = new OperatorAccess(Options.Create(live));
+        _access = TestOperators.With(live);
         _proc = new LmHubProcess(() => live.LmHub, () => live.LmBrowser, _dir, new ListLogger<LmHubProcess>());
         _svc = new LmHubService(store, Options.Create(live), _proc, _dir, new ListLogger<LmHubService>());
         File.WriteAllText(Path.Combine(_dir, "lms.json"), """{"lms":[{"id":"main"},{"id":"p","visibility":"private","joinCode":"CTL-SECRET-1"}]}""");
@@ -689,7 +689,7 @@ public sealed class LmHubOperatorControllerTests : IDisposable
         Assert.DoesNotContain("CTL-SECRET-1", JsonSerializer.Serialize(local.Value));
 
         var login = new OperatorController(_access, null!) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { Connection = { RemoteIpAddress = IPAddress.Parse("192.168.1.50") } } } }
-            .Login(new OperatorLoginRequest { Password = "operator-pass" }).Value!;
+            .Login(new OperatorLoginRequest { Username = "admin", Password = "operator-pass" }).Value!;
         Assert.True(login.Success);
         var c = Ctl("192.168.1.50", login.Session);
         var v = c.Get().Value!;

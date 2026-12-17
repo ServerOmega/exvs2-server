@@ -556,7 +556,7 @@ public class TagKeysTests : IDisposable
     {
         var cfg = Cfg("invite");
         cfg.WebSetup.LoopbackIsOperator = true;
-        var c = new TagKeysOperatorController(new OperatorAccess(Options.Create(cfg)), _store, Options.Create(cfg),
+        var c = new TagKeysOperatorController(TestOperators.With(cfg), _store, Options.Create(cfg),
             NullLogger<TagKeysOperatorController>.Instance);
         var http = new DefaultHttpContext();
         http.Connection.RemoteIpAddress = loopback ? IPAddress.Loopback : IPAddress.Parse("192.168.1.50");

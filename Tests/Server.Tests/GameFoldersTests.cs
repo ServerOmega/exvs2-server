@@ -548,7 +548,7 @@ public sealed class GameFoldersControllerTests : IDisposable
         var store = new ServerJsonStore(path);
         var live = store.ReadConfig();
         live.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        _access = new OperatorAccess(Options.Create(live));
+        _access = TestOperators.With(live);
         _svc = new GameFoldersService(store, Options.Create(live), new FakeCabCheck(), new ListLogger<GameFoldersService>());
     }
 
@@ -584,7 +584,7 @@ public sealed class GameFoldersControllerTests : IDisposable
     {
         var cab = GameFixtures.MakeCab(_dir, "EXVS2IB_V29");
         Assert.Equal(200, Code(Ctl("127.0.0.1").Folders(new GameFolderEditRequest { Op = "add", Name = "Main", Path = cab })));
-        _access.Login(IPAddress.Parse("192.168.1.50"), "operator-pass", out var s);
+        _access.Login(IPAddress.Parse("192.168.1.50"), "admin", "operator-pass", out var s);
         Assert.Single(Ctl("192.168.1.50", s).List().Value!.Cabs);
     }
 
@@ -801,7 +801,7 @@ public sealed class ServerProbeControllerTests : IDisposable
         File.Copy(Path.Combine(ServerJsonStoreTests.RepoRoot(), "Server-Infinite", "Configurations", "server.json"), path);
         _live = new ServerJsonStore(path).ReadConfig();
         _live.LmBrowser.ServerBrowser.Enabled = true;
-        _access = new OperatorAccess(Options.Create(_live));
+        _access = TestOperators.With(_live);
         _probe = new StatusProbe((_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }), (_, _) => new Handler(this));
     }
 
@@ -857,11 +857,11 @@ public sealed class ServerProbeControllerTests : IDisposable
 public class SetupGamesStepTests
 {
     [Fact]
-    public void GamesStep_ComesBeforeThePassword()
+    public void GamesStep_IsASetupStep()
     {
         var steps = OperatorSettingsService.Steps;
         Assert.Contains("games", steps);
-        Assert.True(Array.IndexOf(steps, "games") < Array.IndexOf(steps, "password"));
+        Assert.True(Array.IndexOf(steps, "games") < Array.IndexOf(steps, "master"));
     }
 }
 

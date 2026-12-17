@@ -43,7 +43,7 @@ public class LmBrowserUiController : BaseController<LmBrowserUiController>
     {
         if (!_serverCfg.Enabled || _probe is null || _limiter is null) return NotFound();
         var remote = HttpContext.Connection.RemoteIpAddress;
-        var op = _access?.IsOperator(remote, Request.Headers[ServerInfinite.Operator.OperatorAccess.SessionHeader].FirstOrDefault()) == true;
+        var op = _access?.Can(HttpContext, ServerInfinite.Operator.OperatorPermissions.Settings) == true;
         if (!op && !_limiter.TryTake("probe:" + (remote?.ToString() ?? "?"), _serverCfg.PlayerProbesPerMinute))
             return StatusCode(429, new ServerProbeResponse { Status = "RateLimited", Message = "Too many checks. Wait a minute." });
         var res = await _probe.ProbeAsync(r.Name, r.Url, allowPrivate: op, ct);
@@ -64,7 +64,7 @@ public class LmBrowserUiController : BaseController<LmBrowserUiController>
         if (!_serverCfg.Enabled || _probe is null || _limiter is null)
             return NotFound();
         var remote = HttpContext.Connection.RemoteIpAddress;
-        var op = _access?.IsOperator(remote, Request.Headers[ServerInfinite.Operator.OperatorAccess.SessionHeader].FirstOrDefault()) == true;
+        var op = _access?.Can(HttpContext, ServerInfinite.Operator.OperatorPermissions.Settings) == true;
         if (!op && !_limiter.TryTake("players:" + (remote?.ToString() ?? "?"), _serverCfg.PlayerProbesPerMinute))
             return StatusCode(429, new PlayerListResponse { Status = "RateLimited", Message = "Too many checks. Wait a minute." });
         var url = r.Url;

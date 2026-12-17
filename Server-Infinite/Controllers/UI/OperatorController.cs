@@ -26,13 +26,13 @@ public class OperatorController : BaseController<OperatorController>
 
     private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
     private string? Session => Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault();
-    private bool IsOperator => _access.IsOperator(Remote, Session);
+    private bool IsOperator => _access.Can(HttpContext, OperatorPermissions.Settings);
     private bool IsLoopback => _access.IsLoopbackOperator(Remote);
 
     private ObjectResult NotOperator() => StatusCode(403, new OperatorSaveResponse
     {
         Status = "NotOperator",
-        Messages = { _access.PasswordSet ? "Sign in with the operator password." : "Open this page on the PC running the server (http://localhost)." },
+        Messages = { _access.DeniedMessage(HttpContext) },
     });
 
     [HttpGet("status")]
@@ -41,13 +41,15 @@ public class OperatorController : BaseController<OperatorController>
     [HttpPost("login")]
     public ActionResult<OperatorLoginResponse> Login([FromBody] OperatorLoginRequest r)
     {
-        var res = _access.Login(Remote, r.Password, out var session);
+        var res = _access.Login(Remote, r.Username, r.Password, out var session);
+        if (res == OperatorAccess.LoginResult.Ok) HttpContext.RequestServices?.GetService<ILogger<OperatorController>>()?.LogInformation("OPERATOR {User} signed in", r.Username.Trim());
         return res switch
         {
             OperatorAccess.LoginResult.Ok => new OperatorLoginResponse { Success = true, Status = "Ok", Session = session },
-            OperatorAccess.LoginResult.NoPassword => new OperatorLoginResponse { Status = "NoPassword", Message = "No operator password is set. Open this page on the PC running the server." },
-            OperatorAccess.LoginResult.TooMany => new OperatorLoginResponse { Status = "TooMany", Message = "Too many wrong passwords. Wait a minute." },
-            _ => new OperatorLoginResponse { Status = "Wrong", Message = "That password isn't right." },
+            OperatorAccess.LoginResult.NoAccounts => new OperatorLoginResponse { Status = "NoAccounts", Message = "There's no admin account yet. Open the Setup page to create it." },
+            OperatorAccess.LoginResult.TooMany => new OperatorLoginResponse { Status = "TooMany", Message = "Too many wrong passwords. Wait a few minutes." },
+            OperatorAccess.LoginResult.Busy => new OperatorLoginResponse { Status = "Busy", Message = "The server is busy. Try again in a moment." },
+            _ => new OperatorLoginResponse { Status = "Wrong", Message = "That username or password isn't right." },
         };
     }
 
@@ -58,7 +60,14 @@ public class OperatorController : BaseController<OperatorController>
     public ActionResult<OperatorSettingsView> Settings() => IsOperator ? _svc.View(IsLoopback) : NotOperator();
 
     [HttpPost("settings")]
-    public ActionResult<OperatorSaveResponse> Save([FromBody] OperatorSettingsRequest r) => IsOperator ? _svc.Save(r, IsLoopback) : NotOperator();
+    public ActionResult<OperatorSaveResponse> Save([FromBody] OperatorSettingsRequest r)
+    {
+        if (!IsOperator) return NotOperator();
+        // [2026-12-17 server accounts] Who counts as an operator is the admin's call.
+        if (r.LoopbackIsOperator is not null && !_access.IsAdmin(HttpContext))
+            return StatusCode(403, new OperatorSaveResponse { Status = "NotOperator", Messages = { "Only an admin can change access from this PC." } });
+        return _svc.Save(r, IsLoopback);
+    }
 
     /// <summary>
     /// Generate a new shared OnlineTag.TagSecret, save it like a pasted secret, apply it live, and return the
@@ -71,7 +80,7 @@ public class OperatorController : BaseController<OperatorController>
             return StatusCode(403, new OperatorGenerateTagSecretResponse
             {
                 Status = "NotOperator",
-                Messages = { _access.PasswordSet ? "Sign in with the operator password." : "Open this page on the PC running the server (http://localhost)." },
+                Messages = { _access.DeniedMessage(HttpContext) },
             });
         return _svc.GenerateTagSecret(IsLoopback);
     }

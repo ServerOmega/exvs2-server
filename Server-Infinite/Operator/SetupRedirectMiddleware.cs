@@ -18,9 +18,12 @@ public sealed class SetupRedirectMiddleware
     public Task InvokeAsync(HttpContext ctx, IOptions<CardServerConfig> options, OperatorAccess access)
     {
         var req = ctx.Request;
-        if (!options.Value.WebSetup.Completed
+        // [2026-12-17 server accounts] With no admin account yet, this PC's browser also goes to /setup (create the admin
+        // with the setup code), even on a server that finished setup before accounts existed.
+        var firstAdmin = access.NeedsFirstAdmin && OperatorAccess.IsLoopbackAddress(ctx.Connection.RemoteIpAddress);
+        if ((!options.Value.WebSetup.Completed || firstAdmin)
             && SetupRedirectRules.IsPageRequest(req.Method, req.Headers.Accept.ToString())
-            && SetupRedirectRules.ShouldRedirect(req.Path.Value, access.IsOperator(ctx.Connection.RemoteIpAddress, req.Headers[OperatorAccess.SessionHeader].FirstOrDefault()), false))
+            && SetupRedirectRules.ShouldRedirect(req.Path.Value, firstAdmin || access.Can(ctx, OperatorPermissions.Settings), false))
         {
             ctx.Response.Headers.CacheControl = "no-store";
             ctx.Response.Redirect(req.PathBase.Add(SetupRedirectRules.SetupPath).Value!);

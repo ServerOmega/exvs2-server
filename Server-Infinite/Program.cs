@@ -292,7 +292,11 @@ try
     // exvs2-lobbies 2026-11-18: first-run web setup and operator Settings (docs/WEBUI-LAUNCHER-PARITY.md)
     var serverJsonPath = Path.Combine(builder.Environment.ContentRootPath, configurationsDirectory, "server.json");
     builder.Services.AddSingleton(new ServerInfinite.Operator.ServerJsonStore(serverJsonPath));
-    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorAccess(sp.GetRequiredService<IOptions<CardServerConfig>>()));
+    // [2026-12-17 server accounts] admin/operator accounts and the first-time setup code live in Data/ (kept by updates)
+    var operatorDataDir = Path.Combine(builder.Environment.ContentRootPath, "Data");
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorAccess(sp.GetRequiredService<IOptions<CardServerConfig>>(), null,
+        new ServerInfinite.Operator.OperatorAccountStore(Path.Combine(operatorDataDir, "operator-accounts.json")),
+        new ServerInfinite.Operator.OperatorSetupCode(Path.Combine(operatorDataDir, "operator-setup-code.txt"))));
     builder.Services.AddSingleton<ServerInfinite.Operator.IImageLabeler, ServerInfinite.Operator.NotBuiltImageLabeler>(); // STUB until the labeler exists
     builder.Services.AddSingleton<ServerInfinite.Operator.OutboundTagSecret>();
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorSettingsService(
@@ -1097,16 +1101,29 @@ try
     }
     app.Lifetime.ApplicationStarted.Register(() =>
     {
-        if (config.WebSetup.Completed) return;
+        var operatorAccess = app.Services.GetRequiredService<ServerInfinite.Operator.OperatorAccess>();
+        string? setupCode = null;
+        if (operatorAccess.Accounts.UnreadableFileMovedTo is { } badFile)
+            Log.Warning("The operator accounts file couldn't be read and was moved to {File}. Create the admin account again with the setup code.", badFile);
+        if (operatorAccess.NeedsFirstAdmin)
+        {
+            setupCode = operatorAccess.SetupCode.Generate();
+            Log.Information("First-time setup code: {SetupCode} (also in {File}). Enter it on the Setup page to create the admin account.", setupCode, operatorAccess.SetupCode.FilePath);
+            if (operatorAccess.LegacyPasswordSet)
+                Log.Information("This server used one operator password before. You can also enter that old password once on the Setup page to create the admin account; after that it stops working.");
+        }
+        else operatorAccess.SetupCode.Clear();
+        var setupDone = config.WebSetup.Completed && !operatorAccess.NeedsFirstAdmin;
+        if (setupDone) return;
         var addresses = app.Services.GetService<Microsoft.AspNetCore.Hosting.Server.IServer>()?
             .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses;
         Log.Information("{SetupLine}", ServerInfinite.Operator.SetupUrl.Line(addresses));
         try
         {
-            var action = ServerInfinite.Operator.SetupBrowser.DecideForThisMachine(config.WebSetup.Completed, config.WebSetup.OpenSetupInBrowser, noBrowserFlag);
+            var action = ServerInfinite.Operator.SetupBrowser.DecideForThisMachine(setupDone, config.WebSetup.OpenSetupInBrowser, noBrowserFlag);
             if (action == ServerInfinite.Operator.SetupBrowserAction.None) return;
             var xdg = OperatingSystem.IsLinux() ? ServerInfinite.Operator.SetupBrowser.FindXdgOpen(Environment.GetEnvironmentVariable("PATH")) : null;
-            var why = ServerInfinite.Operator.SetupBrowser.TryOpen(ServerInfinite.Operator.SetupUrl.Url(addresses), action, xdg);
+            var why = ServerInfinite.Operator.SetupBrowser.TryOpen(ServerInfinite.Operator.SetupUrl.Url(addresses) + (setupCode is null ? "" : "#code=" + setupCode.Replace("-", "")), action, xdg);
             if (why is null) Log.Information("Opened the setup page in your browser");
             else Log.Information("Couldn't open a browser ({Reason}); open the address above yourself", why);
         }
