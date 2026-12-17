@@ -3895,4 +3895,6 @@ Write it down now. It won't be shown again, and their open sign-ins will end.</v
   <data name="wz_import_help" xml:space="preserve">
     <value>Optional: upload the server.json of another server to copy its settings. Locked settings stay as they are.</value>
   </data>
+  <data name="perm_cards" xml:space="preserve"><value>Find and see cards</value></data>
+  <data name="perm_cards_manage" xml:space="preserve"><value>Edit, lock, delete or import cards</value></data>
 </root>

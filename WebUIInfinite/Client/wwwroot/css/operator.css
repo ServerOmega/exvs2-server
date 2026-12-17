@@ -175,3 +175,13 @@ body.op-mode .mud-overlay{background:var(--backdrop,#0006)}
 .opshell .signin .signin-body{width:min(520px,100%)}
 .opshell .signin .signin-body h1,.opshell .signin .signin-body .mud-typography-h4{display:none}
 .opshell .signin .signin-body h1 + p,.opshell .signin .signin-body .mb-4{display:none}
+/* [2026-12-17] MudBlazor form controls inside operator pages keep their own layout; the plain-HTML rules above are for #30's own forms. */
+.opshell .mud-input-control input,.opshell .mud-input-control select,.opshell .mud-input-control textarea,
+.opshell input[type=checkbox],.opshell input[type=radio]{
+  background:transparent;border:0;color:var(--ink);padding:0;font:inherit;
+}
+.opshell .mud-input-control input.mud-input-slot{padding:8px 10px}
+.opshell label.mud-input-label{display:inline-block;margin:0;font-size:inherit}
+.opshell label.mud-checkbox,.opshell label.mud-switch,.opshell label.mud-radio{display:inline-flex;flex-direction:row;align-items:center;margin:0}
+.opshell .mud-button-root{text-transform:none;letter-spacing:0}
+.opshell .mud-select .mud-input-slot{color:var(--ink)!important}
