@@ -51,8 +51,9 @@ hook-lock, source ownership, freshness/no-show hold, real repeat-breaker
 bench/quarantine, live ticket TTL, peer compatibility/reachability, existing
 reservations and offer-race backoff.
 
-Measured P2P `PingHardCapMs` stays enforced while this feature is enabled,
-including on the later legacy quality-fallback pass. A server-RTT estimate and
+Measured P2P `PingHardCapMs` applies to the human-first passes before 30 s, but
+keeps the exemptions from #31: player-created rooms skip it at once, and the
+wait fallback skips it after 30 s. A server-RTT estimate and
 wait-relaxed ping-aware cap remain soft; they are not a measured P2P failure.
 The existing remembered “no relay support for this NAT” check is retained in
 human-first passes.
@@ -76,7 +77,7 @@ currently live hard-compatible human entries.
 | FailedPairThreshold / Window / Cooldown / Fallback | 2 rooms /600s /1800s /90s | Alternatives first; if only avoided relationships can complete a room, no90s fallback wait. Evidence lifetimes remain unchanged. |
 | ConnectionFilter.WidenSteps / WidenAfterSeconds | 60,120s /0(off) | Ready human room does not wait for widening. |
 | ConnectionFilter.QualityFallbackSeconds | 30s | Full-human priority runs immediately, not after30s. Legacy fallback still covers remaining configured paths. |
-| PingAwarePairing / MaxWait / relaxation | off /45s /4ms per second, start80ms | Wait-relaxed estimate gate skipped for a ready room; measured260ms hard cap remains. |
+| PingAwarePairing / MaxWait / relaxation | off /45s /4ms per second, start80ms | Wait-relaxed estimate gate skipped for a ready room; measured 260 ms hard cap applies before 30 s, and is skipped for custom rooms and after the 30 s fallback (#31). |
 | PingTiebreakMaxWaitSeconds | 30s | Existing scoring/starvation preference, not an admission timer; unchanged among available rooms. |
 | RankedBands (engine) | same level; +1 at15s, +2 at35s, any at60s | Level wait skipped for a ready room; class configuration/mode constraints remain. |
 | ClassMergeAfterSeconds / ClassMergeWidenSeconds | 20s /30s | Use configured max distance immediately for a ready room; do not enable disabled merging. |

@@ -274,14 +274,17 @@ public sealed class HumanFirstTests
     }
 
     [Fact]
-    public void MeasuredHardCapDoesNotDisappearOnTheLaterLegacyQualityFallback()
+    // #31: the wait fallback matches regardless of connection quality, including the measured ping cap.
+    public void MeasuredHardCapIsSkippedOnTheLaterLegacyQualityFallbackAsOnMain()
     {
         var mm = New();
         mm.QualityFallbackSeconds = 1;
         var a = Entry(10, 20); var b = Entry(20, 20);
         mm.NotePeerRtt(a.Myplayer.BanapassportAmId, b.Myplayer.BanapassportAmId, 300, 100);
         mm.Entry(a, 100); mm.Entry(b, 100);
-        Assert.Null(mm.Check(10, 110).Room);
+        Assert.Null(mm.Check(10, 100.5).Room);   // before the fallback the cap still holds the pair
+        var room = Assert.IsType<Matchmaker.Room>(mm.Check(10, 110).Room);
+        Assert.Equal(2, room.Humans);
     }
 
     [Theory]
