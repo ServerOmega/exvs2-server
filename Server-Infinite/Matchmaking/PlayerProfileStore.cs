@@ -195,6 +195,19 @@ public sealed class PlayerProfileStore
             return _keyOf.TryGetValue(pilotId, out var k) && _byKey.TryGetValue(k, out var e) && now - e.At <= KeepAfterSeconds ? k : null;
     }
 
+    /// <summary>[2026-12-16 player list level] The level in a pilot's stored profile summary (0 = none stored).
+    /// The profile viewer reads this same summary, so the player list can show the same level without another request.</summary>
+    public uint LevelOf(uint pilotId, double now)
+    {
+        if (pilotId == 0) return 0;
+        lock (_gate)
+        {
+            if (!_keyOf.TryGetValue(pilotId, out var k) || !_byKey.TryGetValue(k, out var e) || e.Pilot != pilotId) return 0;
+            if (now - e.At > KeepAfterSeconds) return 0;
+            return e.Profile["level"] is JsonValue v && v.TryGetValue<int>(out var lv) && lv is > 0 and <= 9999 ? (uint)lv : 0;
+        }
+    }
+
     /// <summary>A copy of the stored profile (null = unknown, opted out or expired).</summary>
     public JsonObject? Get(string? key, double now)
     {
