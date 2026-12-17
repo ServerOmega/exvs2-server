@@ -16,7 +16,7 @@ public sealed class FailedRoomRetryTests
 
     private static Matchmaker New() => new(allowPartial: false, seed: 1)
     {
-        StaleAfter = 1000, DeadSeatReports = true, RoomEndLog = true, RematchCooldownSeconds = 30,
+        StaleAfter = 1000, DeadSeatReports = true, RoomEndLog = true, RematchCooldownSeconds = 30, QualityFallback = false,
         ReleaseRoomOnReentry = true,
         FedEnabled = true, FedSelfId = "local", CrossAfterSeconds = 0, FailedPairThreshold = 0,
     };

@@ -3392,6 +3392,15 @@
   <data name="cf_ping_aware_help" xml:space="preserve">
     <value>When on, a room whose worst estimated pair ping (measured P2P if known, otherwise both players' ping to their server + the server hop) is above the cap is held back. Each search has its own cap, starting at the first value and rising with its own wait, so a long-waiting player cannot pull a fresh one into a high-ping room. After the time limit that search no longer constrains the room. Off by default. Does not change Mix / Class rules, CPU fill, or CrossWorld team rooms.</value>
   </data>
+  <data name="cf_quality_fallback" xml:space="preserve">
+    <value>Match anyone after a short wait</value>
+  </data>
+  <data name="cf_quality_fallback_seconds" xml:space="preserve">
+    <value>After (seconds)</value>
+  </data>
+  <data name="cf_quality_fallback_help" xml:space="preserve">
+    <value>When a player has been searching longer than this and enough people are waiting to fill the room, connection filters are ignored on both sides: wired only (including no Wi-Fi ever and never widen), minimum bars, a team's weakest link, region, and ping. A room that already passes the filters is still made first. Custom rooms ignore these filters immediately. Default 30 seconds, well under the match timeout.</value>
+  </data>
   <data name="cf_pair_rtt" xml:space="preserve">
     <value>Max pair RTT (ms, 0 = off)</value>
   </data>

@@ -61,6 +61,10 @@ public class OperatorConnFilterSettings
     public double PingAwareMaxMs { get; set; }
     /// <summary>0 = never drop the cap.</summary>
     public double PingAwareMaxWaitSeconds { get; set; } = 45;
+    /// <summary>After this long searching, ignore connection-quality limits when a full room is waiting. On by default.</summary>
+    public bool QualityFallback { get; set; } = true;
+    /// <summary>Seconds. Longer than this, and well under the 150 s match timeout. Default 30.</summary>
+    public double QualityFallbackSeconds { get; set; } = 30;
 }
 
 public class OperatorSetupStepRequest : OperatorSettingsRequest

@@ -36,7 +36,7 @@ public class PingHardCapTests
     {
         var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1)
         {
-            StaleAfter = 1e7, NoCpuPartner = true, CrossWorldTeamRooms = false, PingTiebreak = false,
+            StaleAfter = 1e7, NoCpuPartner = true, CrossWorldTeamRooms = false, PingTiebreak = false, QualityFallback = false,
         };
         tweak?.Invoke(mm);
         return mm;

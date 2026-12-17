@@ -106,6 +106,10 @@
       "PersistOnlineBattleResults": true,
       "PersistOnlineProgress": true
     },
+    "ConnectionFilter": {
+      "QualityFallback": true,
+      "QualityFallbackSeconds": 30
+    },
     "OnlineTag": {
       "SendTagTeams": true,
       "TagStatus": 1,

@@ -181,6 +181,10 @@ public sealed partial class Matchmaker
     private bool FailedPairAllowed(Unit a, Unit b, double now)
     {
         if (FailedPairThreshold <= 0 || FailedPairCooldownSeconds <= 0) return true;
+        // Player-created rooms ignore a past failed connection. Automatic matchmaking still avoids that exact pair
+        // while another full room exists; once the wait fallback is the only room, the pair is allowed.
+        if (a.CustomRoomId > 0 && b.CustomRoomId > 0) return true;
+        if (_qualityFallbackFailedPairs && (QualityOverdue(a, now) || QualityOverdue(b, now))) return true;
         // Use the *fresh* search age, not recovered priority credit, for starvation fallback.
         if (_failedPairFallbackPass && now - Math.Min(a.Created, b.Created) >= Math.Clamp(FailedPairFallbackSeconds, 0, 300)) return true;
         for (var i = 0; i < a.Clients.Count; i++)

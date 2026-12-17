@@ -129,6 +129,7 @@ public sealed class OperatorSettingsService
             PingTiebreak = c.PingTiebreak, PingTiebreakBucketMs = c.PingTiebreakBucketMs, PingTiebreakMaxWaitSeconds = c.PingTiebreakMaxWaitSeconds,
             PingAwarePairing = c.PingAwarePairing, PingAwareStartMs = c.PingAwareStartMs, PingAwareRelaxMsPerSecond = c.PingAwareRelaxMsPerSecond,
             PingAwareMaxMs = c.PingAwareMaxMs, PingAwareMaxWaitSeconds = c.PingAwareMaxWaitSeconds,
+            QualityFallback = c.QualityFallback, QualityFallbackSeconds = c.QualityFallbackSeconds,
         };
     }
 
@@ -145,6 +146,7 @@ public sealed class OperatorSettingsService
         if (c.PingAwareRelaxMsPerSecond is < 0 or > 100) return "Ping-aware relax rate must be 0 to 100 ms per second.";
         if (c.PingAwareMaxMs is < 0 or > 2000) return "Ping-aware cap must be 0 (none) to 2000 ms.";
         if (c.PingAwareMaxWaitSeconds is < 0 or > 3600) return "Ping-aware max wait must be 0 (never drop the cap) to 3600 seconds.";
+        if (c.QualityFallbackSeconds is < 0 or > 120) return "Quality fallback wait must be 0 to 120 seconds.";
         if (!(c.Rtt5Ms > 0 && c.Rtt5Ms < c.Rtt4Ms && c.Rtt4Ms < c.Rtt3Ms && c.Rtt3Ms < c.Rtt2Ms && c.Rtt2Ms <= 1000))
             return "Bar RTT limits must go up: 5 bars < 4 bars < 3 bars < 2 bars (at most 1000 ms).";
         return null;
@@ -243,6 +245,8 @@ public sealed class OperatorSettingsService
                 o["PingAwareRelaxMsPerSecond"] = cf.PingAwareRelaxMsPerSecond;
                 o["PingAwareMaxMs"] = cf.PingAwareMaxMs;
                 o["PingAwareMaxWaitSeconds"] = cf.PingAwareMaxWaitSeconds;
+                o["QualityFallback"] = cf.QualityFallback;
+                o["QualityFallbackSeconds"] = cf.QualityFallbackSeconds;
                 var b = ServerJsonStore.Obj(o, "Bars");
                 b["FilterEnabled"] = cf.BarsFilterEnabled;
                 b["ShowOnPlayerList"] = cf.ShowBarsOnPlayerList;

@@ -20,7 +20,9 @@ public sealed record MatchmakerStatusReply(
     // [2026-11-20 status] this server's region tag (docs/REGIONS.md), the same as /players and the master list; left out when unset
     [property: JsonPropertyName("region"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Region = null,
     // [2026-11-28] human cabinets in the Class (ranked) partner-recruit queue (world 22). Always present (0 when none).
-    [property: JsonPropertyName("searchingClassPartner")] int SearchingClassPartner = 0);
+    [property: JsonPropertyName("searchingClassPartner")] int SearchingClassPartner = 0,
+    // Rooms the wait fallback formed after connection-quality limits were set aside. Totals only.
+    [property: JsonPropertyName("qualityFallbackRooms")] int QualityFallbackRooms = 0);
 
 /// <summary>
 /// [exvs2-lobbies 2026-11-16] Builds <see cref="MatchmakerStatusReply"/> from the matchmaker at most once per
@@ -79,7 +81,7 @@ public sealed class MatchmakerStatus
             var at = _utcNow();
             _cached = new MatchmakerStatusReply(ServiceName, _version, c.Online, c.Searching, c.InMatch, c.Matches,
                 new DateTime(at.Ticks - at.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc), _cacheSeconds, Boot, Region(),
-                c.SearchingClassPartner);
+                c.SearchingClassPartner, c.QualityFallbackRooms);
             _cachedAt = now;
             return _cached;
         }

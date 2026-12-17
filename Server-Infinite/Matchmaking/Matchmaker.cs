@@ -1929,6 +1929,9 @@ public sealed partial class Matchmaker
         // Online tag (world 5) partners chose each other (pair key or partner code): never keep them apart. The pair
         // then searches as one team, which the filter judges by its worst member and strictest filter.
         if (a.Pair && b.Pair && a.World == OnlineTagWorld && b.World == OnlineTagWorld) return true;
+        // Wired only (including no Wi-Fi ever and never-widen), minimum bars, region, pair RTT, and a team's
+        // weakest link / strictest filter are all decided below. The fallback and player-created rooms skip them.
+        if (IgnoreQualityLimits(a, b, now)) return true;
         var waited = now - Math.Min(a.Created, b.Created);
         if (ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return true;
         var ca = UnitConn(a, now);
@@ -1982,9 +1985,9 @@ public sealed partial class Matchmaker
         if (!FailedPairAllowed(a, b, now)) return false;
         if (NetcodeGateOf(a) != NetcodeRefusal.None || NetcodeGateOf(b) != NetcodeRefusal.None) return false;   // [2026-12-06 netcode active] exe / netcode check
         if (!NetcodeAllowed(a, b)) return false;                         // [2026-12-06] different delay settings
-        if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms)) return false;   // can't reach each other
+        if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms) && !IgnoreQualityLimits(a, b, now)) return false;   // different network realm
         if (!HookLockAllowed(a, b)) return false;                        // [2026-12-05] different hook builds never share a room (off by default)
-        if (!RelayCapAllowed(a, b, now)) return false;                   // [2026-12-10] a cab with no relay support stays out of rooms that need the relay
+        if (!IgnoreQualityLimits(a, b, now) && !RelayCapAllowed(a, b, now)) return false;   // [2026-12-10] NAT class that would need a relay
         if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) return false;   // connection filter (both sides must allow)
         var waited = now - Math.Min(a.Created, b.Created);              // the longer waiter widens the search
         // SoftWait (default 15s): different mix veteran flags / free-battle win-rate buckets stay apart at first
@@ -2129,7 +2132,7 @@ public sealed partial class Matchmaker
             }
             // [room federation] a search in another server's room waits for that home (never a local room here)
             var orderedQueue = _queue.Any(u => u.RetrySince != null) ? _queue.OrderBy(QueueSince).ToList() : _queue;
-            foreach (var bucket in orderedQueue.Where(u => !IsQuarantinedUnit(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&
+            foreach (var bucket in orderedQueue.Where(u => !PastFailureHeld(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&
                                                      !(u.CustomRoomId > 0 && FedEnabled && IsForwarded(u, now)))
                          .GroupBy(BucketKey).Select(g => g.ToList()))
             {
@@ -2201,6 +2204,8 @@ public sealed partial class Matchmaker
                 // [in-store federation] the same shop's cabinets on peers make 4 humans with ours: no short-handed / CPU
                 // room here, the cross pass makes the full room (fewer than 4 in the whole shop: local rules as before)
                 if (!made && InStoreCrossHold(bucket, now)) continue;
+                // The wait fallback only completes a full room. Short rooms and CPU fill stay on the first pass.
+                if (_qualityFallbackPass) continue;
                 for (var i = 0; i < bucket.Count && !made; i++)
                 {
                     var a = bucket[i];
@@ -2317,6 +2322,7 @@ public sealed partial class Matchmaker
             try { TryMatch(now); }
             finally { _failedPairFallbackPass = false; }
         }
+        RunQualityFallback(now);
         FlushCooldownDefers(now);
     }
 
@@ -2684,8 +2690,8 @@ public sealed partial class Matchmaker
         static bool AllHuman(Unit u) => u.Clients.All(Unit.IsHuman) && !u.Pair && !u.OneOnOne;
         static string Game(Unit u) { var p = u.BaseKey.Split('|'); return p.Length >= 4 ? $"{p[0]}|{p[1]}|{p[3]}" : u.BaseKey; }
         bool Open(Unit u) =>
-            u.Room == null && u.Reserved == null && !IsQuarantinedUnit(u, now) && !Lagging(u, now) && !HeldForTeammate(u, now) &&
-            (u.Remote == null || (u.Remote.ExpiresAt > now && (FedMayHostWith?.Invoke(u.Remote.Home) ?? true) && !IsRemoteBenched(u, now)));
+            u.Room == null && u.Reserved == null && !PastFailureHeld(u, now) && !Lagging(u, now) && !HeldForTeammate(u, now) &&
+            (u.Remote == null || (u.Remote.ExpiresAt > now && (FedMayHostWith?.Invoke(u.Remote.Home) ?? true) && (u.CustomRoomId > 0 || !IsRemoteBenched(u, now))));
         var visible = _queue.AsEnumerable();
         if (FedEnabled) visible = visible.Concat(_remote.Values);
         var open = visible.Where(Open).ToList();
@@ -2852,6 +2858,7 @@ public sealed partial class Matchmaker
             RememberRoom(u, room);
         }
         EmitLocalRoom(room, all, all[0].WorldName);
+        NoteQualityFallback(all, now);
         string Desc(List<Unit> s) => string.Join("+", s.Select(u => $"{(u.IsTeam ? "T" : "S")}[{string.Join(",", u.NodeIds)}]"));
         Log?.Invoke($"MATCH room={room.RoomId} {all[0].WorldName} {Desc(sides.S0)} vs {Desc(sides.S1)} (humans={room.Humans}/4)");
         if (npcs.Count > 0) Log?.Invoke($"MATCH room={room.RoomId} cpu-stand-ins: {string.Join(", ", npcs)}");
@@ -2876,6 +2883,7 @@ public sealed partial class Matchmaker
             RememberRoom(u, room);
         }
         EmitLocalRoom(room, ordered, a.WorldName);
+        NoteQualityFallback(ordered, now);
         Log?.Invoke($"MATCH room={room.RoomId} {a.WorldName} 1on1 S[{ordered[0].LeaderNode}] vs S[{ordered[1].LeaderNode}] " +
                     "(humans=2/2, no CPU seats)");
         var src = new Dictionary<uint, string>();
@@ -2905,6 +2913,7 @@ public sealed partial class Matchmaker
             u.Room = room;
             RememberRoom(u, room);
         }
+        NoteQualityFallback(ordered, now);
         Log?.Invoke($"MATCH room={room.RoomId} {a.WorldName} pair [{string.Join(",", ordered.Select(u => u.LeaderNode))}] " +
                     $"key={a.Attr2} am=[{string.Join(",", ordered.Select(Am))}] (humans=2/2, both group 0)");
         if (a.World == OnlineTagWorld)
@@ -3416,7 +3425,7 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>[exvs2-lobbies 2026-11-16] Totals for the public GET /status (no ids of any kind).</summary>
-    public readonly record struct StatusCounts(int Online, int Searching, int InMatch, int Matches, int SearchingClassPartner = 0);
+    public readonly record struct StatusCounts(int Online, int Searching, int InMatch, int Matches, int SearchingClassPartner = 0, int QualityFallbackRooms = 0);
 
     private static string StatusKey(Client c) =>
         (string.IsNullOrEmpty(c.PcbSerial) ? "node:" + c.NodeId : c.PcbSerial) + "|" + NetDiag.Norm(c.GlobalIpaddress);
@@ -3635,7 +3644,7 @@ public sealed partial class Matchmaker
             foreach (var kv in _statusSeen)
                 if (now - kv.Value <= onlineWindow) online.Add(kv.Key);
             foreach (var kv in inMatch) online.Add(kv.Key);
-            return new StatusCounts(online.Count, searching.Count, inMatch.Count, inMatch.Select(kv => kv.Value.Room).Distinct().Count(), classPartner);
+            return new StatusCounts(online.Count, searching.Count, inMatch.Count, inMatch.Select(kv => kv.Value.Room).Distinct().Count(), classPartner, QualityFallbackRooms);
         }
     }
 

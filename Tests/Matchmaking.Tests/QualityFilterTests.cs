@@ -41,7 +41,7 @@ public class QualityFilterTests
         new(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1)
         {
             StaleAfter = 1e6, ConnFilterEnabled = true, ConnFilterWidenSteps = steps ?? new double[] { 60, 120 },
-            ConnFilterMaxPairRttMs = maxPairRtt,
+            ConnFilterMaxPairRttMs = maxPairRtt, QualityFallback = false,
             ConnectionOf = am => conns.TryGetValue(am, out var c) ? c : PlayerConn.Default,
         };
 

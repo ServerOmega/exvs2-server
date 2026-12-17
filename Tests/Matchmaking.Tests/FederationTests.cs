@@ -89,6 +89,7 @@ public sealed class FedWorld
         s.Mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: block)
         {
             StaleAfter = 1e6, ConnFilterEnabled = true, ConnFilterWidenSteps = new double[] { 60, 120 },
+            QualityFallback = false,
             ConnectionOf = am => s.Conns.TryGetValue(am, out var c) ? c : PlayerConn.Default,
             Log = m => { lock (s.Log) s.Log.Add(m); },
             Warn = m => { lock (s.Log) s.Log.Add("WARN " + m); },
