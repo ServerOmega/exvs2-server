@@ -8,6 +8,8 @@ namespace ServerInfinite.Models.Config;
 /// </summary>
 public class OnlineMatchingConfigurations
 {
+    /// <summary>Form available hard-compatible full-human rooms before soft timers or CPU fill, in every mode.</summary>
+    public bool MinimizeHumanWait { get; set; } = true;
     /// <summary>When false, RegisterPcb behaves like upstream (SRV_MATCH only, no STUN).</summary>
     public bool Enabled { get; set; } = false;
 

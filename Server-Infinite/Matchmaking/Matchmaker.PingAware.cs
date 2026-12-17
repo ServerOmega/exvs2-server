@@ -146,7 +146,7 @@ public sealed partial class Matchmaker
         for (var i = 0; i < units.Count; i++)
             for (var j = i + 1; j < units.Count; j++)
             {
-                if (IgnoreQualityLimits(units[i], units[j], now)) continue;
+                if (!MinimizeHumanWait && IgnoreQualityLimits(units[i], units[j], now)) continue;
                 foreach (var amA in HumanAms(units[i]))
                     foreach (var amB in HumanAms(units[j]))
                     {
@@ -184,6 +184,7 @@ public sealed partial class Matchmaker
     private bool PingAwareAllows(IReadOnlyList<Unit> units, double now, Dictionary<Unit, double?>? cache = null)
     {
         if (units.Count < 2) return true;
+        if (_humanFirstRelax) return true;
         if (units.All(u => u.CustomRoomId > 0)) return true;
         if (_qualityFallbackPass && units.Any(u => QualityOverdue(u, now))) return true;
         if (!PingAwarePairing) return true;
