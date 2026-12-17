@@ -1,3 +1,7 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using ServerInfinite.Controllers.UI;
+using WebUIInfinite.Shared.Dto.Response;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
@@ -354,4 +358,111 @@ public class OperatorManagementTests : IDisposable
         Assert.Empty(fp.List());
         Assert.False(fp.Change("a", "remove", "srv1-abcdefgh12", "", "", null).Ok);
     }
+
+    // ---- security audit fixes: backups admin-only, AutoUpdate validation/locks, webhook (keep) ----
+    [Fact]
+    public void Backups_Endpoints_AreAdminOnly_AndPermissionIsNotDelegable()
+    {
+        Assert.DoesNotContain("backups", OperatorPermissions.All);
+        Assert.Empty(OperatorPermissions.Normalize(new[] { "backups" }));
+
+        var access = TestOperators.With(new CardServerConfig());
+        access.Accounts.Create("op1", "operator-pass-1", OperatorAccount.RoleOperator, OperatorPermissions.All.Concat(new[] { "backups" }));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Loopback, "op1", "operator-pass-1", out var opSession));
+        var adminSession = TestOperators.AdminSession(access);
+
+        var store = new ServerJsonStore(ServerJson());
+        var backups = new ConfigBackupService(store);
+        var audit = OperatorAuditLog.InMemory();
+
+        ManagementController Make(string? session)
+        {
+            var c = new ManagementController(access, audit)
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+            };
+            if (session is not null) c.HttpContext.Request.Headers[OperatorAccess.SessionHeader] = session;
+            return c;
+        }
+
+        // Non-admin operator is refused on all three backup routes
+        var opCtrl = Make(opSession);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(opCtrl.Backups(backups).Result).StatusCode);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(opCtrl.Download(backups)).StatusCode);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(opCtrl.Restore(backups, new ConfigRestoreRequest { Text = "{}" }).Result).StatusCode);
+
+        // Admin is allowed
+        var adminCtrl = Make(adminSession);
+        Assert.NotNull(adminCtrl.Backups(backups).Value);
+        Assert.IsType<FileContentResult>(adminCtrl.Download(backups));
+        var res = adminCtrl.Restore(backups, new ConfigRestoreRequest { Text = "{ \"CardServerConfig\": { \"ServerName\": \"Updated\" } }" });
+        Assert.True(res.Value?.Success);
+    }
+
+    [Fact]
+    public async Task AutoUpdate_ValidatesServiceName_LoopbackStatusUrl_AndLocksConfig()
+    {
+        Assert.True(AutoUpdater.IsValidServiceName("exvs2-mm"));
+        Assert.True(AutoUpdater.IsValidServiceName("exvs2_mm.service"));
+        Assert.False(AutoUpdater.IsValidServiceName(""));
+        Assert.False(AutoUpdater.IsValidServiceName("-force"));
+        Assert.False(AutoUpdater.IsValidServiceName("--root=/tmp"));
+        Assert.False(AutoUpdater.IsValidServiceName("exvs2 mm"));
+        Assert.False(AutoUpdater.IsValidServiceName("exvs2;id"));
+        Assert.False(AutoUpdater.IsValidServiceName("a/b"));
+        Assert.False(AutoUpdater.IsValidServiceName(new string('a', 129)));
+
+        Assert.True(AutoUpdater.IsAllowedStatusUrl("http://127.0.0.1:28090/status"));
+        Assert.True(AutoUpdater.IsAllowedStatusUrl("http://[::1]:28090/status"));
+        Assert.True(AutoUpdater.IsAllowedStatusUrl("https://127.0.0.1:28090/status"));
+        Assert.False(AutoUpdater.IsAllowedStatusUrl("http://169.254.169.254/latest/meta-data/"));
+        Assert.False(AutoUpdater.IsAllowedStatusUrl("http://10.0.0.5:28090/status"));
+        Assert.False(AutoUpdater.IsAllowedStatusUrl("http://example.com/status"));
+        Assert.False(AutoUpdater.IsAllowedStatusUrl("http://user:pass@127.0.0.1:28090/status"));
+        Assert.False(AutoUpdater.IsAllowedStatusUrl("ftp://127.0.0.1:28090/status"));
+
+        Assert.True(ConfigOptions.Locks.ContainsKey("AutoUpdate.ServiceName"));
+        Assert.True(ConfigOptions.Locks.ContainsKey("AutoUpdate.FeedUrl"));
+
+        // Backup restore keeps locked AutoUpdate.ServiceName and AutoUpdate.FeedUrl
+        var store = new ServerJsonStore(ServerJson());
+        var b = new ConfigBackupService(store);
+        var r = b.Restore("admin", "{ \"CardServerConfig\": { \"AutoUpdate\": { \"ServiceName\": \"sshd\", \"FeedUrl\": \"https://evil.example/feed\" } } }");
+        Assert.True(r.Success, r.Message);
+        Assert.Equal("exvs2-mm", store.ReadConfig().AutoUpdate.ServiceName);
+        Assert.Equal("https://api.github.com/repos/ServerOmega/exvs2-server/releases", store.ReadConfig().AutoUpdate.FeedUrl);
+
+        // SystemUpdateHost refuses invalid ServiceName and non-loopback StatusUrl directly
+        using var host = new SystemUpdateHost(P("update.log"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => host.ServiceAsync("stop", "--help", CancellationToken.None));
+        Assert.Null(await host.GetStatusAsync("http://169.254.169.254/status", CancellationToken.None));
+    }
+
+    [Fact]
+    public void SecuritySettings_KeepWebhookSentinel_PreservesExistingWebhook()
+    {
+        var sec = new OperatorSecuritySettings(P("sec-keep.json"));
+        const string hook = "https://discord.com/api/webhooks/123456789/abcdef-token";
+        var s = sec.Get();
+        s.DiscordWebhook = hook;
+        Assert.Null(sec.Save(s, IPAddress.Loopback));
+        Assert.Equal(hook, sec.Get().DiscordWebhook);
+
+        // Saving with "(keep)" keeps the webhook while updating allowlist and alert flags
+        var s2 = sec.Get();
+        s2.DiscordWebhook = "(keep)";
+        s2.OperatorAllowlist = new() { "192.0.2.0/24" };
+        s2.AlertRestart = false;
+        Assert.Null(sec.Save(s2, IPAddress.Parse("192.0.2.5")));
+        var after = sec.Get();
+        Assert.Equal(hook, after.DiscordWebhook);
+        Assert.Single(after.OperatorAllowlist);
+        Assert.False(after.AlertRestart);
+
+        // Invalid webhook URLs are still rejected
+        var bad = sec.Get();
+        bad.DiscordWebhook = "https://evil.example/api/webhooks/1/2";
+        Assert.NotNull(sec.Save(bad, IPAddress.Loopback));
+    }
+
 }

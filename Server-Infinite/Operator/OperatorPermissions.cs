@@ -59,8 +59,6 @@ public static class OperatorPermissions
     public const string Logs = "logs";
     /// <summary>Update manager: see the running version, staged signed updates and update history.</summary>
     public const string Updates = "updates";
-    /// <summary>Config backup and change history: download server.json, restore it, revert to an earlier copy.</summary>
-    public const string Backups = "backups";
     /// <summary>Maintenance: drain mode, restart when battles finish, the auto-restart schedule.</summary>
     public const string Maintenance = "maintenance";
     /// <summary>Federation overview: peers, their state and federation settings (read-only).</summary>
@@ -73,7 +71,7 @@ public static class OperatorPermissions
     public const string CardsManage = "cards_manage";
 
     /// <summary>Every permission an admin can give an operator, in the order the Accounts page lists them.</summary>
-    public static readonly IReadOnlyList<string> All = new[] { Players, PlayersManage, Moderation, PlayerIps, Settings, GameFolders, LmHub, MasterList, TagKeys, MatchLog, ConfigView, ConfigMatchmaking, ConfigLm, ConfigCard, Restart, Dashboard, Logs, Updates, Backups, Maintenance, Federation, Security, Cards, CardsManage };
+    public static readonly IReadOnlyList<string> All = new[] { Players, PlayersManage, Moderation, PlayerIps, Settings, GameFolders, LmHub, MasterList, TagKeys, MatchLog, ConfigView, ConfigMatchmaking, ConfigLm, ConfigCard, Restart, Dashboard, Logs, Updates, Maintenance, Federation, Security, Cards, CardsManage };
 
     public static bool IsKnown(string? p) => p is not null && All.Contains(p);
 

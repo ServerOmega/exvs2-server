@@ -30,15 +30,6 @@ public class ManagementController : ControllerBase
         return me;
     }
 
-    /// <summary>Backups: admins, or operators given the backups permission.</summary>
-    private OperatorPrincipal? NeedBackups(out ActionResult? denied)
-    {
-        var me = _access.Resolve(HttpContext);
-        if (me is null || !(me.IsAdmin || me.Can(OperatorPermissions.Backups))) { denied = StatusCode(403, new ManageResult { Message = _access.DeniedMessage(me) }); return null; }
-        denied = null;
-        return me;
-    }
-
     private OperatorPrincipal? NeedAdmin(out ActionResult? denied)
     {
         var me = _access.Resolve(HttpContext);
@@ -158,18 +149,18 @@ public class ManagementController : ControllerBase
         return res.Success ? res : BadRequest(res);
     }
 
-    // ---- backups ----
+    // ---- backups (admin only: server.json holds secrets and admin-only options) ----
     [HttpGet("backups")]
     public ActionResult<ConfigBackupsView> Backups([FromServices] ConfigBackupService b)
     {
-        if (NeedBackups(out var d) is null) return d!;
+        if (NeedAdmin(out var d) is null) return d!;
         return new ConfigBackupsView { History = b.History().Select(h => new ConfigHistoryDto { Id = h.Id, Utc = h.Utc, Bytes = h.Bytes, Summary = h.Summary }).ToList() };
     }
 
     [HttpGet("backups/download")]
     public IActionResult Download([FromServices] ConfigBackupService b)
     {
-        if (NeedBackups(out var d) is not { } me) return d!;
+        if (NeedAdmin(out var d) is not { } me) return d!;
         _audit.Add(me.Username, "downloaded settings backup");
         return File(b.Download(), "application/json", $"server-{DateTime.UtcNow:yyyyMMdd-HHmm}.json");
     }
@@ -177,7 +168,7 @@ public class ManagementController : ControllerBase
     [HttpPost("backups/restore")]
     public ActionResult<ManageResult> Restore([FromServices] ConfigBackupService b, [FromBody] ConfigRestoreRequest r)
     {
-        if (NeedBackups(out var d) is not { } me) return d!;
+        if (NeedAdmin(out var d) is not { } me) return d!;
         var res = !string.IsNullOrWhiteSpace(r.Id) ? b.Revert(me.Username, r.Id!) : b.Restore(me.Username, r.Text ?? "");
         return res.Success ? new ManageResult { Success = true, Message = res.Message } : BadRequest(new ManageResult { Message = res.Message });
     }

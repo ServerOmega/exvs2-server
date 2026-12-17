@@ -96,7 +96,7 @@ public sealed class OperatorSecuritySettings
         if (list.Count > 100) return "At most 100 addresses.";
         foreach (var e in list) if (CheckEntry(e) is { } p) return p;
         var hook = (s.DiscordWebhook ?? "").Trim();
-        if (hook.Length > 0 && !(Uri.TryCreate(hook, UriKind.Absolute, out var u) && u.Scheme == "https" &&
+        if (hook.Length > 0 && hook != "(keep)" && !(Uri.TryCreate(hook, UriKind.Absolute, out var u) && u.Scheme == "https" &&
             (u.Host.Equals("discord.com", StringComparison.OrdinalIgnoreCase) || u.Host.Equals("discordapp.com", StringComparison.OrdinalIgnoreCase) ||
              u.Host.EndsWith(".discord.com", StringComparison.OrdinalIgnoreCase)) && u.AbsolutePath.StartsWith("/api/webhooks/")))
             return "That doesn't look like a Discord webhook URL (https://discord.com/api/webhooks/...).";

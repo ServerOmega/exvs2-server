@@ -179,6 +179,7 @@ public sealed class SystemUpdateHost : IUpdateHost, IDisposable
 
     public async Task<StatusSnapshot?> GetStatusAsync(string url, CancellationToken ct)
     {
+        if (!AutoUpdater.IsAllowedStatusUrl(url)) return null;
         try
         {
             using var r = await _local.GetAsync(url, ct);
@@ -196,9 +197,12 @@ public sealed class SystemUpdateHost : IUpdateHost, IDisposable
 
     public async Task<bool> ServiceAsync(string verb, string service, CancellationToken ct)
     {
+        if (!AutoUpdater.IsValidServiceName(service))
+            throw new InvalidOperationException("AutoUpdate.ServiceName is invalid.");
         var psi = new ProcessStartInfo("systemctl") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.ArgumentList.Add(verb);
         if (verb == "is-active") psi.ArgumentList.Add("--quiet");
+        psi.ArgumentList.Add("--");
         psi.ArgumentList.Add(service);
         using var p = Process.Start(psi) ?? throw new IOException("couldn't start systemctl");
         await p.WaitForExitAsync(ct);

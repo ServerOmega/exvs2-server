@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using ServerInfinite.Models.Config;
 
 namespace ServerInfinite.AutoUpdate;
@@ -104,9 +106,49 @@ public sealed class AutoUpdater
 
     public static string DefaultStateDir(string installDir) => Path.GetFullPath(installDir).TrimEnd('/', '\\') + "-update";
 
+    private static readonly Regex ServiceNameRx = new("^[A-Za-z0-9_.-]+$", RegexOptions.Compiled);
+
+    /// <summary>Strict systemd unit name: letters, digits, _, ., -; no leading dash (never a systemctl option).</summary>
+    public static bool IsValidServiceName(string? name)
+    {
+        var s = (name ?? "").Trim();
+        return s.Length is >= 1 and <= 128 && !s.StartsWith('-') && ServiceNameRx.IsMatch(s);
+    }
+
+    /// <summary>StatusUrl must point to a loopback IP (127.0.0.1 / ::1) over http or https.</summary>
+    public static bool IsAllowedStatusUrl(string? url)
+    {
+        if (!Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out var u)) return false;
+        if (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps) return false;
+        if (u.UserInfo.Length > 0) return false;
+        return IPAddress.TryParse(u.Host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip);
+    }
+
     private string StatusUrl => string.IsNullOrWhiteSpace(_cfg.StatusUrl) ? AutoUpdateConfigurations.DefaultStatusUrl : _cfg.StatusUrl.Trim();
     private string Service => string.IsNullOrWhiteSpace(_cfg.ServiceName) ? "exvs2-mm" : _cfg.ServiceName.Trim();
     private void Log(string m) => _host.Log(m);
+
+    private async Task<StatusSnapshot?> ReadStatusAsync(CancellationToken ct)
+    {
+        var url = StatusUrl;
+        if (!IsAllowedStatusUrl(url))
+        {
+            Log("StatusUrl must be a loopback address (127.0.0.1 or ::1): " + url);
+            return null;
+        }
+        return await _host.GetStatusAsync(url, ct);
+    }
+
+    private Task<bool> RunServiceAsync(string verb, CancellationToken ct)
+    {
+        var svc = Service;
+        if (!IsValidServiceName(svc))
+        {
+            Log("AutoUpdate.ServiceName is invalid: " + svc);
+            return Task.FromResult(false);
+        }
+        return _host.ServiceAsync(verb, svc, ct);
+    }
 
     // ------------------------------------------------------------------ state
 
@@ -258,7 +300,7 @@ public sealed class AutoUpdater
         StatusSnapshot? last = null;
         while (true)
         {
-            var s = await _host.GetStatusAsync(StatusUrl, ct);
+            var s = await ReadStatusAsync(ct);
             if (s is null) { Log($"can't read {StatusUrl}; not installing (is Status.PublicStatus on?)"); return false; }
             last = s;
             if (IsIdle(s, _cfg.RequireNoSearching)) { idleSince ??= _host.UtcNow; if (_host.UtcNow - idleSince.Value >= need) return true; }
@@ -321,11 +363,12 @@ public sealed class AutoUpdater
         var st = LoadState();
         if (st.Swap is not null) return (false, "An earlier update didn't finish. Run the updater once to repair it.");
         if (!File.Exists(Path.Combine(PreviousDir, "Server-Infinite"))) return (false, "There is no previous build to go back to.");
+        if (!IsValidServiceName(Service)) return (false, "AutoUpdate.ServiceName is invalid.");
         var vf = Path.Combine(PreviousDir, "BUILD_VERSION");
         var prevText = File.Exists(vf) ? File.ReadLines(vf).FirstOrDefault()?.Trim() ?? "" : "";
         if (!ReleaseVersion.TryParse(prevText, out var prevVersion)) return (false, "The previous build's version couldn't be read, so nothing was changed.");
 
-        var s = await _host.GetStatusAsync(StatusUrl, ct);
+        var s = await ReadStatusAsync(ct);
         if (s is null || !IsIdle(s, false)) return (false, "A battle is still running. Drain first, then try again.");
 
         var nextDir = Path.Combine(StateDir, "previous-next");
@@ -357,22 +400,22 @@ public sealed class AutoUpdater
         }
 
         Log("ROLLBACK requested from the web UI: " + _current + " -> " + prevVersion);
-        await _host.ServiceAsync("stop", Service, ct);
+        await RunServiceAsync("stop", ct);
         try { RestoreFrom(PreviousDir, prevFiles, currentFiles); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log("rollback copy failed: " + e.Message + "; putting the current build back");
             RestoreFrom(nextDir, currentFiles, prevFiles);
-            await _host.ServiceAsync("start", Service, ct);
+            await RunServiceAsync("start", ct);
             return (false, "Couldn't copy the previous build, so the current build was put back.");
         }
-        await _host.ServiceAsync("start", Service, ct);
+        await RunServiceAsync("start", ct);
         if (!await HealthyAsync(prevVersion, ct))
         {
             Log("rollback: " + prevVersion + " didn't come back healthy; putting " + _current + " back");
-            await _host.ServiceAsync("stop", Service, ct);
+            await RunServiceAsync("stop", ct);
             RestoreFrom(nextDir, currentFiles, prevFiles);
-            await _host.ServiceAsync("start", Service, ct);
+            await RunServiceAsync("start", ct);
             st.History.Add(_host.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + " rollback " + _current + " -> " + prevVersion + " FAILED, kept " + _current);
             SaveState(st);
             return (false, "The previous build (" + prevVersion + ") didn't start correctly, so " + _current + " was put back.");
@@ -389,6 +432,7 @@ public sealed class AutoUpdater
 
     public async Task<int> ApplyAsync(CancellationToken ct = default)
     {
+        if (!IsValidServiceName(Service)) { Log("AutoUpdate.ServiceName is invalid: " + Service); return ExitError; }
         var st = LoadState();
         var p = st.Pending;
         if (p is null) { Log("apply: nothing staged"); return ExitOk; }
@@ -401,7 +445,7 @@ public sealed class AutoUpdater
         if (bad is not null) { Log("apply: " + bad); st.Pending = null; SaveState(st); return ExitError; }
         if (!File.Exists(Path.Combine(PreviousDir, "Server-Infinite"))) { Log("apply: previous/ is missing; not updating"); return ExitError; }
 
-        var s = await _host.GetStatusAsync(StatusUrl, ct);
+        var s = await ReadStatusAsync(ct);
         if (s is null || !IsIdle(s, _cfg.RequireNoSearching)) { Log("apply: the server got busy again; will retry at the next timer run"); return ExitOk; }
 
         var files = ReleasePackage.ListFiles(p.Staged).Where(f => !ReleasePackage.IsProtected(f)).ToList();
@@ -415,7 +459,7 @@ public sealed class AutoUpdater
         SaveState(st);
 
         Log($"stopping {Service}");
-        if (!await _host.ServiceAsync("stop", Service, ct)) Log($"systemctl stop {Service} reported an error; continuing with the swap");
+        if (!await RunServiceAsync("stop", ct)) Log($"systemctl stop {Service} reported an error; continuing with the swap");
         try
         {
             foreach (var rel in files)
@@ -434,7 +478,7 @@ public sealed class AutoUpdater
         if (!HashProtectedFiles().SequenceEqual(configBefore)) Log("WARNING: a configuration file changed during the swap (not by the updater)");
 
         Log($"starting {Service}; waiting up to {_cfg.HealthTimeoutSeconds} s for /status to report {target}");
-        await _host.ServiceAsync("start", Service, ct);
+        await RunServiceAsync("start", ct);
         if (!await HealthyAsync(target, ct)) return await RevertAsync(st, journal, "health check failed", ct);
 
         st.Swap = null;
@@ -452,15 +496,15 @@ public sealed class AutoUpdater
         string seen = "no answer";
         while (true)
         {
-            var s = await _host.GetStatusAsync(StatusUrl, ct);
+            var s = await ReadStatusAsync(ct);
             if (s is not null) seen = "version " + s.Version;
             // a custom Status.Version that isn't a version number can't be compared: then an answering, active service counts
             if (s is not null && (!ReleaseVersion.TryParse(s.Version, out var v) || v.CompareTo(want) == 0)
-                && await _host.ServiceAsync("is-active", Service, ct))
+                && await RunServiceAsync("is-active", ct))
             {
                 await _host.DelayAsync(StableFor, ct);
-                var again = await _host.GetStatusAsync(StatusUrl, ct);
-                if (again is not null && await _host.ServiceAsync("is-active", Service, ct)) { Log($"health check passed: /status reports {s.Version}"); return true; }
+                var again = await ReadStatusAsync(ct);
+                if (again is not null && await RunServiceAsync("is-active", ct)) { Log($"health check passed: /status reports {s.Version}"); return true; }
                 seen = "stopped answering after the first good reply";
             }
             if (_host.UtcNow >= deadline) break;
@@ -473,7 +517,7 @@ public sealed class AutoUpdater
     private async Task<int> RevertAsync(AutoUpdateState st, SwapJournal j, string why, CancellationToken ct)
     {
         Log($"REVERTING {j.Version} -> {j.From} ({why})");
-        await _host.ServiceAsync("stop", Service, ct);
+        await RunServiceAsync("stop", ct);
         int restored = 0, removed = 0, problems = 0;
         var created = new HashSet<string>(j.Created, StringComparer.Ordinal);
         foreach (var rel in j.Written)
@@ -499,7 +543,7 @@ public sealed class AutoUpdater
         SaveState(st);
         DeleteQuietly(StagingRoot);
         Log($"restored {restored} files, removed {removed} new ones{(problems > 0 ? $", {problems} problems" : "")}; starting {Service} again");
-        await _host.ServiceAsync("start", Service, ct);
+        await RunServiceAsync("start", ct);
         if (ReleaseVersion.TryParse(j.From, out var from) && await HealthyAsync(from, ct))
             Log($"REVERTED to {j.From}; {j.Version} won't be tried again (a newer release will)");
         else

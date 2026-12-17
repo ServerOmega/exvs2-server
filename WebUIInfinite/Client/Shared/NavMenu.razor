@@ -74,7 +74,7 @@
             {
                 <MudNavLink Href="operator/update" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-cloud-arrow-down">@localizer["upd_nav"]</MudNavLink>
             }
-            @if (Operator.Can("backups"))
+            @if (Operator.Can("admin"))
             {
                 <MudNavLink Href="operator/backups" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-box-archive">@localizer["bk_nav"]</MudNavLink>
             }

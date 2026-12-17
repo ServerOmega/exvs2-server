@@ -35,6 +35,8 @@ public static class ConfigOptions
         ["WebSetup.StepsDone"] = "Set by the Setup page.",
         ["WebSetup.OperatorPasswordHash"] = "Retired: each person has their own account now.",
         ["WebSetup.LoopbackIsOperator"] = "Retired: everyone signs in with an account, including on the PC running the server.",
+        ["AutoUpdate.ServiceName"] = "The updater runs as root; change the systemd service name in server.json on the server only.",
+        ["AutoUpdate.FeedUrl"] = "Change the release feed address in server.json on the server only.",
     };
 
     /// <summary>Top-level sections and the group (permission) that changes them; anything else top-level is "card".</summary>

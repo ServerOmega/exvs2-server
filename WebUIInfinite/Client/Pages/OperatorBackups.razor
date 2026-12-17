@@ -12,7 +12,7 @@
 <h1>@localizer["bk_nav"]</h1>
 <p class="hint mb-4">@localizer["bk_help"]</p>
 
-<OperatorGate OnOperator="Load" Permission="backups">
+<OperatorGate OnOperator="Load" Permission="admin">
     <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-4">
         <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Download" StartIcon="@Icons.Material.Filled.Download">@localizer["bk_download"]</MudButton>
         <MudFileUpload T="IBrowserFile" FilesChanged="Restore" Accept=".json">
