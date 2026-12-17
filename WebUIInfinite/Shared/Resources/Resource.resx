@@ -2687,4 +2687,200 @@ Write it down now. It won't be shown again, and their open sign-ins will end.</v
   <data name="opt_clear" xml:space="preserve"><value>Clear</value></data>
   <data name="opt_reset" xml:space="preserve"><value>Reset</value></data>
   <data name="opt_unsaved" xml:space="preserve"><value>Not saved</value></data>
+  <!-- [2026-12-17] management pages -->
+  <data name="acc_preset" xml:space="preserve"><value>Preset:</value></data>
+  <data name="acc_preset_moderator" xml:space="preserve"><value>Moderator</value></data>
+  <data name="acc_preset_viewer" xml:space="preserve"><value>Viewer</value></data>
+  <data name="perm_dashboard" xml:space="preserve"><value>See the dashboard</value></data>
+  <data name="perm_logs" xml:space="preserve"><value>See logs and download the log bundle</value></data>
+  <data name="perm_updates" xml:space="preserve"><value>See updates</value></data>
+  <data name="perm_backups" xml:space="preserve"><value>Backups and change history</value></data>
+  <data name="perm_maintenance" xml:space="preserve"><value>Maintenance, drain and restart schedule</value></data>
+  <data name="perm_federation" xml:space="preserve"><value>See federation peers and settings</value></data>
+  <data name="perm_security" xml:space="preserve"><value>Security: own sessions and sign-in</value></data>
+  <data name="dash_nav" xml:space="preserve"><value>Dashboard</value></data>
+  <data name="dash_help" xml:space="preserve"><value>How the server is doing right now. Refreshes every 10 seconds.</value></data>
+  <data name="dash_rooms" xml:space="preserve"><value>Rooms in progress</value></data>
+  <data name="dash_custom_rooms" xml:space="preserve"><value>Custom rooms</value></data>
+  <data name="dash_matches_hour" xml:space="preserve"><value>Matches started (last hour)</value></data>
+  <data name="dash_errors_hour" xml:space="preserve"><value>Errors (last hour)</value></data>
+  <data name="dash_uptime" xml:space="preserve"><value>up {0} h</value></data>
+  <data name="dash_checks" xml:space="preserve"><value>Checks</value></data>
+  <data name="dash_recent_errors" xml:space="preserve"><value>Recent errors</value></data>
+  <data name="dash_no_errors" xml:space="preserve"><value>No recent errors.</value></data>
+  <data name="mnt_nav" xml:space="preserve"><value>Maintenance</value></data>
+  <data name="mnt_help" xml:space="preserve"><value>Stop new matches before a restart or update, and schedule restarts. Running battles are never cut off by draining.</value></data>
+  <data name="mnt_draining" xml:space="preserve"><value>Draining: no new searches start. Battles in progress can finish.</value></data>
+  <data name="mnt_then_restart" xml:space="preserve"><value>The server restarts when they finish.</value></data>
+  <data name="mnt_open" xml:space="preserve"><value>Open for matches.</value></data>
+  <data name="mnt_counts" xml:space="preserve"><value>In battle: {0} · Searching: {1}</value></data>
+  <data name="mnt_drain" xml:space="preserve"><value>Start drain</value></data>
+  <data name="mnt_stop_drain" xml:space="preserve"><value>Stop drain</value></data>
+  <data name="mnt_restart_drained" xml:space="preserve"><value>Drain, then restart</value></data>
+  <data name="mnt_restart_now" xml:space="preserve"><value>Restart now</value></data>
+  <data name="mnt_schedule" xml:space="preserve"><value>Auto-restart schedule</value></data>
+  <data name="mnt_schedule_help" xml:space="preserve"><value>Restart at set times. Draining starts a few minutes before, so battles can finish.</value></data>
+  <data name="mnt_next" xml:space="preserve"><value>Next restart: {0}</value></data>
+  <data name="mnt_times" xml:space="preserve"><value>Restart times</value></data>
+  <data name="mnt_times_help" xml:space="preserve"><value>24-hour times, separated by commas, like 05:00, 17:30. Empty = no scheduled restart.</value></data>
+  <data name="mnt_days" xml:space="preserve"><value>Days</value></data>
+  <data name="mnt_days_help" xml:space="preserve"><value>Like Mon, Thu. Empty = every day.</value></data>
+  <data name="mnt_drain_minutes" xml:space="preserve"><value>Drain starts (minutes before)</value></data>
+  <data name="mnt_max_drain" xml:space="preserve"><value>Wait at most (minutes)</value></data>
+  <data name="log_nav" xml:space="preserve"><value>Logs</value></data>
+  <data name="log_help" xml:space="preserve"><value>The newest log lines. Refreshes every 5 seconds while Live is on.</value></data>
+  <data name="log_file" xml:space="preserve"><value>Log file</value></data>
+  <data name="log_errors_only" xml:space="preserve"><value>Errors only</value></data>
+  <data name="log_live" xml:space="preserve"><value>Live</value></data>
+  <data name="log_bundle" xml:space="preserve"><value>Download log bundle</value></data>
+  <data name="log_masked" xml:space="preserve"><value>IP addresses and card secrets are hidden.</value></data>
+  <data name="upd_nav" xml:space="preserve"><value>Updates</value></data>
+  <data name="upd_help" xml:space="preserve"><value>Which version runs, and signed updates found by auto-update.</value></data>
+  <data name="upd_running" xml:space="preserve"><value>Running version</value></data>
+  <data name="upd_auto" xml:space="preserve"><value>Auto-update</value></data>
+  <data name="upd_off" xml:space="preserve"><value>Off</value></data>
+  <data name="upd_last_check" xml:space="preserve"><value>Last check</value></data>
+  <data name="upd_staged" xml:space="preserve"><value>Ready to install</value></data>
+  <data name="upd_previous" xml:space="preserve"><value>Previous version kept</value></data>
+  <data name="upd_previous_yes" xml:space="preserve"><value>Yes, can be put back by hand</value></data>
+  <data name="upd_previous_no" xml:space="preserve"><value>No</value></data>
+  <data name="upd_staged_help" xml:space="preserve"><value>A signed update is downloaded. Auto-update installs it when nobody is playing.</value></data>
+  <data name="upd_signed_only" xml:space="preserve"><value>Only signed builds are ever installed. Updates are installed by the server's update timer, which keeps the previous version.</value></data>
+  <data name="upd_history" xml:space="preserve"><value>Update history</value></data>
+  <data name="upd_failed" xml:space="preserve"><value>Failed versions (not tried again)</value></data>
+  <data name="bk_nav" xml:space="preserve"><value>Backups</value></data>
+  <data name="bk_help" xml:space="preserve"><value>Download server.json, restore a saved copy, or go back to an earlier version. Admins only.</value></data>
+  <data name="bk_download" xml:space="preserve"><value>Download server.json</value></data>
+  <data name="bk_restore" xml:space="preserve"><value>Restore a file</value></data>
+  <data name="bk_restore_confirm" xml:space="preserve"><value>Replace the current settings with this file? The current file is saved first.</value></data>
+  <data name="bk_locked_note" xml:space="preserve"><value>Locked settings (game-packet relaying, netcode checks, retired settings) never change on restore.</value></data>
+  <data name="bk_history" xml:space="preserve"><value>Change history</value></data>
+  <data name="bk_changed" xml:space="preserve"><value>Changed since then</value></data>
+  <data name="bk_revert" xml:space="preserve"><value>Revert</value></data>
+  <data name="bk_revert_confirm" xml:space="preserve"><value>Go back to the settings saved at {0}? The current file is saved first.</value></data>
+  <data name="fed_nav" xml:space="preserve"><value>Federation</value></data>
+  <data name="fed_help" xml:space="preserve"><value>Other servers this one is linked with, and federation and friends settings.</value></data>
+  <data name="fed_on" xml:space="preserve"><value>Federation on</value></data>
+  <data name="fed_off" xml:space="preserve"><value>Federation off</value></data>
+  <data name="fed_peers" xml:space="preserve"><value>Peers</value></data>
+  <data name="fed_no_peers" xml:space="preserve"><value>No peers.</value></data>
+  <data name="fed_connected" xml:space="preserve"><value>Connected</value></data>
+  <data name="fed_not_connected" xml:space="preserve"><value>Not connected</value></data>
+  <data name="fed_settings_help" xml:space="preserve"><value>Federation and friends settings. Change them on All options.</value></data>
+  <data name="sec_nav" xml:space="preserve"><value>Security</value></data>
+  <data name="sec_help" xml:space="preserve"><value>Your sign-ins, two-factor sign-in, and admin security settings.</value></data>
+  <data name="sec_sessions" xml:space="preserve"><value>Signed-in sessions</value></data>
+  <data name="sec_sessions_help" xml:space="preserve"><value>Every browser signed in. Sign out any you don't recognize.</value></data>
+  <data name="sec_this_browser" xml:space="preserve"><value>this browser</value></data>
+  <data name="sec_sign_out_all" xml:space="preserve"><value>Sign out everywhere else</value></data>
+  <data name="sec_2fa" xml:space="preserve"><value>Two-factor sign-in</value></data>
+  <data name="sec_2fa_help" xml:space="preserve"><value>Ask for a 6-digit code from an authenticator app when an admin signs in.</value></data>
+  <data name="sec_2fa_on" xml:space="preserve"><value>On</value></data>
+  <data name="sec_2fa_off" xml:space="preserve"><value>Turn off</value></data>
+  <data name="sec_2fa_setup" xml:space="preserve"><value>Set up</value></data>
+  <data name="sec_2fa_enter_secret" xml:space="preserve"><value>Add this key to your authenticator app, then enter the code it shows.</value></data>
+  <data name="sec_2fa_confirm" xml:space="preserve"><value>Confirm</value></data>
+  <data name="sec_2fa_code_help" xml:space="preserve"><value>Enter the 6-digit code from your authenticator app, or a recovery code.</value></data>
+  <data name="sec_code" xml:space="preserve"><value>Code</value></data>
+  <data name="sec_recovery_help" xml:space="preserve"><value>Recovery codes: each works once if you lose your phone. Save them somewhere safe.</value></data>
+  <data name="sec_recovery_left" xml:space="preserve"><value>{0} recovery codes left</value></data>
+  <data name="sec_allowlist" xml:space="preserve"><value>Operator page allowlist</value></data>
+  <data name="sec_allowlist_help" xml:space="preserve"><value>Only these addresses can open operator pages. One per line. Empty = anywhere. The server PC is always allowed.</value></data>
+  <data name="sec_discord" xml:space="preserve"><value>Discord alerts</value></data>
+  <data name="sec_discord_help" xml:space="preserve"><value>Optional. Paste a Discord webhook URL to get alerts in a channel.</value></data>
+  <data name="sec_discord_url" xml:space="preserve"><value>Webhook URL</value></data>
+  <data name="sec_alert_update" xml:space="preserve"><value>Signed update ready</value></data>
+  <data name="sec_alert_errors" xml:space="preserve"><value>Error spike</value></data>
+  <data name="sec_alert_peer" xml:space="preserve"><value>Federation peer dropped</value></data>
+  <data name="sec_spike" xml:space="preserve"><value>Errors in 10 minutes that count as a spike</value></data>
+  <data name="sec_test_alert" xml:space="preserve"><value>Send test alert</value></data>
+  <data name="sec_https_on" xml:space="preserve"><value>This page uses HTTPS</value></data>
+  <data name="sec_https_off" xml:space="preserve"><value>This page isn't using HTTPS</value></data>
+  <data name="sec_https_help" xml:space="preserve"><value>For remote management, put the server behind an HTTPS reverse proxy (for example Caddy or nginx) and don't open the web port to the internet directly.</value></data>
+  <data name="opt_advanced" xml:space="preserve"><value>Advanced (show all options)</value></data>
+  <data name="op_step_keys" xml:space="preserve"><value>Admin and keys</value></data>
+  <data name="op_step_federation" xml:space="preserve"><value>Federation</value></data>
+  <data name="op_step_card" xml:space="preserve"><value>Card server</value></data>
+  <data name="op_step_lm" xml:space="preserve"><value>LM setup</value></data>
+  <data name="op_step_test" xml:space="preserve"><value>Test everything</value></data>
+  <data name="wz_keys_help" xml:space="preserve"><value>Your admin account is ready. Now make the server's online tag secret, or paste one you already have.</value></data>
+  <data name="wz_keys_generate" xml:space="preserve"><value>Generate keys</value></data>
+  <data name="wz_keys_once" xml:space="preserve"><value>Save this now. It won't be shown again.</value></data>
+  <data name="wz_keys_download" xml:space="preserve"><value>Download backup</value></data>
+  <data name="wz_keys_paste" xml:space="preserve"><value>Already have a secret? Paste it here.</value></data>
+  <data name="wz_fed_help" xml:space="preserve"><value>Optional. Link this server with other servers. You can skip this and set it later.</value></data>
+  <data name="wz_card_help" xml:space="preserve"><value>Optional. Card server options use our template. Change them later on All options.</value></data>
+  <data name="wz_lm_help" xml:space="preserve"><value>Optional. Set up the LM hub and the game folders on this PC.</value></data>
+  <data name="wz_test_help" xml:space="preserve"><value>Check ports, the relay, updates and federation peers.</value></data>
+  <data name="wz_test_run" xml:space="preserve"><value>Run checks</value></data>
+  <data name="wz_test_needs_dashboard" xml:space="preserve"><value>Needs the dashboard permission.</value></data>
+  <data name="fed_add" xml:space="preserve">
+    <value>Add peer</value>
+  </data>
+  <data name="fed_auto" xml:space="preserve">
+    <value>From master list</value>
+  </data>
+  <data name="fed_identity_key" xml:space="preserve">
+    <value>Identity key</value>
+  </data>
+  <data name="fed_keys" xml:space="preserve">
+    <value>Key manager</value>
+  </data>
+  <data name="fed_keys_help" xml:space="preserve">
+    <value>This server's id comes from its identity key, so changing the key changes the id and every peer would have to add it again. Key rotation with a grace period isn't available yet.</value>
+  </data>
+  <data name="fed_own_id" xml:space="preserve">
+    <value>This server's id</value>
+  </data>
+  <data name="fed_remove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="fed_server_id" xml:space="preserve">
+    <value>Peer's server id</value>
+  </data>
+  <data name="fed_servers" xml:space="preserve">
+    <value>Federated servers</value>
+  </data>
+  <data name="fed_servers_help" xml:space="preserve">
+    <value>Peers saved on this server. Both servers must add each other. Changes apply after a restart.</value>
+  </data>
+  <data name="fed_url_optional" xml:space="preserve">
+    <value>Address (optional)</value>
+  </data>
+  <data name="fed_disable" xml:space="preserve">
+    <value>Turn off</value>
+  </data>
+  <data name="fed_enable" xml:space="preserve">
+    <value>Turn on</value>
+  </data>
+  <data name="fed_key_present" xml:space="preserve">
+    <value>Created</value>
+  </data>
+  <data name="fed_key_missing" xml:space="preserve">
+    <value>Not created yet (created when federation is turned on)</value>
+  </data>
+  <data name="upd_check_now" xml:space="preserve">
+    <value>Check now</value>
+  </data>
+  <data name="upd_drain_first" xml:space="preserve">
+    <value>Drain first on the Maintenance page so no battle is cut off.</value>
+  </data>
+  <data name="upd_helper_missing" xml:space="preserve">
+    <value>One-click install and rollback need the update helper installed on the server.</value>
+  </data>
+  <data name="upd_install" xml:space="preserve">
+    <value>Install signed update</value>
+  </data>
+  <data name="upd_pending" xml:space="preserve">
+    <value>An update request is waiting.</value>
+  </data>
+  <data name="upd_rollback" xml:space="preserve">
+    <value>Go back to previous build</value>
+  </data>
+  <data name="wz_import" xml:space="preserve">
+    <value>Import an existing server.json</value>
+  </data>
+  <data name="wz_import_help" xml:space="preserve">
+    <value>Optional: upload the server.json of another server to copy its settings. Locked settings stay as they are.</value>
+  </data>
 </root>

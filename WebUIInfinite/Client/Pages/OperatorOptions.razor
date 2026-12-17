@@ -21,6 +21,7 @@
         <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" AlignItems="AlignItems.Center" Class="mb-3">
             <MudTextField T="string" @bind-Value="_filter" Label="@localizer["opt_find"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Style="max-width:320px" />
             <MudSwitch T="bool" @bind-Value="_changedOnly" Color="Color.Primary" Label="@localizer["opt_changed_only"]" />
+            <MudSwitch T="bool" @bind-Value="_advanced" Color="Color.Primary" Label="@localizer["opt_advanced"]" />
             <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _edits.Count == 0)" OnClick="Save" StartIcon="@Icons.Material.Filled.Save">@string.Format(localizer["opt_save"], _edits.Count)</MudButton>
             @if (_edits.Count > 0) { <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="() => _edits.Clear()">@localizer["op_cancel"]</MudButton> }
             @if (_view.CanRestart)
@@ -100,7 +101,7 @@
     private ConfigOptionsView? _view;
     private readonly Dictionary<string, ConfigChange> _edits = new();
     private string _filter = "";
-    private bool _busy, _changedOnly;
+    private bool _busy, _changedOnly, _advanced;
 
     private async Task Load()
     {
@@ -108,8 +109,17 @@
         StateHasChanged();
     }
 
+    /// <summary>Simple view: the options a new operator usually changes. Advanced shows everything.</summary>
+    private static readonly HashSet<string> Simple = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ServerName", "RegionCode", "GameConfigurations.TrainingMinutes", "PlayerList.PublicPlayerList", "PlayerList.ListPublicRooms",
+        "LoadBlackList.ThresholdDelayedRtt", "LoadBlackList.ThresholdDelayedFrame", "Logs.RetentionDays", "OnlineMatching.MatchUrl",
+        "Federation.Enabled", "MasterServer.Enabled", "LmHub.Enabled", "Status.PublicStatus", "CustomRooms.Enabled",
+    };
+
     private bool Show(ConfigOptionView o) =>
-        (!_changedOnly || !o.IsDefault || _edits.ContainsKey(o.Path))
+        (_advanced || Simple.Contains(o.Path) || !o.IsDefault || _edits.ContainsKey(o.Path) || !string.IsNullOrWhiteSpace(_filter))
+        && (!_changedOnly || !o.IsDefault || _edits.ContainsKey(o.Path))
         && (string.IsNullOrWhiteSpace(_filter) || o.Path.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase)
             || o.Description.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase));
 

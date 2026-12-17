@@ -1,0 +1,102 @@
+@page "/operator/federation"
+@* [2026-12-17 federation] Peers and their state, plus federation and friends settings (edited on All options). *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+
+<PageTitle>@localizer["fed_nav"]</PageTitle>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["fed_nav"]</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">@localizer["fed_help"]</MudText>
+
+<OperatorGate OnOperator="Load" Permission="federation">
+    @if (_f is not null)
+    {
+        <MudChip T="string" Color="@(_f.Enabled ? Color.Success : Color.Default)" Variant="Variant.Outlined" Class="mb-3">@localizer[_f.Enabled ? "fed_on" : "fed_off"]</MudChip>
+        <MudText Typo="Typo.h6">@localizer["fed_peers"]</MudText>
+        @if (_f.Peers.Count == 0) { <MudText Typo="Typo.body2" Class="mb-3">@localizer["fed_no_peers"]</MudText> }
+        <MudSimpleTable Dense="true" Outlined="true" Class="mb-4" Style="max-width:760px">
+            <tbody>
+                @foreach (var p in _f.Peers)
+                {
+                    <tr><td>@p.Name</td><td><MudChip T="string" Size="Size.Small" Color="@(p.State == "Connected" ? Color.Success : Color.Error)" Variant="Variant.Outlined">@(p.State == "Connected" ? localizer["fed_connected"] : localizer["fed_not_connected"])</MudChip></td><td>@p.Detail</td></tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+        <MudText Typo="Typo.h6" Class="mt-2">@localizer["fed_servers"]</MudText>
+        <MudText Typo="Typo.body2" Class="mb-2">@localizer["fed_servers_help"]</MudText>
+        <MudSimpleTable Dense="true" Outlined="true" Class="mb-3" Style="max-width:900px">
+            <tbody>
+                @foreach (var p in _f.Configured)
+                {
+                    <tr>
+                        <td>@(string.IsNullOrEmpty(p.Name) ? p.ServerId : p.Name) @if (p.Auto) { <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@localizer["fed_auto"]</MudChip> }</td>
+                        <td><MudText Typo="Typo.caption">@p.ServerId</MudText></td>
+                        <td>@p.State</td>
+                        <td>
+                            @if (_f.CanManagePeers && !p.Auto)
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => Change(p.Enabled ? "disable" : "enable", p.ServerId))">@localizer[p.Enabled ? "fed_disable" : "fed_enable"]</MudButton>
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="@(() => Change("remove", p.ServerId))">@localizer["fed_remove"]</MudButton>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+        @if (_f.CanManagePeers)
+        {
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-2">
+                <MudTextField T="string" @bind-Value="_id" Label="@localizer["fed_server_id"]" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField T="string" @bind-Value="_name" Label="@localizer["op_name"]" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField T="string" @bind-Value="_url" Label="@localizer["fed_url_optional"]" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => Change("add", _id))" StartIcon="@Icons.Material.Filled.Add">@localizer["fed_add"]</MudButton>
+            </MudStack>
+        }
+        @if (_msg is not null) { <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3" Style="max-width:760px">@_msg</MudAlert> }
+
+        <MudText Typo="Typo.h6" Class="mt-4">@localizer["fed_keys"]</MudText>
+        <MudSimpleTable Dense="true" Outlined="true" Class="mb-2" Style="max-width:760px">
+            <tbody>
+                <tr><td>@localizer["fed_own_id"]</td><td><code>@_f.OwnServerId</code></td></tr>
+                <tr><td>@localizer["fed_identity_key"]</td><td>@localizer[_f.IdentityKeyPresent ? "fed_key_present" : "fed_key_missing"] @(_f.IdentityKeyCreatedUtc?.ToLocalTime().ToString("d"))</td></tr>
+            </tbody>
+        </MudSimpleTable>
+        <MudText Typo="Typo.body2" Class="mb-3">@localizer["fed_keys_help"]</MudText>
+
+        @if (_f.Sections.Count > 0)
+        {
+            <MudText Typo="Typo.body2" Class="mb-2">@localizer["fed_settings_help"]</MudText>
+            <MudButton Variant="Variant.Outlined" Href="operator/options" Class="mb-3" StartIcon="@Icons.Material.Filled.Tune">@localizer["opt_nav"]</MudButton>
+            <MudExpansionPanels MultiExpansion="true">
+                @foreach (var s in _f.Sections)
+                {
+                    <MudExpansionPanel Text="@($"{s.Name} ({s.Options.Count})")">
+                        <MudSimpleTable Dense="true" Elevation="0">
+                            <tbody>
+                                @foreach (var o in s.Options)
+                                {
+                                    <tr><td>@o.Name</td><td>@(o.Secret ? (o.IsSet ? "••••••" : "—") : (string.IsNullOrEmpty(o.Value) ? "—" : o.Value))</td><td><MudText Typo="Typo.caption">@o.Description</MudText></td></tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    </MudExpansionPanel>
+                }
+            </MudExpansionPanels>
+        }
+    }
+</OperatorGate>
+
+@code {
+    private FederationOverview? _f;
+    private string _id = "", _name = "", _url = "";
+    private string? _msg;
+    private async Task Change(string action, string id)
+    {
+        var r = await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/federation/peers", new FederationPeerChangeRequest { Action = action, ServerId = id, Name = action == "add" ? _name : "", Url = action == "add" ? _url : "" });
+        _msg = r?.Message ?? localizer["op_error"];
+        if (r?.Success == true && action == "add") { _id = ""; _name = ""; _url = ""; }
+        await Load();
+    }
+    private async Task Load() { _f = await Api.Send<FederationOverview>(HttpMethod.Get, "ui/operator/federation/peers", null); StateHasChanged(); }
+}

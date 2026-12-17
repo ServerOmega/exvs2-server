@@ -44,6 +44,11 @@
                     @if (_newRole == "operator" && _all.Count > 0)
                     {
                         <MudText Typo="Typo.subtitle2" Class="mt-3">@localizer["acc_can"]</MudText>
+                        <MudStack Row="true" Spacing="1" Class="mt-1">
+                            <MudText Typo="Typo.caption" Class="align-self-center">@localizer["acc_preset"]</MudText>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => { _newPerms.Clear(); _newPerms.AddRange(Moderator); })">@localizer["acc_preset_moderator"]</MudButton>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => { _newPerms.Clear(); _newPerms.AddRange(Viewer); })">@localizer["acc_preset_viewer"]</MudButton>
+                        </MudStack>
                         <PermissionPicker All="_all" Selected="_newPerms" />
                     }
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" StartIcon="@Icons.Material.Filled.PersonAdd"
@@ -71,6 +76,11 @@
                             {
                                 @if (row.Role == "operator")
                                 {
+                                    <MudStack Row="true" Spacing="1" Class="mt-1">
+                                        <MudText Typo="Typo.caption" Class="align-self-center">@localizer["acc_preset"]</MudText>
+                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => { row.Permissions.Clear(); row.Permissions.AddRange(Moderator); })">@localizer["acc_preset_moderator"]</MudButton>
+                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => { row.Permissions.Clear(); row.Permissions.AddRange(Viewer); })">@localizer["acc_preset_viewer"]</MudButton>
+                                    </MudStack>
                                     <PermissionPicker All="_all" Selected="row.Permissions" />
                                 }
                                 <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1" Class="mt-2">
@@ -96,6 +106,8 @@
     private List<OperatorAccountRow> _rows = new();
     private List<string> _all = new();
     private bool _busy;
+    private static readonly string[] Moderator = { "dashboard", "players", "players_manage", "moderation" };
+    private static readonly string[] Viewer = { "dashboard", "players", "config_view", "updates", "federation" };
     private string _cur = "", _new1 = "", _new2 = "", _newUser = "", _newPw = "", _newRole = "operator";
     private List<string> _newPerms = new() { "players" };
 

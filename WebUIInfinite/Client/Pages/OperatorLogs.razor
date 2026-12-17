@@ -1,0 +1,60 @@
+@page "/operator/logs"
+@* [2026-12-17 log manager] Live log tail with search and filters, masked log bundle download. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Response
+@implements IDisposable
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+
+<PageTitle>@localizer["log_nav"]</PageTitle>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["log_nav"]</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">@localizer["log_help"]</MudText>
+
+<OperatorGate OnOperator="Load" Permission="logs">
+    @if (_v is not null)
+    {
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" AlignItems="AlignItems.Center" Class="mb-3">
+            <MudSelect T="string" Value="_file" ValueChanged="@(async v => { _file = v; await Reload(); })" Label="@localizer["log_file"]" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:320px" Clearable="true">
+                @foreach (var f in _v.Files) { <MudSelectItem T="string" Value="@f.Name">@f.Name (@(f.Bytes / 1024) KB)</MudSelectItem> }
+            </MudSelect>
+            <MudTextField T="string" @bind-Value="_search" Label="@localizer["pl_search"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" DebounceInterval="400" OnDebounceIntervalElapsed="Reload" Style="max-width:260px" />
+            <MudSwitch T="bool" Value="_errors" ValueChanged="@(async v => { _errors = v; await Reload(); })" Color="Color.Primary" Label="@localizer["log_errors_only"]" />
+            <MudSwitch T="bool" @bind-Value="_live" Color="Color.Primary" Label="@localizer["log_live"]" />
+            <MudButton Variant="Variant.Outlined" OnClick="Reload" StartIcon="@Icons.Material.Filled.Refresh">@localizer["pl_refresh"]</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="Bundle" StartIcon="@Icons.Material.Filled.Download">@localizer["log_bundle"]</MudButton>
+        </MudStack>
+        @if (!_v.SeesIps) { <MudText Typo="Typo.caption" Class="d-block mb-2">@localizer["log_masked"]</MudText> }
+        <MudPaper Outlined="true" Class="pa-2" Style="max-height:65vh;overflow:auto">
+            <pre style="margin:0;white-space:pre-wrap;font-size:12px">@foreach (var l in _v.Lines) { <span style="@(l.Error ? "color:var(--mud-palette-error)" : "")">@l.Text
+</span> }</pre>
+        </MudPaper>
+    }
+</OperatorGate>
+
+@code {
+    private LogsView? _v;
+    private string? _file, _search;
+    private bool _errors, _live = true;
+    private Timer? _timer;
+
+    private async Task Load()
+    {
+        await Reload();
+        _timer ??= new Timer(async _ => { if (_live) await InvokeAsync(Reload); }, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+    }
+
+    private async Task Reload()
+    {
+        var url = $"ui/operator/logs?errors={(_errors ? "true" : "false")}&max=400&search={Uri.EscapeDataString(_search ?? "")}&file={Uri.EscapeDataString(_file ?? "")}";
+        _v = await Api.Send<LogsView>(HttpMethod.Get, url, null) ?? _v;
+        StateHasChanged();
+    }
+
+    private async Task Bundle()
+    {
+        if (!await Api.Download("ui/operator/logs/bundle?days=3", "server-logs.zip")) Snackbar.Add(localizer["op_error"], Severity.Warning);
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

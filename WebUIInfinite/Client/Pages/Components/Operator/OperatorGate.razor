@@ -47,6 +47,16 @@ else if (_status.NeedsFirstAdmin)
                    Disabled="@(_busy || !CanCreate)" OnClick="CreateAdmin">@localizer["acc_first_create"]</MudButton>
     </MudPaper>
 }
+else if (!_status.IsOperator && _pending is not null)
+{
+    <MudPaper Outlined="true" Class="pa-4" Style="max-width:480px">
+        <MudText Typo="Typo.h6" Class="mb-2">@localizer["sec_2fa"]</MudText>
+        <MudText Typo="Typo.body2" Class="mb-3">@localizer["sec_2fa_code_help"]</MudText>
+        <MudTextField T="string" @bind-Value="_totp" Label="@localizer["sec_code"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="one-time-code" />
+        @if (_error is not null) { <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@_error</MudAlert> }
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-3" Disabled="@(_busy || string.IsNullOrWhiteSpace(_totp))" OnClick="SignInCode">@localizer["op_sign_in"]</MudButton>
+    </MudPaper>
+}
 else if (!_status.IsOperator)
 {
     <MudPaper Outlined="true" Class="pa-4" Style="max-width:480px">
@@ -80,7 +90,8 @@ else
     /// <summary>Permission this page needs (see OperatorPermissions on the server); "admin" = admins only; null = any operator.</summary>
     [Parameter] public string? Permission { get; set; }
     private WebUIInfinite.Shared.Dto.Response.OperatorStatusResponse? _status;
-    private string _password = "", _password2 = "", _user = "", _code = "", _legacy = "";
+    private string _password = "", _password2 = "", _user = "", _code = "", _legacy = "", _totp = "";
+    private string? _pending;
     private string? _error;
     private bool _busy, _useLegacy;
 
@@ -105,6 +116,17 @@ else
         _password = "";
         _busy = false;
         if (r.Success) await Done();
+        else if (r.Status == "NeedsCode") _pending = r.Pending;
+        else _error = r.Message ?? r.Status;
+    }
+
+    private async Task SignInCode()
+    {
+        _busy = true; _error = null;
+        var r = await Api.LoginCode(_pending ?? "", _totp.Trim());
+        _totp = "";
+        _busy = false;
+        if (r.Success) { _pending = null; await Done(); }
         else _error = r.Message ?? r.Status;
     }
 

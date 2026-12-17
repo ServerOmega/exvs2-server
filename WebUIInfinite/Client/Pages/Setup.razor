@@ -1,4 +1,5 @@
 @page "/setup"
+@inject IJSRuntime JS
 @* exvs2-lobbies 2026-11-18: first-run setup for the server operator (docs/WEBUI-LAUNCHER-PARITY.md). Steps: server
    name, matchmaking server, online tag secret (write-only), images folder + bulk labeler, operator password. Every step
    can be skipped and changed later in Settings. Only a browser on the server's PC, or one signed in with the operator
@@ -54,11 +55,66 @@
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_name_help"]</MudText>
                     <MudTextField T="string" @bind-Value="_name" Label="@localizer["op_name"]" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="40" Immediate="true" Counter="40" />
                     <RegionPicker View="_view" @bind-Value="_region" />
+                    <MudDivider Class="my-4" />
+                    <MudText Typo="Typo.subtitle2">@localizer["wz_import"]</MudText>
+                    <MudText Typo="Typo.caption" Class="d-block mb-2">@localizer["wz_import_help"]</MudText>
+                    <MudFileUpload T="IBrowserFile" FilesChanged="ImportConfig" Accept=".json">
+                        <ActivatorContent>
+                            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Upload">@localizer["wz_import"]</MudButton>
+                        </ActivatorContent>
+                    </MudFileUpload>
+                    @if (_importMsg is not null) { <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">@_importMsg</MudAlert> }
                     break;
                 case "matchmaking":
                     <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_mm_help"]</MudText>
                     <MatchmakingChoice @bind-Mode="_mmMode" @bind-ServerName="_mmServer" @bind-Custom="_mmCustom" Servers="@_view.Servers.Select(s => s.Name).ToList()" />
                     <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["op_mm_more"]</MudText>
+                    break;
+                case "keys":
+                    @* [2026-12-17 setup wizard] admin account is made first; here the server keys *@
+                    <MudText Typo="Typo.body2" Class="mb-2">@localizer["wz_keys_help"]</MudText>
+                    <MudChip T="string" Size="Size.Small" Color="@(_view.TagSecretSet ? Color.Success : Color.Default)" Variant="Variant.Outlined" Class="mb-2">@localizer["op_step_tagsecret"]: @localizer[_view.TagSecretSet ? "op_tag_set" : "op_tag_not_set"]</MudChip>
+                    <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-2">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="GenerateKeys" StartIcon="@Icons.Material.Filled.Key">@localizer["wz_keys_generate"]</MudButton>
+                    </MudStack>
+                    @if (_generated is not null)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@localizer["wz_keys_once"]</MudAlert>
+                        <MudTextField T="string" Value="_generated" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
+                        <MudButton Variant="Variant.Outlined" OnClick="DownloadKeys" StartIcon="@Icons.Material.Filled.Download">@localizer["wz_keys_download"]</MudButton>
+                    }
+                    <MudTextField T="string" @bind-Value="_tagSecret" Label="@localizer["op_tag_secret"]" InputType="InputType.Password" Variant="Variant.Outlined"
+                                  Margin="Margin.Dense" Immediate="true" autocomplete="off" Class="mt-3" HelperText="@localizer["wz_keys_paste"]" />
+                    break;
+                case "federation":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["wz_fed_help"]</MudText>
+                    <MudButton Variant="Variant.Outlined" Href="operator/federation" StartIcon="@Icons.Material.Filled.Hub">@localizer["fed_nav"]</MudButton>
+                    break;
+                case "card":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["wz_card_help"]</MudText>
+                    <MudButton Variant="Variant.Outlined" Href="operator/options" StartIcon="@Icons.Material.Filled.Tune">@localizer["opt_nav"]</MudButton>
+                    <MudText Typo="Typo.subtitle2" Class="mt-4">@localizer["op_img_folder"]</MudText>
+                    <ImagesPanel @bind-Folder="_images" LabelerAvailable="_view.LabelerAvailable" Saved="@(!string.IsNullOrWhiteSpace(_view.ImagesFolder))" />
+                    break;
+                case "lm":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["wz_lm_help"]</MudText>
+                    <LmHubPanel />
+                    <MudText Typo="Typo.subtitle2" Class="mt-4">@localizer["op_step_games"]</MudText>
+                    <GameFoldersPanel CountChanged="n => _gameCount = n" DraftChanged="d => _gameDraft = d" />
+                    break;
+                case "test":
+                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["wz_test_help"]</MudText>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="RunTests" Disabled="_testing" StartIcon="@Icons.Material.Filled.FactCheck">@localizer["wz_test_run"]</MudButton>
+                    @if (_checks is not null)
+                    {
+                        <MudList T="string" Dense="true" Class="mt-2">
+                            @foreach (var c in _checks)
+                            {
+                                <MudListItem T="string" Icon="@(c.State == "ok" ? Icons.Material.Filled.CheckCircle : c.State == "off" ? Icons.Material.Filled.RemoveCircleOutline : Icons.Material.Filled.Error)"
+                                             IconColor="@(c.State == "ok" ? Color.Success : c.State == "bad" ? Color.Error : c.State == "warn" ? Color.Warning : Color.Default)">@c.Name: @c.Detail</MudListItem>
+                            }
+                        </MudList>
+                    }
                     break;
                 case "tagsecret":
                     <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_tag_help"]</MudText>
@@ -131,9 +187,18 @@
 </OperatorGate>
 
 @code {
-    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "connfilter", "master", "finish" };
+    private static readonly string[] Steps = { "name", "keys", "master", "federation", "matchmaking", "card", "lm", "test", "finish" };
     private OperatorSettingsView? _view;
     private int _step;
+    private string? _importMsg;
+    private async Task ImportConfig(IBrowserFile? f)
+    {
+        if (f is null) return;
+        using var sr = new StreamReader(f.OpenReadStream(2 * 1024 * 1024));
+        var text = await sr.ReadToEndAsync();
+        var r = await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/backups/restore", new ConfigRestoreRequest { Text = text });
+        _importMsg = r?.Message ?? localizer["op_error"];
+    }
     private bool _busy, _ok;
     private string? _message;
     private string _region = "";
@@ -174,6 +239,7 @@
         "games" => _gameCount > 0 || _gameDraft,
         "password" => _pw1.Length > 0 && _pw1 == _pw2,
         "matchmaking" => _mmMode != "list" || !string.IsNullOrEmpty(_mmServer),
+        "keys" => true,
         _ => true,
     };
 
@@ -196,6 +262,8 @@
             case "tagsecret": r.TagSecret = _tagSecret; break;
             case "images": r.ImagesFolder = _images; break;
             case "connfilter": r.ConnFilter = _conn; break;
+            case "keys": if (_tagSecret.Trim().Length > 0) r.TagSecret = _tagSecret.Trim(); break;
+            case "card": if (_images.Trim().Length > 0) r.ImagesFolder = _images; break;
             case "password": r.NewPassword = _pw1; break;
         }
         await Send(r);
@@ -233,5 +301,32 @@
             await Api.RefreshStatus();
             Nav.NavigateTo("settings");
         }
+    }
+    // [2026-12-17 setup wizard]
+    private string? _generated;
+    private bool _testing;
+    private List<DashboardCheck>? _checks;
+
+    private async Task GenerateKeys()
+    {
+        _busy = true;
+        var g = await Api.Send<OperatorGenerateTagSecretResponse>(HttpMethod.Post, "ui/operator/tag-secret/generate", new { });
+        _busy = false;
+        if (g?.Success == true && !string.IsNullOrEmpty(g.TagSecret)) { _generated = g.TagSecret; _view = g.Settings ?? _view; }
+        else { _ok = false; _message = g is null ? localizer["op_error"] : string.Join(" ", g.Messages); }
+    }
+
+    private async Task DownloadKeys()
+    {
+        if (_generated is null) return;
+        try { await JS.InvokeVoidAsync("exvsUi.downloadText", "server-keys-backup.txt", "Online tag secret: " + _generated + Environment.NewLine); } catch { }
+    }
+
+    private async Task RunTests()
+    {
+        _testing = true;
+        var d = await Api.Send<DashboardView>(HttpMethod.Get, "ui/operator/dashboard", null);
+        _checks = d?.Checks ?? new List<DashboardCheck> { new() { Name = localizer["dash_nav"], State = "warn", Detail = localizer["wz_test_needs_dashboard"] } };
+        _testing = false;
     }
 }

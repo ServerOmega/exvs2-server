@@ -1,0 +1,91 @@
+@page "/operator/maintenance"
+@* [2026-12-17 maintenance] Drain mode, restart when battles finish, auto-restart schedule. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+
+<PageTitle>@localizer["mnt_nav"]</PageTitle>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["mnt_nav"]</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">@localizer["mnt_help"]</MudText>
+
+<OperatorGate OnOperator="Load" Permission="maintenance">
+    @if (_v is not null)
+    {
+        <MudPaper Outlined="true" Class="pa-4 mb-4" Style="max-width:760px">
+            @if (_v.Draining)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@localizer["mnt_draining"] @(_v.RestartWhenDrained ? localizer["mnt_then_restart"] : "")</MudAlert>
+            }
+            else { <MudAlert Severity="Severity.Success" Dense="true" Class="mb-2">@localizer["mnt_open"]</MudAlert> }
+            <MudText Typo="Typo.body2" Class="mb-3">@string.Format(localizer["mnt_counts"], _v.InMatch, _v.Searching)</MudText>
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2">
+                @if (!_v.Draining)
+                {
+                    <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="_busy" OnClick="@(() => Act("drain"))">@localizer["mnt_drain"]</MudButton>
+                }
+                else
+                {
+                    <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="@(() => Act("stop-drain"))">@localizer["mnt_stop_drain"]</MudButton>
+                }
+                @if (_v.CanRestart)
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="@(() => Act("restart-drained"))" StartIcon="@Icons.Material.Filled.RestartAlt">@localizer["mnt_restart_drained"]</MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="@(() => Act("restart"))">@localizer["mnt_restart_now"]</MudButton>
+                }
+            </MudStack>
+        </MudPaper>
+
+        @if (_v.CanRestart)
+        {
+            <MudPaper Outlined="true" Class="pa-4" Style="max-width:760px">
+                <MudText Typo="Typo.h6" Class="mb-1">@localizer["mnt_schedule"]</MudText>
+                <MudText Typo="Typo.body2" Class="mb-3">@localizer["mnt_schedule_help"]</MudText>
+                @if (_v.NextRestartLocal is not null) { <MudText Typo="Typo.body2" Class="mb-2">@string.Format(localizer["mnt_next"], _v.NextRestartLocal)</MudText> }
+                <MudTextField T="string" @bind-Value="_times" Label="@localizer["mnt_times"]" HelperText="@localizer["mnt_times_help"]" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField T="string" @bind-Value="_days" Label="@localizer["mnt_days"]" HelperText="@localizer["mnt_days_help"]" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2" />
+                <MudStack Row="true" Spacing="2" Class="mt-2">
+                    <MudNumericField T="int" @bind-Value="_s.DrainMinutes" Label="@localizer["mnt_drain_minutes"]" Min="0" Max="60" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    <MudNumericField T="int" @bind-Value="_s.MaxDrainMinutes" Label="@localizer["mnt_max_drain"]" Min="1" Max="120" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudStack>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="_busy" OnClick="SaveSchedule">@localizer["op_save"]</MudButton>
+            </MudPaper>
+        }
+    }
+</OperatorGate>
+
+@code {
+    private MaintenanceViewDto? _v;
+    private MaintenanceSettingsDto _s = new();
+    private string _times = "", _days = "";
+    private bool _busy;
+
+    private async Task Load()
+    {
+        _v = await Api.Send<MaintenanceViewDto>(HttpMethod.Get, "ui/operator/maintenance", null);
+        if (_v is not null) { _s = _v.Settings; _times = string.Join(", ", _s.RestartTimes); _days = string.Join(", ", _s.Days); }
+        StateHasChanged();
+    }
+
+    private static List<string> Split(string s) => s.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+    private async Task Act(string action)
+    {
+        _busy = true;
+        var r = await Api.Send<MaintenanceViewDto>(HttpMethod.Post, "ui/operator/maintenance/action", new MaintenanceActionRequest { Action = action });
+        _busy = false;
+        if (r is null || !r.Success) Snackbar.Add(r?.Message is { Length: > 0 } m ? m : localizer["op_error"], Severity.Warning);
+        else _v = r;
+    }
+
+    private async Task SaveSchedule()
+    {
+        _busy = true;
+        _s.RestartTimes = Split(_times); _s.Days = Split(_days);
+        var r = await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/maintenance/schedule", _s);
+        _busy = false;
+        Snackbar.Add(r?.Message ?? localizer["op_error"], r?.Success == true ? Severity.Success : Severity.Warning);
+        await Load();
+    }
+}

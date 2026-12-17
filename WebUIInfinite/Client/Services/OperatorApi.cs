@@ -99,6 +99,32 @@ public sealed class OperatorApi
         catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or NotSupportedException) { return null; }
     }
 
+    /// <summary>[2026-12-17 2FA] Second sign-in step: the authenticator code or a recovery code.</summary>
+    public async Task<OperatorLoginResponse> LoginCode(string pending, string code)
+    {
+        var r = await Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/login-code", new { pending, code }) ?? new OperatorLoginResponse { Status = "Error" };
+        if (r.Success && r.Session is not null) await UseSession(r.Session);
+        await RefreshStatus();
+        return r;
+    }
+
+    /// <summary>[2026-12-17 management] Downloads a file that needs the operator session.</summary>
+    public async Task<bool> Download(string url, string name)
+    {
+        await LoadSession();
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrEmpty(_session)) req.Headers.Add(SessionHeader, _session);
+        try
+        {
+            using var res = await _http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return false;
+            var bytes = await res.Content.ReadAsByteArrayAsync();
+            await _js.InvokeVoidAsync("exvsUi.downloadBase64", name, Convert.ToBase64String(bytes), res.Content.Headers.ContentType?.MediaType);
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JSException) { return false; }
+    }
+
     /// <summary>For the operator's screen (may be on stream): ho•••st:28090. "Show addresses" shows the full value.</summary>
     public static string Mask(string? url)
     {

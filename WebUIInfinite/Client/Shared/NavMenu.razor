@@ -26,6 +26,10 @@
             {
                 <MudNavLink Href="setup" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-wand-magic-sparkles">@localizer["op_setup_title"]</MudNavLink>
             }
+            @if (Operator.Can("dashboard"))
+            {
+                <MudNavLink Href="operator/dashboard" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-gauge-high">@localizer["dash_nav"]</MudNavLink>
+            }
             @if (Operator.Can("players"))
             {
                 <MudNavLink Href="operator/players" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-users">@localizer["pl_nav"]</MudNavLink>
@@ -42,6 +46,27 @@
             {
                 <MudNavLink Href="moderation" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-ban">@localizer["mod_nav"]</MudNavLink>
             }
+            @if (Operator.Can("federation"))
+            {
+                <MudNavLink Href="operator/federation" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-circle-nodes">@localizer["fed_nav"]</MudNavLink>
+            }
+            @if (Operator.Can("maintenance"))
+            {
+                <MudNavLink Href="operator/maintenance" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-screwdriver-wrench">@localizer["mnt_nav"]</MudNavLink>
+            }
+            @if (Operator.Can("logs"))
+            {
+                <MudNavLink Href="operator/logs" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-file-lines">@localizer["log_nav"]</MudNavLink>
+            }
+            @if (Operator.Can("updates"))
+            {
+                <MudNavLink Href="operator/updates" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-cloud-arrow-down">@localizer["upd_nav"]</MudNavLink>
+            }
+            @if (Operator.Can("backups"))
+            {
+                <MudNavLink Href="operator/backups" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-box-archive">@localizer["bk_nav"]</MudNavLink>
+            }
+            <MudNavLink Href="operator/security" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-lock">@localizer["sec_nav"]</MudNavLink>
             <MudNavLink Href="operator/accounts" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-user-shield">@localizer[st.IsAdmin ? "acc_nav" : "acc_nav_mine"]</MudNavLink>
             @if (st.IsAdmin)
             {

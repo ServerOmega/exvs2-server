@@ -30,6 +30,14 @@ public class OperatorLoginResponse
     public string Status { get; set; } = "";
     public string? Message { get; set; }
     public string? Session { get; set; }
+    /// <summary>[2026-12-17 2FA] Set when the password was right and the account needs its authenticator code.</summary>
+    public string? Pending { get; set; }
+}
+
+public class OperatorLoginCodeRequest
+{
+    public string Pending { get; set; } = "";
+    public string Code { get; set; } = "";
 }
 
 public class OperatorServerEntry
