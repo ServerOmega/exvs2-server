@@ -19,4 +19,6 @@ public class PartnerStoreConfigurations
     public int PairMinutes { get; set; } = 120;
     /// <summary>A player who picked "Find a Partner" can be matched with someone who asked for them by name.</summary>
     public bool FindMatchesInvites { get; set; }
+    /// <summary>Maximum concurrent partner-store pairs (1-512), kept separate from matchmaking Relay.MaxSessions.</summary>
+    public int MaxPairs { get; set; } = 128;
 }

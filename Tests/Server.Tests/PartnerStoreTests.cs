@@ -1,3 +1,7 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using ServerInfinite.Controllers;
+using ServerInfinite.Matchmaking;
 using System.Net;
 using System.Security.Cryptography;
 using ServerInfinite.HubPass;
@@ -188,4 +192,74 @@ public sealed class PartnerStoreTests : IDisposable
         var sig = card.SignData(HubPassCrypto.RequestText(HubPassCrypto.PassId(spki), at.ToUnixTimeSeconds(), nonce), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         return new(HubPassCrypto.B64(spki), at.ToUnixTimeSeconds(), nonce, HubPassCrypto.B64(sig));
     }
+
+    [Fact]
+    public void MaxPairs_CapsConcurrentPairsSeparatelyFromRelay()
+    {
+        var hub = Hub();
+        var s = Svc(hub, c => c.MaxPairs = 2);
+
+        // Pair 1
+        Assert.Equal("waiting", s.Request(10, 20, Cab(10, 1), 1, PassA).State);
+        Assert.Equal("paired", s.Request(20, 10, Cab(20, 2), 2, PassB).State);
+        // Pair 2
+        Assert.Equal("waiting", s.Request(30, 40, Cab(30, 1), 1, "DDDDDDDDDDDDDDDDDDDDDD").State);
+        Assert.Equal("paired", s.Request(40, 30, Cab(40, 2), 2, "EEEEEEEEEEEEEEEEEEEEEE").State);
+        Assert.Equal(2, s.PairCount);
+
+        // Pair 3 hits MaxPairs cap (503) instead of consuming more relay sessions
+        Assert.Equal("waiting", s.Request(50, 60, Cab(50, 1), 1, "FFFFFFFFFFFFFFFFFFFFFF").State);
+        var capped = s.Request(60, 50, Cab(60, 2), 2, "GGGGGGGGGGGGGGGGGGGGGG");
+        Assert.Equal(503, capped.Status);
+        Assert.Equal(2, s.PairCount);
+
+        // Canceling one pair frees capacity
+        Assert.True(s.Cancel(10));
+        Assert.Equal("paired", s.Request(60, 50, Cab(60, 2), 2, "GGGGGGGGGGGGGGGGGGGGGG").State);
+        Assert.Equal(2, s.PairCount);
+    }
+
+    [Fact]
+    public void Controller_RequiresVerifiedPilotProof_AndBindsCardToProof()
+    {
+        var hub = Hub();
+        var svc = Svc(hub);
+        var pass = new HubPassService(new HubPassConfigurations { Enabled = true }, _dir, null, () => _clock);
+        using var cardA = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var cardB = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var passIdA = HubPassCrypto.PassId(cardA.ExportSubjectPublicKeyInfo());
+        var passIdB = HubPassCrypto.PassId(cardB.ExportSubjectPublicKeyInfo());
+
+        PartnerStoreController Make(Dictionary<uint, string>? proofs)
+        {
+            var http = new DefaultHttpContext();
+            if (proofs is not null) http.Items[PilotProof.VerifiedItem] = proofs;
+            return new PartnerStoreController(svc, pass)
+            {
+                ControllerContext = new ControllerContext { HttpContext = http },
+            };
+        }
+
+        // POST without X-Pilot-Proof -> 403
+        var noProof = Assert.IsType<ObjectResult>(Make(null).Ask("10", new PartnerStoreController.Body(20, Cab(21, 1), 1, Req(cardA, _clock))));
+        Assert.Equal(403, noProof.StatusCode);
+
+        // POST with X-Pilot-Proof for cardA, but body.Card signed by cardB -> 403
+        var mismatch = Assert.IsType<ObjectResult>(Make(new Dictionary<uint, string> { [10u] = passIdA })
+            .Ask("10", new PartnerStoreController.Body(20, Cab(21, 1), 1, Req(cardB, _clock))));
+        Assert.Equal(403, mismatch.StatusCode);
+
+        // POST with matching X-Pilot-Proof and body.Card -> 200
+        var ok = Assert.IsType<OkObjectResult>(Make(new Dictionary<uint, string> { [10u] = passIdA })
+            .Ask("10", new PartnerStoreController.Body(20, Cab(21, 1), 1, Req(cardA, _clock))));
+        Assert.Equal(200, ok.StatusCode);
+
+        // DELETE without X-Pilot-Proof (or with wrong pilot's proof) -> 403
+        Assert.Equal(403, Assert.IsType<ObjectResult>(Make(null).Stop("10")).StatusCode);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(Make(new Dictionary<uint, string> { [20u] = passIdB }).Stop("10")).StatusCode);
+
+        // DELETE with verified proof for pilot 10 -> 200
+        Assert.Equal(200, Assert.IsType<OkObjectResult>(Make(new Dictionary<uint, string> { [10u] = passIdA }).Stop("10")).StatusCode);
+    }
+
 }

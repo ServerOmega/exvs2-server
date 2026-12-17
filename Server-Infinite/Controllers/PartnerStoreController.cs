@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using ServerInfinite.HubPass;
+using ServerInfinite.Matchmaking;
 using ServerInfinite.PartnerStore;
 
 namespace ServerInfinite.Controllers;
@@ -26,6 +27,9 @@ public class PartnerStoreController : ControllerBase
     private static bool Pilot(string s, out uint id) =>
         uint.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out id) && id != 0;
 
+    private string? VerifiedProof(uint pilotId) =>
+        HttpContext?.Items[PilotProof.VerifiedItem] is Dictionary<uint, string> proofs && proofs.TryGetValue(pilotId, out var card) ? card : null;
+
     [HttpPost("{pilotId}")]
     [RequestSizeLimit(4096)]
     public IActionResult Ask(string pilotId, [FromBody] Body? body)
@@ -33,8 +37,12 @@ public class PartnerStoreController : ControllerBase
         Response.Headers.CacheControl = "no-store";
         if (!Pilot(pilotId, out var id) || body is null) return BadRequest(new { ok = false, error = "bad request" });
         if (!_svc.Enabled || !_pass.Enabled) return NotFound(new { ok = false, error = "Playing together across homes is off on this server." });
+        if (VerifiedProof(id) is not { } proofPassId)
+            return StatusCode(403, new { ok = false, error = "A verified card proof is required." });
         var passId = _pass.CheckCard(body.Card, out var why);
         if (passId is null) return StatusCode(why == "clock" ? 400 : 403, new { ok = false, error = why == "clock" ? "Your PC's clock is more than 2 minutes off; fix the time and try again." : "The card's signature didn't check out." });
+        if (!string.Equals(passId, proofPassId, StringComparison.Ordinal))
+            return StatusCode(403, new { ok = false, error = "The card in this request doesn't match the pilot's signed card proof." });
         var a = _svc.Request(id, body.Partner, body.CabId, body.Seat, passId);
         if (a.Status != 200) return StatusCode(a.Status, new { ok = false, error = a.Error });
         if (a.State == "waiting") return Ok(new { ok = true, state = a.State, retryMs = a.RetryMs });
@@ -50,7 +58,10 @@ public class PartnerStoreController : ControllerBase
     [HttpDelete("{pilotId}")]
     public IActionResult Stop(string pilotId)
     {
+        Response.Headers.CacheControl = "no-store";
         if (!Pilot(pilotId, out var id)) return BadRequest();
+        if (VerifiedProof(id) is null)
+            return StatusCode(403, new { ok = false, error = "A verified card proof is required." });
         return Ok(new { ok = true, stopped = _svc.Cancel(id) });
     }
 }

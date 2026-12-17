@@ -85,6 +85,9 @@ public sealed class PartnerStoreService
                 if (partner == 0 || partner == other) return Paired(hub, have, pilotId, now);
                 Drop(have);
             }
+            var maxPairs = Math.Clamp(_cfg.MaxPairs, 1, 512);
+            if (!_asks.ContainsKey(pilotId) && _asks.Count >= maxPairs * 4)
+                return new(503, "error", "Too many partner-store requests are waiting right now; try again in a moment.");
             _asks[pilotId] = new Ask(pilotId, partner, cabId, seat, passId, now);
             Ask? match = null;
             if (partner != 0)
@@ -96,6 +99,8 @@ public sealed class PartnerStoreService
                 match = _asks.Values.Where(a => a.PilotId != pilotId && (a.Partner == 0 || a.Partner == pilotId)).OrderBy(a => a.At).FirstOrDefault();
             }
             if (match is null) return new(200, "waiting", RetryMs: 1000);
+            if (_pairs.Values.Distinct().Count() >= maxPairs)
+                return new(503, "error", "Too many partner-store pairs are active right now; try again later.");
             var made = Make(hub, match, _asks[pilotId], now);
             if (made is null) return new(503, "error", "This server can't connect players across homes right now.");
             return Paired(hub, made, pilotId, now);
