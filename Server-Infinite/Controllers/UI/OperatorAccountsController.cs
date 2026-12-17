@@ -21,12 +21,15 @@ public class OperatorAccountsController : ControllerBase
     private readonly OperatorAccess _access;
     private readonly OperatorSettingsService? _svc;
     private readonly ILogger<OperatorAccountsController>? _log;
+    private readonly OperatorAuditLog? _audit;
 
-    public OperatorAccountsController(OperatorAccess access, OperatorSettingsService? svc = null, ILogger<OperatorAccountsController>? log = null)
+    public OperatorAccountsController(OperatorAccess access, OperatorSettingsService? svc = null, ILogger<OperatorAccountsController>? log = null,
+        OperatorAuditLog? audit = null)
     {
         _access = access;
         _svc = svc;
         _log = log;
+        _audit = audit;
     }
 
     private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
@@ -44,6 +47,7 @@ public class OperatorAccountsController : ControllerBase
         if (res != OperatorAccess.FirstAdminResult.Ok)
             return new OperatorLoginResponse { Status = res.ToString(), Message = error };
         _log?.LogInformation("OPERATOR first admin account {User} created ({How})", r.Username.Trim(), legacy && string.IsNullOrWhiteSpace(r.SetupCode) ? "old operator password" : "setup code");
+        _audit?.Add(r.Username.Trim(), "created first admin", r.Username.Trim(), legacy && string.IsNullOrWhiteSpace(r.SetupCode) ? "with the old operator password (now retired)" : "with the setup code");
         if (legacy) _svc?.RetireLegacyPassword();
         return new OperatorLoginResponse { Success = true, Status = "Ok", Session = session };
     }
@@ -65,6 +69,7 @@ public class OperatorAccountsController : ControllerBase
         var res = _access.Accounts.Create(r.Username, r.Password, (r.Role ?? "").Trim().ToLowerInvariant(), r.Permissions);
         if (!res.Ok) return Refused(res.Error!, 400);
         _log?.LogInformation("OPERATOR {By} created {Role} account {User}", me.Username, res.Account!.Role, res.Account.Username);
+        _audit?.Add(me.Username, "created account", res.Account.Username, $"role {res.Account.Role}; permissions: {string.Join(", ", res.Account.Permissions)}");
         return View(me, "Account created.");
     }
 
@@ -75,8 +80,11 @@ public class OperatorAccountsController : ControllerBase
         if (me?.IsAdmin != true) return Refused(_access.DeniedMessage(me));
         if (id == me.AccountId && (r.Role is not null || r.Disabled is not null))
             return Refused("You can't change your own role or turn off your own account. Another admin can.", 400);
+        var before = _access.Accounts.ById(id)?.Clone();
         var res = _access.Accounts.Update(id, r.Role?.Trim().ToLowerInvariant(), r.Permissions, r.Disabled);
         if (!res.Ok) return Refused(res.Error!, 400);
+        _audit?.Add(me.Username, "changed account", res.Account!.Username,
+            $"role {before?.Role}->{res.Account.Role}; permissions [{string.Join(", ", before?.Permissions ?? new())}]->[{string.Join(", ", res.Account.Permissions)}]; {(before?.Disabled == true ? "off" : "on")}->{(res.Account.Disabled ? "off" : "on")}");
         _log?.LogInformation("OPERATOR {By} changed account {User}: role {Role}, {Count} permissions, {State}", me.Username,
             res.Account!.Username, res.Account.Role, res.Account.Permissions.Count, res.Account.Disabled ? "turned off" : "on");
         return View(me, "Saved.");
@@ -91,6 +99,7 @@ public class OperatorAccountsController : ControllerBase
         var res = _access.Accounts.SetPassword(id, r.Password);
         if (!res.Ok) return Refused(res.Error!, 400);
         _log?.LogInformation("OPERATOR {By} reset the password of {User}", me.Username, res.Account!.Username);
+        _audit?.Add(me.Username, "reset password", res.Account.Username);
         return View(me, "Password changed. That person's open sign-ins ended.");
     }
 
@@ -103,6 +112,7 @@ public class OperatorAccountsController : ControllerBase
         var res = _access.Accounts.Delete(id);
         if (!res.Ok) return Refused(res.Error!, 400);
         _log?.LogInformation("OPERATOR {By} deleted account {User}", me.Username, res.Account!.Username);
+        _audit?.Add(me.Username, "deleted account", res.Account.Username);
         return View(me, "Account deleted.");
     }
 
@@ -119,6 +129,7 @@ public class OperatorAccountsController : ControllerBase
         _access.Logout(Session);
         var session = _access.NewSession(res.Account!);
         _log?.LogInformation("OPERATOR {User} changed their password", acct.Username);
+        _audit?.Add(acct.Username, "changed own password");
         return new OperatorAccountsResponse { Success = true, Status = "Ok", Message = "Password changed.", Session = session };
     }
 

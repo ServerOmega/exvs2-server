@@ -63,7 +63,7 @@ try
     SQLitePCL.Batteries_V2.Init();
     
     // exvs2-lobbies 2026-11-18: --no-browser (don't open /setup in the browser) isn't a configuration key.
-    var (cliArgs, noBrowserFlag) = ServerInfinite.Operator.SetupBrowser.StripFlag(args);
+    var (cliArgs, noBrowserFlag) = ServerInfinite.Operator.SetupBrowser.StripFlag(ServerInfinite.Operator.ServerRestart.WaitForOld(args));
     var builder = WebApplication.CreateBuilder(cliArgs);
 
     // [2026-11-23 result-fixes] presence posts can stall on a slow cab / Wi-Fi link; the default min body rate
@@ -297,6 +297,16 @@ try
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorAccess(sp.GetRequiredService<IOptions<CardServerConfig>>(), null,
         new ServerInfinite.Operator.OperatorAccountStore(Path.Combine(operatorDataDir, "operator-accounts.json")),
         new ServerInfinite.Operator.OperatorSetupCode(Path.Combine(operatorDataDir, "operator-setup-code.txt"))));
+    builder.Services.AddSingleton(new ServerInfinite.Operator.OperatorAuditLog(Path.Combine(operatorDataDir, "operator-audit.log")));
+    // [2026-12-17 all options] every server.json option in the web UI, and the restart button
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.ConfigOptionsService(sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>(), sp.GetRequiredService<ServerInfinite.Operator.OperatorAuditLog>()));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.ServerRestart(sp.GetRequiredService<IHostApplicationLifetime>()));
+    // [2026-12-17 operator player list] cached join of the public list and presence (docs/SERVER-ACCOUNTS.md)
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorPlayerList(
+        sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerListStatus>(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds,
+        () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency));
     builder.Services.AddSingleton<ServerInfinite.Operator.IImageLabeler, ServerInfinite.Operator.NotBuiltImageLabeler>(); // STUB until the labeler exists
     builder.Services.AddSingleton<ServerInfinite.Operator.OutboundTagSecret>();
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorSettingsService(

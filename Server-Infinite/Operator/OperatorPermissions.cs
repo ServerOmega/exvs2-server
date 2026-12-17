@@ -34,8 +34,27 @@ public static class OperatorPermissions
     /// <summary>Federation match log counts and chain check (ui/operator/matchlog).</summary>
     public const string MatchLog = "matchlog";
 
+    /// <summary>[2026-12-17 operator player list] See who's on: the online counter, the player list and player profiles
+    /// (ui/operator/players).</summary>
+    public const string Players = "players";
+
+    /// <summary>Manage players from the list: stop a player's matchmaking search (ui/operator/players/{id}/cancel-search).
+    /// Bans and timeouts from the list use <see cref="Moderation"/>.</summary>
+    public const string PlayersManage = "players_manage";
+
+    /// <summary>[2026-12-17 all options] See every server option on the All options page (secrets show only "set").</summary>
+    public const string ConfigView = "config_view";
+    /// <summary>Change matchmaking options (online matching, rooms, filters, federation, player list, friends, tags...).</summary>
+    public const string ConfigMatchmaking = "config_matchmaking";
+    /// <summary>Change LM options (LM hub, LM browser and server browser, game folders).</summary>
+    public const string ConfigLm = "config_lm";
+    /// <summary>Change card server options (game settings, logs and the other general options).</summary>
+    public const string ConfigCard = "config_card";
+    /// <summary>Restart the server (so saved options that need a restart take effect).</summary>
+    public const string Restart = "restart";
+
     /// <summary>Every permission an admin can give an operator, in the order the Accounts page lists them.</summary>
-    public static readonly IReadOnlyList<string> All = new[] { Settings, GameFolders, Moderation, PlayerIps, LmHub, MasterList, TagKeys, MatchLog };
+    public static readonly IReadOnlyList<string> All = new[] { Players, PlayersManage, Moderation, PlayerIps, Settings, GameFolders, LmHub, MasterList, TagKeys, MatchLog, ConfigView, ConfigMatchmaking, ConfigLm, ConfigCard, Restart };
 
     public static bool IsKnown(string? p) => p is not null && All.Contains(p);
 

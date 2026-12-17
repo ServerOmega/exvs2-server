@@ -21,8 +21,12 @@ public class ModerationOperatorController : ControllerBase
     private readonly ModerationSync _sync;
     private readonly ServerDbContext? _db;
 
-    public ModerationOperatorController(OperatorAccess access, BanLog log, ModerationGate gate, ModerationSync sync, ServerDbContext? db = null)
+    private readonly OperatorAuditLog? _audit;
+
+    public ModerationOperatorController(OperatorAccess access, BanLog log, ModerationGate gate, ModerationSync sync, ServerDbContext? db = null,
+        OperatorAuditLog? audit = null)
     {
+        _audit = audit;
         _access = access;
         _log = log;
         _gate = gate;
@@ -84,6 +88,8 @@ public class ModerationOperatorController : ControllerBase
             until = DateTimeOffset.UtcNow.AddMinutes(Math.Clamp(r.Minutes, 0, 525600));
         var (ok, error, _) = _log.Add(r.Scope, r.Kind, r.Subject, r.Reason, until, _gate.Aliases(r.Kind, r.Subject, _db));
         if (!ok) return StatusCode(400, new OperatorSaveResponse { Status = "Bad", Messages = { error } });
+        _audit?.Add(_access.Resolve(HttpContext)?.Username ?? "?", "added " + r.Kind, r.Kind == BanLog.KindIpBan ? "(IP address)" : r.Subject,
+            $"{(until is null ? "permanent" : "until " + until.Value.ToString("yyyy-MM-dd HH:mm") + " UTC")}; {r.Scope}; reason: {r.Reason}");
         if (r.Scope == BanLog.ScopeMaster) _sync.Touch();
         return new OperatorSaveResponse { Status = "Ok", Messages = { "Saved." } };
     }
@@ -95,6 +101,7 @@ public class ModerationOperatorController : ControllerBase
         if (!SeesIps && _log.Snapshot().Any(x => x.Id == r.Id && x.Issuer == r.Issuer && x.Kind == BanLog.KindIpBan)) return IpDenied();
         var (ok, error, row) = _log.Remove(r.Issuer, r.Id);
         if (!ok) return StatusCode(400, new OperatorSaveResponse { Status = "Bad", Messages = { error } });
+        _audit?.Add(_access.Resolve(HttpContext)?.Username ?? "?", "removed " + (row?.Kind ?? "ban"), row?.Kind == BanLog.KindIpBan ? "(IP address)" : row?.Subject ?? r.Id);
         if (row is { Scope: BanLog.ScopeMaster }) _sync.Touch();
         return new OperatorSaveResponse { Status = "Ok", Messages = { row?.Kind == BanLog.KindLift ? "Unban sent to the other servers." : "Removed." } };
     }

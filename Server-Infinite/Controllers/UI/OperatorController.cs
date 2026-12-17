@@ -18,10 +18,25 @@ public class OperatorController : BaseController<OperatorController>
     private readonly OperatorAccess _access;
     private readonly OperatorSettingsService _svc;
 
-    public OperatorController(OperatorAccess access, OperatorSettingsService svc)
+    private readonly OperatorAuditLog? _audit;
+
+    public OperatorController(OperatorAccess access, OperatorSettingsService svc, OperatorAuditLog? audit = null)
     {
         _access = access;
         _svc = svc;
+        _audit = audit;
+    }
+
+    /// <summary>[2026-12-17 server accounts] Audit: which settings a save touched (secret values never written).</summary>
+    private void Audit(string action, object request, bool ok)
+    {
+        if (_audit is null || !ok) return;
+        var fields = request.GetType().GetProperties()
+            .Select(p => (p.Name, V: p.GetValue(request)))
+            .Where(x => x.V is not null && x.V is not false && !(x.V is string s && s.Length == 0) && x.Name != "Step" && x.Name != "Skip")
+            .Select(x => ConfigOptions.IsSecretName(x.Name) || x.Name.Contains("Secret") ? x.Name + "=(secret)"
+                : x.V is string or bool or int or uint or double ? $"{x.Name}={x.V}" : x.Name);
+        _audit.Add(_access.Resolve(HttpContext)?.Username ?? "?", action, "", string.Join("; ", fields));
     }
 
     private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
@@ -66,7 +81,9 @@ public class OperatorController : BaseController<OperatorController>
         // [2026-12-17 server accounts] Who counts as an operator is the admin's call.
         if (r.LoopbackIsOperator is not null && !_access.IsAdmin(HttpContext))
             return StatusCode(403, new OperatorSaveResponse { Status = "NotOperator", Messages = { "Only an admin can change access from this PC." } });
-        return _svc.Save(r, IsLoopback);
+        var res = _svc.Save(r, IsLoopback);
+        Audit("saved settings", r, res.Success);
+        return res;
     }
 
     /// <summary>
@@ -82,11 +99,19 @@ public class OperatorController : BaseController<OperatorController>
                 Status = "NotOperator",
                 Messages = { _access.DeniedMessage(HttpContext) },
             });
-        return _svc.GenerateTagSecret(IsLoopback);
+        var gen = _svc.GenerateTagSecret(IsLoopback);
+        _audit?.Add(_access.Resolve(HttpContext)?.Username ?? "?", "generated a new online tag secret");
+        return gen;
     }
 
     [HttpPost("setup")]
-    public ActionResult<OperatorSaveResponse> Setup([FromBody] OperatorSetupStepRequest r) => IsOperator ? _svc.SetupStep(r, IsLoopback) : NotOperator();
+    public ActionResult<OperatorSaveResponse> Setup([FromBody] OperatorSetupStepRequest r)
+    {
+        if (!IsOperator) return NotOperator();
+        var res = _svc.SetupStep(r, IsLoopback);
+        Audit("setup step " + r.Step + (r.Skip ? " (skipped)" : ""), r, res.Success);
+        return res;
+    }
 
     [HttpPost("servers")]
     public ActionResult<OperatorSaveResponse> Servers([FromBody] OperatorServerListRequest r) => IsOperator ? _svc.Servers(r, IsLoopback) : NotOperator();
