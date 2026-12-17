@@ -1,55 +1,74 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>EXVS2 master - operator</title><link rel="stylesheet" href="/style.css"></head>
-<body>
-<header><h1>EXVS2 MASTER</h1><span class="sub">Operator</span>
-  <div class="right"><span class="muted" id="who"></span><a class="muted" href="/">Public list</a><button id="logout" class="small hidden">Sign out</button></div></header>
-<main>
-<section id="login" class="hidden">
-  <h2>Sign in</h2>
-  <p class="muted" id="loginhelp">Enter the operator password (set it on the master with <code>set-password</code>).</p>
-  <div class="row"><input id="pw" type="password" placeholder="Operator password"><button id="signin">Sign in</button><span id="loginerr" class="chip bad hidden"></span></div>
+<title>EXVS2 master · Operator</title>
+<script>
+window.exvs2OperatorTheme=(function(){var key="exvs2.operator.theme";function saved(){try{var v=localStorage.getItem(key);if(v==="light"||v==="dark")return v}catch(e){}return null}function systemDark(){return !!(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)}function isDark(){var v=saved();return v?v==="dark":systemDark()}function apply(mode){if(mode==="light"||mode==="dark")document.documentElement.setAttribute("data-op-theme",mode);else document.documentElement.removeAttribute("data-op-theme")}function set(mode){try{localStorage.setItem(key,mode)}catch(e){}apply(mode)}function toggle(){var next=isDark()?"light":"dark";set(next);return next==="dark"}if(window.matchMedia){var mq=window.matchMedia("(prefers-color-scheme: dark)");var onChange=function(){if(!saved())apply(null)};if(mq.addEventListener)mq.addEventListener("change",onChange)}var picked=saved();if(picked)apply(picked);return{isDark:isDark,toggle:toggle,set:set}})();
+</script>
+<link rel="stylesheet" href="/operator.css"></head>
+<body class="opshell">
+<header class="top">
+  <a class="brand" href="/operator.html"><span class="logo">EX</span><span class="bt"><b>EXVS2 Master</b><small>Operator</small></span></a>
+  <div class="hud"><span class="who" id="who"></span><button type="button" id="theme" class="ghost" aria-label="Switch theme">Theme</button><a class="btn ghost" href="/">Public list</a><button type="button" id="logout" class="ghost hidden">Sign out</button></div>
+</header>
+<div class="shell">
+<aside class="side"><div class="side-in">
+  <div class="side-h">Operator</div>
+  <nav class="sidenav" aria-label="Operator sections">
+    <a href="#overview" data-sec="overview"><span><b>Overview</b><small>Listed servers and player counts</small></span></a>
+    <a href="#servers" data-sec="servers"><span><b>Servers</b><small>Matchmakers that publish here</small></span></a>
+    <a href="#keys" data-sec="keys"><span><b>Server keys</b><small>Who may send a heartbeat</small></span></a>
+    <a href="#bans" data-sec="bans"><span><b>Moderation</b><small>Master-server bans</small></span></a>
+  </nav>
+</div></aside>
+<div class="page"><main>
+<section id="login" class="card hidden">
+  <h1>Sign in</h1>
+  <p class="hint" id="loginhelp">Enter the operator password (set it on the master with <code>set-password</code>).</p>
+  <div class="row"><input id="pw" type="password" placeholder="Operator password" autocomplete="current-password"><button type="button" id="signin">Sign in</button><span id="loginerr" class="pill bad hidden"></span></div>
 </section>
 <div id="app" class="hidden">
-<section>
-  <h2>Overview</h2>
+<section class="card" data-panel="overview">
+  <h1>Overview</h1>
+  <p class="hint">How many matchmakers are listed, and how many players they report. Player names are on each matchmaker's own Ban page.</p>
   <div id="stats"></div>
   <p class="muted" id="settings"></p>
 </section>
-<section>
-  <h2>Registered servers</h2>
-  <table><thead><tr><th>Name / key</th><th>Region</th><th>Endpoint</th><th class="num">Online</th><th class="num">Search</th><th class="num">Match</th><th>LMs</th><th>Version</th><th>Status</th><th>Last heartbeat</th><th></th></tr></thead>
-  <tbody id="servers"></tbody></table>
+<section class="card" data-panel="servers">
+  <h1>Servers</h1>
+  <p class="hint">Matchmakers that have sent a heartbeat. Disabling a key hides that server at once.</p>
+  <div class="scroll"><table class="tbl"><thead><tr><th>Name / key</th><th>Region</th><th>Endpoint</th><th class="num">Online</th><th class="num">Search</th><th class="num">Match</th><th>LMs</th><th>Version</th><th>Status</th><th>Last heartbeat</th><th></th></tr></thead>
+  <tbody id="servers"></tbody></table></div>
   <p class="muted hidden" id="noservers">No server has sent a heartbeat yet.</p>
 </section>
-<section>
-  <h2>Server keys</h2>
-  <p class="muted">Each matchmaking server that may publish to this master needs its own key. The credential is shown once: paste it into that server's MasterServer key file. Disabling a key hides its server and refuses its heartbeats at once.</p>
-  <div class="row"><input id="label" placeholder="Label, e.g. LA matchmaker" maxlength="40"><button id="addkey">Issue key</button></div>
+<section class="card" data-panel="keys">
+  <h1>Server keys</h1>
+  <p class="hint">Each matchmaker that may publish here needs its own key. The credential is shown once. Paste it into that server's master key file.</p>
+  <div class="row"><input id="label" placeholder="Label, for example LA matchmaker" maxlength="40"><button type="button" id="addkey">Issue key</button></div>
   <div id="issued" class="credential hidden"></div>
-  <table style="margin-top:12px"><thead><tr><th>Key id</th><th>Label</th><th>State</th><th>Created</th><th>Last heartbeat</th><th></th></tr></thead><tbody id="keys"></tbody></table>
+  <div class="scroll"><table class="tbl" style="margin-top:12px"><thead><tr><th>Key id</th><th>Label</th><th>State</th><th>Created</th><th>Last heartbeat</th><th></th></tr></thead><tbody id="keys"></tbody></table></div>
 </section>
-<section>
-  <h2>Ban list</h2>
-  <p class="muted">Time a card out, ban a card, or ban an address. A ban here is a master-server ban: other masters you gossip with, and the matchmakers that publish here, pick it up. An unban or a removed timeout travels the same way. The reason is shown to the player.</p>
+<section class="card" data-panel="bans">
+  <h1>Moderation</h1>
+  <p class="hint">Time a card out, ban a card, or ban an address. A ban here is a master-server ban. Other masters you gossip with, and the matchmakers that publish here, pick it up. To ban someone who is online, open that matchmaker's Ban page. It lists every player there, with a Ban button.</p>
   <div class="row">
     <select id="bankind">
       <option value="card-ban">Ban card</option>
       <option value="card-timeout">Time out card</option>
       <option value="ip-ban">Ban IP</option>
     </select>
-    <input id="bansubject" placeholder="Access code, pilot id, or IP" maxlength="64">
+    <input id="bansubject" placeholder="Access code, pilot ID, or IP" maxlength="64">
     <input id="banreason" placeholder="Reason" maxlength="200">
     <input id="banminutes" type="number" min="1" max="525600" value="60" style="width:7em" title="Minutes, for a timeout">
-    <button id="addban">Add</button>
-    <span id="banerr" class="chip bad hidden"></span>
+    <button type="button" id="addban">Add</button>
+    <span id="banerr" class="pill bad hidden"></span>
   </div>
-  <table style="margin-top:12px"><thead><tr><th>Kind</th><th>Where</th><th>Card or address</th><th>Reason</th><th>Until (UTC)</th><th></th></tr></thead>
-  <tbody id="bans"></tbody></table>
+  <div class="scroll"><table class="tbl" style="margin-top:12px"><thead><tr><th>Kind</th><th>Where</th><th>Card or address</th><th>Reason</th><th>Until (UTC)</th><th></th></tr></thead>
+  <tbody id="bans"></tbody></table></div>
   <p class="muted hidden" id="nobans">No bans or timeouts.</p>
 </section>
 </div>
-</main>
+</main></div>
+</div>
 <script src="/dom.js"></script>
 <script src="/operator.js"></script>
 </body></html>

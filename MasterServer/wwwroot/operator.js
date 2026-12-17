@@ -3,6 +3,7 @@
   const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Master-Operator": "1" }, body: JSON.stringify(body || {}) });
   async function me() {
     const m = await (await fetch("/api/operator/me")).json();
+    document.body.classList.toggle("signed-in", !!m.operator);
     $("login").classList.toggle("hidden", m.operator); $("app").classList.toggle("hidden", !m.operator);
     $("logout").classList.toggle("hidden", !m.operator || m.loopback);
     $("who").textContent = m.operator ? (m.loopback ? "Signed in (this machine)" : "Signed in") : "";
@@ -66,6 +67,13 @@
     const r = await post("/api/operator/login", { password: $("pw").value }); $("pw").value = "";
     if (r.ok) { $("loginerr").classList.add("hidden"); me(); } else { const d = await r.json().catch(() => ({})); $("loginerr").textContent = d.error || "Sign-in failed"; $("loginerr").classList.remove("hidden"); }
   });
+  function paintTheme() {
+    const dark = window.exvs2OperatorTheme.isDark();
+    $("theme").textContent = dark ? "Dark" : "Light";
+    $("theme").setAttribute("aria-label", dark ? "Switch to light" : "Switch to dark");
+  }
+  $("theme").addEventListener("click", () => { window.exvs2OperatorTheme.toggle(); paintTheme(); });
+  paintTheme();
   $("logout").addEventListener("click", async () => { await post("/api/operator/logout"); me(); });
   $("addkey").addEventListener("click", async () => {
     const r = await post("/api/operator/keys", { label: $("label").value }); if (!r.ok) return;
@@ -84,5 +92,19 @@
     if (!r.ok) $("banerr").textContent = d.error || "Could not add that.";
     else { $("bansubject").value = ""; $("banreason").value = ""; load(); }
   });
+  function show(id) {
+    const known = ["overview", "servers", "keys", "bans"];
+    if (!known.includes(id)) id = "overview";
+    document.querySelectorAll("[data-panel]").forEach(s => { s.hidden = s.dataset.panel !== id; });
+    document.querySelectorAll(".sidenav a").forEach(a => a.classList.toggle("on", a.dataset.sec === id));
+  }
+  document.querySelectorAll(".sidenav a").forEach(a => a.addEventListener("click", e => {
+    e.preventDefault();
+    const id = a.dataset.sec;
+    history.replaceState(null, "", "#" + id);
+    show(id);
+  }));
+  window.addEventListener("hashchange", () => show((location.hash || "#overview").slice(1)));
+  show((location.hash || "#overview").slice(1));
   me(); setInterval(() => { if (!$("app").classList.contains("hidden")) load(); }, 10000);
 })();

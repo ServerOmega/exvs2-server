@@ -374,6 +374,30 @@ public sealed class RelayHub
 
     public int SessionCount { get { lock (_gate) return _rooms.Count; } }
 
+    /// <summary>
+    /// IPv6 candidates the relay already holds, copied for a signed-in operator. Not called from
+    /// <see cref="Handle"/>. Addresses are not written to the log.
+    /// </summary>
+    public List<(uint NodeId, string Address, int Port)> CopyV6()
+    {
+        lock (_gate)
+        {
+            var list = new List<(uint, string, int)>();
+            foreach (var room in _rooms.Values)
+            {
+                var n = Math.Min(room.Members.Length, room.Legs.Length);
+                for (var i = 0; i < n; i++)
+                {
+                    var raw = room.Legs[i].V6;
+                    var port = room.Legs[i].V6Port;
+                    if (raw is not { Length: 16 } || port == 0 || !IsGlobalV6(raw) || room.Members[i].NodeId == 0) continue;
+                    list.Add((room.Members[i].NodeId, new IPAddress(raw).ToString(), port));
+                }
+            }
+            return list;
+        }
+    }
+
     /// <summary>Drops expired sessions (one log line each, counts only).</summary>
     public void Sweep(double now)
     {

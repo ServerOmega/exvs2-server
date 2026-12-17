@@ -1,4 +1,5 @@
 @page "/settings"
+@layout OperatorLayout
 @* exvs2-lobbies 2026-11-18: operator Settings (the launcher's server settings in the web UI, docs/WEBUI-LAUNCHER-PARITY.md).
    Every save backs up server.json first, validates, applies live where the server reads the value per request, and
    says "restart needed" otherwise. Players can't open it; there is nothing here that edits a player's card. *@
@@ -118,28 +119,10 @@
             </MudItem>
 
             <MudItem xs="12">
-                <MudPaper Outlined="true" Class="pa-4">
-                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["ms_title"]</MudText>
-                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["ms_help"]</MudText>
-                    <MasterServerPanel ShowAddresses="_showAddresses" />
-                </MudPaper>
-            </MudItem>
-
-            @* [2026-11-23 federation trust T0] *@
-            <MudItem xs="12">
-                <MudPaper Outlined="true" Class="pa-4">
-                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["mlog_title"]</MudText>
-                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["mlog_help"]</MudText>
-                    <MatchLogPanel />
-                </MudPaper>
-            </MudItem>
-
-            <MudItem xs="12">
-                <MudPaper Outlined="true" Class="pa-4">
-                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["lmh_title"]</MudText>
-                    <MudText Typo="Typo.body2" Class="mb-3">@localizer["lmh_help"]</MudText>
-                    <LmHubPanel ShowAddresses="_showAddresses" />
-                </MudPaper>
+                <MudAlert Severity="Severity.Info" Dense="true">
+                    Linked servers, the master list, and the match log are on <MudLink Href="operator/federation">Federation</MudLink>.
+                    Lobby machines are on <MudLink Href="operator/rooms">Rooms</MudLink>.
+                </MudAlert>
             </MudItem>
 
             <MudItem xs="12">

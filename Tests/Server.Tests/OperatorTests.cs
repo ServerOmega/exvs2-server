@@ -724,6 +724,7 @@ public sealed class OperatorControllerTests : IDisposable
 
     private static int Code<T>(ActionResult<T> r) => r.Result is ObjectResult o ? o.StatusCode ?? 200 : 200;
     private static T? Body<T>(ActionResult<T> r) where T : class => r.Value ?? (r.Result as ObjectResult)?.Value as T;
+    private static OperatorStatusResponse? Body(ActionResult<OperatorStatusResponse> r) => Body<OperatorStatusResponse>(r);
 
     [Fact]
     public async Task Lan_WithoutSession_IsRefusedEverywhere_PublicStatusHasNoValues()
@@ -737,16 +738,23 @@ public sealed class OperatorControllerTests : IDisposable
         Assert.Equal(403, Code(await c.Label(default)));
         Assert.Equal(403, Code(c.GenerateTagSecret()));
         Assert.Null(Body<OperatorGenerateTagSecretResponse>(c.GenerateTagSecret())?.TagSecret);
-        var st = c.Status().Value!;
+        var status = c.Status();
+        Assert.Equal(403, Code(status));
+        var st = Body(status)!;
         Assert.False(st.IsOperator);
         Assert.True(st.PasswordSet);
-        Assert.False(_svc.SetupCompleted);
+        Assert.Equal("", st.ServerName);
+        Assert.Equal("", st.ServerVersion);
+        Assert.False(st.SetupCompleted);
     }
 
     [Fact]
     public void Loopback_AndPasswordSession_AreAllowed()
     {
-        Assert.Equal(200, Code(Ctl("127.0.0.1").Settings()));
+        Assert.Equal(403, Code(Ctl("127.0.0.1").Settings()));
+        var unsigned = Body(Ctl("127.0.0.1").Status())!;
+        Assert.False(unsigned.IsOperator);
+        Assert.Equal("", unsigned.ServerName);
         var login = Ctl("192.168.1.50").Login(new OperatorLoginRequest { Password = "operator-pass" }).Value!;
         Assert.True(login.Success);
         var c = Ctl("192.168.1.50", login.Session);
@@ -768,7 +776,8 @@ public sealed class OperatorControllerTests : IDisposable
         Assert.Equal("NotOperator", deniedBody.Status);
         Assert.Null(deniedBody.TagSecret);
 
-        var ok = Ctl("127.0.0.1").GenerateTagSecret();
+        var session = Ctl("127.0.0.1").Login(new OperatorLoginRequest { Password = "operator-pass" }).Value!.Session;
+        var ok = Ctl("127.0.0.1", session).GenerateTagSecret();
         Assert.Equal(200, Code(ok));
         var body = ok.Value ?? Body<OperatorGenerateTagSecretResponse>(ok);
         Assert.NotNull(body);

@@ -62,8 +62,10 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
         var cardProfile = _context.CardProfiles
             .FirstOrDefault(x => x.SessionId == sessionId);
 
-        if (cardProfile == null)
+        if (cardProfile == null || cardProfile.OperatorLocked)
         {
+            if (cardProfile is { OperatorLocked: true })
+                _logger.LogInformation("Operator card: locked card refused, pilot {PilotId}", cardProfile.Id);
             response.Error = Error.ErrServer;
             return Task.FromResult(response);
         }

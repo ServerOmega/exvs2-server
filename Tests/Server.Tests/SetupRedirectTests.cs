@@ -94,16 +94,18 @@ public class SetupRedirectMiddlewareTests
     private const string Html = "text/html,application/xhtml+xml";
 
     [Fact]
-    public void ThisPc_PageLoad_GoesToSetup()
+    public void ThisPc_WithoutASession_IsNotSentToSetup()
     {
         var r = Run(new CardServerConfig(), "GET", "/ServerBrowser", Html, IPAddress.Loopback);
-        Assert.Equal(302, r.status);
-        Assert.Equal("/setup", r.location);
-        Assert.False(r.nextCalled);
-        var v6 = Run(new CardServerConfig(), "GET", "/", Html, IPAddress.IPv6Loopback);
-        Assert.Equal(302, v6.status);
-        var mapped = Run(new CardServerConfig(), "GET", "/", Html, IPAddress.Loopback.MapToIPv6());
-        Assert.Equal(302, mapped.status);
+        Assert.True(r.nextCalled);
+        Assert.Null(r.location);
+        var cfg = new CardServerConfig();
+        cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("correct horse battery");
+        var access = new OperatorAccess(Options.Create(cfg));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Loopback, "correct horse battery", out var session));
+        var signed = Run(cfg, "GET", "/", Html, IPAddress.Loopback, session, access);
+        Assert.Equal(302, signed.status);
+        Assert.Equal("/setup", signed.location);
     }
 
     [Fact]
@@ -146,9 +148,9 @@ public class SetupRedirectMiddlewareTests
     [Fact]
     public void UpgradedInstall_WithoutWebSetupBlock_IsIncomplete()
     {
-        // An old server.json has no WebSetup: defaults mean "not finished", so this PC is sent to /setup once.
+        // An old server.json has no WebSetup: setup is not finished, but the page stays put until the operator signs in.
         Assert.False(new CardServerConfig().WebSetup.Completed);
-        Assert.Equal(302, Run(new CardServerConfig(), "GET", "/", Html, IPAddress.Loopback).status);
+        Assert.True(Run(new CardServerConfig(), "GET", "/", Html, IPAddress.Loopback).nextCalled);
     }
 
     [Theory]

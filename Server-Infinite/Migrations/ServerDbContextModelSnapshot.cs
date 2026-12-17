@@ -765,6 +765,9 @@ namespace ServerInfinite.Migrations
                     b.Property<ulong>("LastPlayedAt")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("OperatorLocked")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SessionId")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -785,7 +788,11 @@ namespace ServerInfinite.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AccessCode");
+
                     b.HasIndex("Id");
+
+                    b.HasIndex("UserName");
 
                     b.ToTable("exvs2ob_card_profile");
                 });

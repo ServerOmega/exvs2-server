@@ -36,7 +36,10 @@ public sealed class OperatorApi
             using var req = new HttpRequestMessage(HttpMethod.Get, "ui/operator/status");
             if (!string.IsNullOrEmpty(_session)) req.Headers.Add(SessionHeader, _session);
             using var res = await _http.SendAsync(req);
-            Status = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<OperatorStatusResponse>() : null;
+            OperatorStatusResponse? body = null;
+            try { body = await res.Content.ReadFromJsonAsync<OperatorStatusResponse>(); } catch (System.Text.Json.JsonException) { }
+            if (body is not null && !res.IsSuccessStatusCode) body.IsOperator = false;
+            Status = body;
         }
         catch (HttpRequestException) { Status = null; }
         Changed?.Invoke();

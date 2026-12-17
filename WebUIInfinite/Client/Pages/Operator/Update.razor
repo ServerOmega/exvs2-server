@@ -1,0 +1,207 @@
+@page "/operator/update"
+@layout OperatorLayout
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@implements IDisposable
+
+<PageTitle>Update</PageTitle>
+<h1>Update</h1>
+<p class="hint">This server only installs a release that is signed with its built-in key. An unsigned build is never installed.</p>
+
+<OperatorGate OnOperator="Watch">
+    @if (_reconnecting)
+    {
+        <p class="banner" role="status">The server is restarting. This page will reconnect.</p>
+    }
+    @if (_view is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else
+    {
+        @if (!string.IsNullOrEmpty(_note)) { <p class="banner" role="status">@_note</p> }
+        @if (!string.IsNullOrEmpty(_error)) { <p class="banner bad" role="alert">@_error</p> }
+
+        <section class="card">
+            <h2>This server</h2>
+            <p><b>@_view.Version</b></p>
+            <p class="muted">Build @_view.Build</p>
+        </section>
+
+        <section class="card">
+            <h2>Latest stable release</h2>
+            @if (!_view.LatestKnown)
+            {
+                <p>@(_view.FeedNote ?? "The release list has not been checked yet.")</p>
+            }
+            else if (_view.UpToDate)
+            {
+                <p><b>@_view.LatestVersion</b></p>
+                <p class="hint">This server is up to date.</p>
+            }
+            else
+            {
+                <p><b>@_view.LatestVersion</b></p>
+                <p class="hint">A newer stable release is available.</p>
+            }
+            <div class="row">
+                <button type="button" class="ghost" disabled="@(_busy || _view.UpdateRunning)" @onclick="Check">Check now</button>
+            </div>
+        </section>
+
+        <section class="card">
+            <h2>Auto-update</h2>
+            <p>@(_view.Enabled ? "On" : "Off"). Channel: @_view.Channel.</p>
+            <p class="muted">Last check: @(_view.LastCheckUtc ?? "not yet")</p>
+            <p class="muted">Next check: @(_view.Enabled ? (_view.NextCheckUtc ?? "not scheduled") : "Auto-update is off, so no check is scheduled.")</p>
+            <p>Last attempt: @_view.LastResult</p>
+            @if (_view.UpdateRunning || !string.IsNullOrEmpty(_view.Progress))
+            {
+                <p class="banner" role="status">@(_view.Progress.Length > 0 ? _view.Progress : "Working…")</p>
+            }
+            <div class="row">
+                <button type="button" disabled="@_busy" @onclick="Toggle">@(_view.Enabled ? "Turn auto-update off" : "Turn auto-update on")</button>
+                <button type="button" disabled="@(_busy || _view.UpdateRunning || !_view.CanInstall)" @onclick="AskUpdate">Update now</button>
+            </div>
+            @if (!_view.CanInstall)
+            {
+                <p class="hint">This build has no release signing key, so Update now will not install anything.</p>
+            }
+        </section>
+
+        <section class="card">
+            <h2>Updater log</h2>
+            <p class="hint">The last lines from the updater. Problems are shown in red, in plain words.</p>
+            @if (_view.Lines.Count == 0)
+            {
+                <p class="muted">No updater log yet.</p>
+            }
+            else
+            {
+                <div class="log" role="log">
+                    @foreach (var line in _view.Lines)
+                    {
+                        <div class="@(line.Problem is null ? null : "bad")">@line.Text@(line.Problem is null ? "" : " — " + line.Problem)</div>
+                    }
+                </div>
+            }
+        </section>
+    }
+</OperatorGate>
+
+@if (_confirm)
+{
+    <div class="modalback">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="upd-title">
+            <h2 id="upd-title">Update while people are playing?</h2>
+            <p>Players or matches are active. Updating restarts the server, and anyone in a match can be dropped.</p>
+            <p class="hint">Online @_view?.Online, searching @_view?.Searching, in a match @_view?.InMatch.</p>
+            <div class="row end">
+                <button type="button" class="ghost" @onclick="() => _confirm = false">Cancel</button>
+                <button type="button" class="danger" disabled="_busy" @onclick="() => Run(true)">Update now</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private OperatorUpdateStatusResponse? _view;
+    private string? _note;
+    private string? _error;
+    private string? _before;
+    private bool _busy;
+    private bool _confirm;
+    private bool _reconnecting;
+    private bool _watch;
+    private CancellationTokenSource? _cts;
+
+    private async Task Watch()
+    {
+        _cts?.Cancel();
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+        await Load();
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(_watch ? TimeSpan.FromSeconds(3) : TimeSpan.FromSeconds(15), token);
+                await Load();
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task Load()
+    {
+        var next = await Api.Send<OperatorUpdateStatusResponse>(HttpMethod.Get, "ui/operator/update", null);
+        if (next is null)
+        {
+            if (_watch) _reconnecting = true;
+            StateHasChanged();
+            return;
+        }
+        _reconnecting = false;
+        if (_before is not null && !string.Equals(next.Version, _before, StringComparison.Ordinal) && !next.UpdateRunning)
+        {
+            _note = "This server is now running " + next.Version + ".";
+            _before = null;
+            _watch = false;
+        }
+        if (!next.UpdateRunning && _watch && next.Progress.Length > 0)
+        {
+            _note = next.Progress;
+            _watch = false;
+        }
+        _view = next;
+        StateHasChanged();
+    }
+
+    private async Task Check()
+    {
+        _busy = true;
+        _error = null;
+        var res = await Api.Send<OperatorUpdateActionResponse>(HttpMethod.Post, "ui/operator/update/check", new { });
+        _busy = false;
+        if (res?.View is not null) _view = res.View;
+        else _error = "Could not check the release list.";
+    }
+
+    private void AskUpdate()
+    {
+        if (_view?.Busy == true) { _confirm = true; return; }
+        _ = Run(false);
+    }
+
+    private async Task Run(bool confirm)
+    {
+        _confirm = false;
+        _busy = true;
+        _error = null;
+        _before = _view?.Version;
+        var res = await Api.Send<OperatorUpdateActionResponse>(HttpMethod.Post, "ui/operator/update/run", new OperatorUpdateRunRequest { ConfirmBusy = confirm });
+        _busy = false;
+        if (res is null) { _error = "Could not start the update."; return; }
+        if (res.NeedsConfirm) { _confirm = true; if (res.View is not null) _view = res.View; return; }
+        if (res.View is not null) _view = res.View;
+        if (res.Started) { _watch = true; _note = res.Message; }
+        else _error = res.Message;
+    }
+
+    private async Task Toggle()
+    {
+        if (_view is null) return;
+        _busy = true;
+        _error = null;
+        var res = await Api.Send<OperatorUpdateActionResponse>(HttpMethod.Post, "ui/operator/update/enabled", new OperatorUpdateEnabledRequest { Enabled = !_view.Enabled });
+        _busy = false;
+        if (res?.View is not null) _view = res.View;
+        else _error = res?.Message ?? "Could not save that.";
+        if (res is { Status: "ok" }) _note = res.Message;
+    }
+
+    public void Dispose() => _cts?.Cancel();
+}

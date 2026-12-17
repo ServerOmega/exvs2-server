@@ -1,0 +1,81 @@
+@page "/operator/federation"
+@layout OperatorLayout
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+
+<PageTitle>Federation</PageTitle>
+<h1>Federation</h1>
+<p class="hint">Servers this one is linked with, the master list, and the cross-server match log.</p>
+
+<OperatorGate OnOperator="Load">
+    <section class="card">
+        <h2>Linked servers</h2>
+        @if (_peers is null)
+        {
+            <p class="muted">Loading…</p>
+        }
+        else if (!_peers.SharedQueues && _peers.Peers.Count == 0)
+        {
+            <p class="muted">Shared queues are off, and no peers are listed.</p>
+            @if (!string.IsNullOrEmpty(_peers.ServerId))
+            {
+                <p class="hint">This server's id is <span class="mono">@_peers.ServerId</span>.</p>
+            }
+        }
+        else
+        {
+            <p class="muted">Shared queues are @(_peers.SharedQueues ? "on" : "off"). Remote tickets: @_peers.RemoteTickets. Rooms waiting: @_peers.PendingRooms.</p>
+            @if (_peers.Peers.Count == 0)
+            {
+                <p class="muted">No peers are configured.</p>
+            }
+            else
+            {
+                <div class="scroll">
+                    <table class="tbl">
+                        <thead><tr><th>Name</th><th>Id</th><th>Status</th><th>Version</th><th class="num">Tickets</th></tr></thead>
+                        <tbody>
+                            @foreach (var peer in _peers.Peers)
+                            {
+                                <tr>
+                                    <td>@(string.IsNullOrEmpty(peer.Name) ? "Unnamed" : peer.Name)</td>
+                                    <td class="mono">@peer.ServerId</td>
+                                    <td>
+                                        @if (!peer.Enabled) { <span class="pill">Off</span> }
+                                        else if (peer.Paused) { <span class="pill warn">Paused</span> }
+                                        else if (peer.Up) { <span class="pill ok">Up</span> }
+                                        else { <span class="pill bad">Down</span> }
+                                    </td>
+                                    <td>@(string.IsNullOrEmpty(peer.Version) ? "—" : peer.Version)</td>
+                                    <td class="num">@peer.RemoteTickets</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+        <div class="row"><button type="button" class="ghost" @onclick="Load">Refresh</button></div>
+    </section>
+    <section class="card">
+        <h2>Master list</h2>
+        <p class="hint">Publish this server on a master list so Clients can find it. The key is saved once and is not shown again.</p>
+        <MasterServerPanel ShowAddresses="false" />
+    </section>
+    <section class="card">
+        <h2>Match log</h2>
+        <p class="hint">How often linked servers agree on a match result. This does not change anyone's card.</p>
+        <MatchLogPanel />
+    </section>
+</OperatorGate>
+
+@code {
+    private OperatorPeersResponse? _peers;
+
+    private async Task Load()
+    {
+        _peers = await Api.Send<OperatorPeersResponse>(HttpMethod.Get, "ui/operator/peers", null) ?? new OperatorPeersResponse();
+    }
+}

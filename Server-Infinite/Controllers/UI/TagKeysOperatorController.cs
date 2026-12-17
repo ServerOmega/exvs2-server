@@ -32,7 +32,7 @@ public class TagKeysOperatorController : ControllerBase
 
     private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
     private string? Session => Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault();
-    private bool IsOperator => _access.IsOperator(Remote, Session);
+    private bool IsOperator => _access.HasSession(Session);
     private ObjectResult NotOperator() => StatusCode(403, new { ok = false, error = "not-operator",
         message = _access.PasswordSet ? "Sign in with the operator password." : "Open this page on the PC running the server (http://localhost)." });
 

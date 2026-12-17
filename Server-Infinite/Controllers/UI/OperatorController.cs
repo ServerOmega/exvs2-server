@@ -8,8 +8,8 @@ namespace ServerInfinite.Controllers.UI;
 
 /// <summary>
 /// [exvs2-lobbies 2026-11-18] First-run setup and operator Settings (docs/WEBUI-LAUNCHER-PARITY.md).
-/// GET ui/operator/status is public (no values). Everything else needs the operator: a browser on this PC
-/// (loopback) or an operator password session (header X-Operator-Session). There is no card-editing route here.
+/// The operator web UI needs a password session (header X-Operator-Session). Loopback alone does not open it.
+/// GET ui/operator/status without a session returns only whether a password is set. There is no card-editing route here.
 /// </summary>
 [ApiController]
 [Route("ui/operator")]
@@ -26,7 +26,7 @@ public class OperatorController : BaseController<OperatorController>
 
     private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
     private string? Session => Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault();
-    private bool IsOperator => _access.IsOperator(Remote, Session);
+    private bool IsOperator => _access.HasSession(Session);
     private bool IsLoopback => _access.IsLoopbackOperator(Remote);
 
     private ObjectResult NotOperator() => StatusCode(403, new OperatorSaveResponse
@@ -36,7 +36,33 @@ public class OperatorController : BaseController<OperatorController>
     });
 
     [HttpGet("status")]
-    public ActionResult<OperatorStatusResponse> Status() => _svc.Status(Remote, Session);
+    public ActionResult<OperatorStatusResponse> Status()
+    {
+        if (!IsOperator)
+            return StatusCode(403, new OperatorStatusResponse
+            {
+                IsOperator = false,
+                IsLoopback = IsLoopback,
+                PasswordSet = _access.PasswordSet,
+            });
+        var full = _svc.Status(Remote, Session);
+        full.IsOperator = true;
+        return full;
+    }
+
+    /// <summary>Create the first operator password from this PC. No other settings are returned. After this, sign in.</summary>
+    [HttpPost("first-password")]
+    public ActionResult<OperatorLoginResponse> FirstPassword([FromBody] OperatorLoginRequest r)
+    {
+        if (_access.PasswordSet)
+            return StatusCode(403, new OperatorLoginResponse { Status = "PasswordSet", Message = "Sign in with the operator password." });
+        if (!IsLoopback)
+            return StatusCode(403, new OperatorLoginResponse { Status = "NotLoopback", Message = "Set the operator password on the PC running the server." });
+        var save = _svc.Save(new OperatorSettingsRequest { NewPassword = r.Password }, true);
+        if (!save.Success)
+            return StatusCode(400, new OperatorLoginResponse { Status = save.Status, Message = string.Join(" ", save.Messages) });
+        return new OperatorLoginResponse { Success = true, Status = "Ok", Message = "Password saved. Sign in to continue." };
+    }
 
     [HttpPost("login")]
     public ActionResult<OperatorLoginResponse> Login([FromBody] OperatorLoginRequest r)
