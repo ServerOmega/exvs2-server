@@ -583,7 +583,10 @@ public sealed class GameFoldersControllerTests : IDisposable
     public void Operator_LoopbackOrSession_IsAllowed()
     {
         var cab = GameFixtures.MakeCab(_dir, "EXVS2IB_V29");
-        Assert.Equal(200, Code(Ctl("127.0.0.1").Folders(new GameFolderEditRequest { Op = "add", Name = "Main", Path = cab })));
+        Assert.Equal(403, Code(Ctl("127.0.0.1").List()));
+        Assert.Equal(403, Code(Ctl("127.0.0.1").Folders(new GameFolderEditRequest { Op = "add", Name = "Main", Path = cab })));
+        _access.Login(IPAddress.Loopback, "operator-pass", out var localSession);
+        Assert.Equal(200, Code(Ctl("127.0.0.1", localSession).Folders(new GameFolderEditRequest { Op = "add", Name = "Main", Path = cab })));
         _access.Login(IPAddress.Parse("192.168.1.50"), "operator-pass", out var s);
         Assert.Single(Ctl("192.168.1.50", s).List().Value!.Cabs);
     }

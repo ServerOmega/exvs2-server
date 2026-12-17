@@ -141,6 +141,16 @@ public sealed class BanLog
     {
         subjects = new List<string>();
         normalized = new string((raw ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray()).ToUpperInvariant();
+        // A pilot id can be shorter than an access code (1–10 digits). The ban matches "pilot:<id>".
+        if (normalized.Length is >= 1 and <= 10 && normalized.All(char.IsAsciiDigit)
+            && uint.TryParse(normalized, NumberStyles.None, CultureInfo.InvariantCulture, out var shortPilot) && shortPilot > 0)
+        {
+            normalized = shortPilot.ToString(CultureInfo.InvariantCulture);
+            subjects.Add(normalized);
+            subjects.Add("pilot:" + normalized);
+            error = "";
+            return true;
+        }
         if (normalized.Length is < 4 or > 32 || normalized.Any(c => !char.IsAsciiLetterOrDigit(c)))
         {
             error = "Enter a card access code or pilot id (4–32 letters or digits).";

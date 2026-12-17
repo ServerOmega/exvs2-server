@@ -24,7 +24,7 @@ public class GameFoldersController : BaseController<GameFoldersController>
         _svc = svc;
     }
 
-    private bool IsOperator => _access.IsOperator(HttpContext.Connection.RemoteIpAddress, Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault());
+    private bool IsOperator => _access.HasSession(Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault());
 
     private ObjectResult NotOperator() => StatusCode(403, new GameCabChangeResponse
     {

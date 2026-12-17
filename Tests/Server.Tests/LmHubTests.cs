@@ -683,7 +683,9 @@ public sealed class LmHubOperatorControllerTests : IDisposable
     [Fact]
     public void Loopback_AndPasswordSession_AreAllowed_AndNoSecretComesBack()
     {
-        var local = Ctl("127.0.0.1").Get();
+        Assert.Equal(403, Code(Ctl("127.0.0.1").Get()));
+        _access.Login(IPAddress.Loopback, "operator-pass", out var localSession);
+        var local = Ctl("127.0.0.1", localSession).Get();
         Assert.Equal(200, Code(local));
         Assert.True(local.Value!.Settings.CanEditPrograms);
         Assert.DoesNotContain("CTL-SECRET-1", JsonSerializer.Serialize(local.Value));

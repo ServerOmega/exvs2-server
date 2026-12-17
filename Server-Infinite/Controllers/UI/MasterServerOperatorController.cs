@@ -30,7 +30,7 @@ public class MasterServerOperatorController : BaseController<MasterServerOperato
 
     private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
     private string? Session => Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault();
-    private bool IsOperator => _access.IsOperator(Remote, Session);
+    private bool IsOperator => _access.HasSession(Session);
     private bool IsLoopback => _access.IsLoopbackOperator(Remote);
 
     private ObjectResult NotOperator() => StatusCode(403, new MasterServerSaveResponse

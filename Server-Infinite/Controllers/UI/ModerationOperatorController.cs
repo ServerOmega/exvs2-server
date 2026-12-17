@@ -30,7 +30,7 @@ public class ModerationOperatorController : ControllerBase
         _db = db;
     }
 
-    private bool IsOperator => _access.IsOperator(HttpContext.Connection.RemoteIpAddress, Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault());
+    private bool IsOperator => _access.HasSession(Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault());
 
     private ObjectResult Denied() => StatusCode(403, new OperatorSaveResponse
     {

@@ -1,0 +1,75 @@
+@page "/operator"
+@layout OperatorLayout
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@implements IDisposable
+
+<PageTitle>Overview</PageTitle>
+<h1>Overview</h1>
+<p class="hint">How this server is doing right now. Counts refresh every few seconds.</p>
+
+<OperatorGate OnOperator="Watch">
+    @if (_online is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else
+    {
+        <section class="lights" aria-label="Status">
+            <div class="light"><span class="dot ok"></span><div><b>@_online.Online</b><span>Players online</span></div></div>
+            <div class="light"><span class="dot"></span><div><b>@_online.Searching</b><span>Searching</span></div></div>
+            <div class="light"><span class="dot"></span><div><b>@_online.InMatch</b><span>In a match</span></div></div>
+            <div class="light"><span class="dot"></span><div><b>@_online.Matches</b><span>Matches</span></div></div>
+        </section>
+        <section class="card">
+            <h2>This server</h2>
+            <p><b>@_online.ServerName</b></p>
+            @if (!string.IsNullOrEmpty(Api.Status?.ServerVersion))
+            {
+                <p class="muted">Version @Api.Status.ServerVersion</p>
+            }
+            @if (Api.Status is { SetupCompleted: false })
+            {
+                <p class="banner">Setup is not finished. <a href="setup">Open setup</a></p>
+            }
+            <p class="hint">Open Players online to see who is here, or Moderation to ban someone.</p>
+            <div class="row">
+                <a class="btn" href="operator/players">Players online</a>
+                <a class="btn ghost" href="moderation">Moderation</a>
+                <button type="button" class="ghost" @onclick="Load">Refresh</button>
+            </div>
+        </section>
+    }
+</OperatorGate>
+
+@code {
+    private OnlinePlayersResponse? _online;
+    private CancellationTokenSource? _cts;
+
+    private async Task Watch()
+    {
+        _cts?.Cancel();
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+        await Load();
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), token);
+                await Load();
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task Load()
+    {
+        _online = await Api.Send<OnlinePlayersResponse>(HttpMethod.Get, "ui/operator/online", null);
+        StateHasChanged();
+    }
+
+    public void Dispose() => _cts?.Cancel();
+}

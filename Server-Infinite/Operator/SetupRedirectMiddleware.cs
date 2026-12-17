@@ -20,7 +20,7 @@ public sealed class SetupRedirectMiddleware
         var req = ctx.Request;
         if (!options.Value.WebSetup.Completed
             && SetupRedirectRules.IsPageRequest(req.Method, req.Headers.Accept.ToString())
-            && SetupRedirectRules.ShouldRedirect(req.Path.Value, access.IsOperator(ctx.Connection.RemoteIpAddress, req.Headers[OperatorAccess.SessionHeader].FirstOrDefault()), false))
+            && SetupRedirectRules.ShouldRedirect(req.Path.Value, access.HasSession(req.Headers[OperatorAccess.SessionHeader].FirstOrDefault()), false))
         {
             ctx.Response.Headers.CacheControl = "no-store";
             ctx.Response.Redirect(req.PathBase.Add(SetupRedirectRules.SetupPath).Value!);
