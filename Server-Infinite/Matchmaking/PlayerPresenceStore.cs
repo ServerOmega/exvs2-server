@@ -625,6 +625,20 @@ public sealed class PlayerPresenceStore
     /// <summary>[2026-11-22 profiles] Profile key of a pilot who shares a profile (null = not sharing). Set by Program.</summary>
     public Func<uint, double, string?>? ProfileKeyOf { get; set; }
 
+    /// <summary>[2026-12-16 player list level] Level from the pilot's stored profile summary (0 = none). Set by Program.</summary>
+    public Func<uint, double, uint>? ProfileLevelOf { get; set; }
+
+    /// <summary>[2026-12-16 player list level] The level the row shows: the one presence reported, else the one in the same
+    /// profile summary the profile viewer shows. A Client before pre.13 sends no presence level, and any Client sends 0 when the
+    /// card's "Show player level" setting is off, while the profile summary always carries the level.</summary>
+    private uint RowLevel(Held? h, uint pilot, double now)
+    {
+        if (h is { Level: > 0 }) return h.Level;
+        if (ProfileLevelOf is null || pilot == 0) return h?.Level ?? 0;
+        try { var lv = ProfileLevelOf(pilot, now); return lv > 0 ? PresenceFlair.Level(lv) : h?.Level ?? 0; }
+        catch (Exception) { return h?.Level ?? 0; }
+    }
+
     private string? PKey(uint pilot, double now)
     {
         if (ProfileKeyOf is null || pilot == 0) return null;
@@ -675,7 +689,7 @@ public sealed class PlayerPresenceStore
                 if (cab.HeldSince > 0 && h is { Activity: PresenceActivity.Menu } && h.ActivityAt > cab.HeldSince) continue;
                 if (cab.AmId != 0) used.Add(cab.AmId);
                 var row = ToRow(h, cab.State, string.IsNullOrEmpty(cab.WorldName) ? null : cab.WorldName,
-                    cab.ClassId, Measured(cab.AmId, h, now), RowRegion(h, region)) with
+                    cab.ClassId, Measured(cab.AmId, h, now), RowRegion(h, region), RowLevel(h, cab.AmId, now)) with
                 {
                     ProfileKey = h is null ? null : PKey(cab.AmId, now),
                     PilotId = h is null ? 0 : cab.AmId,
@@ -691,7 +705,7 @@ public sealed class PlayerPresenceStore
             foreach (var kv in _byPilot)
             {
                 if (used.Contains(kv.Key) || kv.Value.Hidden) continue;
-                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), RowRegion(kv.Value, region)) with
+                idle.Add(ToRow(kv.Value, "idle", null, 0, Measured(kv.Key, kv.Value, now), RowRegion(kv.Value, region), RowLevel(kv.Value, kv.Key, now)) with
                 {
                     ProfileKey = PKey(kv.Key, now),
                     PilotId = kv.Key,
@@ -765,7 +779,7 @@ public sealed class PlayerPresenceStore
         try { return MeasuredLink(pilot, now); } catch (Exception) { return null; }
     }
 
-    private static PlayerListRow ToRow(Held? h, string state, string? mode, uint liveClass, (string Link, int Bars, double? RttMs)? measured = null, string? region = null)
+    private static PlayerListRow ToRow(Held? h, string state, string? mode, uint liveClass, (string Link, int Bars, double? RttMs)? measured = null, string? region = null, uint level = 0)
     {
         var name = h is null || string.IsNullOrEmpty(h.Name) ? null : h.Name;
         // [2026-11-20 quality] with probes on, the list shows the server's own word, not the card server's badge
@@ -781,6 +795,6 @@ public sealed class PlayerPresenceStore
         return new PlayerListRow(name, state, mode, connection, quality, classId,
             h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0, measured?.Bars, region,
             measured?.RttMs is double r && r is >= 0 and <= 5000 && measured?.Bars > 0 ? (int)Math.Round(r) : null,
-            h?.Level ?? 0);
+            level);
     }
 }

@@ -638,6 +638,8 @@ try
     builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.PlayerPresenceStore
     {
         ProfileKeyOf = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>().KeyOf,
+        // [2026-12-16 player list level] a row with no presence level shows the level from the profile summary the profile viewer reads
+        ProfileLevelOf = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>().LevelOf,
         RegionCode = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.RegionCode,
         // [2026-12-10 bars] /players says whether this server measures bars (probes run and bars are shown)
         BarsMeasured = () => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().BarsMeasured,
