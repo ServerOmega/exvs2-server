@@ -27,12 +27,15 @@ public static class HubPassCrypto
         [property: JsonPropertyName("iss")] string Iss,
         [property: JsonPropertyName("card")] string Card,
         [property: JsonPropertyName("iat")] long Iat,
-        [property: JsonPropertyName("exp")] long Exp);
+        [property: JsonPropertyName("exp")] long Exp,
+        // [2026-12-16 partner store] the store the card is paired into (left out when none, so plain passes are unchanged)
+        [property: JsonPropertyName("store"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Store = null);
 
     public static string PassId(byte[] cardSpki) => B64(SHA256.HashData(cardSpki))[..22];
     public static string Fingerprint(byte[] spki) => B64(SHA256.HashData(spki));
     public static bool IsPassId(string? s) => s is { Length: 22 } && s.All(IsB64Char);
     public static bool IsIssuer(string? s) => s is { Length: >= 1 and <= 40 } && s.All(c => IsB64Char(c) || c == '.');
+    public static bool IsStoreId(string? s) => s is { Length: 32 } && s.All(ch => ch is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
     public static bool IsNonce(string? s) => s is { Length: >= 16 and <= 64 } && s.All(IsB64Char);
     private static bool IsB64Char(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_';
 
@@ -57,9 +60,14 @@ public static class HubPassCrypto
     }
 
     public static string IssuePass(ECDsa issuerKey, string issuer, string passId, DateTimeOffset now, TimeSpan life)
+        => IssuePass(issuerKey, issuer, passId, now, life, store: null);
+
+    /// <summary>[2026-12-16] A pass that also names the partner store (32 lowercase hex) the card is paired into.</summary>
+    public static string IssuePass(ECDsa issuerKey, string issuer, string passId, DateTimeOffset now, TimeSpan life, string? store)
     {
         if (!IsIssuer(issuer) || !IsPassId(passId)) throw new ArgumentException("bad issuer or pass id");
-        var body = B64(JsonSerializer.SerializeToUtf8Bytes(new PassClaims(1, issuer, passId, now.ToUnixTimeSeconds(), (now + life).ToUnixTimeSeconds())));
+        if (store is not null && !IsStoreId(store)) throw new ArgumentException("bad partner store id");
+        var body = B64(JsonSerializer.SerializeToUtf8Bytes(new PassClaims(1, issuer, passId, now.ToUnixTimeSeconds(), (now + life).ToUnixTimeSeconds(), store)));
         var sig = issuerKey.SignData(Encoding.ASCII.GetBytes(PassScheme + "." + body), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         return body + "." + B64(sig);
     }

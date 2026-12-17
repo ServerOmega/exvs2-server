@@ -45,6 +45,21 @@ public sealed class HubPassService
     }
 
     public bool Enabled => _cfg.Enabled;
+
+    /// <summary>[2026-12-16 partner store] The store a card (pass id) is paired into right now; its passes name it.</summary>
+    public Func<string, string?>? StoreFor { get; set; }
+
+    /// <summary>[2026-12-16] A card's signed request checked (signature, clock, used once) without issuing a pass:
+    /// the pass id, or null + "clock" / why.</summary>
+    public string? CheckCard(HubPassCrypto.PassRequest? req, out string why)
+    {
+        var now = _now();
+        var id = HubPassCrypto.CheckRequest(req, now, out why);
+        if (id is null) return null;
+        if (_cfg.BannedCards.Contains(id)) { why = "banned"; return null; }
+        if (!_nonces.TryAdd(id + "|" + req!.Nonce, now.ToUnixTimeSeconds())) { why = "used"; return null; }
+        return id;
+    }
     public ECDsa Key => _key.Value;
     public byte[] PublicKey => _key.Value.ExportSubjectPublicKeyInfo();
     public string Issuer => HubPassCrypto.IsIssuer(_cfg.IssuerId?.Trim()) ? _cfg.IssuerId.Trim() : "mm-" + HubPassCrypto.Fingerprint(PublicKey)[..8];
@@ -80,7 +95,9 @@ public sealed class HubPassService
             SaveSoon();
         }
         var life = TimeSpan.FromMinutes(Math.Clamp(_cfg.PassMinutes, 1, 60));
-        return new(200, HubPassCrypto.IssuePass(Key, Issuer, id, now, life), (now + life).ToUnixTimeSeconds(), null);
+        string? store = null;
+        try { store = StoreFor?.Invoke(id); } catch (Exception) { }
+        return new(200, HubPassCrypto.IssuePass(Key, Issuer, id, now, life, HubPassCrypto.IsStoreId(store) ? store : null), (now + life).ToUnixTimeSeconds(), null);
     }
 
     public int CardCount { get { lock (_gate) return Cards().Count; } }
