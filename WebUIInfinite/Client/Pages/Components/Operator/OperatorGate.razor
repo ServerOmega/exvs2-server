@@ -5,6 +5,7 @@
 @using WebUIInfinite.Client.Services
 @inject OperatorApi Api
 @inject NavigationManager Nav
+@implements IDisposable
 
 @if (_status is null)
 {
@@ -103,9 +104,24 @@ else
         // The browser the server opened at start carries the setup code after "#code=" (never sent to the server in the URL).
         var hash = Nav.Uri.IndexOf("#code=", StringComparison.Ordinal);
         if (hash >= 0) _code = Uri.UnescapeDataString(Nav.Uri[(hash + 6)..]);
+        Api.Changed += StatusChanged;
         _status = await Api.RefreshStatus() ?? new();
         if (_status.IsOperator && Api.Can(Permission)) await OnOperator.InvokeAsync();
     }
+
+    // Follow sign-in, sign-out and status refreshes made elsewhere (the layout, another gate on the page).
+    private void StatusChanged() => InvokeAsync(async () =>
+    {
+        var next = Api.Status ?? new();
+        var wasShown = _status is { IsOperator: true } && Api.Can(Permission);
+        var wasOperator = _status?.IsOperator;
+        _status = next;
+        var shown = next.IsOperator && Api.Can(Permission);
+        if (shown && !wasShown) await OnOperator.InvokeAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Api.Changed -= StatusChanged;
 
     private async Task KeyUp(KeyboardEventArgs e) { if (e.Key == "Enter" && !string.IsNullOrEmpty(_password)) await SignIn(); }
 

@@ -14,17 +14,19 @@ public sealed class OperatorApi
     private readonly HttpClient _http;
     private readonly IJSRuntime _js;
     private string? _session;
-    private bool _loaded;
 
     public OperatorApi(HttpClient http, IJSRuntime js) { _http = http; _js = js; }
 
     public OperatorStatusResponse? Status { get; private set; }
     public event Action? Changed;
 
-    private async Task LoadSession()
+    private Task? _loading;
+
+    // Callers that arrive while the first read is still running wait for it, so none sends a request without the saved session.
+    private Task LoadSession() => _loading ??= ReadSession();
+
+    private async Task ReadSession()
     {
-        if (_loaded) return;
-        _loaded = true;
         try { _session = await _js.InvokeAsync<string?>("sessionStorage.getItem", StorageKey); } catch (JSException) { }
     }
 

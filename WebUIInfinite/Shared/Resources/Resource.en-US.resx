@@ -2945,12 +2945,6 @@
   <data name="ver_server" xml:space="preserve">
     <value>Server version</value>
   </data>
-  <data name="pl_state_idle" xml:space="preserve">
-    <value>In</value>
-  </data>
-  <data name="pl_state_searching" xml:space="preserve">
-    <value>Searching</value>
-  </data>
   <data name="pl_state_inMatch" xml:space="preserve">
     <value>In a match</value>
   </data>
