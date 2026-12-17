@@ -1,0 +1,9 @@
+[Unit]
+Description=EXVS2 matchmaker: watch for update requests from the web UI (docs/AUTO-UPDATE.md)
+
+[Path]
+PathExists=/opt/exvs2-mm/Data/operator-update-request.json
+Unit=exvs2-mm-update-request.service
+
+[Install]
+WantedBy=multi-user.target

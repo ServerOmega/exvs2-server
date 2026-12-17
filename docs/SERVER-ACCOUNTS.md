@@ -149,3 +149,36 @@ All in `Data/` under the server folder. Updates and deploys keep this folder.
 
 If `operator-accounts.json` can't be read, it is renamed to `operator-accounts.json.unreadable-<time>`, a warning is
 logged, and the server goes back to first-time setup with a new setup code.
+
+
+## Managing the server from the web UI (2026-12-17)
+
+Every page needs a signed-in account. Each page checks its permission on the server. Admins can do everything.
+
+| Page | Permission | What it does |
+|---|---|---|
+| Dashboard | dashboard | Health, players online, searching, in battle, rooms, matches in the last hour, recent errors, and red/green checks for ports, STUN, master server, updates, federation peers, maintenance and errors. Cached for 5 seconds. |
+| Maintenance | maintenance (restart needs restart) | Drain mode: new searches stop, running battles finish. Restart when drained, with a time limit. Auto-restart schedule (times, days, drain minutes, max drain minutes). |
+| Logs | logs | Live tail with search and "errors only", and a masked log bundle download. Addresses are masked unless the account has player_ips. |
+| Updates | updates (install and rollback: admins only) | Running version, staged signed update, history, previous build. One-click check, install and rollback through the root update helper. |
+| Backups | backups (or admin) | Download server.json, restore an uploaded server.json, change history with one-click revert. Locked settings (Relay.ForwardData, NetcodeCheck, HookLock, retired WebSetup keys) keep their current values on restore or revert. |
+| Federation | federation (peer changes: admins only) | Peers and their state, federated server manager (add, turn off, remove saved peers; applies after a restart), key manager (this server's id and identity key state), federation and friends settings. |
+| Security | security (allowlist, webhook and other accounts' sessions: admins only) | Own sessions, end a session, sign out everywhere, two-factor sign-in (admins) with recovery codes, operator-page address allowlist, optional Discord webhook alerts. |
+| All options | config_view and the group permissions | Every option, grouped by section. Simple view shows the common options; Advanced shows all. |
+| Accounts | admin | Accounts, permissions, role presets Moderator and Viewer. Every account can change its own password (current password required). |
+
+Security notes:
+- Two-factor codes are TOTP (6 digits, 30 seconds, one step of clock drift). A code can't be used twice. Recovery codes are stored hashed and work once.
+- The address allowlist applies to operator pages and APIs only. The server PC (loopback) is always allowed, so an admin can recover.
+- HTTPS: the server doesn't terminate TLS itself. Put it behind a reverse proxy (Caddy, nginx) with a certificate; the Security page says so.
+- Discord alerts: server started, clean stop, started after an unexpected stop, signed update ready, error spike, federation peer dropped or back. Messages have no player names or addresses. A stopped server can't send "down" itself; the next start reports an unexpected stop.
+- One-click updates: the matchmaker doesn't run as root and never replaces its own files. It writes Data/operator-update-request.json; the exvs2-mm-update-request.path unit (root) runs "auto-update web-request". Only releases verified against the built-in release keys are staged, and apply checks them again. Rollback puts back the build kept in previous/ and checks its health; pressing rollback again returns to the newer build. Install these units once:
+      sudo cp tools/vps/exvs2-mm-update-request.service tools/vps/exvs2-mm-update-request.path /etc/systemd/system/
+      sudo systemctl daemon-reload && sudo systemctl enable --now exvs2-mm-update-request.path
+  Drain first on the Maintenance page so no battle is cut off.
+- Federation key rotation with a grace period isn't available: the server id is a hash of the identity key, and peers pin that id. Changing the key would need every peer to add this server again.
+- Relay.ForwardData and the netcode locks stay locked in the web UI.
+
+First-time setup wizard: Name (with optional import of an existing server.json), Admin setup/keys (the admin account is made first; keys are generated and offered as a one-time backup download), Master server (optional), Federation, Matchmaking (prefilled from the current template), Card server (optional), LM setup (optional), Test everything (ports, STUN, master server, federation and the other dashboard checks), Finish.
+
+Performance: nothing new runs on the match path. Drain is one flag read when a search starts. The dashboard is built only when opened and cached for 5 seconds, the scheduler wakes every 15 seconds, alerts check every minute.
