@@ -731,6 +731,15 @@ try
     builder.Services.AddSingleton(sp => new ServerInfinite.HubPass.HubPassService(
         sp.GetRequiredService<IOptions<CardServerConfig>>().Value.HubPass, builder.Environment.ContentRootPath,
         sp.GetRequiredService<ILogger<ServerInfinite.HubPass.HubPassService>>()));
+    // [2026-12-16] partner stores (PartnerStore.*, off by default; docs/PARTNER-STORE.md): while two cards are paired,
+    // every hub pass for them names their store
+    builder.Services.AddSingleton(sp =>
+    {
+        var mm = sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>();
+        var svc = new ServerInfinite.PartnerStore.PartnerStoreService(sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PartnerStore, () => mm.Relay);
+        sp.GetRequiredService<ServerInfinite.HubPass.HubPassService>().StoreFor = svc.StoreFor;
+        return svc;
+    });
     builder.Services.AddSingleton<ServerInfinite.PlayerList.PresenceSender>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.PlayerList.PresenceSender>());
     // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic

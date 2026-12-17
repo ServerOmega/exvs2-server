@@ -114,6 +114,8 @@ public sealed class RelayHub
         public uint[] First = new uint[RelayWire.MaxSlots];
         public Leg[] Legs = Enumerable.Range(0, RelayWire.MaxSlots).Select(_ => new Leg()).ToArray();
         public HashSet<(int A, int B)> RelayedPairs = new();
+        /// <summary>[2026-12-16 partner store] Signaling only for this session, whatever ForwardData says.</summary>
+        public bool SignalOnly;
         /// <summary>When (relay clock) game data last went through the relay for each directed pair.</summary>
         public Dictionary<(int From, int To), double> RelayedAt = new();
         public uint Registered;
@@ -189,6 +191,39 @@ public sealed class RelayHub
             _bySession[r.Session] = r;
             var first = r.Members.Count(m => r.First[m.Slot] != 0);
             Log?.Invoke($"RELAY session room={roomId} seats={r.Members.Length} relay-first seats={first}");
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// [2026-12-16 partner store] A session that only sets up the direct path (hole punch, port probe, IPv6 candidates);
+    /// game data sent to it is dropped even when <see cref="ForwardData"/> is on. Every seat is told to punch first
+    /// (first= every other slot), because the address the game dials for the other seat is a stand-in that only names
+    /// it. Lasts <paramref name="seconds"/> (capped at 4 hours). False when it can't be hosted or the room id is taken.
+    /// </summary>
+    public bool EnsureHostedSignalOnly(uint roomId, IReadOnlyList<RelayMember> members, double now, int seconds)
+    {
+        if (!CanHost || members.Count < 2 || members.Any(m => m.Slot < 0 || m.Slot >= RelayWire.MaxSlots)) return false;
+        seconds = Math.Clamp(seconds, 60, 4 * 3600);
+        lock (_gate)
+        {
+            if (_rooms.ContainsKey(roomId)) return false;
+            Evict(now);
+            var r = new Room
+            {
+                RoomId = roomId, Hosted = true, Created = now, Expires = now + seconds, ExpiresUnix = _unix() + seconds, SignalOnly = true,
+                Endpoint = $"{Public!.Address}:{Public.Port}", Members = members.OrderBy(m => m.Slot).ToArray(),
+            };
+            do r.Session = BinaryPrimitives.ReadUInt64BigEndian(RandomNumberGenerator.GetBytes(8)); while (r.Session == 0 || _bySession.ContainsKey(r.Session));
+            var all = r.Members.Aggregate(0u, (m, x) => m | 1u << x.Slot);
+            foreach (var m in r.Members)
+            {
+                r.Keys[m.Slot] = DeriveKey(_secret, r.Session, m.Slot);
+                r.First[m.Slot] = all & ~(1u << m.Slot);
+            }
+            _rooms[roomId] = r;
+            _bySession[r.Session] = r;
+            Log?.Invoke($"RELAY signal-only session room={roomId} seats={r.Members.Length}");
             return true;
         }
     }
@@ -545,7 +580,7 @@ public sealed class RelayHub
                     outQ.Add((Go(r, h.Dst, h.Src, goId, kPair, kPeer), pl.Ep));
                     break;
                 case RelayWire.Data:
-                    if (!ForwardData)
+                    if (!ForwardData || r.SignalOnly)
                     {
                         // signaling only: never forward game traffic, and never count it as relayed
                         Dropped++; leg.Drops++;
