@@ -27,7 +27,7 @@ public sealed class DiscordAlerts : IDisposable
     {
         _sec = sec; _serverName = serverName; _logs = logs; _updates = updates; _fed = fed;
         _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        if (startTimer) _timer = new Timer(_ => _ = CheckAsync(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+        if (startTimer) _timer = new System.Threading.Timer(_ => _ = CheckAsync(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
 
     public bool Configured => _sec.Get().DiscordWebhook.Length > 0;

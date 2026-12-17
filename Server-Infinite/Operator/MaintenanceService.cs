@@ -47,7 +47,7 @@ public sealed class MaintenanceService : IDisposable
     {
         _path = path; _counts = counts; _restart = restart; _audit = audit; _now = now ?? (() => DateTime.Now);
         Load();
-        if (startTimer) _timer = new Timer(_ => { try { Tick(); } catch (Exception) { } }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+        if (startTimer) _timer = new System.Threading.Timer(_ => { try { Tick(); } catch (Exception) { } }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
     }
 
     public MaintenanceSettings Settings { get { lock (_gate) return Clone(_settings); } }

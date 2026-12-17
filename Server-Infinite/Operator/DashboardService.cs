@@ -35,7 +35,7 @@ public sealed class DashboardService : IDisposable
     {
         _master = master;
         _mm = mm; _players = players; _logs = logs; _updates = updates; _cfg = cfg.Value; _fedStatus = fedStatus; _customRooms = customRooms;
-        if (startTimer) _sampler = new Timer(_ => { try { Sample(); } catch (Exception) { } }, null, TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1));
+        if (startTimer) _sampler = new System.Threading.Timer(_ => { try { Sample(); } catch (Exception) { } }, null, TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1));
     }
 
     private static double Now => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
