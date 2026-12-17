@@ -1,4 +1,5 @@
 @page "/operator/update"
+@layout OperatorLayout
 @using WebUIInfinite.Client.Pages.Components.Operator
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Shared.Dto.Request
@@ -88,6 +89,47 @@
                 </div>
             }
         </section>
+
+        @if (_m is not null)
+        {
+            <section class="card">
+                <h2>Signed updates and previous version</h2>
+                <div class="scroll">
+                    <table class="tbl">
+                        <tbody>
+                            <tr><td>@localizer["upd_staged"]</td><td>@(_m.StagedVersion ?? "—")</td></tr>
+                            <tr><td>@localizer["upd_previous"]</td><td>@localizer[_m.PreviousAvailable ? "upd_previous_yes" : "upd_previous_no"]</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                @if (!_m.HelperInstalled) { <p class="banner warn">@localizer["upd_helper_missing"]</p> }
+                @if (_m.RequestPending) { <p class="banner">@localizer["upd_pending"]</p> }
+                @if (_m.LastMessage is not null) { <p class="banner @(_m.LastOk == true ? "" : "bad")">@_m.LastFinishedUtc?.ToLocalTime().ToString("g"): @_m.LastMessage</p> }
+                @if (_mmsg is not null) { <p class="banner">@_mmsg</p> }
+                @if (_m.StagedVersion is not null) { <p class="hint">@localizer["upd_staged_help"]</p> }
+                @if (Api.Status is { IsAdmin: true })
+                {
+                    <div class="row">
+                        <button type="button" disabled="@(_mbusy || _m.StagedVersion is null || !_m.CanInstall)" @onclick='() => Act("install")'>@localizer["upd_install"]</button>
+                        <button type="button" class="ghost" disabled="@(_mbusy || !_m.PreviousAvailable || !_m.CanInstall)" @onclick='() => Act("rollback")'>Go back to the previous version</button>
+                    </div>
+                    <p class="hint">@localizer["upd_drain_first"]</p>
+                }
+                else
+                {
+                    <p class="hint">Only an admin can install an update or go back to the previous version.</p>
+                }
+                @if (_m.History.Count > 0)
+                {
+                    <h2 class="mt-3">@localizer["upd_history"]</h2>
+                    <ul>@foreach (var h in _m.History) { <li>@h</li> }</ul>
+                }
+                @if (_m.Failed.Count > 0)
+                {
+                    <p class="hint">@localizer["upd_failed"]: @string.Join(", ", _m.Failed)</p>
+                }
+            </section>
+        }
     }
 </OperatorGate>
 
@@ -108,6 +150,9 @@
 
 @code {
     private OperatorUpdateStatusResponse? _view;
+    private UpdateStatusDto? _m;
+    private string? _mmsg;
+    private bool _mbusy;
     private string? _note;
     private string? _error;
     private string? _before;
@@ -156,7 +201,17 @@
             _watch = false;
         }
         _view = next;
+        _m = await Api.Send<UpdateStatusDto>(HttpMethod.Get, "ui/operator/updates", null) ?? _m;
         StateHasChanged();
+    }
+
+    private async Task Act(string action)
+    {
+        _mbusy = true;
+        var r = await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/updates/action", new UpdateActionRequest { Action = action });
+        _mmsg = r?.Message ?? "Could not send that request.";
+        _mbusy = false;
+        await Load();
     }
 
     private async Task Check()

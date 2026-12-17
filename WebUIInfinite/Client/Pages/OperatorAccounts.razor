@@ -1,4 +1,5 @@
 @page "/operator/accounts"
+@layout OperatorLayout
 @* [2026-12-17 server accounts] Accounts: everyone can change their own password; admins add people, choose Admin or
    Operator, tick what an operator may do, turn accounts off, reset passwords and delete accounts. The server refuses
    anything that would leave no admin who can sign in. *@
@@ -11,8 +12,8 @@
 @inject IDialogService DialogService
 
 <PageTitle>@localizer["acc_title"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["acc_title"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["acc_help"]</MudText>
+<h1>@localizer["acc_title"]</h1>
+<p class="hint mb-4">@localizer["acc_help"]</p>
 
 <OperatorGate OnOperator="Load">
     <MudGrid Spacing="3">

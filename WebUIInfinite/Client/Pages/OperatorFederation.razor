@@ -1,4 +1,5 @@
 @page "/operator/federation"
+@layout OperatorLayout
 @* [2026-12-17 federation] Peers and their state, plus federation and friends settings (edited on All options). *@
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Client.Pages.Components.Operator
@@ -6,12 +7,62 @@
 @inject OperatorApi Api
 
 <PageTitle>@localizer["fed_nav"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["fed_nav"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["fed_help"]</MudText>
+<h1>Linked servers</h1>
+<p class="hint mb-4">@localizer["fed_help"]</p>
 
 <OperatorGate OnOperator="Load" Permission="federation">
+    <section class="card">
+        <h2>Linked servers</h2>
+        @if (_peers is null)
+        {
+            <p class="muted">Loading…</p>
+        }
+        else if (!_peers.SharedQueues && _peers.Peers.Count == 0)
+        {
+            <p class="muted">Shared queues are off, and no peers are listed.</p>
+            @if (!string.IsNullOrEmpty(_peers.ServerId))
+            {
+                <p class="hint">This server's id is <span class="mono">@_peers.ServerId</span>.</p>
+            }
+        }
+        else
+        {
+            <p class="muted">Shared queues are @(_peers.SharedQueues ? "on" : "off"). Remote tickets: @_peers.RemoteTickets. Rooms waiting: @_peers.PendingRooms.</p>
+            @if (_peers.Peers.Count == 0)
+            {
+                <p class="muted">No peers are configured.</p>
+            }
+            else
+            {
+                <div class="scroll">
+                    <table class="tbl">
+                        <thead><tr><th>Name</th><th>Id</th><th>Status</th><th>Version</th><th class="num">Tickets</th></tr></thead>
+                        <tbody>
+                            @foreach (var peer in _peers.Peers)
+                            {
+                                <tr>
+                                    <td>@(string.IsNullOrEmpty(peer.Name) ? "Unnamed" : peer.Name)</td>
+                                    <td class="mono">@peer.ServerId</td>
+                                    <td>
+                                        @if (!peer.Enabled) { <span class="pill">Off</span> }
+                                        else if (peer.Paused) { <span class="pill warn">Paused</span> }
+                                        else if (peer.Up) { <span class="pill ok">Up</span> }
+                                        else { <span class="pill bad">Down</span> }
+                                    </td>
+                                    <td>@(string.IsNullOrEmpty(peer.Version) ? "—" : peer.Version)</td>
+                                    <td class="num">@peer.RemoteTickets</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+    </section>
     @if (_f is not null)
     {
+    <section class="card">
+        <h2>Manage linked servers</h2>
         <MudChip T="string" Color="@(_f.Enabled ? Color.Success : Color.Default)" Variant="Variant.Outlined" Class="mb-3">@localizer[_f.Enabled ? "fed_on" : "fed_off"]</MudChip>
         <MudText Typo="Typo.h6">@localizer["fed_peers"]</MudText>
         @if (_f.Peers.Count == 0) { <MudText Typo="Typo.body2" Class="mb-3">@localizer["fed_no_peers"]</MudText> }
@@ -84,11 +135,23 @@
                 }
             </MudExpansionPanels>
         }
+    </section>
     }
+    <section class="card">
+        <h2>Master list</h2>
+        <p class="hint">Publish this server on a master list so Clients can find it. The key is saved once and is not shown again.</p>
+        <MasterServerPanel ShowAddresses="false" />
+    </section>
+    <section class="card">
+        <h2>Match log</h2>
+        <p class="hint">How often linked servers agree on a match result. This does not change anyone's card.</p>
+        <MatchLogPanel />
+    </section>
 </OperatorGate>
 
 @code {
     private FederationOverview? _f;
+    private OperatorPeersResponse? _peers;
     private string _id = "", _name = "", _url = "";
     private string? _msg;
     private async Task Change(string action, string id)
@@ -98,5 +161,10 @@
         if (r?.Success == true && action == "add") { _id = ""; _name = ""; _url = ""; }
         await Load();
     }
-    private async Task Load() { _f = await Api.Send<FederationOverview>(HttpMethod.Get, "ui/operator/federation/peers", null); StateHasChanged(); }
+    private async Task Load()
+    {
+        _f = await Api.Send<FederationOverview>(HttpMethod.Get, "ui/operator/federation/peers", null);
+        _peers = await Api.Send<OperatorPeersResponse>(HttpMethod.Get, "ui/operator/peers", null) ?? _peers;
+        StateHasChanged();
+    }
 }

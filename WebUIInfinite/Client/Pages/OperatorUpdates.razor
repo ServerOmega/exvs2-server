@@ -1,65 +1,8 @@
 @page "/operator/updates"
-@* [2026-12-17 update manager] Running version, auto-update state, staged signed update, history, previous version. *@
-@using WebUIInfinite.Client.Services
-@using WebUIInfinite.Client.Pages.Components.Operator
-@using WebUIInfinite.Shared.Dto.Response
-@inject OperatorApi Api
-
-<PageTitle>@localizer["upd_nav"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["upd_nav"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["upd_help"]</MudText>
-
-<OperatorGate OnOperator="Load" Permission="updates">
-    @if (_u is not null)
-    {
-        <MudSimpleTable Dense="true" Outlined="true" Style="max-width:760px">
-            <tbody>
-                <tr><td>@localizer["upd_running"]</td><td>@_u.RunningVersion</td></tr>
-                <tr><td>@localizer["upd_auto"]</td><td>@localizer[_u.AutoUpdateEnabled ? "cf_on" : "upd_off"] · @_u.Channel</td></tr>
-                <tr><td>@localizer["upd_last_check"]</td><td>@(_u.LastCheckUtc?.ToLocalTime().ToString("g") ?? "—")</td></tr>
-                <tr><td>@localizer["upd_staged"]</td><td>@(_u.StagedVersion ?? "—")</td></tr>
-                <tr><td>@localizer["upd_previous"]</td><td>@localizer[_u.PreviousAvailable ? "upd_previous_yes" : "upd_previous_no"]</td></tr>
-            </tbody>
-        </MudSimpleTable>
-        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mt-3">
-            <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick='() => Act("check")' StartIcon="@Icons.Material.Filled.Refresh">@localizer["upd_check_now"]</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _u.StagedVersion is null || !_u.CanInstall)" OnClick='() => Act("install")' StartIcon="@Icons.Material.Filled.SystemUpdateAlt">@localizer["upd_install"]</MudButton>
-            <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="@(_busy || !_u.PreviousAvailable || !_u.CanInstall)" OnClick='() => Act("rollback")' StartIcon="@Icons.Material.Filled.Undo">@localizer["upd_rollback"]</MudButton>
-        </MudStack>
-        <MudText Typo="Typo.caption" Class="d-block mt-1">@localizer["upd_drain_first"]</MudText>
-        @if (!_u.HelperInstalled) { <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" Style="max-width:760px">@localizer["upd_helper_missing"]</MudAlert> }
-        @if (_u.RequestPending) { <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2" Style="max-width:760px">@localizer["upd_pending"]</MudAlert> }
-        @if (_u.LastMessage is not null)
-        {
-            <MudAlert Severity="@(_u.LastOk == true ? Severity.Success : Severity.Error)" Dense="true" Class="mt-2" Style="max-width:760px">@_u.LastFinishedUtc?.ToLocalTime().ToString("g"): @_u.LastMessage</MudAlert>
-        }
-        @if (_msg is not null) { <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2" Style="max-width:760px">@_msg</MudAlert> }
-        @if (_u.StagedVersion is not null) { <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3" Style="max-width:760px">@localizer["upd_staged_help"]</MudAlert> }
-        <MudAlert Severity="Severity.Normal" Dense="true" Class="mt-3" Style="max-width:760px">@localizer["upd_signed_only"]</MudAlert>
-        @if (_u.History.Count > 0)
-        {
-            <MudText Typo="Typo.h6" Class="mt-4">@localizer["upd_history"]</MudText>
-            <MudList T="string" Dense="true">@foreach (var h in _u.History) { <MudListItem T="string">@h</MudListItem> }</MudList>
-        }
-        @if (_u.Failed.Count > 0)
-        {
-            <MudText Typo="Typo.h6" Class="mt-3">@localizer["upd_failed"]</MudText>
-            <MudText Typo="Typo.body2">@string.Join(", ", _u.Failed)</MudText>
-        }
-    }
-</OperatorGate>
+@* Old address; this page now lives at operator/update *@
+@layout OperatorLayout
+@inject NavigationManager Nav
 
 @code {
-    private UpdateStatusDto? _u;
-    private bool _busy;
-    private string? _msg;
-    private async Task Act(string action)
-    {
-        _busy = true;
-        var r = await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/updates/action", new UpdateActionRequest { Action = action });
-        _msg = r?.Message;
-        _busy = false;
-        await Load();
-    }
-    private async Task Load() { _u = await Api.Send<UpdateStatusDto>(HttpMethod.Get, "ui/operator/updates", null); StateHasChanged(); }
+    protected override void OnInitialized() => Nav.NavigateTo("operator/update", replace: true);
 }

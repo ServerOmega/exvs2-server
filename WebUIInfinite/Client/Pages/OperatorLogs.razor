@@ -1,4 +1,5 @@
 @page "/operator/logs"
+@layout OperatorLayout
 @* [2026-12-17 log manager] Live log tail with search and filters, masked log bundle download. *@
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Client.Pages.Components.Operator
@@ -8,8 +9,8 @@
 @inject ISnackbar Snackbar
 
 <PageTitle>@localizer["log_nav"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["log_nav"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["log_help"]</MudText>
+<h1>@localizer["log_nav"]</h1>
+<p class="hint mb-4">@localizer["log_help"]</p>
 
 <OperatorGate OnOperator="Load" Permission="logs">
     @if (_v is not null)
@@ -25,15 +26,34 @@
             <MudButton Variant="Variant.Outlined" OnClick="Bundle" StartIcon="@Icons.Material.Filled.Download">@localizer["log_bundle"]</MudButton>
         </MudStack>
         @if (!_v.SeesIps) { <MudText Typo="Typo.caption" Class="d-block mb-2">@localizer["log_masked"]</MudText> }
-        <MudPaper Outlined="true" Class="pa-2" Style="max-height:65vh;overflow:auto">
-            <pre style="margin:0;white-space:pre-wrap;font-size:12px">@foreach (var l in _v.Lines) { <span style="@(l.Error ? "color:var(--mud-palette-error)" : "")">@l.Text
-</span> }</pre>
-        </MudPaper>
+        <section class="card">
+            <h2>Server log</h2>
+            <div class="log" role="log">@foreach (var l in _v.Lines) { <span class="@(l.Error ? "bad" : null)">@l.Text
+</span> }</div>
+        </section>
     }
+    <section class="card">
+        <h2>Recent events</h2>
+        <p class="hint">Recent match events from this server. Card codes and addresses are left out.</p>
+        @if (_events is null)
+        {
+            <p class="muted">Loading…</p>
+        }
+        else if (_events.Lines.Count == 0)
+        {
+            <p class="muted">No events yet.</p>
+        }
+        else
+        {
+            <div class="log" role="log">@string.Join("\n", _events.Lines.Select(l => $"{l.Time}  {l.Event}  {l.Detail}".Trim()))</div>
+        }
+        <p class="hint">@_events?.Note</p>
+    </section>
 </OperatorGate>
 
 @code {
     private LogsView? _v;
+    private OperatorLogsResponse? _events;
     private string? _file, _search;
     private bool _errors, _live = true;
     private Timer? _timer;
@@ -48,6 +68,7 @@
     {
         var url = $"ui/operator/logs?errors={(_errors ? "true" : "false")}&max=400&search={Uri.EscapeDataString(_search ?? "")}&file={Uri.EscapeDataString(_file ?? "")}";
         _v = await Api.Send<LogsView>(HttpMethod.Get, url, null) ?? _v;
+        _events = await Api.Send<OperatorLogsResponse>(HttpMethod.Get, "ui/operator/events", null) ?? _events;
         StateHasChanged();
     }
 

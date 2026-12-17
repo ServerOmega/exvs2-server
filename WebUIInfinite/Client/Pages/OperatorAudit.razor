@@ -1,4 +1,5 @@
 @page "/operator/audit"
+@layout OperatorLayout
 @* [2026-12-17 server accounts] Admin-only audit log: who did what, when (newest first). *@
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Client.Pages.Components.Operator
@@ -6,8 +7,8 @@
 @inject OperatorApi Api
 
 <PageTitle>@localizer["audit_title"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["audit_title"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["audit_help"]</MudText>
+<h1>@localizer["audit_title"]</h1>
+<p class="hint mb-4">@localizer["audit_help"]</p>
 
 <OperatorGate OnOperator="Load" Permission="admin">
     <MudStack Row="true" Spacing="2" Class="mb-2">

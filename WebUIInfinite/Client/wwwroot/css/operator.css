@@ -171,3 +171,7 @@ html[data-op-theme=dark] body.op-mode .mud-dialog{background:#06181c;color:#f4fb
   html:not([data-op-theme=light]) body.op-mode .mud-dialog{background:#06181c;color:#f4fbff}
 }
 body.op-mode .mud-overlay{background:var(--backdrop,#0006)}
+/* [2026-12-17 server accounts] sign-in and first-admin setup shown by the page gate inside the operator shell */
+.opshell .signin .signin-body{width:min(520px,100%)}
+.opshell .signin .signin-body h1,.opshell .signin .signin-body .mud-typography-h4{display:none}
+.opshell .signin .signin-body h1 + p,.opshell .signin .signin-body .mb-4{display:none}

@@ -1,4 +1,5 @@
 @page "/operator/backups"
+@layout OperatorLayout
 @* [2026-12-17 config backup] Download server.json, restore an uploaded file, change history with revert. Admins only. *@
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Client.Pages.Components.Operator
@@ -8,8 +9,8 @@
 @inject IDialogService DialogService
 
 <PageTitle>@localizer["bk_nav"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["bk_nav"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["bk_help"]</MudText>
+<h1>@localizer["bk_nav"]</h1>
+<p class="hint mb-4">@localizer["bk_help"]</p>
 
 <OperatorGate OnOperator="Load" Permission="backups">
     <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-4">

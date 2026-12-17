@@ -1,65 +1,8 @@
 @page "/operator/dashboard"
-@* [2026-12-17 management] Dashboard home: health, players, rooms, matches per hour, recent errors, red/green checks. *@
-@using WebUIInfinite.Client.Services
-@using WebUIInfinite.Client.Pages.Components.Operator
-@using WebUIInfinite.Shared.Dto.Response
-@implements IDisposable
-@inject OperatorApi Api
-
-<PageTitle>@localizer["dash_nav"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["dash_nav"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["dash_help"]</MudText>
-
-<OperatorGate OnOperator="Load" Permission="dashboard">
-    @if (_d is not null)
-    {
-        @if (_d.Draining) { <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@localizer["mnt_draining"]</MudAlert> }
-        <MudGrid Spacing="2" Class="mb-4">
-            @foreach (var (label, value) in new[] { (localizer["pl_online"].Value, _d.Online), (localizer["pl_state_searching"].Value, _d.Searching), (localizer["pl_state_battle"].Value, _d.InMatch), (localizer["dash_rooms"].Value, _d.Rooms), (localizer["dash_custom_rooms"].Value, _d.CustomRooms), (localizer["dash_matches_hour"].Value, _d.MatchesLastHour), (localizer["dash_errors_hour"].Value, _d.ErrorsLastHour) })
-            {
-                <MudItem xs="6" sm="4" md="3">
-                    <MudPaper Outlined="true" Class="pa-3">
-                        <MudText Typo="Typo.caption">@label</MudText>
-                        <MudText Typo="Typo.h5">@value</MudText>
-                    </MudPaper>
-                </MudItem>
-            }
-        </MudGrid>
-        <MudText Typo="Typo.caption" Class="d-block mb-3">@_d.ServerName · @_d.Region · @_d.Version · @string.Format(localizer["dash_uptime"], _d.UptimeHours)</MudText>
-        <MudText Typo="Typo.h6">@localizer["dash_checks"]</MudText>
-        <MudList T="string" Dense="true">
-            @foreach (var c in _d.Checks)
-            {
-                <MudListItem T="string" Icon="@Icon(c.State)" IconColor="@Col(c.State)">@c.Name: @c.Detail</MudListItem>
-            }
-        </MudList>
-        <MudText Typo="Typo.h6" Class="mt-3">@localizer["dash_recent_errors"]</MudText>
-        @if (_d.RecentErrors.Count == 0) { <MudText Typo="Typo.body2">@localizer["dash_no_errors"]</MudText> }
-        else
-        {
-            <MudPaper Outlined="true" Class="pa-2" Style="overflow-x:auto"><pre style="margin:0;white-space:pre-wrap;font-size:12px">@string.Join("\n", _d.RecentErrors.Select(e => e.Text))</pre></MudPaper>
-        }
-    }
-</OperatorGate>
+@* Old address; this page now lives at operator *@
+@layout OperatorLayout
+@inject NavigationManager Nav
 
 @code {
-    private DashboardView? _d;
-    private Timer? _timer;
-
-    private async Task Load()
-    {
-        await Reload();
-        _timer ??= new Timer(async _ => await InvokeAsync(Reload), null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
-    }
-
-    private async Task Reload()
-    {
-        _d = await Api.Send<DashboardView>(HttpMethod.Get, "ui/operator/dashboard", null) ?? _d;
-        StateHasChanged();
-    }
-
-    private static string Icon(string s) => s switch { "ok" => Icons.Material.Filled.CheckCircle, "bad" => Icons.Material.Filled.Error, "warn" => Icons.Material.Filled.Warning, _ => Icons.Material.Filled.RemoveCircleOutline };
-    private static Color Col(string s) => s switch { "ok" => Color.Success, "bad" => Color.Error, "warn" => Color.Warning, _ => Color.Default };
-
-    public void Dispose() => _timer?.Dispose();
+    protected override void OnInitialized() => Nav.NavigateTo("operator", replace: true);
 }

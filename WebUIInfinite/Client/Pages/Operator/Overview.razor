@@ -1,4 +1,6 @@
 @page "/operator"
+@layout OperatorLayout
+@* Overview in the operator design from main. [2026-12-17 management] Adds the dashboard figures, health checks and recent errors. *@
 @using WebUIInfinite.Client.Pages.Components.Operator
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Shared.Dto.Response
@@ -7,44 +9,77 @@
 
 <PageTitle>Overview</PageTitle>
 <h1>Overview</h1>
-<p class="hint">How this server is doing right now. Counts refresh every few seconds.</p>
+<p class="hint mb-4">How this server is doing right now. Counts refresh every few seconds.</p>
 
 <OperatorGate OnOperator="Watch" Permission="dashboard">
-    @if (_online is null)
+    @if (_d is null)
     {
         <p class="muted">Loading…</p>
     }
     else
     {
+        @if (_d.Draining) { <p class="banner warn" role="status">@localizer["mnt_draining"]</p> }
         <section class="lights" aria-label="Status">
-            <div class="light"><span class="dot ok"></span><div><b>@_online.Online</b><span>Players online</span></div></div>
-            <div class="light"><span class="dot"></span><div><b>@_online.Searching</b><span>Searching</span></div></div>
-            <div class="light"><span class="dot"></span><div><b>@_online.InMatch</b><span>In a match</span></div></div>
-            <div class="light"><span class="dot"></span><div><b>@_online.Matches</b><span>Matches</span></div></div>
+            <div class="light"><span class="dot ok"></span><div><b>@_d.Online</b><span>@localizer["pl_online"]</span></div></div>
+            <div class="light"><span class="dot"></span><div><b>@_d.Searching</b><span>@localizer["pl_state_searching"]</span></div></div>
+            <div class="light"><span class="dot"></span><div><b>@_d.InMatch</b><span>@localizer["pl_state_battle"]</span></div></div>
+            <div class="light"><span class="dot"></span><div><b>@_d.Rooms</b><span>@localizer["dash_rooms"]</span></div></div>
+            <div class="light"><span class="dot"></span><div><b>@_d.CustomRooms</b><span>@localizer["dash_custom_rooms"]</span></div></div>
+            <div class="light"><span class="dot"></span><div><b>@_d.MatchesLastHour</b><span>@localizer["dash_matches_hour"]</span></div></div>
+            <div class="light"><span class="dot @(_d.ErrorsLastHour > 0 ? "bad" : "ok")"></span><div><b>@_d.ErrorsLastHour</b><span>@localizer["dash_errors_hour"]</span></div></div>
         </section>
         <section class="card">
             <h2>This server</h2>
-            <p><b>@_online.ServerName</b></p>
-            @if (!string.IsNullOrEmpty(Api.Status?.ServerVersion))
+            <p><b>@_d.ServerName</b>@(string.IsNullOrEmpty(_d.Region) ? "" : " · " + _d.Region)</p>
+            @if (!string.IsNullOrEmpty(_d.Version))
             {
-                <p class="muted">Version @Api.Status.ServerVersion</p>
+                <p class="muted">Version @_d.Version · @string.Format(localizer["dash_uptime"], _d.UptimeHours)</p>
             }
             @if (Api.Status is { SetupCompleted: false })
             {
                 <p class="banner">Setup is not finished. <a href="setup">Open setup</a></p>
             }
-            <p class="hint">Open Players online to see who is here, or Moderation to ban someone.</p>
             <div class="row">
-                <a class="btn" href="operator/online">Players online</a>
-                <a class="btn ghost" href="moderation">Moderation</a>
+                @if (Api.Can("players")) { <a class="btn" href="operator/players">Players online</a> }
+                <a class="btn ghost" href="operator/rooms">Rooms</a>
+                @if (Api.Can("moderation")) { <a class="btn ghost" href="moderation">Moderation</a> }
                 <button type="button" class="ghost" @onclick="Load">Refresh</button>
             </div>
+        </section>
+        <section class="card">
+            <h2>@localizer["dash_checks"]</h2>
+            @if (_d.Checks.Count == 0)
+            {
+                <p class="muted">No checks reported.</p>
+            }
+            else
+            {
+                <div class="scroll">
+                    <table class="tbl">
+                        <tbody>
+                            @foreach (var c in _d.Checks)
+                            {
+                                <tr>
+                                    <td><span class="pill @Pill(c.State)">@StateWord(c.State)</span></td>
+                                    <td>@c.Name</td>
+                                    <td class="muted">@c.Detail</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+        <section class="card">
+            <h2>@localizer["dash_recent_errors"]</h2>
+            @if (_d.RecentErrors.Count == 0) { <p class="muted">@localizer["dash_no_errors"]</p> }
+            else { <div class="log" role="log">@string.Join("\n", _d.RecentErrors.Select(e => e.Text))</div> }
         </section>
     }
 </OperatorGate>
 
 @code {
-    private OnlinePlayersResponse? _online;
+    private DashboardView? _d;
     private CancellationTokenSource? _cts;
 
     private async Task Watch()
@@ -66,9 +101,12 @@
 
     private async Task Load()
     {
-        _online = await Api.Send<OnlinePlayersResponse>(HttpMethod.Get, "ui/operator/online", null);
+        _d = await Api.Send<DashboardView>(HttpMethod.Get, "ui/operator/dashboard", null) ?? _d;
         StateHasChanged();
     }
+
+    private static string Pill(string s) => s switch { "ok" => "ok", "bad" => "bad", "warn" => "warn", _ => "" };
+    private static string StateWord(string s) => s switch { "ok" => "OK", "bad" => "Problem", "warn" => "Check", _ => "Off" };
 
     public void Dispose() => _cts?.Cancel();
 }

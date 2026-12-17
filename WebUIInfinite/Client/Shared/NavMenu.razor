@@ -28,41 +28,23 @@
             }
             @if (Operator.Can("dashboard"))
             {
-                <MudNavLink Href="operator/dashboard" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-gauge-high">@localizer["dash_nav"]</MudNavLink>
+                <MudNavLink Href="operator" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-gauge-high">@localizer["dash_nav"]</MudNavLink>
             }
             @if (Operator.Can("players"))
             {
                 <MudNavLink Href="operator/players" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-users">@localizer["pl_nav"]</MudNavLink>
             }
-            @* [#30] pages from main, moved or kept beside the management pages *@
             @if (Operator.Can("dashboard"))
             {
-                <MudNavLink Href="operator" Match="NavLinkMatch.All" Icon="fa-solid fa-table-columns">Overview (#30)</MudNavLink>
-                <MudNavLink Href="operator/rooms" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-door-open">Rooms (#30)</MudNavLink>
-            }
-            @if (Operator.Can("players"))
-            {
-                <MudNavLink Href="operator/online" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-user-group">Players online (#30)</MudNavLink>
+                <MudNavLink Href="operator/rooms" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-door-open">Rooms</MudNavLink>
             }
             @if (Operator.Can("cards"))
             {
-                <MudNavLink Href="operator/cards" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-id-card">Cards (#30)</MudNavLink>
+                <MudNavLink Href="operator/cards" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-id-card">Cards</MudNavLink>
             }
             @if (Operator.Can("lmhub"))
             {
-                <MudNavLink Href="operator/lm" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-network-wired">LM setup (#30)</MudNavLink>
-            }
-            @if (Operator.Can("federation"))
-            {
-                <MudNavLink Href="operator/linked" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-link">Linked servers (#30)</MudNavLink>
-            }
-            @if (Operator.Can("updates"))
-            {
-                <MudNavLink Href="operator/update" Match="NavLinkMatch.All" Icon="fa-solid fa-arrows-rotate">Update (#30)</MudNavLink>
-            }
-            @if (Operator.Can("logs"))
-            {
-                <MudNavLink Href="operator/events" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-clock-rotate-left">Recent events (#30)</MudNavLink>
+                <MudNavLink Href="operator/lm" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-network-wired">LM setup</MudNavLink>
             }
             @if (Operator.Can("settings"))
             {
@@ -90,7 +72,7 @@
             }
             @if (Operator.Can("updates"))
             {
-                <MudNavLink Href="operator/updates" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-cloud-arrow-down">@localizer["upd_nav"]</MudNavLink>
+                <MudNavLink Href="operator/update" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-cloud-arrow-down">@localizer["upd_nav"]</MudNavLink>
             }
             @if (Operator.Can("backups"))
             {

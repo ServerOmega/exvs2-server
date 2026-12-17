@@ -1,4 +1,5 @@
 @page "/setup"
+@layout OperatorLayout
 @inject IJSRuntime JS
 @* exvs2-lobbies 2026-11-18: first-run setup for the server operator (docs/WEBUI-LAUNCHER-PARITY.md). Steps: server
    name, matchmaking server, online tag secret (write-only), images folder + bulk labeler, operator password. Every step
@@ -12,8 +13,8 @@
 @inject NavigationManager Nav
 
 <PageTitle>@localizer["op_setup_title"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["op_setup_title"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["op_setup_help"]</MudText>
+<h1>@localizer["op_setup_title"]</h1>
+<p class="hint mb-4">@localizer["op_setup_help"]</p>
 
 <OperatorGate OnOperator="Load" Permission="settings">
     @if (_view is null)

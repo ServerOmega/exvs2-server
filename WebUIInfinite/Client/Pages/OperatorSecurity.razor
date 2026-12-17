@@ -1,4 +1,5 @@
 @page "/operator/security"
+@layout OperatorLayout
 @* [2026-12-17 security] Own sessions, sign out everywhere, two-factor sign-in for admins, operator-page allowlist,
    Discord alerts, HTTPS status. *@
 @using WebUIInfinite.Client.Services
@@ -8,8 +9,8 @@
 @inject ISnackbar Snackbar
 
 <PageTitle>@localizer["sec_nav"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["sec_nav"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["sec_help"]</MudText>
+<h1>@localizer["sec_nav"]</h1>
+<p class="hint mb-4">@localizer["sec_help"]</p>
 
 <OperatorGate OnOperator="Load">
     @if (_v is not null)

@@ -1,4 +1,5 @@
 @page "/moderation"
+@layout OperatorLayout
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Client.Pages.Components.Operator
 @using WebUIInfinite.Shared.Dto.Request
@@ -7,8 +8,8 @@
 @inject ISnackbar Snackbar
 
 <PageTitle>@localizer["mod_title"]</PageTitle>
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["mod_title"]</MudText>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["mod_help"]</MudText>
+<h1>@localizer["mod_title"]</h1>
+<p class="hint mb-4">@localizer["mod_help"]</p>
 
 <OperatorGate OnOperator="Load" Permission="moderation">
     <MudPaper Outlined="true" Class="pa-4 mb-4">

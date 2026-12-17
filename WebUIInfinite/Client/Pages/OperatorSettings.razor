@@ -1,4 +1,5 @@
 @page "/settings"
+@layout OperatorLayout
 @* exvs2-lobbies 2026-11-18: operator Settings (the launcher's server settings in the web UI, docs/WEBUI-LAUNCHER-PARITY.md).
    Every save backs up server.json first, validates, applies live where the server reads the value per request, and
    says "restart needed" otherwise. Players can't open it; there is nothing here that edits a player's card. *@
@@ -13,13 +14,13 @@
 
 <PageTitle>@localizer["op_settings_title"]</PageTitle>
 <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
-    <MudText Typo="Typo.h4" HtmlTag="h1">@localizer["op_settings_title"]</MudText>
+    <h1>@localizer["op_settings_title"]</h1>
     @if (_view is not null)
     {
         <MudSwitch T="bool" @bind-Value="_showAddresses" Color="Color.Primary" Label="@localizer["op_show_addresses"]" />
     }
 </MudStack>
-<MudText Typo="Typo.body2" Class="mb-4">@localizer["op_settings_help"]</MudText>
+<p class="hint mb-4">@localizer["op_settings_help"]</p>
 
 <OperatorGate OnOperator="Load" Permission="settings">
     @if (_view is null)

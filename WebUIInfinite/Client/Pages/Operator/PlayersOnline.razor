@@ -1,52 +1,8 @@
 @page "/operator/online"
-@using WebUIInfinite.Client.Pages.Components.Operator
-@using WebUIInfinite.Client.Services
-@using WebUIInfinite.Shared.Dto.Response
-@inject OperatorApi Api
-@implements IDisposable
-
-<PageTitle>Players online</PageTitle>
-<h1>Players online</h1>
-<p class="hint">Everyone connected to this matchmaker. The public address is the one this server has for that cabinet, with IPv6 when the relay has one. It is not shown on the public player list. The list refreshes every 10 seconds while this page is open.</p>
-
-<OperatorGate OnOperator="Watch" Permission="players">
-    <section class="card">
-        <h2>Online now</h2>
-        <OnlineRoster Players="_players" OnChanged="Load" />
-        <div class="row">
-            <button type="button" class="ghost" @onclick="Load">Refresh</button>
-            <a class="btn ghost" href="moderation">Open the ban list</a>
-        </div>
-    </section>
-</OperatorGate>
+@* Old address; this page now lives at operator/players *@
+@layout OperatorLayout
+@inject NavigationManager Nav
 
 @code {
-    private List<OnlinePlayerDto>? _players;
-    private CancellationTokenSource? _cts;
-
-    private async Task Watch()
-    {
-        _cts?.Cancel();
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
-        await Load();
-        try
-        {
-            while (!token.IsCancellationRequested)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(10), token);
-                await Load();
-            }
-        }
-        catch (OperationCanceledException) { }
-    }
-
-    private async Task Load()
-    {
-        var list = await Api.Send<OnlinePlayersResponse>(HttpMethod.Get, "ui/operator/online", null);
-        _players = list?.Players ?? new List<OnlinePlayerDto>();
-        StateHasChanged();
-    }
-
-    public void Dispose() => _cts?.Cancel();
+    protected override void OnInitialized() => Nav.NavigateTo("operator/players", replace: true);
 }
