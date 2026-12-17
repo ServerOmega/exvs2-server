@@ -39,6 +39,14 @@ public static class AutoUpdateCli
                     if (lk is null) { host.Log("another updater run is in progress; exiting"); return AutoUpdater.ExitOk; }
                     return await u.RunAsync(args.Contains("--check-now"));
                 }
+                case "web-request":
+                {
+                    var cfg = LoadConfig(install);
+                    using var host = new SystemUpdateHost(Path.Combine(state, "update.log"));
+                    using var lk = Directory.Exists(state) ? TryLock(state) : null;
+                    if (Directory.Exists(state) && lk is null) { host.Log("another updater run is in progress; the web request stays queued"); return AutoUpdater.ExitOk; }
+                    return await WebUpdateRequests.RunAsync(new AutoUpdater(cfg, install, state, host), install);
+                }
                 case "status":
                 {
                     var cfg = LoadConfig(install);

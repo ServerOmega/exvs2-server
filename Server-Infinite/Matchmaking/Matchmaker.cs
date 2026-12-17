@@ -1379,6 +1379,12 @@ public sealed partial class Matchmaker
                 NoteNetcodeGate(t, gate, $"entry {t.WorldName} refused");
                 return ErrorCode.ErrMatchCondition;
             }
+            // [2026-12-17 maintenance] drain mode: searches already in a room keep it (retry shortcuts above); new searches wait.
+            if (MaintenanceGate.Draining)
+            {
+                DiagUnit("entry-guard", "EntryMatching", "maintenance-drain", t, now, e.Myclient.NodeId);
+                return ErrorCode.ErrMaintenance;
+            }
             foreach (var c in t.Humans) StatusContact(c, now, searching: true, amId: AmOf(t, c), world: t.WorldName, classId: ClassOf(t));
             foreach (var c in t.Humans) NoteSearchSeen(c, now, AmOf(t, c), t.WorldName, ClassOf(t), RoomTagOf(t));   // [2026-12-08 presence]
             PairTransportValidateEntry(t);

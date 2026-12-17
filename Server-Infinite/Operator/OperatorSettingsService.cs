@@ -21,7 +21,7 @@ public sealed class OperatorSettingsService
 {
     public const string TagSecretEnvVar = "CardServerConfig__OnlineTag__TagSecret";
     public const int ServerNameMax = 40;
-    public static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "connfilter", "master" };
+    public static readonly string[] Steps = { "name", "keys", "images", "games", "master", "federation", "matchmaking", "card", "lm", "test", "tagsecret", "connfilter" };
     public static readonly string[] Days = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
 
     // Names shown in RestartNeeded / Applied.
@@ -439,6 +439,14 @@ public sealed class OperatorSettingsService
                     only.ConnFilter = r.ConnFilter; break;
                 case "master":
                     // [2026-11-19] The master server panel saves itself (ui/operator/master); this step just records it.
+                    break;
+                case "keys":
+                case "federation":
+                case "card":
+                case "lm":
+                case "test":
+                    // [2026-12-17 setup wizard] these steps save on their own panels (options, generate keys, LM hub); the step just records it.
+                    if (step == "keys" && !string.IsNullOrEmpty(r.TagSecret)) only.TagSecret = r.TagSecret;
                     break;
             }
             result = Save(only, isLoopback, step);

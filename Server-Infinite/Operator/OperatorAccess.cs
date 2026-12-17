@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
@@ -41,7 +42,58 @@ public sealed class OperatorAccess
     private readonly SemaphoreSlim _hashSlots = new(MaxConcurrentHashes, MaxConcurrentHashes);
     private readonly Lazy<string> _dummyHash;
 
-    private sealed record Session(string AccountId, int PasswordVersion, DateTime Until);
+    private sealed class Session(string accountId, int passwordVersion, DateTime until)
+    {
+        public string AccountId { get; } = accountId;
+        public int PasswordVersion { get; } = passwordVersion;
+        public DateTime Until { get; set; } = until;
+        public DateTime CreatedUtc { get; init; }
+        public DateTime LastSeenUtc { get; set; }
+        public string Ip { get; init; } = "";
+    }
+
+    /// <summary>A pending two-factor step: password was right, the code isn't checked yet.</summary>
+    private readonly ConcurrentDictionary<string, (string AccountId, DateTime Until, int Tries)> _pendingTotp = new();
+    private readonly ConcurrentDictionary<string, string> _pendingTotpSetup = new();
+
+    public sealed record SessionInfo(string Id, string Username, string Role, DateTime CreatedUtc, DateTime LastSeenUtc, DateTime UntilUtc, string Ip, bool Current);
+
+    private static string SessionId(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)))[..16].ToLowerInvariant();
+
+    /// <summary>Sessions of one account (or all, for admins). The id is a hash prefix, never the token.</summary>
+    public List<SessionInfo> Sessions(string? accountId, string? currentToken, bool showIps)
+    {
+        var now = _now();
+        var list = new List<SessionInfo>();
+        foreach (var kv in _sessions)
+        {
+            if (kv.Value.Until <= now) { _sessions.TryRemove(kv.Key, out _); continue; }
+            if (accountId is not null && kv.Value.AccountId != accountId) continue;
+            var a = Accounts.ById(kv.Value.AccountId);
+            if (a is null) continue;
+            list.Add(new SessionInfo(SessionId(kv.Key), a.Username, a.Role, kv.Value.CreatedUtc, kv.Value.LastSeenUtc, kv.Value.Until,
+                showIps ? kv.Value.Ip : "", currentToken is not null && kv.Key == currentToken));
+        }
+        return list.OrderByDescending(s => s.LastSeenUtc).ToList();
+    }
+
+    /// <summary>Ends one session by its id. Only sessions of <paramref name="accountId"/> unless null (admin).</summary>
+    public bool EndSession(string id, string? accountId)
+    {
+        foreach (var kv in _sessions)
+            if (SessionId(kv.Key) == id && (accountId is null || kv.Value.AccountId == accountId))
+                return _sessions.TryRemove(kv.Key, out _);
+        return false;
+    }
+
+    /// <summary>Signs an account out everywhere, except <paramref name="keepToken"/> when given.</summary>
+    public int EndSessionsOf(string accountId, string? keepToken = null)
+    {
+        var n = 0;
+        foreach (var kv in _sessions)
+            if (kv.Value.AccountId == accountId && kv.Key != keepToken && _sessions.TryRemove(kv.Key, out _)) n++;
+        return n;
+    }
 
     public OperatorAccess(IOptions<CardServerConfig> options, Func<DateTime>? now = null, OperatorAccountStore? accounts = null, OperatorSetupCode? setupCode = null)
     {
@@ -113,10 +165,19 @@ public sealed class OperatorAccess
         return a;
     }
 
-    public enum LoginResult { Ok, Wrong, NoAccounts, TooMany, Busy }
 
-    public LoginResult Login(IPAddress? remote, string? username, string? password, out string? session)
+    public enum LoginResult { Ok, Wrong, NoAccounts, TooMany, Busy, NeedsCode }
+
+    /// <summary>Password step. When the account has two-factor sign-in on, returns NeedsCode and a pending token instead of a session.</summary>
+    public LoginResult Login(IPAddress? remote, string? username, string? password, out string? session, out string? pending) =>
+        LoginCore(remote, username, password, out session, out pending);
+
+    public LoginResult Login(IPAddress? remote, string? username, string? password, out string? session) =>
+        LoginCore(remote, username, password, out session, out _);
+
+    private LoginResult LoginCore(IPAddress? remote, string? username, string? password, out string? session, out string? pending)
     {
+        pending = null;
         session = null;
         if (!Accounts.HasAny) return LoginResult.NoAccounts;
         var name = (username ?? "").Trim();
@@ -137,10 +198,76 @@ public sealed class OperatorAccess
             return LoginResult.Wrong;
         }
         _userFails.TryRemove(name, out _);
-        session = NewSession(a!);
+        if (a!.TotpEnabled)
+        {
+            pending = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            _pendingTotp[pending] = (a.Id, _now().AddMinutes(5), 0);
+            return LoginResult.NeedsCode;
+        }
+        session = NewSession(a!, remote);
+        Accounts.NoteSignIn(a.Id);
+        return LoginResult.Ok;
+    }
+
+    /// <summary>Second step: the 6-digit code from the authenticator app, or a recovery code.</summary>
+    public LoginResult LoginCode(IPAddress? remote, string? pending, string? code, out string? session)
+    {
+        session = null;
+        if (string.IsNullOrEmpty(pending) || !_pendingTotp.TryGetValue(pending, out var p) || p.Until <= _now()) return LoginResult.Wrong;
+        if (!TakeAttempt(remote)) return LoginResult.TooMany;
+        var a = Accounts.ById(p.AccountId);
+        var ok = false;
+        if (a is not null && !a.Disabled && a.TotpEnabled)
+        {
+            var c = (code ?? "").Trim();
+            if (Totp.Verify(a.TotpSecret, c, _now(), a.TotpLastStep, out var step))
+            {
+                Accounts.SetTotp(a.Id, x => { x.TotpLastStep = step; return null; });
+                ok = true;
+            }
+            else
+            {
+                var h = Totp.RecoveryHash(c);
+                if (a.RecoveryHashes.Contains(h))
+                {
+                    Accounts.SetTotp(a.Id, x => { x.RecoveryHashes.Remove(h); return null; });
+                    ok = true;
+                }
+            }
+        }
+        if (!ok)
+        {
+            Fail(remote);
+            if (p.Tries + 1 >= 5) _pendingTotp.TryRemove(pending, out _); else _pendingTotp[pending] = (p.AccountId, p.Until, p.Tries + 1);
+            return LoginResult.Wrong;
+        }
+        _pendingTotp.TryRemove(pending, out _);
+        session = NewSession(a!, remote);
         Accounts.NoteSignIn(a!.Id);
         return LoginResult.Ok;
     }
+
+    /// <summary>Starts two-factor setup: a new secret (shown once, as text and otpauth link). Not on until confirmed with a code.</summary>
+    public (string Secret, string Uri) BeginTotpSetup(OperatorAccount a)
+    {
+        var secret = Totp.NewSecret();
+        _pendingTotpSetup[a.Id] = secret;
+        return (secret, Totp.Uri(secret, a.Username));
+    }
+
+    public (bool Ok, string? Error, List<string> Recovery) ConfirmTotpSetup(OperatorAccount a, string? code)
+    {
+        if (!_pendingTotpSetup.TryGetValue(a.Id, out var secret)) return (false, "Start the two-factor setup first.", new());
+        if (!Totp.Verify(secret, code, _now(), 0, out var step)) return (false, "That code isn't right. Check the app and try the newest code.", new());
+        var recovery = Totp.NewRecoveryCodes();
+        var r = Accounts.SetTotp(a.Id, x => { x.TotpSecret = secret; x.TotpLastStep = step; x.RecoveryHashes = recovery.Select(Totp.RecoveryHash).ToList(); return null; });
+        if (!r.Ok) return (false, r.Error, new());
+        _pendingTotpSetup.TryRemove(a.Id, out _);
+        return (true, null, recovery);
+    }
+
+    public OperatorAccountStore.Result DisableTotp(string accountId) =>
+        Accounts.SetTotp(accountId, x => { x.TotpSecret = ""; x.RecoveryHashes = new(); x.TotpLastStep = 0; return null; });
 
     public enum FirstAdminResult { Ok, AlreadyDone, WrongCode, TooMany, Invalid }
 
@@ -192,10 +319,13 @@ public sealed class OperatorAccess
     }
 
     /// <summary>A fresh session for an account (after it changed its own password, the old ones end).</summary>
-    public string NewSession(OperatorAccount a)
+    public string NewSession(OperatorAccount a) => NewSession(a, null);
+
+    public string NewSession(OperatorAccount a, IPAddress? remote)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        _sessions[token] = new Session(a.Id, a.PasswordVersion, _now().AddHours(Math.Clamp(_cfg.SessionHours, 1, 168)));
+        var ip = remote is null ? "" : (remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote).ToString();
+        _sessions[token] = new Session(a.Id, a.PasswordVersion, _now().AddHours(Math.Clamp(_cfg.SessionHours, 1, 168))) { CreatedUtc = _now(), LastSeenUtc = _now(), Ip = ip };
         return token;
     }
 

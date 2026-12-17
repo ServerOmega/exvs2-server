@@ -21,6 +21,14 @@ public sealed class OperatorAccount
     public DateTime? LastSignInUtc { get; set; }
     /// <summary>Bumped on every password change or reset; sessions made before it end.</summary>
     public int PasswordVersion { get; set; }
+    /// <summary>[2026-12-17 2FA] Base32 TOTP secret while two-factor sign-in is on; empty = off. Never returned after setup.</summary>
+    public string TotpSecret { get; set; } = "";
+    /// <summary>Hashes of unused one-time recovery codes.</summary>
+    public List<string> RecoveryHashes { get; set; } = new();
+    /// <summary>Last TOTP time step accepted, so a code can't be used twice.</summary>
+    public long TotpLastStep { get; set; }
+
+    [JsonIgnore] public bool TotpEnabled => !string.IsNullOrEmpty(TotpSecret);
 
     [JsonIgnore] public bool IsAdmin => Role == RoleAdmin;
 
@@ -28,6 +36,7 @@ public sealed class OperatorAccount
     {
         Id = Id, Username = Username, PasswordHash = PasswordHash, Role = Role, Permissions = new List<string>(Permissions),
         Disabled = Disabled, CreatedUtc = CreatedUtc, LastSignInUtc = LastSignInUtc, PasswordVersion = PasswordVersion,
+        TotpSecret = TotpSecret, RecoveryHashes = new List<string>(RecoveryHashes), TotpLastStep = TotpLastStep,
     };
 }
 
@@ -173,6 +182,20 @@ public sealed class OperatorAccountStore
             if (!list.Any(x => x.IsAdmin && !x.Disabled)) return Result.Fail("You can't delete the last admin.");
             var err = Commit(list);
             return err is null ? new Result(true, null, a) : Result.Fail(err);
+        }
+    }
+
+    /// <summary>Change two-factor settings. Saved to the file.</summary>
+    public Result SetTotp(string id, Func<OperatorAccount, string?> change)
+    {
+        lock (_write)
+        {
+            var list = _snap.ById.Values.Select(x => x.Clone()).ToList();
+            var a = list.FirstOrDefault(x => x.Id == id);
+            if (a is null) return Result.Fail("That account doesn't exist.");
+            if (change(a) is { } problem) return Result.Fail(problem);
+            var err = Commit(list);
+            return err is null ? new Result(true, null, a.Clone()) : Result.Fail(err);
         }
     }
 

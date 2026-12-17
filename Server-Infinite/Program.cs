@@ -302,6 +302,38 @@ try
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.ConfigOptionsService(sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(),
         sp.GetRequiredService<IOptions<CardServerConfig>>(), sp.GetRequiredService<ServerInfinite.Operator.OperatorAuditLog>()));
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.ServerRestart(sp.GetRequiredService<IHostApplicationLifetime>()));
+    // [2026-12-17 management] dashboard, maintenance/drain + restart schedule, logs, updates, backups, security, alerts
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.LogManager(builder.Environment.ContentRootPath,
+        sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog.Directory));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.UpdateStatusService(builder.Environment.ContentRootPath,
+        () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.AutoUpdate));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.ConfigBackupService(sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(),
+        sp.GetRequiredService<ServerInfinite.Operator.OperatorAuditLog>()));
+    builder.Services.AddSingleton(new ServerInfinite.Operator.OperatorSecuritySettings(Path.Combine(operatorDataDir, "operator-security.json")));
+    builder.Services.AddSingleton(sp =>
+    {
+        var mm = sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>();
+        var restart = sp.GetRequiredService<ServerInfinite.Operator.ServerRestart>();
+        return new ServerInfinite.Operator.MaintenanceService(Path.Combine(operatorDataDir, "operator-maintenance.json"),
+            () => { var c = mm.GetStatusCounts(System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency); return (c.InMatch, c.Searching); },
+            () => restart.Restart(), sp.GetRequiredService<ServerInfinite.Operator.OperatorAuditLog>());
+    });
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.DashboardService(
+        sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>(), sp.GetRequiredService<ServerInfinite.Operator.OperatorPlayerList>(),
+        sp.GetRequiredService<ServerInfinite.Operator.LogManager>(), sp.GetRequiredService<ServerInfinite.Operator.UpdateStatusService>(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>(),
+        () => sp.GetService<ServerInfinite.Federation.FederationNode>()?.StatusJson(),
+        () => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.Count ?? 0, master: () =>
+        {
+            var mv = sp.GetRequiredService<ServerInfinite.MasterList.MasterServerService>().View(false);
+            return (mv.Enabled, mv.Phase, mv.LastError);
+        }));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.DiscordAlerts(
+        sp.GetRequiredService<ServerInfinite.Operator.OperatorSecuritySettings>(), sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ServerName,
+        sp.GetRequiredService<ServerInfinite.Operator.LogManager>(), sp.GetRequiredService<ServerInfinite.Operator.UpdateStatusService>(),
+        () => sp.GetService<ServerInfinite.Federation.FederationNode>()?.StatusJson()));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.FederationPeersService(
+        sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<ServerInfinite.Operator.OperatorAuditLog>()));
     // [2026-12-17 operator player list] cached join of the public list and presence (docs/SERVER-ACCOUNTS.md)
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorPlayerList(
         sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerListStatus>(),
@@ -966,6 +998,13 @@ try
             ServerInfinite.Matchmaking.TagAccess.Name(access), tagKeys.KeyCount, config.OnlineTag.RegisterPerHour,
             config.OnlineTag.RegisterBurst, config.OnlineTag.TagKeyStateFile);
         app.Lifetime.ApplicationStopping.Register(tagKeys.Flush);
+        // [2026-12-17 alerts] optional Discord alerts for start, clean stop and an unexpected previous stop
+        {
+            var alerts = app.Services.GetRequiredService<ServerInfinite.Operator.DiscordAlerts>();
+            var marker = Path.Combine(operatorDataDir, "operator-running.marker");
+            app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(() => alerts.OnStartedAsync(marker)));
+            app.Lifetime.ApplicationStopping.Register(() => { try { alerts.OnStoppingAsync(marker).Wait(TimeSpan.FromSeconds(5)); } catch (Exception) { } });
+        }
     }
     Log.Information("Friends: Enabled={Enabled} Mode={Mode} AutoCreateTagTeam={Auto} SendNgList={Ng} (max {NgMax})",
         config.Friends.Enabled, string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http /tag/friends",
@@ -1073,6 +1112,7 @@ try
     }
 
     // exvs2-lobbies 2026-11-18: operator's first page load while setup is incomplete → /setup (pages only).
+    app.UseMiddleware<ServerInfinite.Operator.OperatorAllowlistMiddleware>();
     app.UseMiddleware<ServerInfinite.Operator.SetupRedirectMiddleware>();
     app.UseBlazorFrameworkFiles();
 	app.MapControllers();

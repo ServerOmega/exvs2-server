@@ -56,7 +56,7 @@ public class OperatorController : BaseController<OperatorController>
     [HttpPost("login")]
     public ActionResult<OperatorLoginResponse> Login([FromBody] OperatorLoginRequest r)
     {
-        var res = _access.Login(Remote, r.Username, r.Password, out var session);
+        var res = _access.Login(Remote, r.Username, r.Password, out var session, out var pending);
         if (res == OperatorAccess.LoginResult.Ok) HttpContext.RequestServices?.GetService<ILogger<OperatorController>>()?.LogInformation("OPERATOR {User} signed in", r.Username.Trim());
         return res switch
         {
@@ -64,7 +64,20 @@ public class OperatorController : BaseController<OperatorController>
             OperatorAccess.LoginResult.NoAccounts => new OperatorLoginResponse { Status = "NoAccounts", Message = "There's no admin account yet. Open the Setup page to create it." },
             OperatorAccess.LoginResult.TooMany => new OperatorLoginResponse { Status = "TooMany", Message = "Too many wrong passwords. Wait a few minutes." },
             OperatorAccess.LoginResult.Busy => new OperatorLoginResponse { Status = "Busy", Message = "The server is busy. Try again in a moment." },
+            OperatorAccess.LoginResult.NeedsCode => new OperatorLoginResponse { Status = "NeedsCode", Pending = pending, Message = "Enter the 6-digit code from your authenticator app." },
             _ => new OperatorLoginResponse { Status = "Wrong", Message = "That username or password isn't right." },
+        };
+    }
+
+    [HttpPost("login-code")]
+    public ActionResult<OperatorLoginResponse> LoginCode([FromBody] WebUIInfinite.Shared.Dto.Response.OperatorLoginCodeRequest r)
+    {
+        var res = _access.LoginCode(Remote, r.Pending, r.Code, out var session);
+        return res switch
+        {
+            OperatorAccess.LoginResult.Ok => new OperatorLoginResponse { Success = true, Status = "Ok", Session = session },
+            OperatorAccess.LoginResult.TooMany => new OperatorLoginResponse { Status = "TooMany", Message = "Too many wrong codes. Wait a few minutes." },
+            _ => new OperatorLoginResponse { Status = "Wrong", Message = "That code isn't right or took too long. Sign in again." },
         };
     }
 

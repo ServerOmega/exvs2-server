@@ -53,8 +53,23 @@ public static class OperatorPermissions
     /// <summary>Restart the server (so saved options that need a restart take effect).</summary>
     public const string Restart = "restart";
 
+    /// <summary>[2026-12-17 management] Dashboard home page: health, players, rooms, matches per hour, recent errors, checks.</summary>
+    public const string Dashboard = "dashboard";
+    /// <summary>Log manager: live log tail and search, error list. Log bundle download.</summary>
+    public const string Logs = "logs";
+    /// <summary>Update manager: see the running version, staged signed updates and update history.</summary>
+    public const string Updates = "updates";
+    /// <summary>Config backup and change history: download server.json, restore it, revert to an earlier copy.</summary>
+    public const string Backups = "backups";
+    /// <summary>Maintenance: drain mode, restart when battles finish, the auto-restart schedule.</summary>
+    public const string Maintenance = "maintenance";
+    /// <summary>Federation overview: peers, their state and federation settings (read-only).</summary>
+    public const string Federation = "federation";
+    /// <summary>Security page: own sessions, sign out everywhere, two-factor sign-in.</summary>
+    public const string Security = "security";
+
     /// <summary>Every permission an admin can give an operator, in the order the Accounts page lists them.</summary>
-    public static readonly IReadOnlyList<string> All = new[] { Players, PlayersManage, Moderation, PlayerIps, Settings, GameFolders, LmHub, MasterList, TagKeys, MatchLog, ConfigView, ConfigMatchmaking, ConfigLm, ConfigCard, Restart };
+    public static readonly IReadOnlyList<string> All = new[] { Players, PlayersManage, Moderation, PlayerIps, Settings, GameFolders, LmHub, MasterList, TagKeys, MatchLog, ConfigView, ConfigMatchmaking, ConfigLm, ConfigCard, Restart, Dashboard, Logs, Updates, Backups, Maintenance, Federation, Security };
 
     public static bool IsKnown(string? p) => p is not null && All.Contains(p);
 
@@ -64,4 +79,14 @@ public static class OperatorPermissions
         var set = new HashSet<string>(permissions?.Select(p => (p ?? "").Trim().ToLowerInvariant()) ?? Enumerable.Empty<string>());
         return All.Where(set.Contains).ToList();
     }
+}
+
+/// <summary>[2026-12-17 management] Ready-made permission sets for the Accounts page.</summary>
+public static class OperatorRolePresets
+{
+    public static readonly IReadOnlyDictionary<string, string[]> All = new Dictionary<string, string[]>
+    {
+        ["moderator"] = new[] { OperatorPermissions.Dashboard, OperatorPermissions.Players, OperatorPermissions.PlayersManage, OperatorPermissions.Moderation },
+        ["viewer"] = new[] { OperatorPermissions.Dashboard, OperatorPermissions.Players, OperatorPermissions.ConfigView, OperatorPermissions.Updates, OperatorPermissions.Federation },
+    };
 }

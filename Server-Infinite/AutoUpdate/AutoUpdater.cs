@@ -305,6 +305,86 @@ public sealed class AutoUpdater
         }
     }
 
+
+    /// <summary>[2026-12-17 web updates] Runs the swap from the kept copy, like the timer does.</summary>
+    public Task<int> RunApplyFromAsync(string runner, CancellationToken ct = default) =>
+        _host.RunApplyAsync(runner, new[] { "auto-update", "apply", "--install-dir", InstallDir, "--state-dir", StateDir }, ct);
+
+    /// <summary>
+    /// [2026-12-17 web updates] Puts the build kept in previous/ (the one before the last update) back. The build being
+    /// replaced is kept in previous-next/ first; if the old build doesn't come back healthy, it is put back again.
+    /// After a good rollback the two copies swap, so pressing rollback again goes forward to the newer build.
+    /// Configuration and data are never touched.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> RollbackToPreviousAsync(CancellationToken ct = default)
+    {
+        var st = LoadState();
+        if (st.Swap is not null) return (false, "An earlier update didn't finish. Run the updater once to repair it.");
+        if (!File.Exists(Path.Combine(PreviousDir, "Server-Infinite"))) return (false, "There is no previous build to go back to.");
+        var vf = Path.Combine(PreviousDir, "BUILD_VERSION");
+        var prevText = File.Exists(vf) ? File.ReadLines(vf).FirstOrDefault()?.Trim() ?? "" : "";
+        if (!ReleaseVersion.TryParse(prevText, out var prevVersion)) return (false, "The previous build's version couldn't be read, so nothing was changed.");
+
+        var s = await _host.GetStatusAsync(StatusUrl, ct);
+        if (s is null || !IsIdle(s, false)) return (false, "A battle is still running. Drain first, then try again.");
+
+        var nextDir = Path.Combine(StateDir, "previous-next");
+        DeleteQuietly(nextDir);
+        Directory.CreateDirectory(nextDir);
+        var stateRel = Path.GetRelativePath(InstallDir, StateDir).Replace('\\', '/');
+        var stateInside = !stateRel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(stateRel);
+        bool Skip(string rel) => ReleasePackage.IsProtected(rel) || (stateInside && (rel == stateRel || rel.StartsWith(stateRel + "/", StringComparison.Ordinal)));
+        foreach (var rel in ReleasePackage.ListFiles(InstallDir).Where(f => !Skip(f)))
+        {
+            var dst = Path.Combine(nextDir, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+            File.Copy(Path.Combine(InstallDir, rel), dst, overwrite: true);
+        }
+        var prevFiles = ReleasePackage.ListFiles(PreviousDir).Where(f => !ReleasePackage.IsProtected(f)).ToList();
+        var currentFiles = ReleasePackage.ListFiles(InstallDir).Where(f => !Skip(f)).ToList();
+
+        void RestoreFrom(string dir, List<string> files, List<string> removeExtra)
+        {
+            var keep = new HashSet<string>(files, StringComparer.Ordinal);
+            foreach (var rel in removeExtra.Where(f => !keep.Contains(f) && !Skip(f)))
+                try { File.Delete(Path.Combine(InstallDir, rel)); } catch (IOException) { }
+            foreach (var rel in files)
+            {
+                var dst = Path.Combine(InstallDir, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+                File.Copy(Path.Combine(dir, rel), dst, overwrite: true);
+            }
+        }
+
+        Log("ROLLBACK requested from the web UI: " + _current + " -> " + prevVersion);
+        await _host.ServiceAsync("stop", Service, ct);
+        try { RestoreFrom(PreviousDir, prevFiles, currentFiles); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log("rollback copy failed: " + e.Message + "; putting the current build back");
+            RestoreFrom(nextDir, currentFiles, prevFiles);
+            await _host.ServiceAsync("start", Service, ct);
+            return (false, "Couldn't copy the previous build, so the current build was put back.");
+        }
+        await _host.ServiceAsync("start", Service, ct);
+        if (!await HealthyAsync(prevVersion, ct))
+        {
+            Log("rollback: " + prevVersion + " didn't come back healthy; putting " + _current + " back");
+            await _host.ServiceAsync("stop", Service, ct);
+            RestoreFrom(nextDir, currentFiles, prevFiles);
+            await _host.ServiceAsync("start", Service, ct);
+            st.History.Add(_host.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + " rollback " + _current + " -> " + prevVersion + " FAILED, kept " + _current);
+            SaveState(st);
+            return (false, "The previous build (" + prevVersion + ") didn't start correctly, so " + _current + " was put back.");
+        }
+        DeleteQuietly(PreviousDir);
+        Directory.Move(nextDir, PreviousDir);
+        st.History.Add(_host.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + " rollback " + _current + " -> " + prevVersion + " (from the web UI)");
+        SaveState(st);
+        Log("ROLLED BACK " + _current + " -> " + prevVersion);
+        return (true, "Went back to " + prevVersion + ". Press rollback again to return to " + _current + ".");
+    }
+
     // ------------------------------------------------------------------ apply (runs from previous/)
 
     public async Task<int> ApplyAsync(CancellationToken ct = default)
