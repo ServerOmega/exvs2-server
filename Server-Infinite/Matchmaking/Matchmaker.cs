@@ -776,6 +776,7 @@ public sealed partial class Matchmaker
     /// <summary>Largest class distance allowed after waiting <paramref name="waited"/> seconds (0 = same class only).</summary>
     public int ClassMergeDistance(double waited)
     {
+        if (_humanFirstRelax && ClassMergeWhenThin) return Math.Max(0, ClassMergeMaxDistance);
         if (!ClassMergeWhenThin || ClassMergeMaxDistance <= 0 || waited < ClassMergeAfterSeconds) return 0;
         if (ClassMergeWidenSeconds <= 0) return ClassMergeMaxDistance;
         var extra = (int)Math.Floor((waited - ClassMergeAfterSeconds) / ClassMergeWidenSeconds);
@@ -1987,15 +1988,15 @@ public sealed partial class Matchmaker
         if (!NetcodeAllowed(a, b)) return false;                         // [2026-12-06] different delay settings
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms) && !IgnoreQualityLimits(a, b, now)) return false;   // different network realm
         if (!HookLockAllowed(a, b)) return false;                        // [2026-12-05] different hook builds never share a room (off by default)
-        if (!IgnoreQualityLimits(a, b, now) && !RelayCapAllowed(a, b, now)) return false;   // [2026-12-10] NAT class that would need a relay
+        if ((_humanFirstPass || !IgnoreQualityLimits(a, b, now)) && !RelayCapAllowed(a, b, now)) return false;   // [2026-12-10] NAT class that would need a relay
         if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) return false;   // connection filter (both sides must allow)
         var waited = now - Math.Min(a.Created, b.Created);              // the longer waiter widens the search
         // SoftWait (default 15s): different mix veteran flags / free-battle win-rate buckets stay apart at first
         // so a same-flag 4-human room can still form if more players arrive. A complete 4-human room may ignore
         // this (2026-11-15 03:13: Teamplay duo + 2 solos, same mix-match key, waited 14s after the 4th joined
         // because SoftWait treated different veteran flags as incompatible; the room was already complete).
-        if (!ignoreSoft && a.Soft != null && b.Soft != null && a.Soft != b.Soft && waited < SoftWait) return false;
-        if (a.Ranked)
+        if (!_humanFirstRelax && !ignoreSoft && a.Soft != null && b.Soft != null && a.Soft != b.Soft && waited < SoftWait) return false;
+        if (a.Ranked && !_humanFirstRelax)
         {
             var maxDiff = 0;
             foreach (var (w, d) in RankedBands) if (waited >= w) maxDiff = d;
@@ -2121,6 +2122,7 @@ public sealed partial class Matchmaker
 
     private void TryMatch(double now)
     {
+        RunHumanFirst(now);
         bool made;
         do
         {
@@ -2132,7 +2134,7 @@ public sealed partial class Matchmaker
             }
             // [room federation] a search in another server's room waits for that home (never a local room here)
             var orderedQueue = _queue.Any(u => u.RetrySince != null) ? _queue.OrderBy(QueueSince).ToList() : _queue;
-            foreach (var bucket in orderedQueue.Where(u => !PastFailureHeld(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&
+            foreach (var bucket in orderedQueue.Where(u => HumanFirstEligible(u, now) && !PastFailureHeld(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&
                                                      !(u.CustomRoomId > 0 && FedEnabled && IsForwarded(u, now)))
                          .GroupBy(BucketKey).Select(g => g.ToList()))
             {
@@ -2205,13 +2207,14 @@ public sealed partial class Matchmaker
                 // room here, the cross pass makes the full room (fewer than 4 in the whole shop: local rules as before)
                 if (!made && InStoreCrossHold(bucket, now)) continue;
                 // The wait fallback only completes a full room. Short rooms and CPU fill stay on the first pass.
-                if (_qualityFallbackPass) continue;
+                if (_qualityFallbackPass || _humanFirstPass) continue;
                 for (var i = 0; i < bucket.Count && !made; i++)
                 {
                     var a = bucket[i];
                     var pool = bucket.Skip(i + 1).Where(u => Compatible(a, u, now)).Take(PoolMax).ToList();
                     // [2026-11-23 release] never consume a custom-room member, and prefer a cross-server human
                     // team (TryCrossMatch runs at the end of this pass) over CPU if one is already available.
+                    if (HumanRoomPendingElsewhere(a, now)) continue;
                     if (HoldPairsWithoutCpu && IsLoneDuo(a) && PairHoldMaxSeconds > 0 && !PairPracticeSearch
                         && now - a.Created >= PairHoldMaxSeconds
                         && a.CustomRoomId <= 0 && !CrossHumanTeamAvailable(a, now))
@@ -2314,7 +2317,7 @@ public sealed partial class Matchmaker
             }
         } while (made);
         if (FedEnabled) TryCrossMatch(now);   // [federation] after every local chance (local first)
-        if (!_failedPairFallbackPass && _queue.Concat(_remote.Values).Any(u => now - u.Created >= Math.Clamp(FailedPairFallbackSeconds, 0, 300)) &&
+        if (!_humanFirstPass && !_failedPairFallbackPass && _queue.Concat(_remote.Values).Any(u => now - u.Created >= Math.Clamp(FailedPairFallbackSeconds, 0, 300)) &&
             _failedPairHistory.Count + _queue.Sum(u => u.FailedPairAvoidances.Length) +
             _remote.Values.Sum(u => u.FailedPairAvoidances.Length) > 0)
         {
@@ -2322,7 +2325,7 @@ public sealed partial class Matchmaker
             try { TryMatch(now); }
             finally { _failedPairFallbackPass = false; }
         }
-        RunQualityFallback(now);
+        if (!_humanFirstPass) RunQualityFallback(now);
         FlushCooldownDefers(now);
     }
 
@@ -2340,6 +2343,7 @@ public sealed partial class Matchmaker
     {
         why = "";
         left = 0;
+        if (_humanFirstRelax) return false;
         if (RematchCooldownSeconds <= 0) return false;
         // solo rooms only: both LA failures (rooms 13 / 19) were 4 solo entries; a continued duo regrouping with its
         // former opponents (09:01:59Z room 3 within 1 s, 10:17:28Z room 8 within 5 s, both played) keeps forming at once,
@@ -2981,6 +2985,7 @@ public sealed partial class Matchmaker
     /// <summary>True when this 4-human (or would-be 4-human) room includes a leftover FAP pair still in its practice dwell.</summary>
     private bool PracticeDwellBlocks((List<Unit> S0, List<Unit> S1) sides, double now)
     {
+        if (_humanFirstRelax) return false;
         var units = sides.S0.Concat(sides.S1).ToList();
         if (units.Sum(u => u.Humans.Count()) < 4) return false;
         var held = units.Where(u => DuoNeedsPracticeDwell(u, now)).ToList();
@@ -3191,6 +3196,8 @@ public sealed partial class Matchmaker
 
     private void RememberRoom(Unit u, Room room)
     {
+        if (_humanFirstRelax && !_rooms.ContainsKey(room.RoomId))
+            Log?.Invoke($"human-first: room={room.RoomId} humans={room.Humans}; bypassed soft waits");
         RememberRetrySnapshot(u, room);
         _pairTransports.Remove(u);
         DiagRememberRoom(u, room);

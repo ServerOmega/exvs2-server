@@ -378,10 +378,10 @@ public sealed partial class Matchmaker
     }
 
     private bool FedEligibleLocal(Unit u, double now) =>
-        u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
-        (u.CustomRoomId > 0 || !IsQuarantinedUnit(u, now)) && !Lagging(u, now) && !TeamCrossHeld(u, now) && !HeldForTeammate(u, now) && u.Clients.All(Unit.IsHuman) &&
+        u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null && HumanFirstEligible(u, now) &&
+        (u.CustomRoomId > 0 || !IsQuarantinedUnit(u, now)) && !Lagging(u, now) && (MinimizeHumanWait || !TeamCrossHeld(u, now)) && !HeldForTeammate(u, now) && u.Clients.All(Unit.IsHuman) &&
         (FedRoomUnit(u, now) || FedInStoreUnit(u) ||
-         ((IsSplitHomeTeam(u) || now - QueueSince(u) >= CrossAfterSeconds) &&
+         ((MinimizeHumanWait || IsSplitHomeTeam(u) || now - QueueSince(u) >= CrossAfterSeconds) &&
           !IsCustomRoomWorld(u.World) && !InStoreWorlds.Contains(u.World) && u.World != 17 && u.CustomRoomId == 0 &&
           !(u.Pair && u.World == OnlineTagWorld && u.Attr2 == 0 && u.TagCodes.Length == 0) &&
           !(u.Pair && u.Slots > 1) && !(u.OneOnOne && u.Slots > 1)));
@@ -646,7 +646,7 @@ public sealed partial class Matchmaker
                 : FedMayHostWith?.Invoke(u.Remote!.Home) ?? true;
             // [2026-12-08 remote bench] another server's cab that keeps breaking rooms hosted here is not offered from here
             // [2026-12-11 offer race] nor a ticket this server just lost a race for (another server is placing it)
-            var remotes = _remote.Values.Where(u => u.Reserved == null && u.Remote!.ExpiresAt > now && Hostable(u) && (u.CustomRoomId > 0 || !IsRemoteBenched(u, now)) &&
+            var remotes = _remote.Values.Where(u => HumanFirstEligible(u, now) && u.Reserved == null && u.Remote!.ExpiresAt > now && Hostable(u) && (u.CustomRoomId > 0 || !IsRemoteBenched(u, now)) &&
                                                    !InOfferBackoff(u, now)).ToList();
             if (remotes.Count == 0) return;
             if (locals.Count == 0 && !remotes.Any(u => u.CustomRoomId > 0)) return;
@@ -708,6 +708,7 @@ public sealed partial class Matchmaker
 
     private void Propose(List<Unit> units, List<RoomClient> clients, double now)
     {
+        NoteHumanFirst(units);
         _fedRoomSeq = (_fedRoomSeq + 1) & 0x7FFFF;
         if (_fedRoomSeq == 0) _fedRoomSeq = 1;
         var p = new CrossProposal

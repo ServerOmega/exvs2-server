@@ -469,6 +469,7 @@ try
             TeamUpWaitPracticeRoster = mm.TeamUpWaitPracticeRoster,
             TeamUpWaitPracticeCpuBattle = mm.TeamUpWaitPracticeCpuBattle,
             RematchCooldownSeconds = mm.RematchCooldownSeconds,
+            MinimizeHumanWait = mm.MinimizeHumanWait,
             FailedPairThreshold = mm.FailedPairThreshold,
             FailedPairWindowSeconds = mm.FailedPairWindowSeconds,
             FailedPairCooldownSeconds = mm.FailedPairCooldownSeconds,

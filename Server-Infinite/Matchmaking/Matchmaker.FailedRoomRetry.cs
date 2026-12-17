@@ -180,6 +180,7 @@ public sealed partial class Matchmaker
 
     private bool FailedPairAllowed(Unit a, Unit b, double now)
     {
+        if (_humanFirstRelax && _humanFirstFailedPairs) return true;
         if (FailedPairThreshold <= 0 || FailedPairCooldownSeconds <= 0) return true;
         // Player-created rooms ignore a past failed connection. Automatic matchmaking still avoids that exact pair
         // while another full room exists; once the wait fallback is the only room, the pair is allowed.
