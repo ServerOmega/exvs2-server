@@ -15,7 +15,7 @@ their own on the LM hub, wherever they live.
 2. Until the other player has asked too: `{ ok, state: "waiting", retryMs }`; the Client asks again. An ask waits
    `AskSeconds` (default 30).
 3. When both have asked (for each other, or both Find a Partner, first come first served):
-   `{ ok, state: "paired", store, lm: "pair-<store>", seat, cabId, partner: { pilotId, seat, cabId }, hub: { host, port, keyPin }, grant, expires }`.
+   `{ ok, state: "paired", store, roomId, lm: "pair-<store>", seat, cabId, partner: { pilotId, seat, cabId }, hub: { host, port, keyPin }, grant, expires }`.
    The first to ask keeps their seat; the other moves to another seat if both use the same one (`seat`/`cabId` say
    which). `hub` fields are empty when `PartnerStore.HubHost` is not set (the Client uses its own hub setting).
 4. While paired (`PairMinutes`, default 120), every hub pass this server signs for either card carries

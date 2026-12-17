@@ -26,7 +26,7 @@ public sealed class PartnerStoreService
     /// <summary>What the Client gets back. State: "waiting" (ask again in RetryMs), "paired", or "error" (Error says why, one line).</summary>
     public sealed record Answer(int Status, string State, string? Error = null, int RetryMs = 0, string? Store = null, string? Lm = null,
         int Seat = 0, uint CabId = 0, uint PartnerPilotId = 0, int PartnerSeat = 0, uint PartnerCabId = 0, string? Grant = null,
-        string? HubHost = null, int HubPort = 0, string? HubKeyPin = null, long ExpiresUnix = 0);
+        string? HubHost = null, int HubPort = 0, string? HubKeyPin = null, long ExpiresUnix = 0, uint RoomId = 0);
 
     public const int MaxSeat = 4;
     public const uint FirstRoomId = 0xFE000000u;
@@ -149,7 +149,7 @@ public sealed class PartnerStoreService
         return new(200, "paired", Store: p.Store, Lm: "pair-" + p.Store, Seat: p.Seats[me], CabId: p.CabIds[me],
             PartnerPilotId: p.Pilots[them], PartnerSeat: p.Seats[them], PartnerCabId: p.CabIds[them], Grant: grant,
             HubHost: string.IsNullOrWhiteSpace(_cfg.HubHost) ? null : _cfg.HubHost.Trim(), HubPort: _cfg.HubPort,
-            HubKeyPin: string.IsNullOrWhiteSpace(_cfg.HubKeyPin) ? null : _cfg.HubKeyPin.Trim(), ExpiresUnix: p.ExpiresUnix);
+            HubKeyPin: string.IsNullOrWhiteSpace(_cfg.HubKeyPin) ? null : _cfg.HubKeyPin.Trim(), ExpiresUnix: p.ExpiresUnix, RoomId: p.RoomId);
     }
 
     private void Drop(Pair p)

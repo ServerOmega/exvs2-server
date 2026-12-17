@@ -41,6 +41,8 @@ public sealed class PartnerStoreTests : IDisposable
         var a = s.Request(10, 20, Cab(21, 1), 1, PassA);
         Assert.Equal("paired", a.State);
         Assert.Equal(a.Store, b.Store);
+        Assert.Equal(a.RoomId, b.RoomId);
+        Assert.True(a.RoomId >= PartnerStoreService.FirstRoomId);
         Assert.Matches("^[0-9a-f]{32}$", a.Store);
         Assert.Equal("pair-" + a.Store, a.Lm);
         Assert.Equal((1, 2), (a.Seat, b.Seat));

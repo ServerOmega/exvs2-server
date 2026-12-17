@@ -40,7 +40,7 @@ public class PartnerStoreController : ControllerBase
         if (a.State == "waiting") return Ok(new { ok = true, state = a.State, retryMs = a.RetryMs });
         return Ok(new
         {
-            ok = true, state = a.State, store = a.Store, lm = a.Lm, seat = a.Seat, cabId = a.CabId,
+            ok = true, state = a.State, store = a.Store, lm = a.Lm, seat = a.Seat, cabId = a.CabId, roomId = a.RoomId,
             partner = new { pilotId = a.PartnerPilotId, seat = a.PartnerSeat, cabId = a.PartnerCabId },
             hub = new { host = a.HubHost, port = a.HubPort, keyPin = a.HubKeyPin },
             grant = a.Grant, expires = a.ExpiresUnix,
