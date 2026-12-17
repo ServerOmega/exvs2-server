@@ -59,7 +59,7 @@ Status:
 | Settings | Queue notifications (sound / Windows) | Later | browser notifications from the matchmaker status |
 | Diagnostics, Troubleshooting | Diagnostics zip, guided checks | Local agent (zip) / Later (checks) | |
 | (new) | Images folder + bulk labeler | **Built now** (labeler is a STUB) | Setup step 4, Settings → Images. The hook (`IImageLabeler`) says "not built yet" and changes nothing |
-| (new) | Operator password | **Built now** | Setup step 6, Settings → Operator access |
+| (new) | Operator accounts (replaced the single operator password, 2026-12-17) | **Built now** | First-time setup, Accounts page ([SERVER-ACCOUNTS.md](SERVER-ACCOUNTS.md)) |
 
 Summary (45 rows): 15 built now, 11 done before, 12 need the local agent, 6 later, 1 split (diagnostics zip local, guided checks later). "Cabs on this PC" = game folders on the PC that runs this server; cabs on other PCs still need the local agent.
 

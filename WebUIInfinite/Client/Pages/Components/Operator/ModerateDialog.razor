@@ -1,0 +1,31 @@
+@* [2026-12-17 operator player list] Timeout or ban one player: length and reason. *@
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-2">@Name</MudText>
+        <MudSelect T="int" @bind-Value="_minutes" Label="@localizer["pl_length"]" Variant="Variant.Outlined" Margin="Margin.Dense">
+            <MudSelectItem T="int" Value="15">@string.Format(localizer["pl_minutes"], 15)</MudSelectItem>
+            <MudSelectItem T="int" Value="60">@string.Format(localizer["pl_minutes"], 60)</MudSelectItem>
+            <MudSelectItem T="int" Value="1440">@localizer["pl_one_day"]</MudSelectItem>
+            <MudSelectItem T="int" Value="10080">@localizer["pl_one_week"]</MudSelectItem>
+            @if (!Timed) { <MudSelectItem T="int" Value="0">@localizer["pl_permanent"]</MudSelectItem> }
+        </MudSelect>
+        <MudTextField T="string" @bind-Value="_reason" Label="@localizer["pl_reason"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" MaxLength="200" Class="mt-2" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">@localizer["op_cancel"]</MudButton>
+        <MudButton Color="Color.Error" Variant="Variant.Filled" Disabled="@string.IsNullOrWhiteSpace(_reason)" OnClick="Ok">@localizer["op_save"]</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    public sealed record Choice(int Minutes, string Reason);
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter] public bool Timed { get; set; }
+    [Parameter] public string Name { get; set; } = "";
+    private int _minutes = 60;
+    private string _reason = "";
+
+    protected override void OnInitialized() { if (!Timed) _minutes = 0; }
+
+    private void Ok() => Dialog.Close(DialogResult.Ok(new Choice(_minutes, _reason.Trim())));
+}

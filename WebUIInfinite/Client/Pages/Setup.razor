@@ -14,7 +14,7 @@
 <MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["op_setup_title"]</MudText>
 <MudText Typo="Typo.body2" Class="mb-4">@localizer["op_setup_help"]</MudText>
 
-<OperatorGate OnOperator="Load">
+<OperatorGate OnOperator="Load" Permission="settings">
     @if (_view is null)
     {
         <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
@@ -101,7 +101,7 @@
                             <tr><td>@localizer["op_step_tagsecret"]</td><td>@localizer[_view.TagSecretSet ? "op_tag_set" : "op_tag_not_set"]</td></tr>
                             <tr><td>@localizer["op_img_folder"]</td><td>@(string.IsNullOrEmpty(_view.ImagesFolder) ? "—" : _view.ImagesFolder)</td></tr>
                             <tr><td>@localizer["op_step_connfilter"]</td><td>@localizer[_view.ConnFilter.Enabled ? "cf_on" : "cf_off"]</td></tr>
-                            <tr><td>@localizer["op_step_password"]</td><td>@localizer[_view.PasswordSet ? "op_pw_is_set" : "op_pw_not_set"]</td></tr>
+                            <tr><td>@localizer["acc_admin_account"]</td><td>@Api.Status?.Username</td></tr>
                         </tbody>
                     </MudSimpleTable>
                     break;
@@ -131,7 +131,7 @@
 </OperatorGate>
 
 @code {
-    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "connfilter", "master", "password", "finish" };
+    private static readonly string[] Steps = { "name", "matchmaking", "tagsecret", "images", "games", "connfilter", "master", "finish" };
     private OperatorSettingsView? _view;
     private int _step;
     private bool _busy, _ok;

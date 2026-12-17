@@ -43,17 +43,34 @@ public sealed class OperatorApi
         return Status;
     }
 
-    public async Task<OperatorLoginResponse> Login(string password)
+    public async Task<OperatorLoginResponse> Login(string username, string password)
     {
-        var r = await Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/login", new { password }) ?? new OperatorLoginResponse { Status = "Error" };
-        if (r.Success && r.Session is not null)
-        {
-            _session = r.Session;
-            try { await _js.InvokeVoidAsync("sessionStorage.setItem", StorageKey, r.Session); } catch (JSException) { }
-        }
+        var r = await Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/login", new { username, password }) ?? new OperatorLoginResponse { Status = "Error" };
+        if (r.Success && r.Session is not null) await UseSession(r.Session);
         await RefreshStatus();
         return r;
     }
+
+    /// <summary>[2026-12-17 server accounts] First-time setup: create the admin account (setup code, or the old operator password).</summary>
+    public async Task<OperatorLoginResponse> CreateFirstAdmin(string setupCode, string legacyPassword, string username, string password)
+    {
+        var r = await Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/accounts/first-admin", new { setupCode, legacyPassword, username, password })
+                ?? new OperatorLoginResponse { Status = "Error" };
+        if (r.Success && r.Session is not null) await UseSession(r.Session);
+        await RefreshStatus();
+        return r;
+    }
+
+    /// <summary>Keep a new session (after sign-in, or after changing your own password).</summary>
+    public async Task UseSession(string session)
+    {
+        _session = session;
+        try { await _js.InvokeVoidAsync("sessionStorage.setItem", StorageKey, session); } catch (JSException) { }
+    }
+
+    /// <summary>What the signed-in operator may do (the server checks again on every request).</summary>
+    public bool Can(string? permission) =>
+        Status is { IsOperator: true } s && (permission is null || s.IsAdmin || (permission != "admin" && s.Permissions.Contains(permission)));
 
     public async Task Logout()
     {

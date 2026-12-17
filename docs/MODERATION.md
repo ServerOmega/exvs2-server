@@ -2,7 +2,7 @@
 
 Operators can time a card out, ban a card, or ban an IP address. Each can apply to this server only, or to the master server list, which is shared with the other servers this one trusts. Every ban and timeout has a reason. A timeout also has an end time. Unban, and removing a timeout, are on the same list.
 
-The ban list is in the server web UI at **Bans** (`/moderation`), for an operator on this PC or signed in with the operator password. The master server's operator page has the same list. A ban added there is a master-server ban.
+The ban list is in the server web UI at **Bans** (`/moderation`), for an operator on this PC or a person signed in with an account that has the **Bans and timeouts** permission (see [SERVER-ACCOUNTS.md](SERVER-ACCOUNTS.md)). The master server's operator page has the same list. A ban added there is a master-server ban.
 
 ## What is stored
 

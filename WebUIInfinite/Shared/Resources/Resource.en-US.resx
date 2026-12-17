@@ -3583,4 +3583,126 @@
   <data name="mod_where_local" xml:space="preserve"><value>This server</value></data>
   <data name="mod_where_master_own" xml:space="preserve"><value>Master list (this server)</value></data>
   <data name="mod_where_master" xml:space="preserve"><value>Master list</value></data>
+  <!-- [2026-12-17] server accounts, player list, all options -->
+  <data name="acc_title" xml:space="preserve"><value>Accounts</value></data>
+  <data name="acc_help" xml:space="preserve"><value>People who manage this server. Admins can do everything, including accounts. Operators can do only what an admin ticks.</value></data>
+  <data name="acc_nav" xml:space="preserve"><value>Accounts</value></data>
+  <data name="acc_nav_mine" xml:space="preserve"><value>My account</value></data>
+  <data name="acc_nav_sign_in" xml:space="preserve"><value>Operator sign-in</value></data>
+  <data name="acc_first_title" xml:space="preserve"><value>Create the admin account</value></data>
+  <data name="acc_first_help" xml:space="preserve"><value>This server has no admin yet. Enter the setup code shown in the server's console window (also saved in Data/operator-setup-code.txt next to the server), then choose your username and password.</value></data>
+  <data name="acc_first_legacy_help" xml:space="preserve"><value>This server used one operator password before. You can use that old password once instead of the setup code. After this, it stops working.</value></data>
+  <data name="acc_use_code" xml:space="preserve"><value>Use the setup code</value></data>
+  <data name="acc_use_old_password" xml:space="preserve"><value>Use the old operator password</value></data>
+  <data name="acc_old_password" xml:space="preserve"><value>Old operator password</value></data>
+  <data name="acc_setup_code" xml:space="preserve"><value>Setup code</value></data>
+  <data name="acc_setup_code_help" xml:space="preserve"><value>12 letters and numbers, like ABCD-EFGH-JK23.</value></data>
+  <data name="acc_first_create" xml:space="preserve"><value>Create admin account</value></data>
+  <data name="acc_username" xml:space="preserve"><value>Username</value></data>
+  <data name="acc_username_help" xml:space="preserve"><value>3-32 letters, numbers, dots, dashes or underscores.</value></data>
+  <data name="acc_password" xml:space="preserve"><value>Password</value></data>
+  <data name="acc_password_help" xml:space="preserve"><value>At least 8 characters.</value></data>
+  <data name="acc_sign_in_help" xml:space="preserve"><value>Sign in with your operator account. Ask the server's admin if you don't have one.</value></data>
+  <data name="acc_no_permission" xml:space="preserve"><value>Your account isn't allowed to open this page. Ask an admin.</value></data>
+  <data name="acc_signed_in_as" xml:space="preserve"><value>Signed in as {0}.</value></data>
+  <data name="acc_this_pc_help" xml:space="preserve"><value>You're on the PC running the server, so you don't need to sign in here.</value></data>
+  <data name="acc_mine" xml:space="preserve"><value>My account</value></data>
+  <data name="acc_add" xml:space="preserve"><value>Add a person</value></data>
+  <data name="acc_add_button" xml:space="preserve"><value>Add</value></data>
+  <data name="acc_role" xml:space="preserve"><value>Role</value></data>
+  <data name="acc_role_admin" xml:space="preserve"><value>Admin</value></data>
+  <data name="acc_role_operator" xml:space="preserve"><value>Operator</value></data>
+  <data name="acc_can" xml:space="preserve"><value>This operator can:</value></data>
+  <data name="acc_people" xml:space="preserve"><value>People</value></data>
+  <data name="acc_off" xml:space="preserve"><value>Turned off</value></data>
+  <data name="acc_you" xml:space="preserve"><value>You</value></data>
+  <data name="acc_last_sign_in" xml:space="preserve"><value>Last sign-in: {0}</value></data>
+  <data name="acc_save_perms" xml:space="preserve"><value>Save</value></data>
+  <data name="acc_make_operator" xml:space="preserve"><value>Make operator</value></data>
+  <data name="acc_make_admin" xml:space="preserve"><value>Make admin</value></data>
+  <data name="acc_turn_on" xml:space="preserve"><value>Turn on</value></data>
+  <data name="acc_turn_off" xml:space="preserve"><value>Turn off</value></data>
+  <data name="acc_reset_pw" xml:space="preserve"><value>Reset password</value></data>
+  <data name="acc_reset_confirm" xml:space="preserve"><value>Give {0} this new password: {1}
+Write it down now. It won't be shown again, and their open sign-ins will end.</value></data>
+  <data name="acc_delete" xml:space="preserve"><value>Delete</value></data>
+  <data name="acc_delete_confirm" xml:space="preserve"><value>Delete {0}'s account? They won't be able to sign in.</value></data>
+  <data name="acc_admin_account" xml:space="preserve"><value>Admin account</value></data>
+  <data name="perm_players" xml:space="preserve"><value>See who's on (player list and profiles)</value></data>
+  <data name="perm_players_manage" xml:space="preserve"><value>Stop a player's search</value></data>
+  <data name="perm_moderation" xml:space="preserve"><value>Bans and timeouts</value></data>
+  <data name="perm_player_ips" xml:space="preserve"><value>See player IP addresses</value></data>
+  <data name="perm_settings" xml:space="preserve"><value>Server settings and setup</value></data>
+  <data name="perm_games" xml:space="preserve"><value>Game folders on this PC</value></data>
+  <data name="perm_lmhub" xml:space="preserve"><value>LM hub</value></data>
+  <data name="perm_masterlist" xml:space="preserve"><value>Master server listing</value></data>
+  <data name="perm_tagkeys" xml:space="preserve"><value>Tag keys and invites</value></data>
+  <data name="perm_matchlog" xml:space="preserve"><value>Federation match log</value></data>
+  <data name="perm_config_view" xml:space="preserve"><value>See all options</value></data>
+  <data name="perm_config_matchmaking" xml:space="preserve"><value>Change matchmaking options</value></data>
+  <data name="perm_config_lm" xml:space="preserve"><value>Change LM options</value></data>
+  <data name="perm_config_card" xml:space="preserve"><value>Change card server options</value></data>
+  <data name="perm_restart" xml:space="preserve"><value>Restart the server</value></data>
+  <data name="audit_nav" xml:space="preserve"><value>Audit log</value></data>
+  <data name="audit_title" xml:space="preserve"><value>Audit log</value></data>
+  <data name="audit_help" xml:space="preserve"><value>Everything operators did on this server, newest first. Passwords and secrets are never written here.</value></data>
+  <data name="audit_when" xml:space="preserve"><value>When</value></data>
+  <data name="audit_who" xml:space="preserve"><value>Who</value></data>
+  <data name="audit_what" xml:space="preserve"><value>What</value></data>
+  <data name="audit_target" xml:space="preserve"><value>On</value></data>
+  <data name="audit_detail" xml:space="preserve"><value>Details</value></data>
+  <data name="pl_nav" xml:space="preserve"><value>Players</value></data>
+  <data name="pl_title" xml:space="preserve"><value>Players</value></data>
+  <data name="pl_help" xml:space="preserve"><value>Who's on right now. The list refreshes every 10 seconds.</value></data>
+  <data name="pl_online" xml:space="preserve"><value>Online</value></data>
+  <data name="pl_state_battle" xml:space="preserve"><value>In battle</value></data>
+  <data name="pl_state_room" xml:space="preserve"><value>In a room</value></data>
+  <data name="pl_state_searching" xml:space="preserve"><value>Searching</value></data>
+  <data name="pl_state_idle" xml:space="preserve"><value>Idle</value></data>
+  <data name="pl_search" xml:space="preserve"><value>Search</value></data>
+  <data name="pl_show" xml:space="preserve"><value>Show</value></data>
+  <data name="pl_all" xml:space="preserve"><value>Everyone</value></data>
+  <data name="pl_updated" xml:space="preserve"><value>Updated {0}</value></data>
+  <data name="pl_name" xml:space="preserve"><value>Name</value></data>
+  <data name="pl_state" xml:space="preserve"><value>Status</value></data>
+  <data name="pl_mode" xml:space="preserve"><value>Mode</value></data>
+  <data name="pl_region" xml:space="preserve"><value>Region</value></data>
+  <data name="pl_level" xml:space="preserve"><value>Level</value></data>
+  <data name="pl_version" xml:space="preserve"><value>Version</value></data>
+  <data name="pl_since" xml:space="preserve"><value>Online for</value></data>
+  <data name="pl_ip" xml:space="preserve"><value>IP address</value></data>
+  <data name="pl_minutes" xml:space="preserve"><value>{0} min</value></data>
+  <data name="pl_stop_search" xml:space="preserve"><value>Stop search</value></data>
+  <data name="pl_stop_confirm" xml:space="preserve"><value>Stop {0}'s search? Their game shows "matching canceled". A team search stops for the whole team.</value></data>
+  <data name="pl_timeout" xml:space="preserve"><value>Timeout</value></data>
+  <data name="pl_ban" xml:space="preserve"><value>Ban</value></data>
+  <data name="pl_unban" xml:space="preserve"><value>Unban</value></data>
+  <data name="pl_profile" xml:space="preserve"><value>Player</value></data>
+  <data name="pl_pilot" xml:space="preserve"><value>Pilot ID</value></data>
+  <data name="pl_connection" xml:space="preserve"><value>Connection</value></data>
+  <data name="pl_active_bans" xml:space="preserve"><value>Active bans and timeouts</value></data>
+  <data name="pl_permanent" xml:space="preserve"><value>Permanent</value></data>
+  <data name="pl_length" xml:space="preserve"><value>How long</value></data>
+  <data name="pl_one_day" xml:space="preserve"><value>1 day</value></data>
+  <data name="pl_one_week" xml:space="preserve"><value>1 week</value></data>
+  <data name="pl_reason" xml:space="preserve"><value>Reason</value></data>
+  <data name="pl_refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="opt_nav" xml:space="preserve"><value>All options</value></data>
+  <data name="opt_title" xml:space="preserve"><value>All options</value></data>
+  <data name="opt_help" xml:space="preserve"><value>Every card server, matchmaking and LM option. Change what you need, then Save. Each save backs up server.json first.</value></data>
+  <data name="opt_find" xml:space="preserve"><value>Find an option</value></data>
+  <data name="opt_changed_only" xml:space="preserve"><value>Only changed from default</value></data>
+  <data name="opt_save" xml:space="preserve"><value>Save ({0})</value></data>
+  <data name="opt_restart" xml:space="preserve"><value>Restart server</value></data>
+  <data name="opt_restart_confirm" xml:space="preserve"><value>Restart the server now? Players in a battle can finish it, but matchmaking stops for about 10-30 seconds.</value></data>
+  <data name="opt_restart_pending" xml:space="preserve"><value>{0} saved option(s) apply after a restart.</value></data>
+  <data name="opt_default" xml:space="preserve"><value>Default: {0}</value></data>
+  <data name="opt_live" xml:space="preserve"><value>applies right away</value></data>
+  <data name="opt_after_restart" xml:space="preserve"><value>applies after restart</value></data>
+  <data name="opt_running" xml:space="preserve"><value>Running now: {0}</value></data>
+  <data name="opt_secret_placeholder" xml:space="preserve"><value>Type a new value to replace it</value></data>
+  <data name="opt_list_help" xml:space="preserve"><value>Separate values with commas.</value></data>
+  <data name="opt_clear" xml:space="preserve"><value>Clear</value></data>
+  <data name="opt_reset" xml:space="preserve"><value>Reset</value></data>
+  <data name="opt_unsaved" xml:space="preserve"><value>Not saved</value></data>
 </root>

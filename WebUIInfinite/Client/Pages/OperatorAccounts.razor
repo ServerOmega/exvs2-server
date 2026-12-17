@@ -1,0 +1,166 @@
+@page "/operator/accounts"
+@* [2026-12-17 server accounts] Accounts: everyone can change their own password; admins add people, choose Admin or
+   Operator, tick what an operator may do, turn accounts off, reset passwords and delete accounts. The server refuses
+   anything that would leave no admin who can sign in. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+<PageTitle>@localizer["acc_title"]</PageTitle>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["acc_title"]</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">@localizer["acc_help"]</MudText>
+
+<OperatorGate OnOperator="Load">
+    <MudGrid Spacing="3">
+        <MudItem xs="12" md="5">
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudText Typo="Typo.h6" Class="mb-1">@localizer["acc_mine"]</MudText>
+                <MudText Typo="Typo.body2" Class="mb-2">@string.Format(localizer["acc_signed_in_as"], Api.Status?.Username)</MudText>
+                @if (Api.Status is { FromThisPc: true } && string.Equals(Api.Status.Username, "This PC", StringComparison.Ordinal))
+                {
+                    <MudText Typo="Typo.caption" Class="d-block">@localizer["acc_this_pc_help"]</MudText>
+                }
+                else
+                {
+                    <MudTextField T="string" @bind-Value="_cur" Label="@localizer["op_pw_current"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="current-password" />
+                    <MudTextField T="string" @bind-Value="_new1" Label="@localizer["op_pw_new"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Class="mt-2" />
+                    <MudTextField T="string" @bind-Value="_new2" Label="@localizer["op_pw_confirm"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Class="mt-2" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="@(_busy || _cur.Length == 0 || _new1.Length < 8 || _new1 != _new2)" OnClick="ChangeMine">@localizer["op_pw_change"]</MudButton>
+                }
+                <MudButton Variant="Variant.Text" Class="mt-3 ml-2" StartIcon="@Icons.Material.Filled.Logout" OnClick="SignOut">@localizer["op_sign_out"]</MudButton>
+            </MudPaper>
+        </MudItem>
+
+        @if (Api.Can("admin"))
+        {
+            <MudItem xs="12" md="7">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["acc_add"]</MudText>
+                    <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2">
+                        <MudTextField T="string" @bind-Value="_newUser" Label="@localizer["acc_username"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" MaxLength="32" autocomplete="off" Style="min-width:180px" />
+                        <MudTextField T="string" @bind-Value="_newPw" Label="@localizer["acc_password"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Style="min-width:180px" />
+                        <MudSelect T="string" @bind-Value="_newRole" Label="@localizer["acc_role"]" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:140px">
+                            <MudSelectItem T="string" Value="@("operator")">@localizer["acc_role_operator"]</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("admin")">@localizer["acc_role_admin"]</MudSelectItem>
+                        </MudSelect>
+                    </MudStack>
+                    @if (_newRole == "operator" && _all.Count > 0)
+                    {
+                        <MudText Typo="Typo.subtitle2" Class="mt-3">@localizer["acc_can"]</MudText>
+                        <PermissionPicker All="_all" Selected="_newPerms" />
+                    }
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" StartIcon="@Icons.Material.Filled.PersonAdd"
+                               Disabled="@(_busy || _newUser.Trim().Length < 3 || _newPw.Length < 8)" OnClick="Create">@localizer["acc_add_button"]</MudButton>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-2">@localizer["acc_people"]</MudText>
+                    @foreach (var a in _rows)
+                    {
+                        var row = a;
+                        <MudPaper Outlined="true" Class="pa-3 mb-2">
+                            <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                    <MudText Typo="Typo.subtitle1"><b>@row.Username</b></MudText>
+                                    <MudChip T="string" Size="Size.Small" Color="@(row.Role == "admin" ? Color.Primary : Color.Default)" Variant="Variant.Outlined">@localizer[row.Role == "admin" ? "acc_role_admin" : "acc_role_operator"]</MudChip>
+                                    @if (row.Disabled) { <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">@localizer["acc_off"]</MudChip> }
+                                    @if (row.IsYou) { <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@localizer["acc_you"]</MudChip> }
+                                </MudStack>
+                                <MudText Typo="Typo.caption">@string.Format(localizer["acc_last_sign_in"], string.IsNullOrEmpty(row.LastSignIn) ? "—" : row.LastSignIn)</MudText>
+                            </MudStack>
+                            @if (!row.IsYou)
+                            {
+                                @if (row.Role == "operator")
+                                {
+                                    <PermissionPicker All="_all" Selected="row.Permissions" />
+                                }
+                                <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1" Class="mt-2">
+                                    @if (row.Role == "operator")
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="() => SavePerms(row)">@localizer["acc_save_perms"]</MudButton>
+                                    }
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_busy" OnClick="@(() => Update(row, new OperatorAccountUpdateRequest { Role = row.Role == "admin" ? "operator" : "admin" }))">@localizer[row.Role == "admin" ? "acc_make_operator" : "acc_make_admin"]</MudButton>
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_busy" OnClick="@(() => Update(row, new OperatorAccountUpdateRequest { Disabled = !row.Disabled }))">@localizer[row.Disabled ? "acc_turn_on" : "acc_turn_off"]</MudButton>
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_busy" OnClick="() => Reset(row)">@localizer["acc_reset_pw"]</MudButton>
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Disabled="_busy" OnClick="() => Delete(row)">@localizer["acc_delete"]</MudButton>
+                                </MudStack>
+                            }
+                        </MudPaper>
+                    }
+                </MudPaper>
+            </MudItem>
+        }
+    </MudGrid>
+</OperatorGate>
+
+@code {
+    private List<OperatorAccountRow> _rows = new();
+    private List<string> _all = new();
+    private bool _busy;
+    private string _cur = "", _new1 = "", _new2 = "", _newUser = "", _newPw = "", _newRole = "operator";
+    private List<string> _newPerms = new() { "players" };
+
+    private async Task Load()
+    {
+        if (!Api.Can("admin")) return;
+        var r = await Api.Send<OperatorAccountsResponse>(HttpMethod.Get, "ui/operator/accounts", null);
+        if (r is { Success: true }) { _rows = r.Accounts; _all = r.AllPermissions; }
+        StateHasChanged();
+    }
+
+    private async Task Run(Func<Task<OperatorAccountsResponse?>> call)
+    {
+        _busy = true;
+        var r = await call();
+        _busy = false;
+        if (r is null) { Snackbar.Add(localizer["op_error"], Severity.Error); return; }
+        if (!string.IsNullOrEmpty(r.Message)) Snackbar.Add(r.Message, r.Success ? Severity.Success : Severity.Warning);
+        if (r.Success && r.Accounts.Count > 0) { _rows = r.Accounts; _all = r.AllPermissions; }
+    }
+
+    private async Task Create()
+    {
+        await Run(() => Api.Send<OperatorAccountsResponse>(HttpMethod.Post, "ui/operator/accounts",
+            new OperatorAccountCreateRequest { Username = _newUser.Trim(), Password = _newPw, Role = _newRole, Permissions = _newPerms.ToList() }));
+        _newPw = "";
+        if (_rows.Any(r => string.Equals(r.Username, _newUser.Trim(), StringComparison.OrdinalIgnoreCase))) _newUser = "";
+    }
+
+    private Task SavePerms(OperatorAccountRow row) => Update(row, new OperatorAccountUpdateRequest { Permissions = row.Permissions.ToList() });
+
+    private Task Update(OperatorAccountRow row, OperatorAccountUpdateRequest r) =>
+        Run(() => Api.Send<OperatorAccountsResponse>(HttpMethod.Post, $"ui/operator/accounts/{row.Id}/update", r));
+
+    private async Task Reset(OperatorAccountRow row)
+    {
+        var pw = Convert.ToBase64String(Guid.NewGuid().ToByteArray()).TrimEnd('=').Replace('+', 'x').Replace('/', 'y')[..12];
+        if (await DialogService.ShowMessageBox(localizer["acc_reset_pw"], string.Format(localizer["acc_reset_confirm"], row.Username, pw),
+                yesText: localizer["acc_reset_pw"], cancelText: localizer["op_cancel"]) != true) return;
+        await Run(() => Api.Send<OperatorAccountsResponse>(HttpMethod.Post, $"ui/operator/accounts/{row.Id}/password", new OperatorAccountPasswordRequest { Password = pw }));
+    }
+
+    private async Task Delete(OperatorAccountRow row)
+    {
+        if (await DialogService.ShowMessageBox(localizer["acc_delete"], string.Format(localizer["acc_delete_confirm"], row.Username),
+                yesText: localizer["acc_delete"], cancelText: localizer["op_cancel"]) != true) return;
+        await Run(() => Api.Send<OperatorAccountsResponse>(HttpMethod.Post, $"ui/operator/accounts/{row.Id}/delete", new { }));
+    }
+
+    private async Task ChangeMine()
+    {
+        _busy = true;
+        var r = await Api.Send<OperatorAccountsResponse>(HttpMethod.Post, "ui/operator/accounts/me/password", new OperatorAccountPasswordRequest { CurrentPassword = _cur, Password = _new1 });
+        _busy = false;
+        _cur = _new1 = _new2 = "";
+        if (r is { Success: true, Session: { } s }) { await Api.UseSession(s); Snackbar.Add(r.Message ?? "", Severity.Success); }
+        else Snackbar.Add(r?.Message ?? localizer["op_error"], Severity.Warning);
+    }
+
+    private async Task SignOut() => await Api.Logout();
+}

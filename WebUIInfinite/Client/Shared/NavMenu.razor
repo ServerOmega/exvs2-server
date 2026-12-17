@@ -1,4 +1,4 @@
-﻿@using Blazorise.Icons.FontAwesome
+@using Blazorise.Icons.FontAwesome
 @using WebUIInfinite.Client.Services
 @implements IDisposable
 @inject OperatorApi Operator
@@ -9,15 +9,45 @@
     <MudNavLink Href="GlobalLeaderboards" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-trophy">@localizer["leaderboard_title"]</MudNavLink>
     <MudNavLink Href="ServerBrowser" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-server">@localizer["lmb_browser_title"]</MudNavLink>
     <MudNavLink Href="ServerMobileSuitUsages" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-ranking-star">@localizer["server_mobile_suit_usages"]</MudNavLink>
-    @* exvs2-lobbies 2026-11-18: operator pages, shown to the operator (or where an operator password lets one sign in) *@
-    @if (Operator.Status is { } st && (st.IsOperator || st.PasswordSet))
+    @* exvs2-lobbies 2026-11-18 / [2026-12-17 server accounts]: operator pages, shown by what the signed-in account may do *@
+    @if (Operator.Status is { } st)
     {
-        @if (st.IsOperator && !st.SetupCompleted)
+        @if (st.NeedsFirstAdmin && st.FromThisPc)
         {
             <MudNavLink Href="setup" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-wand-magic-sparkles">@localizer["op_setup_title"]</MudNavLink>
         }
-        <MudNavLink Href="settings" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-sliders">@localizer["op_settings_title"]</MudNavLink>
-        <MudNavLink Href="moderation" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-ban">@localizer["mod_nav"]</MudNavLink>
+        else if (!st.IsOperator && st.PasswordSet)
+        {
+            <MudNavLink Href="operator/accounts" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-right-to-bracket">@localizer["acc_nav_sign_in"]</MudNavLink>
+        }
+        @if (st.IsOperator)
+        {
+            @if (!st.SetupCompleted && Operator.Can("settings"))
+            {
+                <MudNavLink Href="setup" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-wand-magic-sparkles">@localizer["op_setup_title"]</MudNavLink>
+            }
+            @if (Operator.Can("players"))
+            {
+                <MudNavLink Href="operator/players" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-users">@localizer["pl_nav"]</MudNavLink>
+            }
+            @if (Operator.Can("settings"))
+            {
+                <MudNavLink Href="settings" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-sliders">@localizer["op_settings_title"]</MudNavLink>
+            }
+            @if (Operator.Can("config_view"))
+            {
+                <MudNavLink Href="operator/options" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-list-check">@localizer["opt_nav"]</MudNavLink>
+            }
+            @if (Operator.Can("moderation"))
+            {
+                <MudNavLink Href="moderation" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-ban">@localizer["mod_nav"]</MudNavLink>
+            }
+            <MudNavLink Href="operator/accounts" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-user-shield">@localizer[st.IsAdmin ? "acc_nav" : "acc_nav_mine"]</MudNavLink>
+            @if (st.IsAdmin)
+            {
+                <MudNavLink Href="operator/audit" Match="NavLinkMatch.Prefix" Icon="fa-solid fa-clipboard-list">@localizer["audit_nav"]</MudNavLink>
+            }
+        }
     }
 </MudNavMenu>
 

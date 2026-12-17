@@ -1,0 +1,191 @@
+@page "/operator/players"
+@* [2026-12-17 operator player list] Who's on: counter, list with search and state filter, a player's details, and
+   actions the account may use (stop search, timeout, ban, unban). Refreshes every 10 seconds while open; the server
+   answers from a copy it rebuilds at most every few seconds, so this page never slows matchmaking. *@
+@implements IDisposable
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+<PageTitle>@localizer["pl_title"]</PageTitle>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mt-2">@localizer["pl_title"]</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">@localizer["pl_help"]</MudText>
+
+<OperatorGate OnOperator="Start" Permission="players">
+    @if (_data is not null)
+    {
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-3">
+            <MudPaper Outlined="true" Class="pa-3"><MudText Typo="Typo.h5">@_data.Online</MudText><MudText Typo="Typo.caption">@localizer["pl_online"]</MudText></MudPaper>
+            <MudPaper Outlined="true" Class="pa-3"><MudText Typo="Typo.h5">@_data.InMatch</MudText><MudText Typo="Typo.caption">@localizer["pl_state_battle"]</MudText></MudPaper>
+            <MudPaper Outlined="true" Class="pa-3"><MudText Typo="Typo.h5">@_data.Searching</MudText><MudText Typo="Typo.caption">@localizer["pl_state_searching"]</MudText></MudPaper>
+            <MudPaper Outlined="true" Class="pa-3"><MudText Typo="Typo.h5">@_data.Idle</MudText><MudText Typo="Typo.caption">@localizer["pl_state_idle"]</MudText></MudPaper>
+        </MudStack>
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" AlignItems="AlignItems.Center" Class="mb-2">
+            <MudTextField T="string" @bind-Value="_search" Label="@localizer["pl_search"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" DebounceInterval="400" OnDebounceIntervalElapsed="@(_ => Reload(0))" Style="max-width:280px" />
+            <MudSelect T="string" Value="_state" ValueChanged="@(v => { _state = v; return Reload(0); })" Label="@localizer["pl_show"]" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:200px">
+                <MudSelectItem T="string" Value="@("all")">@localizer["pl_all"]</MudSelectItem>
+                <MudSelectItem T="string" Value="@("battle")">@localizer["pl_state_battle"]</MudSelectItem>
+                <MudSelectItem T="string" Value="@("room")">@localizer["pl_state_room"]</MudSelectItem>
+                <MudSelectItem T="string" Value="@("searching")">@localizer["pl_state_searching"]</MudSelectItem>
+                <MudSelectItem T="string" Value="@("idle")">@localizer["pl_state_idle"]</MudSelectItem>
+            </MudSelect>
+            <MudText Typo="Typo.caption">@string.Format(localizer["pl_updated"], _data.Updated)</MudText>
+        </MudStack>
+        <MudSimpleTable Dense="true" Hover="true" Outlined="true">
+            <thead>
+                <tr>
+                    <th>@localizer["pl_name"]</th><th>@localizer["pl_state"]</th><th>@localizer["pl_mode"]</th><th>@localizer["pl_region"]</th>
+                    <th>@localizer["pl_level"]</th><th>@localizer["pl_version"]</th><th>@localizer["pl_since"]</th>
+                    @if (_data.SeesIps) { <th>@localizer["pl_ip"]</th> }
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var p in _data.Players)
+                {
+                    var row = p;
+                    <tr>
+                        <td><MudLink OnClick="() => Open(row)">@(string.IsNullOrEmpty(row.Name) ? "—" : row.Name)</MudLink></td>
+                        <td><MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@StateColor(row.State)">@localizer["pl_state_" + row.State]</MudChip></td>
+                        <td>@row.Mode</td>
+                        <td>@row.Region</td>
+                        <td>@(row.Level > 0 ? row.Level.ToString() : "—")</td>
+                        <td>@row.ClientVersion@(string.IsNullOrEmpty(row.Hook) ? "" : " · " + row.Hook)</td>
+                        <td>@string.Format(localizer["pl_minutes"], row.OnlineMinutes)</td>
+                        @if (_data.SeesIps) { <td>@row.Ip</td> }
+                        <td style="white-space:nowrap">
+                            @if (_data.CanManage && row.State == "searching")
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => StopSearch(row)">@localizer["pl_stop_search"]</MudButton>
+                            }
+                            @if (_data.CanModerate)
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => Timeout(row)">@localizer["pl_timeout"]</MudButton>
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="() => Ban(row)">@localizer["pl_ban"]</MudButton>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+        @if (_data.Total > _data.PageSize)
+        {
+            <MudPagination Count="@((_data.Total + _data.PageSize - 1) / _data.PageSize)" Selected="@(_page + 1)" SelectedChanged="@(n => Reload(n - 1))" Class="mt-2" />
+        }
+
+        @if (_detail is not null)
+        {
+            <MudPaper Outlined="true" Class="pa-4 mt-3" Style="max-width:720px">
+                <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
+                    <MudText Typo="Typo.h6">@(_detail.Player?.Name ?? localizer["pl_profile"])</MudText>
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="() => _detail = null" />
+                </MudStack>
+                @if (_detail.Player is { } d)
+                {
+                    <MudSimpleTable Dense="true" Elevation="0">
+                        <tbody>
+                            <tr><td>@localizer["pl_pilot"]</td><td>@d.PilotId</td></tr>
+                            <tr><td>@localizer["pl_state"]</td><td>@localizer["pl_state_" + d.State] @d.Mode</td></tr>
+                            <tr><td>@localizer["pl_level"]</td><td>@(d.Level > 0 ? d.Level.ToString() : "—")</td></tr>
+                            <tr><td>@localizer["pl_region"]</td><td>@d.Region</td></tr>
+                            <tr><td>@localizer["pl_version"]</td><td>Client @d.ClientVersion · game @d.GameVersion · hook @(string.IsNullOrEmpty(d.Hook) ? "—" : d.Hook)</td></tr>
+                            <tr><td>@localizer["pl_connection"]</td><td>@d.Connection</td></tr>
+                            <tr><td>@localizer["pl_since"]</td><td>@string.Format(localizer["pl_minutes"], d.OnlineMinutes)</td></tr>
+                            @if (!string.IsNullOrEmpty(d.Ip)) { <tr><td>@localizer["pl_ip"]</td><td>@d.Ip</td></tr> }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+                else if (!string.IsNullOrEmpty(_detail.Message)) { <MudText Typo="Typo.body2">@_detail.Message</MudText> }
+                @if (_detail.Bans.Count > 0)
+                {
+                    <MudText Typo="Typo.subtitle2" Class="mt-2">@localizer["pl_active_bans"]</MudText>
+                    @foreach (var b in _detail.Bans)
+                    {
+                        var ban = b;
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                            <MudText Typo="Typo.body2">@ban.Kind · @(ban.Until ?? localizer["pl_permanent"]) · @ban.Reason</MudText>
+                            @if (ban.Own) { <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => Unban(ban)">@localizer["pl_unban"]</MudButton> }
+                        </MudStack>
+                    }
+                }
+            </MudPaper>
+        }
+    }
+</OperatorGate>
+
+@code {
+    private OperatorPlayersResponse? _data;
+    private OperatorPlayerDetail? _detail;
+    private uint _detailId;
+    private string _search = "", _state = "all";
+    private int _page;
+    private System.Threading.Timer? _timer;
+
+    private async Task Start()
+    {
+        await Reload(0);
+        _timer = new System.Threading.Timer(_ => InvokeAsync(async () => { await Reload(_page); }), null, 10_000, 10_000);
+    }
+
+    private async Task Reload(int page)
+    {
+        _page = Math.Max(0, page);
+        var r = await Api.Send<OperatorPlayersResponse>(HttpMethod.Get,
+            $"ui/operator/players?page={_page}&pageSize=50&state={_state}&search={Uri.EscapeDataString(_search)}", null);
+        if (r is { Success: true }) _data = r;
+        StateHasChanged();
+    }
+
+    private static Color StateColor(string s) => s switch { "battle" => Color.Success, "room" => Color.Info, "searching" => Color.Primary, _ => Color.Default };
+
+    private async Task Open(OperatorPlayerRow row)
+    {
+        _detailId = row.PilotId;
+        _detail = await Api.Send<OperatorPlayerDetail>(HttpMethod.Get, $"ui/operator/players/{row.PilotId}", null);
+    }
+
+    private async Task StopSearch(OperatorPlayerRow row)
+    {
+        if (await DialogService.ShowMessageBox(localizer["pl_stop_search"], string.Format(localizer["pl_stop_confirm"], row.Name), yesText: localizer["pl_stop_search"], cancelText: localizer["op_cancel"]) != true) return;
+        var r = await Api.Send<OperatorPlayersResponse>(HttpMethod.Post, $"ui/operator/players/{row.PilotId}/cancel-search", new { });
+        Snackbar.Add(r?.Message ?? localizer["op_error"], r?.Success == true ? Severity.Success : Severity.Warning);
+        await Reload(_page);
+    }
+
+    private async Task Timeout(OperatorPlayerRow row)
+    {
+        var p = new DialogParameters<ModerateDialog> { { x => x.Timed, true }, { x => x.Name, row.Name } };
+        var res = await (await DialogService.ShowAsync<ModerateDialog>(localizer["pl_timeout"], p)).Result;
+        if (res is null || res.Canceled || res.Data is not ModerateDialog.Choice c) return;
+        await Moderate(row, "card-timeout", c.Minutes, c.Reason);
+    }
+
+    private async Task Ban(OperatorPlayerRow row)
+    {
+        var p = new DialogParameters<ModerateDialog> { { x => x.Timed, false }, { x => x.Name, row.Name } };
+        var res = await (await DialogService.ShowAsync<ModerateDialog>(localizer["pl_ban"], p)).Result;
+        if (res is null || res.Canceled || res.Data is not ModerateDialog.Choice c) return;
+        await Moderate(row, c.Minutes > 0 ? "card-timeout" : "card-ban", c.Minutes, c.Reason);
+    }
+
+    private async Task Moderate(OperatorPlayerRow row, string kind, int minutes, string reason)
+    {
+        var r = await Api.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/moderation",
+            new ModerationAddRequest { Scope = "local", Kind = kind, Subject = row.PilotId.ToString(), Reason = reason, Minutes = minutes });
+        Snackbar.Add(r is null ? localizer["op_error"] : string.Join(" ", r.Messages), r?.Status == "Ok" ? Severity.Success : Severity.Warning);
+        if (_detail is not null && _detailId == row.PilotId) await Open(row);
+    }
+
+    private async Task Unban(ModerationRowDto b)
+    {
+        var r = await Api.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/moderation/remove", new ModerationRemoveRequest { Issuer = b.Issuer, Id = b.Id });
+        Snackbar.Add(r is null ? localizer["op_error"] : string.Join(" ", r.Messages), r?.Status == "Ok" ? Severity.Success : Severity.Warning);
+        if (_detail?.Player is { } d) _detail = await Api.Send<OperatorPlayerDetail>(HttpMethod.Get, $"ui/operator/players/{d.PilotId}", null);
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

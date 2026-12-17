@@ -21,7 +21,7 @@
 </MudStack>
 <MudText Typo="Typo.body2" Class="mb-4">@localizer["op_settings_help"]</MudText>
 
-<OperatorGate OnOperator="Load">
+<OperatorGate OnOperator="Load" Permission="settings">
     @if (_view is null)
     {
         <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
@@ -117,6 +117,8 @@
                 </MudPaper>
             </MudItem>
 
+            @if (Api.Can("masterlist"))
+            {
             <MudItem xs="12">
                 <MudPaper Outlined="true" Class="pa-4">
                     <MudText Typo="Typo.h6" Class="mb-1">@localizer["ms_title"]</MudText>
@@ -124,8 +126,11 @@
                     <MasterServerPanel ShowAddresses="_showAddresses" />
                 </MudPaper>
             </MudItem>
+            }
 
             @* [2026-11-23 federation trust T0] *@
+            @if (Api.Can("matchlog"))
+            {
             <MudItem xs="12">
                 <MudPaper Outlined="true" Class="pa-4">
                     <MudText Typo="Typo.h6" Class="mb-1">@localizer["mlog_title"]</MudText>
@@ -133,7 +138,10 @@
                     <MatchLogPanel />
                 </MudPaper>
             </MudItem>
+            }
 
+            @if (Api.Can("lmhub"))
+            {
             <MudItem xs="12">
                 <MudPaper Outlined="true" Class="pa-4">
                     <MudText Typo="Typo.h6" Class="mb-1">@localizer["lmh_title"]</MudText>
@@ -141,7 +149,10 @@
                     <LmHubPanel ShowAddresses="_showAddresses" />
                 </MudPaper>
             </MudItem>
+            }
 
+            @if (Api.Can("games"))
+            {
             <MudItem xs="12">
                 <MudPaper Outlined="true" Class="pa-4">
                     <MudText Typo="Typo.h6" Class="mb-1">@localizer["gf_title"]</MudText>
@@ -149,6 +160,7 @@
                     <GameFoldersPanel ShowAddresses="_showAddresses" ShowSave="true" />
                 </MudPaper>
             </MudItem>
+            }
 
             <MudItem xs="12" md="6">
                 <MudPaper Outlined="true" Class="pa-4">
@@ -230,23 +242,15 @@
 
             <MudItem xs="12" md="6">
                 <MudPaper Outlined="true" Class="pa-4">
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-1">
-                        <MudText Typo="Typo.h6">@localizer["op_sec_access"]</MudText>
-                        <MudChip T="string" Size="Size.Small" Color="@(_view.PasswordSet ? Color.Success : Color.Default)" Variant="Variant.Outlined">@localizer[_view.PasswordSet ? "op_pw_is_set" : "op_pw_not_set"]</MudChip>
-                    </MudStack>
-                    <MudText Typo="Typo.body2" Class="mb-2">@localizer["op_pw_help"]</MudText>
-                    @if (_view.PasswordSet && !_view.IsLoopback)
+                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["op_sec_access"]</MudText>
+                    @* [2026-12-17 server accounts] passwords belong to accounts now *@
+                    <MudText Typo="Typo.body2" Class="mb-2">@string.Format(localizer["acc_signed_in_as"], Api.Status?.Username)</MudText>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="operator/accounts" StartIcon="@Icons.Material.Filled.ManageAccounts">@localizer[Api.Can("admin") ? "acc_nav" : "acc_nav_mine"]</MudButton>
+                    @if (Api.Can("admin"))
                     {
-                        <MudTextField T="string" @bind-Value="_pwCur" Label="@localizer["op_pw_current"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="current-password" Class="mb-2" />
+                        <MudSwitch T="bool" Value="_view.LoopbackIsOperator" ValueChanged="SetLoopback" Color="Color.Primary" Class="mt-3" Disabled="_busy" Label="@localizer["op_loopback"]" />
+                        <MudText Typo="Typo.caption" Class="d-block">@localizer["op_loopback_help"]</MudText>
                     }
-                    <MudTextField T="string" @bind-Value="_pw1" Label="@localizer["op_pw_new"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" />
-                    <MudTextField T="string" @bind-Value="_pw2" Label="@localizer["op_pw_confirm"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Class="mt-2" />
-                    <MudStack Row="true" Spacing="2" Class="mt-3">
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _pw1.Length == 0 || _pw1 != _pw2)" OnClick="SavePassword">@localizer[_view.PasswordSet ? "op_pw_change" : "op_pw_set"]</MudButton>
-                        <MudButton Variant="Variant.Text" Color="Color.Error" Disabled="@(_busy || !_view.PasswordSet)" OnClick="RemovePassword">@localizer["op_pw_remove"]</MudButton>
-                    </MudStack>
-                    <MudSwitch T="bool" Value="_view.LoopbackIsOperator" ValueChanged="SetLoopback" Color="Color.Primary" Class="mt-3" Disabled="_busy" Label="@localizer["op_loopback"]" />
-                    <MudText Typo="Typo.caption" Class="d-block">@localizer["op_loopback_help"]</MudText>
                     @if (!_view.IsLoopback)
                     {
                         <MudButton Variant="Variant.Text" Class="mt-2" StartIcon="@Icons.Material.Filled.Logout" OnClick="SignOut">@localizer["op_sign_out"]</MudButton>
@@ -263,7 +267,7 @@
     private bool _busy, _showAddresses, _showGenerated;
     private string? _generatedSecret;
     private string _region = "";
-    private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "", _pw1 = "", _pw2 = "", _pwCur = "";
+    private string _name = "", _mmMode = "builtin", _mmCustom = "", _tagSecret = "", _images = "";
     private string? _mmServer, _editing;
     private string _editName = "", _editUrl = "", _newName = "", _newUrl = "", _editRegion = "", _newRegion = "";
     private uint _training, _rtt, _delay;
@@ -356,19 +360,6 @@
     private Task SaveImages() => Save(new OperatorSettingsRequest { ImagesFolder = _images });
 
     private Task SaveGame() => Save(new OperatorSettingsRequest { TrainingMinutes = _training, Fes = new Dictionary<string, string>(_fes), ThresholdDelayedRtt = _rtt, ThresholdDelayedFrame = _delay });
-
-    private async Task SavePassword()
-    {
-        await Save(new OperatorSettingsRequest { NewPassword = _pw1, CurrentPassword = _pwCur }, refreshStatus: true);
-        _pw1 = _pw2 = _pwCur = "";
-    }
-
-    private async Task RemovePassword()
-    {
-        if (await DialogService.ShowMessageBox(localizer["op_pw_remove"], localizer["op_pw_remove_confirm"], yesText: localizer["op_pw_remove"], cancelText: localizer["op_cancel"]) != true) return;
-        await Save(new OperatorSettingsRequest { RemovePassword = true, CurrentPassword = _pwCur }, refreshStatus: true);
-        _pwCur = "";
-    }
 
     private Task SetLoopback(bool v) => Save(new OperatorSettingsRequest { LoopbackIsOperator = v }, refreshStatus: true);
 

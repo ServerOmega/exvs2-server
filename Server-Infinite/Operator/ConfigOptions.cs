@@ -61,7 +61,7 @@ public static class ConfigOptions
     {
         var n = name.ToLowerInvariant();
         if (n.EndsWith("file") || n.EndsWith("path") || n.EndsWith("dir") || n.EndsWith("directory") || n.EndsWith("url") || n.EndsWith("set")) return false;
-        return SecretWords.Any(n.Contains) || n.EndsWith("hash") || (n.EndsWith("key") && !n.EndsWith("hookkey"));
+        return SecretWords.Any(n.Contains) || n.EndsWith("hash") || n.EndsWith("pass") || (n.EndsWith("key") && !n.EndsWith("hookkey"));
     }
 
     private static readonly Lazy<IReadOnlyList<ConfigOption>> _all = new(() => Discover(LoadDocs()));
@@ -93,7 +93,10 @@ public static class ConfigOptions
             var section = prefix.Length == 0 ? "General" : prefix;
             var group = prefix.Length == 0 ? GroupCard : Groups.TryGetValue(top, out var g) ? g : GroupCard;
             var lockReason = Locks.TryGetValue(path, out var lr) ? lr : Locks.TryGetValue(top, out var lt) ? lt : null;
-            if (p.GetCustomAttribute<JsonIgnoreAttribute>() is not null && lockReason is null) lockReason = "Not settable here.";
+            // [JsonIgnore] keeps secrets out of logs and the config dump; IConfiguration still binds them from server.json, so a
+            // secret text field stays editable (write-only). Anything else marked [JsonIgnore] isn't meant for this page.
+            if (p.GetCustomAttribute<JsonIgnoreAttribute>() is not null && lockReason is null && !(IsSecretName(p.Name) && kind == "text"))
+                lockReason = "Not settable here.";
             if (kind == "unsupported") lockReason ??= "This is a list of entries: edit it on its own panel or in server.json.";
             var under = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
             IReadOnlyList<string>? choices = under.IsEnum ? Enum.GetNames(under) : null;
