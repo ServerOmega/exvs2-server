@@ -195,6 +195,16 @@ public sealed class PlayerProfileStore
             return _keyOf.TryGetValue(pilotId, out var k) && _byKey.TryGetValue(k, out var e) && now - e.At <= KeepAfterSeconds ? k : null;
     }
 
+    /// <summary>[2026-12-17 friend id] The wire pilot id (Friend ID) of the pilot that stored this profile key (0 = unknown or
+    /// expired). One dictionary lookup under the store lock; no database.</summary>
+    public uint PilotOf(string? key, double now)
+    {
+        var k = CleanKey(key);
+        if (k is null) return 0;
+        lock (_gate)
+            return _byKey.TryGetValue(k, out var e) && now - e.At <= KeepAfterSeconds ? e.Pilot : 0;
+    }
+
     /// <summary>A copy of the stored profile (null = unknown, opted out or expired).</summary>
     public JsonObject? Get(string? key, double now)
     {

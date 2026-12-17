@@ -113,8 +113,9 @@ public class CurrentRoomTests
         var b = w.Enter(la, OneOnOne, Wired(), waited: 0);
         p[a.Am] = Pub("A"); p[b.Am] = Pub("B");
         var json = JsonSerializer.Serialize(new { inRoom = true, room = la.Mm.CurrentRoomOf(a.Am, w.Now()) });
-        Assert.DoesNotContain(a.Am.ToString(), json);
-        Assert.DoesNotContain(b.Am.ToString(), json);
+        // [2026-12-17 friend id] seats carry their Friend ID (pilot id) on purpose; serials stay out
+        Assert.Contains(a.Am.ToString(), json);
+        Assert.Contains(b.Am.ToString(), json);
         Assert.DoesNotContain("PCB", json);
         Assert.DoesNotContain("203.0.113", json);
         Assert.DoesNotContain($"\"{a.Node}\"", json);

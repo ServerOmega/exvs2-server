@@ -13,6 +13,8 @@ public sealed record SeatProfile(string? Name, bool Hidden, uint FavMsId, uint C
 {
     /// <summary>[2026-11-22 profiles] Opaque profile key when the player shares a profile (null = not sharing / hidden).</summary>
     public string? ProfileKey { get; init; }
+    /// <summary>[2026-12-17 friend id] The seat's wire pilot id (its Friend ID); 0 = not known.</summary>
+    public uint PilotId { get; init; }
 }
 
 /// <summary>[2026-11-20 current room] One seat as a host tells the other homes of a cross-server room (federation commit).</summary>
@@ -58,6 +60,11 @@ public sealed record CurrentSeatView(
     /// only by the server that carries the room's relay; absent = direct or unknown). Older Clients ignore it.</summary>
     [JsonPropertyName("relayed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Relayed { get; init; }
+
+    /// <summary>[2026-12-17 friend id] The seat's Friend ID (wire pilot id), so the Client's profile viewer can show it and
+    /// offer Add friend. Left out when not known, for CPU seats and for hidden players. Older Clients ignore it.</summary>
+    [JsonPropertyName("pilotId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public uint PilotId { get; init; }
 
     /// <summary>[relay indicator] The seat's slot in the room's relay session, 0-based (the hook's relay state names seats
     /// as slot + 1). Lets a Client match its own cab's relay state to seats. Absent when the room has no relay here.</summary>
@@ -380,6 +387,8 @@ public sealed partial class Matchmaker
                     LoadExit = LoadExitOf(cr.RoomId, s.PilotKey, now),
                     LoadExitCount = LoadExitCountOf(cr.RoomId, s.PilotKey, !s.Foreign && s.AmId != 0 ? s.AmId : 0,
                         hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), now),
+                    // [2026-12-17 friend id] this server knows the pilot of its own seats and of peer seats it hosts; a peer seat seen from home carries it in its profile
+                    PilotId = hidden ? 0 : s.AmId != 0 ? s.AmId : pub?.PilotId ?? 0,
                 });
             }
             string? hostName = null;

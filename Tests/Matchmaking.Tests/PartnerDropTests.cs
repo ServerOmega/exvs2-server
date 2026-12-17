@@ -90,10 +90,8 @@ public class PartnerDropTests
         Assert.Equal("self", me.Home);
         Assert.Contains(home.Seats, s => s.Name == "TP leader" && s.Home == "peer" && s.Server == "TP");
         Assert.Contains(home.Seats, s => s.Name == "TP solo 2");
-        // no ids in either view
+        // [2026-12-17 friend id] seats carry their Friend ID (pilot id) on purpose
         var json = JsonSerializer.Serialize(home);
-        Assert.DoesNotContain(team.PartnerAm.ToString(), json);
-        Assert.DoesNotContain(team.LeaderAm.ToString(), json);
 
         // the pair searches again on TP: the room is over at home too
         var again = new Request.EntryMatching

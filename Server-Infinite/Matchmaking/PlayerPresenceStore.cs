@@ -258,9 +258,11 @@ public sealed record PlayerListRow(
     [JsonPropertyName("waiting"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Waiting { get; init; }
 
-    /// <summary>[2026-12-15 player list filter note] The wire pilot id of this row's player (0 = not known). Never serialized: only
-    /// <see cref="PlayerFilterNote"/> reads it, to answer a viewer's POST /tag/players/filtered. A test keeps it out of the JSON.</summary>
-    [JsonIgnore]
+    /// <summary>[2026-12-15 player list filter note] The wire pilot id of this row's player (0 = not known).
+    /// <see cref="PlayerFilterNote"/> reads it, to answer a viewer's POST /tag/players/filtered.
+    /// [2026-12-17 friend id] Also sent as <c>pilotId</c> (the player's Friend ID, which players already share to add each other),
+    /// so the Client's profile viewer can show it and offer Add friend. Left out when not known. Hidden players are never listed.</summary>
+    [JsonPropertyName("pilotId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public uint PilotId { get; init; }
 }
 
@@ -564,7 +566,7 @@ public sealed class PlayerPresenceStore
         {
             if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return null;
             return h.Hidden ? new SeatProfile(null, true, 0, 0, 0, h.Quality)
-                : new SeatProfile(string.IsNullOrEmpty(h.Name) ? null : h.Name, false, h.FavMsId, h.ClassId, h.ClassId > 0 ? h.Grade : 0, h.Quality) { ProfileKey = PKey(pilotId, now) };
+                : new SeatProfile(string.IsNullOrEmpty(h.Name) ? null : h.Name, false, h.FavMsId, h.ClassId, h.ClassId > 0 ? h.Grade : 0, h.Quality) { ProfileKey = PKey(pilotId, now), PilotId = pilotId };
         }
     }
 

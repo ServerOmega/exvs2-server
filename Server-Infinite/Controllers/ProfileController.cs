@@ -9,6 +9,9 @@ namespace ServerInfinite.Controllers;
 /// player rows (/players), current-room seats and federated seats carry. Under /tag, so card servers only (shared
 /// secret, rate limit). Read-only; numbers, master ids and one title text, never card / pilot ids, serials or addresses.
 /// Not found here = asked federation peers (briefly cached). 404 = not shared (opted out, hidden, gone or unknown).
+/// [2026-12-17 friend id] A profile stored here also carries <c>pilotId</c>, the player's Friend ID (players already share it
+/// to add each other), so the Client's profile viewer can show it and offer Add friend. Left out for a peer's profile.
+/// The stored profile itself still never holds ids.
 /// </summary>
 [ApiController]
 [Route("tag/profile")]
@@ -30,7 +33,12 @@ public class ProfileController : ControllerBase
     {
         var k = PlayerProfileStore.CleanKey(key);
         if (k is null) return BadRequest(new { ok = false, error = "key must be 32 hex characters." });
-        if (_store.Get(k, Now()) is { } local) return Ok(new { ok = true, home = "self", profile = local });
+        var now = Now();
+        if (_store.Get(k, now) is { } local)
+        {
+            var pilot = _store.PilotOf(k, now);
+            return pilot != 0 ? Ok(new { ok = true, home = "self", profile = local, pilotId = pilot }) : Ok(new { ok = true, home = "self", profile = local });
+        }
         if (_fed is not null)
         {
             try

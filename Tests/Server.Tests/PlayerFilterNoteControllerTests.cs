@@ -36,7 +36,7 @@ public class PlayerFilterNoteControllerTests
         foreach (var bad in new[] { "7001", "7002", "7003", "wired", "EU", "minBars", "pref", "region", "VIEWER" }) Assert.DoesNotContain(bad, json, StringComparison.OrdinalIgnoreCase);
         // the public list says nothing of it
         var pub = JsonSerializer.Serialize(list.Get());
-        foreach (var bad in new[] { "7001", "7002", "pilot", "wired-only", "filter", "sameRegion" }) Assert.DoesNotContain(bad, pub, StringComparison.OrdinalIgnoreCase);
+        foreach (var bad in new[] { "wired-only", "filter", "sameRegion" }) Assert.DoesNotContain(bad, pub, StringComparison.OrdinalIgnoreCase);   // [2026-12-17 friend id] pilot ids are sent as Friend IDs
     }
 
     [Fact]

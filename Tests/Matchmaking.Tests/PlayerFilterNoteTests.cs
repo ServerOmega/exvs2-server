@@ -87,7 +87,7 @@ public class PlayerFilterNoteTests
         In(p, 7002, "STRICT", "wired", "wired-only", region: "EU", same: true);
         var pub = JsonSerializer.Serialize(list.Get());
         Assert.Contains("STRICT", pub);
-        foreach (var bad in new[] { "7001", "7002", "pilot", "wired-only", "filter", "sameRegion", "minBars" }) Assert.DoesNotContain(bad, pub, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(7002u, list.Get().Players.Single(r => r.Name == "STRICT").PilotId);   // kept on the row for the per-viewer answer only
+        foreach (var bad in new[] { "wired-only", "filter", "sameRegion", "minBars" }) Assert.DoesNotContain(bad, pub, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(7002u, list.Get().Players.Single(r => r.Name == "STRICT").PilotId);   // kept on the row for the per-viewer answer; [2026-12-17 friend id] also sent as the Friend ID
     }
 }

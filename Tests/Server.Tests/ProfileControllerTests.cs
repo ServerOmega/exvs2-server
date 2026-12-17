@@ -47,6 +47,19 @@ public class ProfileControllerTests
     }
 
     [Fact]
+    public async Task Shared_profile_carries_the_players_friend_id_beside_the_profile()
+    {
+        // [2026-12-17 friend id] pilotId (the Friend ID) sits next to the profile, never inside it
+        var (pc, prof, store) = New();
+        pc.Post(Report(true));
+        var j = Json(Assert.IsType<OkObjectResult>(await prof.Get(Key, CancellationToken.None)));
+        Assert.Equal(77u, j.GetProperty("pilotId").GetUInt32());
+        Assert.DoesNotContain("pilot", j.GetProperty("profile").GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(77u, store.PilotOf(Key, 0));
+        Assert.Equal(0u, store.PilotOf("ff112233445566778899aabbccddeeff", 0));
+    }
+
+    [Fact]
     public async Task Bad_keys_are_refused()
     {
         var (_, prof, _) = New();

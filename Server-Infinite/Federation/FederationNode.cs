@@ -849,6 +849,7 @@ public sealed class FederationNode
     {
         ["nm"] = s.Hidden ? null : s.Name, ["hd"] = s.Hidden, ["ms"] = s.FavMsId, ["cl"] = s.ClassId, ["gr"] = s.Grade, ["q"] = s.Quality,
         ["pk"] = s.Hidden ? null : s.ProfileKey,   // [2026-11-22 profiles] older peers ignore it
+        ["pi"] = s.Hidden || s.PilotId == 0 ? null : s.PilotId,   // [2026-12-17 friend id] older peers ignore it
     };
 
     internal static SeatProfile? PubFrom(JsonNode? n)
@@ -860,7 +861,8 @@ public sealed class FederationNode
         var cls = PresenceFlair.ClassId(U(o["cl"]));
         return new SeatProfile(name, hidden, hidden ? 0 : PresenceFlair.MsId(U(o["ms"])), hidden ? 0 : cls, hidden || cls == 0 ? 0 : PresenceFlair.Grade(U(o["gr"])),
             PlayerPresenceStore.NormBadge((string?)o["q"], "stable", "unstable", "unknown"))
-        { ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(o["pk"] is JsonValue pk && pk.TryGetValue<string>(out var pks) ? pks : null) };
+        { ProfileKey = hidden ? null : PlayerProfileStore.CleanKey(o["pk"] is JsonValue pk && pk.TryGetValue<string>(out var pks) ? pks : null),
+          PilotId = hidden ? 0 : U(o["pi"]) };   // [2026-12-17 friend id] older peers send none
     }
 
     public static JsonArray SeatsTo(IEnumerable<SeatExport> seats)
