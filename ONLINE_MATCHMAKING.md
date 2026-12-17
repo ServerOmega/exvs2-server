@@ -1141,7 +1141,8 @@ of the same room.
 - **Measured only:** a pre-battle sample (Client field `preRttMs` on `POST /tag/room/ping`, the game's own CheckCommunication
   ping from the reporter's cab `pk` to that seat) or a live P2P sample, kept for `PingAwarePeerTtlSeconds`. The server-RTT
   sum is never used, and a pair with no sample always matches, so new players are never held.
-- **Does not relax with wait** and has no max-wait drop: the game would refuse the room anyway, so holding it costs nothing.
+- **Does not relax on its own.** There is no max-wait drop inside the cap. The separate quality fallback below can still
+  place the room once a player has been searching longer than `QualityFallbackSeconds` and that room is the only full one.
   Every other legal room is still tried at once (the cap only skips groupings with a measured bad pair).
 - Independent of `PingAwarePairing` (works with it on or off). Mix still needs 4 humans with no 1v1 fallback; Class
   paired teams never meet solos; no CPU fill comes from this.
@@ -1155,6 +1156,47 @@ of the same room.
 | Key (`ConnectionFilter.`) | Default | |
 |---|---|---|
 | `PingHardCapMs` | `260` | server.json only; 0 = off |
+
+### Quality fallback (connection limits after a short wait)
+
+A player with a poor link, a strict filter, or a team whose weakest member fails someone else's filter can sit in
+Searching until the 150 s match timeout even when enough people are already searching. Mix Match on a live server
+showed this: a Wired only player (including "no Wi-Fi ever" and "never widen") against cabinets reported as unknown,
+with minimum bars at Any, counted one compatible human and timed out at about 153 s. Widening steps (default 60 s /
+120 s) do not loosen Wired only with no Wi-Fi ever, and never-widen keeps minimum bars and region.
+
+**Automatic matchmaking.** `ConnectionFilter.QualityFallback` (default **true**) and `QualityFallbackSeconds`
+(default **30**). Once a player has been searching **longer than** that, and enough hard-compatible players are
+already searching to fill a room for that mode, the room is formed. The limit is well under the 150 s match timeout.
+The first pass still runs unchanged, so a full room that already passes every filter is made immediately. The fallback
+does not hold a good connection for a worse one. It only removes the exclusion.
+
+Ignored after the wait, on **both** sides (a picky player who just joined is not protected from a player who has
+already waited):
+
+* link type: Anyone, Wired first, and Wired only with no Wi-Fi ever, including never-widen
+* minimum bars
+* a team's weakest link and its strictest member's filter
+* region ("same region only")
+* estimated pair RTT, the measured cab-to-cab ping cap, and ping-aware caps
+* network realm, and a NAT class that would otherwise keep a cabinet out of a room
+* the same gates on a cross-server pair (pair bars, cross-server RTT cap)
+
+Still required: game and Client version, mode, card bans, and blocked players. Mix Match still needs 4 humans. A pair
+that just failed to connect is not put together again while another full room exists; if that pair is the only way to
+fill the room, the same wait allows it. Game-packet relaying is not turned on for this. Hole punching, IPv6 direct,
+and fast room fail are unchanged.
+
+**Player-created rooms** (custom, private, password, and friend rooms) ignore every limit in the list above
+immediately, with no wait. Version, mode, bans, blocks, and the room's own password and capacity stay.
+
+Log, once per fallback room, pilot ids only: `quality-fallback: pilots=… waited=…s`. `GET /status` includes
+`qualityFallbackRooms`. `GET /fed/v1/status` (loopback) includes the same count.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `QualityFallback` | `true` | 0–120 s in the operator panel for the wait |
+| `QualityFallbackSeconds` | `30` | strictly longer than this; 0 = the next poll |
 
 
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed

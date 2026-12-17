@@ -1870,6 +1870,7 @@ public sealed class FederationNode
         return new JsonObject
         {
             ["serverId"] = SelfId, ["sharedQueues"] = SharedQueues, ["crossAfterSeconds"] = _cfg.CrossServerAfterSeconds,
+            ["qualityFallbackRooms"] = _mm.QualityFallbackRooms,
             ["version"] = Version, ["requireMatchingVersion"] = _cfg.RequireMatchingVersion, ["requireSameBuild"] = _cfg.RequireSameBuild,
             ["pausedPeers"] = Peers.Count(p => p.Enabled && p.Paused),
             ["remoteTickets"] = c.Remote, ["pendingRooms"] = c.Pending, ["proposed"] = c.Proposed, ["committed"] = c.Committed,

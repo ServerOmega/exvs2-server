@@ -41,7 +41,7 @@ public class ConnectionFilterTests
     private static Matchmaker New(Dictionary<uint, PlayerConn> conns, bool enabled = true, double widen = 0) =>
         new(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1)
         {
-            StaleAfter = 1e6, ConnFilterEnabled = enabled, ConnFilterWidenAfter = widen,
+            StaleAfter = 1e6, ConnFilterEnabled = enabled, ConnFilterWidenAfter = widen, QualityFallback = false,
             ConnectionOf = am => conns.TryGetValue(am, out var c) ? c : PlayerConn.Default,
         };
 

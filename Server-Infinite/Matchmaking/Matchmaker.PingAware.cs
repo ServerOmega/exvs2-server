@@ -145,6 +145,8 @@ public sealed partial class Matchmaker
         if (PingHardCapMs <= 0 || units.Count < 2) return true;
         for (var i = 0; i < units.Count; i++)
             for (var j = i + 1; j < units.Count; j++)
+            {
+                if (IgnoreQualityLimits(units[i], units[j], now)) continue;
                 foreach (var amA in HumanAms(units[i]))
                     foreach (var amB in HumanAms(units[j]))
                     {
@@ -158,6 +160,7 @@ public sealed partial class Matchmaker
                         }
                         return false;
                     }
+            }
         return true;
     }
 
@@ -180,7 +183,10 @@ public sealed partial class Matchmaker
     /// <see cref="PingAwareMaxWaitSeconds"/> no longer constrains the room.</summary>
     private bool PingAwareAllows(IReadOnlyList<Unit> units, double now, Dictionary<Unit, double?>? cache = null)
     {
-        if (!PingAwarePairing || units.Count < 2) return true;
+        if (units.Count < 2) return true;
+        if (units.All(u => u.CustomRoomId > 0)) return true;
+        if (_qualityFallbackPass && units.Any(u => QualityOverdue(u, now))) return true;
+        if (!PingAwarePairing) return true;
         var worst = WorstPairLatency(units, now, cache);
         if (worst is null) return true;
         var rttCache = cache ?? new Dictionary<Unit, double?>();

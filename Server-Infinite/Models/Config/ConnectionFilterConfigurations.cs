@@ -88,6 +88,19 @@ public class ConnectionFilterConfigurations
     /// </summary>
     public double PingHardCapMs { get; set; } = 260;
 
+    /// <summary>
+    /// Once a player has been searching longer than <see cref="QualityFallbackSeconds"/>, and enough hard-compatible
+    /// players are searching to fill a room, ignore connection-quality limits for that player: link type (Anyone,
+    /// Wired first, Wired only with no Wi-Fi ever, never-widen), minimum bars, a team's weakest link and strictest
+    /// filter, region, estimated and measured ping, network realm, and cross-server quality gates. The first pass
+    /// still takes a legal better room, so a good connection is not held back. On by default. Well under the 150 s
+    /// match timeout. Player-created rooms ignore these limits immediately, with no wait.
+    /// </summary>
+    public bool QualityFallback { get; set; } = true;
+
+    /// <summary>Seconds. The fallback applies only after a player has been searching longer than this. Default 30. 0 = the next poll after entry.</summary>
+    public double QualityFallbackSeconds { get; set; } = 30;
+
     public LinkProbeConfigurations Probe { get; set; } = new();
 }
 

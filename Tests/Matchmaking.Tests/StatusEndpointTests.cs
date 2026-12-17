@@ -163,7 +163,8 @@ public class StatusEndpointTests
         var json = JsonSerializer.Serialize(st.Get());
         using var doc = JsonDocument.Parse(json);
         var names = doc.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray();
-        Assert.Equal(new[] { "cacheSeconds", "inMatch", "matches", "online", "searching", "searchingClassPartner", "service", "updatedAt", "version" }, names);
+        Assert.Equal(new[] { "cacheSeconds", "inMatch", "matches", "online", "qualityFallbackRooms", "searching", "searchingClassPartner", "service", "updatedAt", "version" }, names);
+        Assert.Equal(0, doc.RootElement.GetProperty("qualityFallbackRooms").GetInt32());
         Assert.Equal(0, doc.RootElement.GetProperty("searchingClassPartner").GetInt32());
         Assert.DoesNotContain("203.0.113", json);
         Assert.DoesNotContain("PCB_SECRET1", json);

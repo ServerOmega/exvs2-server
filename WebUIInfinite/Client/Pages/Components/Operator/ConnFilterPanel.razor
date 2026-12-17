@@ -24,6 +24,11 @@
     <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="Value.PingAwareMaxWaitSeconds" Label="@localizer["cf_ping_aware_wait"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="3600" Disabled="!Value.PingAwarePairing" /></MudItem>
 </MudGrid>
 <MudText Typo="Typo.caption" Class="d-block">@localizer["cf_ping_aware_help"]</MudText>
+<MudSwitch T="bool" @bind-Value="Value.QualityFallback" Color="Color.Primary" Label="@localizer["cf_quality_fallback"]" Class="mt-2" />
+<MudGrid Spacing="1">
+    <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="Value.QualityFallbackSeconds" Label="@localizer["cf_quality_fallback_seconds"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="120" Disabled="!Value.QualityFallback" /></MudItem>
+</MudGrid>
+<MudText Typo="Typo.caption" Class="d-block">@localizer["cf_quality_fallback_help"]</MudText>
 <MudTextField T="string" @bind-Value="Steps" Label="@localizer["cf_steps"]" HelperText="@localizer["cf_steps_help"]" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="!Value.Enabled" Class="mt-2" Immediate="true" />
 <MudExpansionPanels Elevation="0" Class="mt-2">
     <MudExpansionPanel Text="@localizer["cf_advanced"]">
