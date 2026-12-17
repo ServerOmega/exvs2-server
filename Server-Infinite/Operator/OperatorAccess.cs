@@ -66,16 +66,20 @@ public sealed class OperatorAccess
     public static bool IsLoopbackAddress(IPAddress? remote) =>
         remote is not null && IPAddress.IsLoopback(remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote);
 
-    /// <summary>This PC counts as an admin (setting on, and the first admin account exists).</summary>
-    public bool IsLoopbackOperator(IPAddress? remote) => _cfg.LoopbackIsOperator && Accounts.HasAny && IsLoopbackAddress(remote);
+    /// <summary>[2026-12-17 sign-in everywhere] Always false: a browser on the server PC never gets operator access
+    /// without signing in, whatever WebSetup.LoopbackIsOperator says (that setting is retired).</summary>
+    public bool IsLoopbackOperator(IPAddress? remote) => false;
+
+    /// <summary>The request came from the PC running the server. This grants nothing; it only decides whether details
+    /// limited to the server PC (program paths, key file path) are shown to a signed-in operator.</summary>
+    public static bool FromServerPc(IPAddress? remote) => IsLoopbackAddress(remote);
 
     public OperatorPrincipal? Resolve(IPAddress? remote, string? session)
     {
         var acct = SessionAccount(session);
-        var fromPc = IsLoopbackOperator(remote);
-        if (acct is not null)
-            return new OperatorPrincipal(acct.Id, acct.Username, acct.IsAdmin || fromPc, acct.Permissions, fromPc);
-        return fromPc ? new OperatorPrincipal(null, "This PC", true, Array.Empty<string>(), true) : null;
+        // Sign-in everywhere: only a session counts, from anywhere, the server PC included.
+        if (acct is null) return null;
+        return new OperatorPrincipal(acct.Id, acct.Username, acct.IsAdmin, acct.Permissions, false);
     }
 
     public OperatorPrincipal? Resolve(HttpContext ctx) =>

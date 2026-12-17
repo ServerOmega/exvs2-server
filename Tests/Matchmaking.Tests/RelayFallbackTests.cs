@@ -19,7 +19,7 @@ public class RelayFallbackTests
     private static PlayerConn Wired() => new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, RttMs = 20 };
 
     private static RelayHub Hub(int port = 28093, int pps = 250, int bps = 49152) =>
-        new(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), port)) { PacketsPerSecondPerLeg = pps, BytesPerSecondPerLeg = bps };
+        new(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), port)) { PacketsPerSecondPerLeg = pps, BytesPerSecondPerLeg = bps, ForwardData = true }; // forwarding tests: turn relaying on explicitly
 
     private static RelayMember M(int slot, uint node, string gip, uint gport = 50000, bool hard = false) =>
         new(slot, node, gip, gport, "192.168.1." + (10 + slot), 48000, hard, RelayHub.IsUnreachable(gip, gport));
@@ -142,7 +142,7 @@ public class RelayFallbackTests
     [Fact]
     public void RateLimitPerSeat_AndSessionsExpire()
     {
-        var h = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093)) { PacketsPerSecondPerLeg = 30, SessionMaxSeconds = 120 };
+        var h = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093)) { PacketsPerSecondPerLeg = 30, SessionMaxSeconds = 120, ForwardData = true };
         Assert.True(h.EnsureHosted(5, new[] { M(0, 1, "203.0.113.1"), M(1, 2, "203.0.113.2") }, 0));
         string g0 = h.GrantText(5, 1, 0)!, g1 = h.GrantText(5, 2, 0)!;
         ulong s = SessionOf(g0);
@@ -551,8 +551,8 @@ public class RelayFallbackTests
     }
 
     [Fact]
-    public void ForwardData_DefaultsOn()
+    public void ForwardData_DefaultsOff()
     {
-        Assert.True(new RelayHub(Secret, null).ForwardData);
+        Assert.False(new RelayHub(Secret, null).ForwardData); // [2026-12-17] game-packet relaying off by default
     }
 }

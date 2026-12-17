@@ -66,7 +66,7 @@ public sealed class OperatorSettingsService
         return new()
         {
             IsOperator = p is not null,
-            IsLoopback = _access.IsLoopbackOperator(remote),
+            IsLoopback = OperatorAccess.FromServerPc(remote),
             PasswordSet = _access.PasswordSet,
             SetupCompleted = _live.WebSetup.Completed,
             NeedsFirstAdmin = _access.NeedsFirstAdmin,
@@ -235,7 +235,6 @@ public sealed class OperatorSettingsService
             }
             var ws = ServerJsonStore.Obj(s, "WebSetup");
             if (r.ImagesFolder is not null) ws["ImagesFolder"] = r.ImagesFolder.Trim();
-            if (r.LoopbackIsOperator is { } lo) ws["LoopbackIsOperator"] = lo;
             var gc = ServerJsonStore.Obj(s, "GameConfigurations");
             if (r.TrainingMinutes is { } tm) gc["TrainingMinutes"] = tm;
             if (r.Fes is { Count: > 0 })
@@ -285,7 +284,6 @@ public sealed class OperatorSettingsService
         if (r.ServerName is not null) { _live.ServerName = r.ServerName.Trim(); applied.Add("Server name"); }
         if (r.RegionCode is not null) { _live.RegionCode = Exvs2.Master.Protocol.RegionCodes.Clean(r.RegionCode); applied.Add("Region"); }
         if (r.ImagesFolder is not null) { _live.WebSetup.ImagesFolder = r.ImagesFolder.Trim(); applied.Add("Images folder"); }
-        if (r.LoopbackIsOperator is { } lo2) { _live.WebSetup.LoopbackIsOperator = lo2; applied.Add("Operator access from this PC"); }
         if (r.TrainingMinutes is { } tm2) { _live.GameConfigurations.TrainingMinutes = tm2; applied.Add("Training minutes"); }
         if (r.Fes is { Count: > 0 })
         {
@@ -377,8 +375,8 @@ public sealed class OperatorSettingsService
         // [2026-12-17 server accounts] Each person has their own password now (Accounts page).
         if (!string.IsNullOrEmpty(r.NewPassword) || r.RemovePassword)
             return "Passwords belong to accounts now. Use the Accounts page to change one.";
-        if (r.LoopbackIsOperator == false && !_access.AccountsExist)
-            return "Create the admin account first, or nobody could open Settings.";
+        if (r.LoopbackIsOperator is not null)
+            return "Everyone signs in with an account now, including on the PC running the server. This setting is retired.";
         return null;
     }
 

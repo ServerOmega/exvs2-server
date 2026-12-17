@@ -65,8 +65,9 @@ Summary (45 rows): 15 built now, 11 done before, 12 need the local agent, 6 late
 
 ## Access rules (built now)
 
-- **Operator** = a browser on the PC running the server (127.0.0.1 / ::1, setting `WebSetup.LoopbackIsOperator`,
-  default on), or a browser signed in with the operator password (PBKDF2-SHA256, 210k iterations, stored only as a
+- **Operator** (changed 2026-12-17: everyone signs in, see [SERVER-ACCOUNTS.md](SERVER-ACCOUNTS.md)) = a browser signed
+  in with an operator account. Before that it was a browser on the PC running the server (127.0.0.1 / ::1, setting
+  `WebSetup.LoopbackIsOperator`, default on), or a browser signed in with the operator password (PBKDF2-SHA256, 210k iterations, stored only as a
   hash in `WebSetup.OperatorPasswordHash`; session token in sessionStorage, header `X-Operator-Session`, 12 h;
   5 wrong passwords per minute per source, then refused). Without a password, setup and settings answer loopback only.
 - **Players** can never change server settings. The normal `/ui` source rules still apply (LAN only unless

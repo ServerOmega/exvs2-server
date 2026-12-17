@@ -128,7 +128,7 @@ public sealed class OperatorAuditLogTests : IDisposable
         access.Login(IPAddress.Parse("192.168.1.9"), "op1x", "long-enough-pw", out var s);
         var c = new OperatorAuditController(access, OperatorAuditLog.InMemory()) { ControllerContext = OperatorFirstAdminTests.Ctx(IPAddress.Parse("192.168.1.9"), s) };
         Assert.Equal(403, (c.Get(null).Result as ObjectResult)?.StatusCode); // even with every permission ticked
-        var admin = new OperatorAuditController(access, OperatorAuditLog.InMemory()) { ControllerContext = OperatorFirstAdminTests.Ctx(IPAddress.Loopback) };
+        var admin = new OperatorAuditController(access, OperatorAuditLog.InMemory()) { ControllerContext = OperatorFirstAdminTests.Ctx(IPAddress.Loopback, TestOperators.AdminSession(access)) };
         Assert.True(admin.Get(null).Value!.Success);
     }
 }
@@ -173,6 +173,7 @@ public sealed class ConfigOptionsTests : IDisposable
         var fd = ConfigOptions.Find("Relay.ForwardData")!;
         Assert.True(fd.Locked);
         Assert.All(ConfigOptions.All.Where(o => o.Path.StartsWith("NetcodeCheck.") || o.Path.StartsWith("HookLock.")), o => Assert.True(o.Locked));
+        Assert.True(ConfigOptions.Find("WebSetup.LoopbackIsOperator")!.Locked); // retired: sign-in everywhere
         var r = _svc.Save(Admin, new ConfigSaveRequest { Changes = { new ConfigChange { Path = "Relay.ForwardData", Value = "true" } } });
         Assert.False(r.Success);
         Assert.Contains("locked", r.Messages.Single());

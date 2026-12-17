@@ -556,10 +556,12 @@ public class TagKeysTests : IDisposable
     {
         var cfg = Cfg("invite");
         cfg.WebSetup.LoopbackIsOperator = true;
-        var c = new TagKeysOperatorController(TestOperators.With(cfg), _store, Options.Create(cfg),
+        var access_ = TestOperators.With(cfg);
+        var c = new TagKeysOperatorController(access_, _store, Options.Create(cfg),
             NullLogger<TagKeysOperatorController>.Instance);
         var http = new DefaultHttpContext();
         http.Connection.RemoteIpAddress = loopback ? IPAddress.Loopback : IPAddress.Parse("192.168.1.50");
+        if (loopback) http.Request.Headers[OperatorAccess.SessionHeader] = TestOperators.AdminSession(access_);
         c.ControllerContext = new ControllerContext { HttpContext = http };
         return c;
     }

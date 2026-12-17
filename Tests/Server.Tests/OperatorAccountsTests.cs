@@ -125,7 +125,8 @@ public sealed class OperatorFirstAdminTests : IDisposable
         Assert.Equal(OperatorAccess.FirstAdminResult.Ok, a.CreateFirstAdmin(Lan, c, null, "owner", "long-enough-pw", out var s, out _));
         Assert.True(a.Resolve(Lan, s)!.IsAdmin);
         Assert.False(code.Active);
-        Assert.True(a.IsOperator(IPAddress.Loopback, null)); // this PC counts again now
+        Assert.False(a.IsOperator(IPAddress.Loopback, null)); // sign-in everywhere, the server PC included
+        Assert.True(a.IsOperator(IPAddress.Loopback, s));
         Assert.Equal(OperatorAccess.FirstAdminResult.AlreadyDone, a.CreateFirstAdmin(Lan, c, null, "second", "long-enough-pw", out _, out _));
         Assert.Equal(1, a.Accounts.Count);
     }

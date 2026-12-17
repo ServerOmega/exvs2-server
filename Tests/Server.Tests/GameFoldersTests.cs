@@ -580,10 +580,11 @@ public sealed class GameFoldersControllerTests : IDisposable
     }
 
     [Fact]
-    public void Operator_LoopbackOrSession_IsAllowed()
+    public void Operator_Session_IsAllowed_ServerPcWithoutSignIn_IsNot()
     {
         var cab = GameFixtures.MakeCab(_dir, "EXVS2IB_V29");
-        Assert.Equal(200, Code(Ctl("127.0.0.1").Folders(new GameFolderEditRequest { Op = "add", Name = "Main", Path = cab })));
+        Assert.Equal(403, Code(Ctl("127.0.0.1").Folders(new GameFolderEditRequest { Op = "add", Name = "Nope", Path = cab })));
+        Assert.Equal(200, Code(Ctl("127.0.0.1", TestOperators.AdminSession(_access)).Folders(new GameFolderEditRequest { Op = "add", Name = "Main", Path = cab })));
         _access.Login(IPAddress.Parse("192.168.1.50"), "admin", "operator-pass", out var s);
         Assert.Single(Ctl("192.168.1.50", s).List().Value!.Cabs);
     }
@@ -825,6 +826,14 @@ public sealed class ServerProbeControllerTests : IDisposable
             { ControllerContext = new ControllerContext { HttpContext = ctx } };
     }
 
+    /// <summary>A probe from the server PC by a signed-in operator.</summary>
+    private LmBrowserUiController CtlOp()
+    {
+        var c = Ctl("127.0.0.1");
+        c.ControllerContext.HttpContext.Request.Headers[OperatorAccess.SessionHeader] = TestOperators.AdminSession(_access);
+        return c;
+    }
+
     private static int Code<T>(ActionResult<T> r) => r.Result is ObjectResult o ? o.StatusCode ?? 200 : 200;
 
     [Fact]
@@ -848,8 +857,8 @@ public sealed class ServerProbeControllerTests : IDisposable
         Assert.Equal(limit, _calls);
 
         for (var i = 0; i < limit + 3; i++)
-            Assert.Equal(200, Code(await Ctl("127.0.0.1").Probe(new ServerProbeRequest { Name = "LAN", Url = "192.168.1.5:28090" }, default)));
-        var opLan = await Ctl("127.0.0.1").Probe(new ServerProbeRequest { Name = "LAN", Url = "192.168.1.5:28090" }, default);
+            Assert.Equal(200, Code(await CtlOp().Probe(new ServerProbeRequest { Name = "LAN", Url = "192.168.1.5:28090" }, default)));
+        var opLan = await CtlOp().Probe(new ServerProbeRequest { Name = "LAN", Url = "192.168.1.5:28090" }, default);
         Assert.True(opLan.Value!.Success);
     }
 }

@@ -40,8 +40,15 @@ operator pages stay closed. Public pages (cards, player list, leaderboards) and 
   turning off or deleting an account, ends that person's sign-ins right away.
 - Limits: 5 wrong tries per minute from one address, and 10 wrong tries in 15 minutes locks that username for
   15 minutes. Two password checks run at a time at most, so sign-ins can't slow matchmaking.
-- **This PC**: with `WebSetup.LoopbackIsOperator` on (default), a browser on the PC running the server is treated as an
-  admin without signing in, once an admin account exists. Only an admin can change that switch.
+- **Sign-in everywhere** (since 2026-12-17): once an admin account exists, everyone signs in with their username and
+  password, including a browser on the PC running the server. Being on that PC gives no access by itself, so a reverse
+  proxy on the same PC can't let outside visitors in either. The old `WebSetup.LoopbackIsOperator` setting is retired:
+  it is ignored whatever `server.json` says (old servers often have `true`), it is locked on the All options page, the
+  Settings page refuses to change it, and its switch is gone. The only thing the server PC still decides is whether a
+  signed-in operator sees details limited to that PC (LM program paths, master key file path).
+- **What existing operators must do after this update:** sign in with an account from every browser, the server PC
+  included. A server that hasn't created its admin yet still shows the setup code, and the server PC's browser still
+  opens with it filled in (the code is still required).
 - Everyone can change their own password under **Accounts → My account**. They have to enter their current password.
 
 ## Accounts page (admins)
@@ -104,7 +111,7 @@ the ones changed from the default.
 
 - Saving is all or nothing. The server checks every value (type, range, choices), backs up `server.json`
   (`server.json.bak-web-*`) and writes it atomically.
-- Options that apply right away: ServerName, RegionCode, WebSetup.ImagesFolder, WebSetup.LoopbackIsOperator,
+- Options that apply right away: ServerName, RegionCode, WebSetup.ImagesFolder,
   GameConfigurations.TrainingMinutes, LoadBlackList.ThresholdDelayedRtt, LoadBlackList.ThresholdDelayedFrame,
   PlayerList.PublicPlayerList, PlayerList.ListPublicRooms. Everything else is saved and marked "applies after restart"
   until the server restarts. **Restart server** needs the `restart` permission. Under systemd the service manager starts
@@ -115,7 +122,9 @@ the ones changed from the default.
 - Locked (shown, not editable here):
   - `Relay.ForwardData`: game-packet relaying stays off. Players who can't connect need their own connection fixed.
   - `NetcodeCheck.*` and `HookLock.*`: these keep netcode on for every player.
-  - `WebSetup.Completed` and `WebSetup.StepsDone` are set by the Setup page. `WebSetup.OperatorPasswordHash` is retired.
+  - `WebSetup.Completed` and `WebSetup.StepsDone` are set by the Setup page. `WebSetup.OperatorPasswordHash` and
+    `WebSetup.LoopbackIsOperator` are retired.
+  - `Relay.ForwardData` now defaults to **off** in code (was on). A `server.json` without the key keeps relaying off.
   - Lists of entries (Federation.Peers, GameFolders.Folders, LmBrowser.ServerBrowser.Servers,
     Friends.Shared.Enrollment.Gateways, OnlineTag.TagSecrets) are edited on their own panels or in `server.json`.
 - Reads are cached. The file is read again only when it changes.

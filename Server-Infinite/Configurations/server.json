@@ -255,7 +255,7 @@
       "Completed": false,
       "StepsDone": [],
       "OperatorPasswordHash": "",
-      "LoopbackIsOperator": true,
+      "LoopbackIsOperator": false,
       "ImagesFolder": "",
       "OpenSetupInBrowser": true,
       "SessionHours": 12

@@ -17,7 +17,7 @@ public class RelayIndicatorTests
     private static PlayerConn Wired() => new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, RttMs = 20 };
     private static readonly IPEndPoint Ep0 = new(IPAddress.Parse("203.0.113.1"), 50000), Ep1 = new(IPAddress.Parse("203.0.113.2"), 50001), Ep2 = new(IPAddress.Parse("203.0.113.3"), 50002);
 
-    private static RelayHub Hub() => new(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093));
+    private static RelayHub Hub() => new(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093)) { ForwardData = true };
 
     private static RelayMember M(int slot, uint node, string gip) =>
         new(slot, node, gip, 50000, "192.168.1." + (10 + slot), 48000, false, false);
@@ -147,7 +147,7 @@ public class RelayIndicatorTests
     {
         var w = new FedWorld();
         var la = w.Add("la", 101, mmTweak: mm => mm.Relay = Hub());
-        var fr = w.Add("fr", 202, mmTweak: mm => mm.Relay = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.2"), 28093)));
+        var fr = w.Add("fr", 202, mmTweak: mm => mm.Relay = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.2"), 28093)) { ForwardData = true });
         w.Start();
         var a = w.Enter(la, OneOnOne, Wired());
         var b = w.Enter(fr, OneOnOne, Wired());

@@ -63,15 +63,43 @@ public class OperatorAccessTests
     }
 
     [Theory]
-    [InlineData("127.0.0.1", true)]
-    [InlineData("::1", true)]
-    [InlineData("::ffff:127.0.0.1", true)]
-    [InlineData("192.168.1.20", false)]
-    [InlineData("10.0.0.5", false)]
-    public void Loopback_IsTheOperator_LanIsNot(string ip, bool op)
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    [InlineData("::ffff:127.0.0.1")]
+    [InlineData("192.168.1.20")]
+    [InlineData("10.0.0.5")]
+    public void Nobody_IsTheOperator_WithoutSigningIn_ServerPcIncluded(string ip)
     {
         var (a, _, _, _) = Make("operator-pw");
-        Assert.Equal(op, a.IsOperator(IPAddress.Parse(ip), null));
+        Assert.False(a.IsOperator(IPAddress.Parse(ip), null));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(IPAddress.Parse(ip), "admin", "operator-pw", out var s));
+        Assert.True(a.IsOperator(IPAddress.Parse(ip), s));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RetiredLoopbackSetting_IsIgnored_EvenWhenAnOldServerJsonSaysTrue(bool setting)
+    {
+        var (a, cfg, _, _) = Make("operator-pw");
+        cfg.WebSetup.LoopbackIsOperator = setting; // old servers keep "true" in server.json
+        Assert.False(a.IsOperator(IPAddress.Loopback, null));
+        Assert.False(a.IsLoopbackOperator(IPAddress.Loopback));
+        Assert.Null(a.Resolve(IPAddress.Loopback, null));
+        Assert.False(new WebSetupConfigurations().LoopbackIsOperator);
+    }
+
+    [Fact]
+    public void SignedInOperator_OnTheServerPc_KeepsTheirOwnRole()
+    {
+        var (a, _, _, _) = Make("operator-pw");
+        Assert.True(a.Accounts.Create("op1x", "long-enough-pw", "operator", new[] { "players" }).Ok);
+        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(IPAddress.Loopback, "op1x", "long-enough-pw", out var s));
+        var p = a.Resolve(IPAddress.Loopback, s)!;
+        Assert.False(p.IsAdmin);
+        Assert.False(p.FromThisPc);
+        Assert.True(p.Can("players"));
+        Assert.False(p.Can("settings"));
     }
 
     [Fact]
@@ -197,7 +225,7 @@ public sealed class ServerJsonStoreTests : IDisposable
         var shipped = Path.Combine(RepoRoot(), "Server-Infinite", "Configurations", "server.json");
         var cfg = ServerJsonStore.Bind(File.ReadAllText(shipped).TrimStart('\uFEFF'))!;
         Assert.False(cfg.WebSetup.Completed);
-        Assert.True(cfg.WebSetup.LoopbackIsOperator);
+        Assert.False(cfg.WebSetup.LoopbackIsOperator);
         Assert.Equal("", cfg.WebSetup.OperatorPasswordHash);
         Assert.Equal("", cfg.ServerName);
     }
@@ -444,9 +472,11 @@ public sealed class OperatorSettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public void LoopbackOff_IsAllowed_OnceAnAccountExists()
+    public void LoopbackSetting_IsRetired_AndRefused()
     {
-        Assert.True(_svc.Save(new OperatorSettingsRequest { LoopbackIsOperator = false }, true).Success);
+        var r = _svc.Save(new OperatorSettingsRequest { LoopbackIsOperator = true }, true);
+        Assert.False(r.Success); // retired: sign-in everywhere
+        Assert.Contains(r.Messages, m => m.Contains("retired"));
         Assert.False(_access.IsOperator(IPAddress.Loopback, null));
     }
 
@@ -733,9 +763,10 @@ public sealed class OperatorControllerTests : IDisposable
     }
 
     [Fact]
-    public void Loopback_AndPasswordSession_AreAllowed()
+    public void SignedInSession_IsAllowed_ServerPcWithoutSignIn_IsNot()
     {
-        Assert.Equal(200, Code(Ctl("127.0.0.1").Settings()));
+        Assert.Equal(403, Code(Ctl("127.0.0.1").Settings()));
+        Assert.Equal(200, Code(Ctl("127.0.0.1", TestOperators.AdminSession(_access)).Settings()));
         var login = Ctl("192.168.1.50").Login(new OperatorLoginRequest { Username = "admin", Password = "operator-pass" }).Value!;
         Assert.True(login.Success);
         var c = Ctl("192.168.1.50", login.Session);
@@ -757,7 +788,7 @@ public sealed class OperatorControllerTests : IDisposable
         Assert.Equal("NotOperator", deniedBody.Status);
         Assert.Null(deniedBody.TagSecret);
 
-        var ok = Ctl("127.0.0.1").GenerateTagSecret();
+        var ok = Ctl("127.0.0.1", TestOperators.AdminSession(_access)).GenerateTagSecret();
         Assert.Equal(200, Code(ok));
         var body = ok.Value ?? Body<OperatorGenerateTagSecretResponse>(ok);
         Assert.NotNull(body);

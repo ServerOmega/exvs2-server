@@ -20,17 +20,10 @@
             <MudPaper Outlined="true" Class="pa-4">
                 <MudText Typo="Typo.h6" Class="mb-1">@localizer["acc_mine"]</MudText>
                 <MudText Typo="Typo.body2" Class="mb-2">@string.Format(localizer["acc_signed_in_as"], Api.Status?.Username)</MudText>
-                @if (Api.Status is { FromThisPc: true } && string.Equals(Api.Status.Username, "This PC", StringComparison.Ordinal))
-                {
-                    <MudText Typo="Typo.caption" Class="d-block">@localizer["acc_this_pc_help"]</MudText>
-                }
-                else
-                {
                     <MudTextField T="string" @bind-Value="_cur" Label="@localizer["op_pw_current"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="current-password" />
                     <MudTextField T="string" @bind-Value="_new1" Label="@localizer["op_pw_new"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Class="mt-2" />
                     <MudTextField T="string" @bind-Value="_new2" Label="@localizer["op_pw_confirm"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Class="mt-2" />
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="@(_busy || _cur.Length == 0 || _new1.Length < 8 || _new1 != _new2)" OnClick="ChangeMine">@localizer["op_pw_change"]</MudButton>
-                }
                 <MudButton Variant="Variant.Text" Class="mt-3 ml-2" StartIcon="@Icons.Material.Filled.Logout" OnClick="SignOut">@localizer["op_sign_out"]</MudButton>
             </MudPaper>
         </MudItem>

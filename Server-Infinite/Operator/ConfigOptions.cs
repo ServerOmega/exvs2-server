@@ -34,6 +34,7 @@ public static class ConfigOptions
         ["WebSetup.Completed"] = "Set by the Setup page.",
         ["WebSetup.StepsDone"] = "Set by the Setup page.",
         ["WebSetup.OperatorPasswordHash"] = "Retired: each person has their own account now.",
+        ["WebSetup.LoopbackIsOperator"] = "Retired: everyone signs in with an account, including on the PC running the server.",
     };
 
     /// <summary>Top-level sections and the group (permission) that changes them; anything else top-level is "card".</summary>
@@ -51,7 +52,7 @@ public static class ConfigOptions
     /// to server.json and applies after a restart (shown as "applies after restart").</summary>
     public static readonly IReadOnlySet<string> LivePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "ServerName", "RegionCode", "WebSetup.ImagesFolder", "WebSetup.LoopbackIsOperator", "GameConfigurations.TrainingMinutes",
+        "ServerName", "RegionCode", "WebSetup.ImagesFolder", "GameConfigurations.TrainingMinutes",
         "LoadBlackList.ThresholdDelayedRtt", "LoadBlackList.ThresholdDelayedFrame", "PlayerList.PublicPlayerList", "PlayerList.ListPublicRooms",
     };
 
