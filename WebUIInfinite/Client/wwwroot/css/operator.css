@@ -62,6 +62,7 @@
 .opshell .pill.bad{color:var(--bad);border-color:var(--bad)}
 .opshell .mono{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
 .opshell .log{background:var(--con-bg);color:var(--con-ink);border:1px solid var(--con-line);border-radius:8px;padding:12px;overflow:auto;font:12.5px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;max-height:70vh}
+.opshell .log .bad{color:var(--bad);font-weight:700}
 .opshell .ssearch{position:relative;max-width:420px;margin:0 0 12px}
 .opshell .ssearch input{width:100%;padding:10px 12px;font-size:16px}
 .opshell .modalback{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px;background:var(--backdrop)}

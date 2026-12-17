@@ -292,6 +292,16 @@ try
     // exvs2-lobbies 2026-11-18: first-run web setup and operator Settings (docs/WEBUI-LAUNCHER-PARITY.md)
     var serverJsonPath = Path.Combine(builder.Environment.ContentRootPath, configurationsDirectory, "server.json");
     builder.Services.AddSingleton(new ServerInfinite.Operator.ServerJsonStore(serverJsonPath));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorUpdateService(
+        sp.GetRequiredService<IOptions<CardServerConfig>>(),
+        sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(),
+        sp.GetRequiredService<ILogger<ServerInfinite.Operator.OperatorUpdateService>>(),
+        AppContext.BaseDirectory,
+        () =>
+        {
+            var s = sp.GetRequiredService<ServerInfinite.Matchmaking.MatchmakerStatus>().Get();
+            return (s.Online, s.Searching, s.InMatch, s.Matches);
+        }));
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorAccess(sp.GetRequiredService<IOptions<CardServerConfig>>()));
     builder.Services.AddSingleton<ServerInfinite.Operator.IImageLabeler, ServerInfinite.Operator.NotBuiltImageLabeler>(); // STUB until the labeler exists
     builder.Services.AddSingleton<ServerInfinite.Operator.OutboundTagSecret>();
