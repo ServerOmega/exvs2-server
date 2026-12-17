@@ -2,6 +2,33 @@
 <html>
 
 <head>
+    <script>
+        window.exvs2OperatorTheme = (function () {
+            var key = "exvs2.operator.theme";
+            function saved() {
+                try { var v = localStorage.getItem(key); if (v === "light" || v === "dark") return v; } catch (e) {}
+                return null;
+            }
+            function systemDark() {
+                return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+            }
+            function isDark() { var v = saved(); return v ? v === "dark" : systemDark(); }
+            function apply(mode) {
+                if (mode === "light" || mode === "dark") document.documentElement.setAttribute("data-op-theme", mode);
+                else document.documentElement.removeAttribute("data-op-theme");
+            }
+            function set(mode) { try { localStorage.setItem(key, mode); } catch (e) {} apply(mode); }
+            function toggle() { var next = isDark() ? "light" : "dark"; set(next); return next === "dark"; }
+            if (window.matchMedia) {
+                var mq = window.matchMedia("(prefers-color-scheme: dark)");
+                var onChange = function () { if (!saved()) apply(null); };
+                if (mq.addEventListener) mq.addEventListener("change", onChange);
+            }
+            var picked = saved();
+            if (picked) apply(picked);
+            return { isDark: isDark, toggle: toggle, set: set };
+        })();
+    </script>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>WebUI</title>

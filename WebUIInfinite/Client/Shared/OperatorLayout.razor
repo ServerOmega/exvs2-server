@@ -6,7 +6,7 @@
 @inject IJSRuntime JS
 @implements IDisposable
 
-<MudThemeProvider Theme="_theme" IsDarkMode="true" />
+<MudThemeProvider Theme="_theme" IsDarkMode="_dark" />
 <MudPopoverProvider />
 <MudDialogProvider BackdropClick="false" />
 <MudSnackbarProvider />
@@ -14,6 +14,15 @@
 <div class="opshell">
 @if (Operator.Status is not { IsOperator: true })
 {
+    <header class="top">
+        <a class="brand" href="operator">
+            <span class="logo">EX</span>
+            <span class="bt"><b>EXVS2</b><small>Operator</small></span>
+        </a>
+        <div class="hud">
+            <button type="button" class="ghost" @onclick="ToggleTheme" aria-label="@ThemeAria">@_themeLabel</button>
+        </div>
+    </header>
     <div class="signin">
         <section class="card">
             <h1>Sign in</h1>
@@ -57,6 +66,7 @@ else
         </a>
         <div class="hud">
             <span class="who">@Who</span>
+            <button type="button" class="ghost" @onclick="ToggleTheme" aria-label="@ThemeAria">@_themeLabel</button>
             <button type="button" class="ghost" @onclick="SignOut">Sign out</button>
             <a class="btn ghost" href="">Player pages</a>
         </div>
@@ -99,6 +109,29 @@ else
 
     private readonly MudTheme _theme = new()
     {
+        PaletteLight = new PaletteLight
+        {
+            Primary = "#0a6e96",
+            Secondary = "#0a3040",
+            Tertiary = "#2b738c",
+            Background = "#e8f4f8",
+            Surface = "#ffffff",
+            AppbarBackground = "#0a3040",
+            AppbarText = "#f4fbff",
+            DrawerBackground = "#ffffff",
+            DrawerText = "#06181c",
+            TextPrimary = "#06181c",
+            TextSecondary = "#3a5a66",
+            ActionDefault = "#06181c",
+            Divider = "#b3d7e4",
+            DividerLight = "#b3d7e4",
+            TableLines = "#b3d7e4",
+            LinesDefault = "#b3d7e4",
+            Success = "#1a8247",
+            Warning = "#9a6700",
+            Error = "#c63b3b",
+            Info = "#0a6e96",
+        },
         PaletteDark = new PaletteDark
         {
             Primary = "#2db7e5",
@@ -132,6 +165,9 @@ else
     private string _pw2 = "";
     private string? _error;
     private bool _busy;
+    private bool _dark;
+    private string _themeLabel = "Theme";
+    private string ThemeAria => _dark ? "Switch to light" : "Switch to dark";
 
     private string Who => Operator.Status switch
     {
@@ -158,13 +194,37 @@ else
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
+        {
             try { await JS.InvokeVoidAsync("document.body.classList.add", "op-mode"); } catch (JSException) { }
+            await SyncTheme();
+        }
     }
 
     private void Refresh() => InvokeAsync(StateHasChanged);
     private void LocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
 
     private async Task SignOut() => await Operator.Logout();
+
+    private async Task SyncTheme()
+    {
+        try
+        {
+            _dark = await JS.InvokeAsync<bool>("exvs2OperatorTheme.isDark");
+            _themeLabel = _dark ? "Dark" : "Light";
+            StateHasChanged();
+        }
+        catch (JSException) { }
+    }
+
+    private async Task ToggleTheme()
+    {
+        try
+        {
+            _dark = await JS.InvokeAsync<bool>("exvs2OperatorTheme.toggle");
+            _themeLabel = _dark ? "Dark" : "Light";
+        }
+        catch (JSException) { }
+    }
 
     private async Task OnKey(KeyboardEventArgs e) { if (e.Key == "Enter") await SignIn(); }
 

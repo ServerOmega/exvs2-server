@@ -1,10 +1,25 @@
 /* Operator pages. Colors, type, cards, buttons and nav follow the EXVS2 Client web UI
-   (wwwroot/app.css, VS Mobile / vsm, dark). Flat: no shine, glow, clip-path or tilt. */
+   (wwwroot/app.css, VS Mobile). Light tokens are the Client's light theme; dark tokens are its dark theme.
+   Flat: no shine, glow, clip-path or tilt. html[data-op-theme] is the operator's pick; otherwise the system decides. */
 @font-face{font-family:"M PLUS 1p";src:url("/fonts/MPLUS1p-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:"M PLUS 1p";src:url("/fonts/MPLUS1p-Medium.woff2") format("woff2");font-weight:500;font-style:normal;font-display:swap}
 @font-face{font-family:"M PLUS 1p";src:url("/fonts/MPLUS1p-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
 
 .opshell{
+  --bg:#e8f4f8;--panel:#fff;--ink:#06181c;--muted:#3a5a66;--line:#b3d7e4;
+  --brand:#0a3040;--brand-ink:#f4fbff;--input:#2b738c;--input-ink:#f4fbff;
+  --ok:#1a8247;--warn:#9a6700;--bad:#c63b3b;--off:#7a8a90;--accent:#0a6e96;
+  --nav-on:#0a3a48;--info-bg:#d8f0f8;--info-ink:#0a5a78;--info-line:#8ecde0;
+  --warn-bg:#f4f6d8;--warn-ink:#4a5200;--warn-line:#c5d070;
+  --bad-bg:#fde8e8;--bad-ink:#7a1f1f;--bad-line:#f3c0c0;
+  --con-bg:#f3fafc;--con-ink:#06181c;--con-line:#b3d7e4;
+  --row:#e7f5fa;--h2-line:linear-gradient(90deg,#0a6e9688,transparent);
+  --top-h:94px;--side-w:272px;--radius:10px;--backdrop:#0006;
+  color-scheme:light;background:var(--bg);color:var(--ink);
+  font:15px/1.5 "M PLUS 1p",system-ui,-apple-system,"Segoe UI",sans-serif;
+  min-height:100vh;
+}
+html[data-op-theme=dark] .opshell{
   --bg:#01040b;--panel:#06181c;--ink:#f4fbff;--muted:#9ab0b6;--line:#1a5f73;
   --brand:#0a3040;--brand-ink:#f4fbff;--input:#2b738c;--input-ink:#f4fbff;
   --ok:#1a8247;--warn:#d0e070;--bad:#d04545;--off:#7f888c;--accent:#2db7e5;
@@ -12,17 +27,28 @@
   --warn-bg:#2a2e10;--warn-ink:#e0f870;--warn-line:#d0e070;
   --bad-bg:#341617;--bad-ink:#ffc9c9;--bad-line:#6a2a2b;
   --con-bg:#00050b;--con-ink:#c6e5f9;--con-line:#1a5f73;
-  --top-h:94px;--side-w:272px;--radius:10px;--backdrop:#000a;
-  color-scheme:dark;background:var(--bg);color:var(--ink);
-  font:15px/1.5 "M PLUS 1p",system-ui,-apple-system,"Segoe UI",sans-serif;
-  min-height:100vh;
+  --row:#0a2430;--h2-line:linear-gradient(90deg,#2db7e588,transparent);
+  --backdrop:#000a;color-scheme:dark;
+}
+@media (prefers-color-scheme:dark){
+  html:not([data-op-theme=light]) .opshell{
+    --bg:#01040b;--panel:#06181c;--ink:#f4fbff;--muted:#9ab0b6;--line:#1a5f73;
+    --brand:#0a3040;--brand-ink:#f4fbff;--input:#2b738c;--input-ink:#f4fbff;
+    --ok:#1a8247;--warn:#d0e070;--bad:#d04545;--off:#7f888c;--accent:#2db7e5;
+    --nav-on:#0a3a48;--info-bg:#002633;--info-ink:#c6e5f9;--info-line:#0e89cc;
+    --warn-bg:#2a2e10;--warn-ink:#e0f870;--warn-line:#d0e070;
+    --bad-bg:#341617;--bad-ink:#ffc9c9;--bad-line:#6a2a2b;
+    --con-bg:#00050b;--con-ink:#c6e5f9;--con-line:#1a5f73;
+    --row:#0a2430;--h2-line:linear-gradient(90deg,#2db7e588,transparent);
+    --backdrop:#000a;color-scheme:dark;
+  }
 }
 .opshell *{box-sizing:border-box}
 .opshell a{color:var(--accent)}
 .opshell h1{display:flex;align-items:center;gap:12px;font-size:24px;margin:0 0 8px;font-weight:700;letter-spacing:.04em}
 .opshell h1::before{content:"";width:8px;height:22px;background:var(--accent);flex:none}
 .opshell h2{display:flex;align-items:center;gap:10px;font-size:17px;margin:0 0 8px;font-weight:700}
-.opshell h2::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,#2db7e588,transparent)}
+.opshell h2::after{content:"";flex:1;height:1px;background:var(--h2-line)}
 .opshell .hint,.opshell .muted{color:var(--muted)}
 .opshell .hint{font-size:13px;margin:8px 0 0}
 .opshell .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin:0 0 16px}
@@ -55,7 +81,7 @@
 .opshell .tbl{width:100%;border-collapse:collapse;font-size:14px}
 .opshell .tbl th,.opshell .tbl td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .opshell .tbl th{color:var(--muted);font-weight:600;white-space:nowrap}
-.opshell .tbl tr:hover td{background:#0a2430}
+.opshell .tbl tr:hover td{background:var(--row)}
 .opshell .pill{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
 .opshell .pill.ok{color:var(--ok);border-color:var(--ok)}
 .opshell .pill.warn{color:var(--warn);border-color:var(--warn)}
@@ -77,6 +103,7 @@
 .opshell .bt small{display:block;margin-top:4px;font:600 11px/1.3 "M PLUS 1p",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#9ab0b6}
 .opshell .hud{margin-left:auto;display:flex;align-items:center;gap:12px}
 .opshell .who{color:#9ab0b6;font:600 12px/1.3 "M PLUS 1p",sans-serif;letter-spacing:.06em;text-align:right}
+.opshell .top .ghost,.opshell .top .btn.ghost{color:#2db7e5;border-color:#2db7e5}
 .opshell .shell{display:flex;align-items:stretch;min-height:calc(100vh - var(--top-h))}
 .opshell .side{flex:none;width:var(--side-w);background:linear-gradient(180deg,#0a3040 0%,#06181c 50%,#01040b 100%);color:#f4fbff;border-right:1px solid var(--line)}
 .opshell .side-in{position:sticky;top:0;max-height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:22px 16px}
@@ -94,7 +121,7 @@
 .opshell .chip.warn{border-color:var(--warn);color:var(--warn)}
 .opshell .chip.bad{border-color:var(--bad);color:var(--bad)}
 .opshell .chip.cyan{border-color:var(--accent);color:var(--accent)}
-.opshell .credential{background:#00050b;border:1px dashed var(--warn);padding:10px;border-radius:8px;margin-top:10px;word-break:break-all}
+.opshell .credential{background:var(--con-bg);border:1px dashed var(--warn);padding:10px;border-radius:8px;margin-top:10px;word-break:break-all}
 .opshell .hidden{display:none}
 .opshell .stat{display:inline-block;min-width:110px;margin-right:18px}
 .opshell .stat b{display:block;font-size:22px;color:var(--accent)}
@@ -132,8 +159,14 @@
   .opshell main{padding:16px 12px}
   .opshell h1{font-size:22px}
 }
-.opshell .signin{min-height:100vh;display:grid;place-items:center;padding:24px}
+.opshell .signin{min-height:calc(100vh - var(--top-h));display:grid;place-items:center;padding:24px}
 .opshell .signin .card{width:min(440px,100%);margin:0}
-body.op-mode{background:#01040b;color:#f4fbff}
-body.op-mode .mud-dialog{background:#06181c;color:#f4fbff}
-body.op-mode .mud-overlay{background:#000a}
+body.op-mode{background:#e8f4f8;color:#06181c}
+body.op-mode .mud-dialog{background:#fff;color:#06181c}
+html[data-op-theme=dark] body.op-mode{background:#01040b;color:#f4fbff}
+html[data-op-theme=dark] body.op-mode .mud-dialog{background:#06181c;color:#f4fbff}
+@media (prefers-color-scheme:dark){
+  html:not([data-op-theme=light]) body.op-mode{background:#01040b;color:#f4fbff}
+  html:not([data-op-theme=light]) body.op-mode .mud-dialog{background:#06181c;color:#f4fbff}
+}
+body.op-mode .mud-overlay{background:var(--backdrop,#0006)}

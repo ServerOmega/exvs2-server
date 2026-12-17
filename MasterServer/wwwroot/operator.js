@@ -67,6 +67,13 @@
     const r = await post("/api/operator/login", { password: $("pw").value }); $("pw").value = "";
     if (r.ok) { $("loginerr").classList.add("hidden"); me(); } else { const d = await r.json().catch(() => ({})); $("loginerr").textContent = d.error || "Sign-in failed"; $("loginerr").classList.remove("hidden"); }
   });
+  function paintTheme() {
+    const dark = window.exvs2OperatorTheme.isDark();
+    $("theme").textContent = dark ? "Dark" : "Light";
+    $("theme").setAttribute("aria-label", dark ? "Switch to light" : "Switch to dark");
+  }
+  $("theme").addEventListener("click", () => { window.exvs2OperatorTheme.toggle(); paintTheme(); });
+  paintTheme();
   $("logout").addEventListener("click", async () => { await post("/api/operator/logout"); me(); });
   $("addkey").addEventListener("click", async () => {
     const r = await post("/api/operator/keys", { label: $("label").value }); if (!r.ok) return;
