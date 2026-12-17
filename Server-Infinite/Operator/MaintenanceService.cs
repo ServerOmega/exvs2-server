@@ -33,7 +33,7 @@ public sealed class MaintenanceService : IDisposable
     private readonly Func<string> _restart;
     private readonly OperatorAuditLog? _audit;
     private readonly object _gate = new();
-    private readonly Timer? _timer;
+    private readonly System.Threading.Timer? _timer;
     private MaintenanceSettings _settings = new();
     private DateTime? _drainSince;
     private string _drainReason = "";

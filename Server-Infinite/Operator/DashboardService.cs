@@ -23,7 +23,7 @@ public sealed class DashboardService : IDisposable
     private readonly DateTime _started = DateTime.UtcNow;
     private readonly object _gate = new();
     private readonly List<(DateTime Utc, int Matches)> _samples = new();
-    private readonly Timer? _sampler;
+    private readonly System.Threading.Timer? _sampler;
     private WebUIInfinite.Shared.Dto.Response.DashboardView? _cached;
     private DateTime _cachedAt;
     private int _lastMatches = -1;

@@ -16,7 +16,7 @@ public sealed class DiscordAlerts : IDisposable
     private readonly UpdateStatusService? _updates;
     private readonly Func<JsonObject?>? _fed;
     private readonly string _serverName;
-    private readonly Timer? _timer;
+    private readonly System.Threading.Timer? _timer;
     private readonly HashSet<string> _downPeers = new();
     private string? _lastStaged;
     private DateTime _lastSpike = DateTime.MinValue;
