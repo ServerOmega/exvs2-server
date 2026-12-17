@@ -28,6 +28,14 @@
             if (picked) apply(picked);
             return { isDark: isDark, toggle: toggle, set: set };
         })();
+        window.exvs2Download = function (name, text) {
+            var blob = new Blob([text], { type: "application/json" });
+            var link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = name;
+            link.click();
+            URL.revokeObjectURL(link.href);
+        };
     </script>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />

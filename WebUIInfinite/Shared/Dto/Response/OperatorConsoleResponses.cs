@@ -10,6 +10,12 @@ public class OnlinePlayerDto
     /// <summary>This matchmaker, or the home server of the custom room they are in.</summary>
     public string Place { get; set; } = "";
     public string Status { get; set; } = "";
+    /// <summary>Public IPv4 and port the matchmaker has for this cabinet. Empty when they are not in a search or a room.</summary>
+    public string PublicAddress { get; set; } = "";
+    /// <summary>IPv4 the match request arrived from, when it differs from <see cref="PublicAddress"/>.</summary>
+    public string SeenFrom { get; set; } = "";
+    /// <summary>IPv6 address and port, when the relay has one. Empty otherwise.</summary>
+    public string Ipv6 { get; set; } = "";
 }
 
 public class OnlinePlayersResponse
@@ -90,6 +96,9 @@ public static class OnlinePlayerSearch
         if (player.PilotId != 0 && player.PilotId.ToString(CultureInfo.InvariantCulture).Contains(q, StringComparison.Ordinal)) return true;
         if (player.Place.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
         if (player.Status.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
+        if (player.PublicAddress.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
+        if (player.SeenFrom.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
+        if (player.Ipv6.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
 }

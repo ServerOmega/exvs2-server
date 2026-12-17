@@ -5,6 +5,7 @@ using Exvs2.Master.Protocol;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using nue.protocol.mms;
 using ServerInfinite.Controllers.UI;
 using ServerInfinite.Matchmaking;
 using ServerInfinite.Models.Config;
@@ -224,6 +225,63 @@ public class OnlinePlayersBanListTests : IDisposable
         var text = JsonSerializer.Serialize(view);
         Assert.DoesNotContain("secret.example", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("28090", text);
+    }
+
+    [Fact]
+    public void Operator_Sees_The_Public_Address_And_The_Public_List_Does_Not()
+    {
+        var mm = new Matchmaker(fillAfter: 9999, allowPartial: false, softWait: 0, seed: 1) { StaleAfter = 1e9, NoCpuPartner = true };
+        var entry = new Request.EntryMatching
+        {
+            ApplyId = 1,
+            Myclient = new Client
+            {
+                NodeId = 42, PcbSerial = "SIM42", LocId = "JPN0JPN1", PrefCode = 13,
+                GlobalIpaddress = "203.0.113.10", GlobalPort = 50000,
+                NatMappingType = NatMappingType.NmEndpointIndependent,
+                NatFilteringType = NatFilteringType.NfEndpointIndependent,
+            },
+            MatchingTimeout = 150,
+            Myplayer = new Player { BanapassportAmId = 77 },
+            World = new World { MuchaGameId = "GIB1", Version = 1, WorldId = 14 },
+        };
+        entry.Myclient.Properties.Add(new Client.Property { PropertyId = 0, PropertyValue = "Y" });
+        entry.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 1, parameter = 0 });
+        entry.Myplayer.Parameters.Add(new Player.Parameter { AttributeId = 2, parameter = 0 });
+        Assert.Equal(ErrorCode.Success, mm.Entry(entry, 1, "198.51.100.8"));
+
+        var seat = Assert.Single(mm.CopyOperatorAddresses());
+        Assert.Equal(77u, seat.PilotId);
+        Assert.Equal("203.0.113.10", seat.PublicIp);
+        Assert.Equal(50000u, seat.PublicPort);
+        Assert.Equal("198.51.100.8", seat.SeenFrom);
+
+        var (status, _) = Players(10, new[] { new LiveCabinet(77, "searching", "Fes", 1) }, presence =>
+            presence.Upsert(new PresenceReport { PilotId = 77, Name = "Visitor" }, 10));
+        var cfg = new CardServerConfig { ServerName = "West Server" };
+        cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
+        var access = new OperatorAccess(Options.Create(cfg));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Parse("192.168.1.40"), "operator-pass", out var session));
+        var ctl = new OperatorConsoleController(access, status, Options.Create(cfg), null, null, mm)
+        {
+            ControllerContext = new ControllerContext { HttpContext = Context("192.168.1.40", session) },
+        };
+        var player = Assert.Single(ctl.Online().Value!.Players);
+        Assert.Equal("203.0.113.10:50000", player.PublicAddress);
+        Assert.Equal("198.51.100.8", player.SeenFrom);
+        Assert.Equal("", player.Ipv6);
+
+        var denied = new OperatorConsoleController(access, status, Options.Create(cfg), null, null, mm)
+        {
+            ControllerContext = new ControllerContext { HttpContext = Context("192.168.1.40", null) },
+        };
+        Assert.Equal(403, Code(denied.Online()));
+        Assert.DoesNotContain("203.0.113.10", JsonSerializer.Serialize(denied.Online().Result));
+
+        var publicJson = JsonSerializer.Serialize(status.Get());
+        Assert.DoesNotContain("203.0.113.10", publicJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("publicAddress", publicJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("ipv6", publicJson, StringComparison.OrdinalIgnoreCase);
     }
 
     private static OperatorConsoleController Ctl(OperatorAccess access, PlayerListStatus status, CardServerConfig cfg, string ip, string? session = null) =>

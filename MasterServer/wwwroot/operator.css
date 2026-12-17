@@ -69,6 +69,7 @@ html[data-op-theme=dark] .opshell{
 .opshell .row input,.opshell .row select{flex:1 1 160px}
 .opshell .row.end{justify-content:flex-end}
 .opshell label{display:flex;flex-direction:column;gap:4px;margin:8px 0;font-size:14px}
+.opshell label.check{flex-direction:row;align-items:center;gap:8px}
 .opshell .banner{padding:10px 14px;border-radius:8px;margin:0 0 16px;background:var(--info-bg);color:var(--info-ink);border:1px solid var(--info-line)}
 .opshell .banner.warn{background:var(--warn-bg);color:var(--warn-ink);border-color:var(--warn-line)}
 .opshell .banner.bad{background:var(--bad-bg);color:var(--bad-ink);border-color:var(--bad-line)}

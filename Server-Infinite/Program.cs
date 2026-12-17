@@ -302,6 +302,7 @@ try
             var s = sp.GetRequiredService<ServerInfinite.Matchmaking.MatchmakerStatus>().Get();
             return (s.Online, s.Searching, s.InMatch, s.Matches);
         }));
+    builder.Services.AddScoped<ServerInfinite.Operator.OperatorCardService>();
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorAccess(sp.GetRequiredService<IOptions<CardServerConfig>>()));
     builder.Services.AddSingleton<ServerInfinite.Operator.IImageLabeler, ServerInfinite.Operator.NotBuiltImageLabeler>(); // STUB until the labeler exists
     builder.Services.AddSingleton<ServerInfinite.Operator.OutboundTagSecret>();

@@ -1,13 +1,12 @@
 @page "/operator/rooms"
 @layout OperatorLayout
-@using WebUIInfinite.Client.Pages.Components.Operator
 @using WebUIInfinite.Client.Services
 @using WebUIInfinite.Shared.Dto.Response
 @inject OperatorApi Api
 
 <PageTitle>Rooms</PageTitle>
 <h1>Rooms</h1>
-<p class="hint">Custom rooms kept by this server today, and the lobby machines (LMs) this server lists. Room codes are not shown.</p>
+<p class="hint">Custom rooms kept by this server today. Room codes are not shown. Lobby machines are on <a href="operator/lm">LM setup</a>.</p>
 
 <OperatorGate OnOperator="Load">
     <section class="card">
@@ -52,11 +51,6 @@
             </div>
         }
         <div class="row"><button type="button" class="ghost" @onclick="Load">Refresh</button></div>
-    </section>
-    <section class="card">
-        <h2>Lobby machines</h2>
-        <p class="hint">LMs this server offers to players. A join code is never shown after you save it.</p>
-        <LmHubPanel ShowAddresses="false" />
     </section>
 </OperatorGate>
 

@@ -3,6 +3,7 @@
 @using WebUIInfinite.Shared.Dto.Response
 @inject OperatorApi Api
 @inject ISnackbar Snackbar
+@inject IJSRuntime JS
 
 <div class="ssearch">
     <input type="search" @bind="_query" @bind:event="oninput" placeholder="Search name, pilot ID, server, or status" aria-label="Search players" />
@@ -33,6 +34,8 @@ else
                     <th>Pilot ID</th>
                     <th>Server</th>
                     <th>Status</th>
+                    <th>Public address</th>
+                    <th>IPv6</th>
                     @if (AllowBan) { <th></th> }
                 </tr>
             </thead>
@@ -44,6 +47,33 @@ else
                         <td class="mono">@(player.PilotId == 0 ? "—" : player.PilotId.ToString())</td>
                         <td>@player.Place</td>
                         <td>@player.Status</td>
+                        <td class="mono">
+                            @if (string.IsNullOrEmpty(player.PublicAddress) && string.IsNullOrEmpty(player.SeenFrom))
+                            {
+                                <span class="muted">Not in a search</span>
+                            }
+                            else
+                            {
+                                var address = string.IsNullOrEmpty(player.PublicAddress) ? player.SeenFrom : player.PublicAddress;
+                                <span>@address</span>
+                                <button type="button" class="ghost small" @onclick="() => Copy(address)">Copy</button>
+                                @if (!string.IsNullOrEmpty(player.SeenFrom) && player.SeenFrom != address)
+                                {
+                                    <div class="muted">Seen from @player.SeenFrom</div>
+                                }
+                            }
+                        </td>
+                        <td class="mono">
+                            @if (string.IsNullOrEmpty(player.Ipv6))
+                            {
+                                <span class="muted">—</span>
+                            }
+                            else
+                            {
+                                @player.Ipv6
+                                <button type="button" class="ghost small" @onclick="() => Copy(player.Ipv6)">Copy</button>
+                            }
+                        </td>
                         @if (AllowBan)
                         {
                             <td>
@@ -124,6 +154,13 @@ else
     }
 
     private void Close() { _pending = null; _error = null; }
+
+    private async Task Copy(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", text); }
+        catch (JSException) { Snackbar.Add("Could not copy that address.", Severity.Warning); }
+    }
 
     private async Task Confirm()
     {

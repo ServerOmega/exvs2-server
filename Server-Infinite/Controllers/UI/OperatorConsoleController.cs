@@ -25,14 +25,17 @@ public class OperatorConsoleController : ControllerBase
     private readonly CustomRoomStore? _rooms;
     private readonly FederationNode? _federation;
 
+    private readonly Matchmaker? _matchmaker;
+
     public OperatorConsoleController(OperatorAccess access, PlayerListStatus players, IOptions<CardServerConfig> cfg,
-        CustomRoomStore? rooms = null, FederationNode? federation = null)
+        CustomRoomStore? rooms = null, FederationNode? federation = null, Matchmaker? matchmaker = null)
     {
         _access = access;
         _players = players;
         _cfg = cfg;
         _rooms = rooms;
         _federation = federation;
+        _matchmaker = matchmaker;
     }
 
     private bool IsOperator => _access.HasSession(Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault());
@@ -51,6 +54,9 @@ public class OperatorConsoleController : ControllerBase
         Response.Headers.CacheControl = "no-store";
         var reply = _players.Get();
         var name = _cfg.Value.ServerName;
+        var addresses = _matchmaker is null
+            ? null
+            : OnlinePlayerList.AddressesFor(_matchmaker.CopyOperatorAddresses(), _matchmaker.Relay?.CopyV6());
         return new OnlinePlayersResponse
         {
             ServerName = string.IsNullOrWhiteSpace(name) ? "This server" : name.Trim(),
@@ -58,7 +64,7 @@ public class OperatorConsoleController : ControllerBase
             Searching = reply.Searching,
             InMatch = reply.InMatch,
             Matches = reply.Matches,
-            Players = OnlinePlayerList.From(reply, name),
+            Players = OnlinePlayerList.From(reply, name, addresses),
         };
     }
 

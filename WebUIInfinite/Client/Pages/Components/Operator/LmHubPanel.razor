@@ -6,6 +6,7 @@
 @inject OperatorApi Api
 @inject ISnackbar Snackbar
 @inject IDialogService DialogService
+@implements IDisposable
 
 @if (_view is null)
 {
@@ -221,8 +222,31 @@ else
     private Form _f = new();
     private string? _editId;
     private bool _busy;
+    private CancellationTokenSource? _poll;
 
-    protected override async Task OnInitializedAsync() => Fill(await Api.Send<LmCatalogView>(HttpMethod.Get, "ui/operator/lms", null));
+    protected override async Task OnInitializedAsync()
+    {
+        Fill(await Api.Send<LmCatalogView>(HttpMethod.Get, "ui/operator/lms", null));
+        _poll = new CancellationTokenSource();
+        _ = Poll(_poll.Token);
+    }
+
+    private async Task Poll(CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token);
+                if (_busy) continue;
+                Fill(await Api.Send<LmCatalogView>(HttpMethod.Get, "ui/operator/lms", null));
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    public void Dispose() => _poll?.Cancel();
 
     private void Fill(LmCatalogView? v)
     {
