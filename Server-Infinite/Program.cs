@@ -619,6 +619,9 @@ try
             RelayUnsupportedRememberSeconds = mm.RelayUnsupportedRememberSeconds,   // [2026-12-10 relay support]
             TeamCrossHoldSeconds = mm.TeamCrossHoldSeconds,                         // [2026-12-10 team hold]
             PairReentryHoldSeconds = mm.PairReentryHoldSeconds,                     // [2026-12-12 pair re-entry hold]
+            RegroupFixedPartners = mm.RegroupFixedPartners,
+            FixedRegroupWindowSeconds = mm.FixedRegroupWindowSeconds,
+            FixedRegroupHoldSeconds = mm.FixedRegroupHoldSeconds,                     // [2026-12-12 pair re-entry hold]
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*
