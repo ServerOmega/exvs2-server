@@ -103,7 +103,9 @@ public class CurrentRoomControllerTests
         Assert.Equal(16, me.GetProperty("pk").GetString()!.Length);
         Assert.Contains(seats.EnumerateArray(), s => s.GetProperty("name").GetString() == "Graham");
         var raw = j.GetRawText();
-        foreach (var bad in new[] { "70001", "70002", "PCBSERIAL", "198.51.100", "\"901\"", "\"902\"" }) Assert.DoesNotContain(bad, raw);
+        foreach (var bad in new[] { "PCBSERIAL", "198.51.100", "\"901\"", "\"902\"" }) Assert.DoesNotContain(bad, raw);
+        // [2026-12-17 friend id] each seat carries its Friend ID
+        Assert.All(seats.EnumerateArray().Where(s => !s.GetProperty("cpu").GetBoolean()), s => Assert.True(s.GetProperty("pilotId").GetUInt32() is 70001 or 70002));
         Assert.Equal("no-store", c.Response.Headers.CacheControl.ToString());
 
         Assert.False(Json(c.Get("70003")).GetProperty("inRoom").GetBoolean());
@@ -151,7 +153,7 @@ public class CurrentRoomControllerTests
         Assert.Equal("game", other2.GetProperty("pingSource").GetString());
         Assert.Equal(120, other2.GetProperty("serverRttMs").GetInt32());
         var raw = after.GetRawText();
-        foreach (var bad in new[] { "70001", "70002", "PCBSERIAL", "198.51.100" }) Assert.DoesNotContain(bad, raw);
+        foreach (var bad in new[] { "PCBSERIAL", "198.51.100" }) Assert.DoesNotContain(bad, raw);   // [2026-12-17 friend id] pilot ids are sent as Friend IDs
 
         // expired report falls back to server RTT only
         mm.NoteRoomPings(roomId, new[] { (skOther, 320, (int?)335) }, now - 6);

@@ -154,6 +154,10 @@ public sealed class LeaderboardRow
     /// <summary>Win rate in percent, one decimal.</summary>
     public double WinRate { get; set; }
     public uint TopSuitId { get; set; }
+    /// <summary>[2026-12-17 friend id] The player's Friend ID (wire pilot id), when the row's snapshot carried one and the player
+    /// shows a name. Left out otherwise (older snapshots, hidden players). Older Clients ignore it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint PilotId { get; set; }
 }
 
 public sealed class LeaderboardPage
@@ -399,6 +403,7 @@ public sealed class LeaderboardStore
                     Matches = st.Matches,
                     WinRate = st.Matches == 0 ? 0 : Math.Round(100.0 * st.Wins / st.Matches, 1),
                     TopSuitId = ShownSuit(row, st.TopSuitId),
+                    PilotId = ShownName(row).Length == 0 ? 0 : row.PilotId,   // [2026-12-17 friend id]
                 });
             }
             page.ShowProvisional = ShowProvisional;
@@ -439,6 +444,7 @@ public sealed class LeaderboardStore
                         Matches = st.Matches,
                         WinRate = st.Matches == 0 ? 0 : Math.Round(100.0 * st.Wins / st.Matches, 1),
                         TopSuitId = ShownSuit(row, st.TopSuitId),
+                        PilotId = ShownName(row).Length == 0 ? 0 : row.PilotId,   // [2026-12-17 friend id]
                     });
                 }
             }

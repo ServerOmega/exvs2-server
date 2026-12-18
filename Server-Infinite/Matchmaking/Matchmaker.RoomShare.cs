@@ -200,6 +200,7 @@ public sealed partial class Matchmaker
                 LoadExit = LoadExitOf(r.RoomId, s.PilotKey, now),
                 LoadExitCount = LoadExitCountOf(r.RoomId, s.PilotKey, you ? pilotId : 0,
                     hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), now),
+                PilotId = hidden || s.Cpu ? 0 : you ? pilotId : pub?.PilotId ?? 0,   // [2026-12-17 friend id]
             });
             // [2026-12-11 room issues] the seat's trouble words (a team's partner card sees them here)
             if (!s.Cpu && IssueWordsOf(r.RoomId, s.PilotKey, you) is var (pis, pdk, ppw) && pis is not null)

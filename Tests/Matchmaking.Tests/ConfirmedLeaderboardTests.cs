@@ -167,7 +167,9 @@ public sealed class ConfirmedLeaderboardTests : IDisposable
         Assert.Equal((Srv, Key(7_000_001)), s.RowOfPilot(7_000_001));
         Assert.Null(s.RowOfPilot(9_000_001));
         Assert.Null(s.RowOfPilot(5));
-        Assert.DoesNotContain("7000001", System.Text.Json.JsonSerializer.Serialize(s.Board(LeaderboardBoards.Mix, 100, 1)));
+        // [2026-12-17 friend id] the board shows the player's Friend ID; only the submitter's own prefix was taken
+        Assert.Equal(7_000_001u, s.Board(LeaderboardBoards.Mix, 100, 1).Rows.Single(r => r.Name == "mine").PilotId);
+        Assert.All(s.Board(LeaderboardBoards.Mix, 100, 1).Rows.Where(r => r.Name != "mine"), r => Assert.Equal(0u, r.PilotId));
         // survives a restart (kept in the state file)
         Assert.Equal((Srv, Key(7_000_001)), Store().RowOfPilot(7_000_001));
     }

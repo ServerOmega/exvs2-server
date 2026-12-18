@@ -195,6 +195,16 @@ public sealed class PlayerProfileStore
             return _keyOf.TryGetValue(pilotId, out var k) && _byKey.TryGetValue(k, out var e) && now - e.At <= KeepAfterSeconds ? k : null;
     }
 
+    /// <summary>[2026-12-17 friend id] The wire pilot id (Friend ID) of the pilot that stored this profile key (0 = unknown or
+    /// expired). One dictionary lookup under the store lock; no database.</summary>
+    public uint PilotOf(string? key, double now)
+    {
+        var k = CleanKey(key);
+        if (k is null) return 0;
+        lock (_gate)
+            return _byKey.TryGetValue(k, out var e) && now - e.At <= KeepAfterSeconds ? e.Pilot : 0;
+    }
+
     /// <summary>[2026-12-16 player list level] The level in a pilot's stored profile summary (0 = none stored).
     /// The profile viewer reads this same summary, so the player list can show the same level without another request.</summary>
     public uint LevelOf(uint pilotId, double now)

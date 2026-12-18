@@ -569,7 +569,7 @@ public sealed class PlayerPresenceStore
         {
             if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return null;
             return h.Hidden ? new SeatProfile(null, true, 0, 0, 0, h.Quality)
-                : new SeatProfile(string.IsNullOrEmpty(h.Name) ? null : h.Name, false, h.FavMsId, h.ClassId, h.ClassId > 0 ? h.Grade : 0, h.Quality) { ProfileKey = PKey(pilotId, now) };
+                : new SeatProfile(string.IsNullOrEmpty(h.Name) ? null : h.Name, false, h.FavMsId, h.ClassId, h.ClassId > 0 ? h.Grade : 0, h.Quality) { ProfileKey = PKey(pilotId, now), PilotId = pilotId };
         }
     }
 
