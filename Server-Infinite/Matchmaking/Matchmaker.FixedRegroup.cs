@@ -6,7 +6,7 @@ namespace ServerInfinite.Matchmaking;
 public sealed partial class Matchmaker
 {
     /// <summary>Experimental roster reconstruction; cabinet acceptance still requires gameplay validation.</summary>
-    public bool RegroupFixedPartners { get; set; }
+    public bool RegroupFixedPartners { get; set; } = true;   // on by default since 2026-12-17 (config OnlineMatching.RegroupFixedPartners=false turns it off)
     public double FixedRegroupWindowSeconds { get; set; } = 20;
     public double FixedRegroupHoldSeconds { get; set; } = 6;
 

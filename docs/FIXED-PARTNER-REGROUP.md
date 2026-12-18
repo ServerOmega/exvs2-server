@@ -1,6 +1,6 @@
 # Regroup split fixed partners (experimental)
 
-This is **default off** and is not a proven gameplay repair.
+This is **on by default** (since 2026-12-17) and can be turned off with `OnlineMatching.RegroupFixedPartners=false`. It is not a proven gameplay repair.
 It reconstructs a matchmaker team from two accepted searches. Synthetic tests
 verify the queue, normal federation and serialized reply; they do **not** show
 that GAME accepts a CPU-to-human partner replacement after its mediator/session
@@ -27,7 +27,7 @@ Under `CardServerConfig.OnlineMatching`:
 
 | Key | Default | Behavior |
 |---|---:|---|
-| `RegroupFixedPartners` | `false` | Opt into experimental exact fixed-partner reconstruction. |
+| `RegroupFixedPartners` | `true` | On by default: exact fixed-partner reconstruction. Set `false` to turn it off. |
 | `FixedRegroupWindowSeconds` | `20` | Window from the **first accepted split re-entry**, clamped0-60s. Retries never reset it. |
 | `FixedRegroupHoldSeconds` | `6` | Hold the first partner before ordinary matching, clamped to the smaller of10s and the window. Zero means no extra hold. |
 

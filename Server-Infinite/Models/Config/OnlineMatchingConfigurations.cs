@@ -338,8 +338,8 @@ public class OnlineMatchingConfigurations
     /// being placed at once in a room with that CPU partner. The hold ends the moment the teammate enters or after this many seconds, so
     /// nobody waits longer than this. 0 = off.</summary>
     public double PairReentryHoldSeconds { get; set; } = 6;
-    /// <summary>Experimental: reconstruct exact prior fixed partners' separate solo/CPU entries. Requires cabinet validation.</summary>
-    public bool RegroupFixedPartners { get; set; } = false;
+    /// <summary>On by default since 2026-12-17: reconstruct exact prior fixed partners' separate solo/CPU entries. Set false to turn it off. Requires cabinet validation.</summary>
+    public bool RegroupFixedPartners { get; set; } = true;
     public double FixedRegroupWindowSeconds { get; set; } = 20;
     /// <summary>First partner's one-shot hold, hard-clamped to ten seconds; never extended by retries.</summary>
     public double FixedRegroupHoldSeconds { get; set; } = 6;
