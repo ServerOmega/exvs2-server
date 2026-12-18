@@ -48,6 +48,7 @@ public class PairReentryHoldTests
         StaleAfter = 1e6, MaxFillWait = 90, InStoreFillAfter = 60, InStoreMaxFillWait = 120,
         NoCpuPartner = true, PlaceCpuPartnerTeams = true, CpuPartnerCancelSeconds = 5,
         Log = log.Add, PairReentryHoldSeconds = hold,
+        RegroupFixedPartners = false,   // these tests cover the legacy pair re-entry hold, which applies when fixed regroup is off (on by default since 2026-12-17)
     };
 
     private static Matchmaker.Room? RoomOf(Matchmaker mm, uint node, double t) => mm.Check(node, t).Room;

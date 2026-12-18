@@ -84,11 +84,26 @@ public sealed class FixedRegroupWireTests
     }
 
     [Fact]
-    public void MissingConfigLeavesExperimentalBehaviorOff()
+    public void MissingConfigLeavesRegroupOnByDefault()
     {
         var cfg = new CardServerConfig();
-        Assert.False(cfg.OnlineMatching.RegroupFixedPartners);
+        Assert.True(cfg.OnlineMatching.RegroupFixedPartners);
+        Assert.True(new Matchmaker().RegroupFixedPartners);
         Assert.Equal(20, cfg.OnlineMatching.FixedRegroupWindowSeconds);
         Assert.Equal(6, cfg.OnlineMatching.FixedRegroupHoldSeconds);
+    }
+
+    [Theory]
+    [InlineData("false", false)]
+    [InlineData("true", true)]
+    public void ExplicitConfigValueIsHonored(string value, bool expected)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OnlineMatching:RegroupFixedPartners"] = value,
+        }).Build();
+        var cfg = new CardServerConfig();
+        config.Bind(cfg);
+        Assert.Equal(expected, cfg.OnlineMatching.RegroupFixedPartners);
     }
 }
