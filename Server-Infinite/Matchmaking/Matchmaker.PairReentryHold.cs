@@ -44,6 +44,8 @@ public sealed partial class Matchmaker
     /// <summary>Under _gate. True while this queued search waits for its teammate (see the class comment). Logs each start and end once.</summary>
     private bool HeldForTeammate(Unit t, double now)
     {
+        var regroupHold = FixedRegroupHeld(t, now, out var recognized);
+        if (recognized) return regroupHold;
         if (PairReentryHoldSeconds <= 0 || t.ReentryHold == 2) return false;
         if (t.Room != null || t.Remote != null || t.Pair || t.OneOnOne || t.Slots != TeamSlots || !t.HasCpuPartner) return false;
         var humans = t.Humans.ToList();

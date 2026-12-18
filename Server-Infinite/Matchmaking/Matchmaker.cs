@@ -1353,6 +1353,7 @@ public sealed partial class Matchmaker
                     DiagUnit("entry-guard", "EntryMatching", "node-owned-by-other-cabinet", t, now, e.Myclient.NodeId);
                     return ErrorCode.ErrDuplicateEntry;
                 }
+            if (ResumeFixedRegroup(t, now)) return ErrorCode.Success;
             // load test 2026-11-13: a repeated EntryMatching (same node, same apply_id) that arrives after the
             // unit was matched used to queue a second unit -> the cabinet was put into two rooms.
             // online tag 2026-11-13: same world too, so a leader whose team entry re-uses the node (and apply_id) of its
@@ -1367,7 +1368,7 @@ public sealed partial class Matchmaker
             // 2026-11-26 10:37 PT: both leftover pairs re-entered class-team out of a still-loading 4-human
             // room (partners never CheckMatching; only the leaders had fetched). That ended the room and
             // immediately created a replacement. Keep them in the existing match until it is no longer loading.
-            if (TryKeepInLoadingFourHumanRoom(e, t, now, sourceIp))
+            if (!IsFixedSplitRequest(t, now) && TryKeepInLoadingFourHumanRoom(e, t, now, sourceIp))
             {
                 DiagUnit("entry-guard", "EntryMatching", "kept-loading-room", t, now, e.Myclient.NodeId);
                 return ErrorCode.Success;
@@ -1442,6 +1443,7 @@ public sealed partial class Matchmaker
                 Log?.Invoke($"NO-SHOW priority nodes=[{string.Join(",", t.NodeIds)}] apply={t.ApplyId}: searching again after a dropped room, waited {now - t.Created:0.#}s counts, front of the queue");
             }
             else _queue.Add(t);
+            ObserveFixedEntry(t, now);
             PairTransportKeep(t, pairTransport);
             EvQueueStart(t, sourceIp);
             ReleaseQuarantineIfNewNode(t, now);
@@ -1490,6 +1492,7 @@ public sealed partial class Matchmaker
         if (ids.Count < 2 && string.IsNullOrEmpty(sourceIp)) return;
         lock (_gate)
         {
+            FixedRegroupRegistration(ids, sourceIp);
             PairTransportRegistration(ids, sourceIp);
             DiagIssued(ids, now);
             if (ids.Count >= 2)
@@ -1584,7 +1587,7 @@ public sealed partial class Matchmaker
                 MarkFetched(t.Room.RoomId);
                 NoteFetch(t.Room.RoomId, nodeId, now);
                 EvFetch(t, nodeId, now);
-                return (ErrorCode.Success, t.Room, t.ApplyId);
+                return (ErrorCode.Success, t.Room, FixedApplyFor(t, nodeId));
             }
             if (!_byNode.ContainsKey(nodeId))            // TryMatch dropped it (continue pair, no stand-in id): say so now
                 return (_ended.Remove(nodeId) ? ErrorCode.MatchCanceled : ErrorCode.ErrMatchNoentry, null, 0);
@@ -1602,7 +1605,7 @@ public sealed partial class Matchmaker
                                      "(the cabinet would cancel itself at ~30s and the pair would wait on each other)");
                 return (ErrorCode.MatchCanceled, null, 0);
             }
-            if (NoCpuPartner && !PlaceCpuPartnerTeams && CpuPartnerCancelSeconds > 0 && !t.OneOnOne && !t.Pair && t.HasCpuPartner &&
+            if (!FixedRegroupHeld(t, now, out _) && NoCpuPartner && !PlaceCpuPartnerTeams && CpuPartnerCancelSeconds > 0 && !t.OneOnOne && !t.Pair && t.HasCpuPartner &&
                 now - t.Created >= CpuPartnerCancelSeconds)
             {
                 Drop(t, now, reason: $"CPU-partner entry: never placed while NoCpuPartner is on, cancelled after " +
@@ -1627,6 +1630,7 @@ public sealed partial class Matchmaker
         {
             if (!_byNode.TryGetValue(nodeId, out var t) || t.Room != null)
             {
+                InvalidateFixedPair(nodeId);
                 if (t != null)
                     DiagUnit("cancel", "CancelMatching", _fetchedRooms.Contains(t.Room!.RoomId)
                         ? "fetched-room-seat-end" : "dissolve-unfetched-room", t, now, nodeId);
@@ -1662,12 +1666,12 @@ public sealed partial class Matchmaker
             // disconnect test 2026-11-13: a late / reordered CancelMatching of an OLDER attempt (the leader already
             // re-entered with a new apply_id) cancelled the current entry. The partner's cancel carries its own
             // counter, so only the leader's apply_id is checked.
-            if (applyId != 0 && nodeId == t.LeaderNode && applyId != t.ApplyId)
+            if (applyId != 0 && (nodeId == t.LeaderNode || _fixedPollApplies.TryGetValue(t, out _)) && applyId != FixedApplyFor(t, nodeId))
             {
                 DiagUnit("cancel", "CancelMatching", "ignored-old-apply", t, now, nodeId);
                 return;
             }
-            if (ShouldSwallowTeamUpCancel(t, now))
+            if (!_fixedPollApplies.TryGetValue(t, out _) && ShouldSwallowTeamUpCancel(t, now))
             {
                 DiagUnit("cancel", "CancelMatching", "ignored-cancel-grace", t, now, nodeId, once: true);
                 if (t.CancelGraceUntil <= 0)
@@ -1682,6 +1686,7 @@ public sealed partial class Matchmaker
             if (WantPairSearchLog(t))
                 Log?.Invoke(PairSearchLine("cancel", t, now, "CANCEL",
                     extra: $"by={nodeId} apply={applyId} waited={now - t.Created:0.#}s"));
+            InvalidateFixedPair(nodeId);
             QuarantineDuo(t, now, $"cancelled by node {nodeId}");
             DiagUnit("cancel", "CancelMatching", "drop-search", t, now, nodeId);
             Drop(t, now, except: nodeId, reason: $"cancelled by node {nodeId}");
@@ -2122,6 +2127,7 @@ public sealed partial class Matchmaker
 
     private void TryMatch(double now)
     {
+        TryFixedRegroup(now);
         RunHumanFirst(now);
         bool made;
         do
@@ -3196,6 +3202,7 @@ public sealed partial class Matchmaker
 
     private void RememberRoom(Unit u, Room room)
     {
+        RememberFixedPair(u, room);
         if (_humanFirstRelax && !_rooms.ContainsKey(room.RoomId))
             Log?.Invoke($"human-first: room={room.RoomId} humans={room.Humans}; bypassed soft waits");
         RememberRetrySnapshot(u, room);

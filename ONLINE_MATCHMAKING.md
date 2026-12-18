@@ -14,6 +14,9 @@ Failed pre-battle rooms and repeated connection-pair retries: see
 [queue recovery and soft pair avoidance](docs/FAILED-ROOM-RETRY.md).
 
 ## What this changes
+Experimental fixed-team reconstruction and the required real-game acceptance
+check: [fixed partner regroup](docs/FIXED-PARTNER-REGROUP.md).
+
 Ready full-human rooms take priority over soft wait timers and CPU fill by default:
 see [human-first matching and timer audit](docs/HUMAN-FIRST-MATCHING.md).
 
