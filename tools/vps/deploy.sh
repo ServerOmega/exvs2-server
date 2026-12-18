@@ -50,6 +50,8 @@ if [ -z "$PUBDIR" ]; then
   WT=$(mktemp -d /tmp/exvs2-mm-build-XXXX); PUBDIR="$WT/publish"
   trap 'git -C "$REPO" worktree remove --force "$WT/src" >/dev/null 2>&1 || true; rm -rf "$WT"' EXIT
   git -C "$REPO" worktree add --detach "$WT/src" "$SHA" >/dev/null
+  # the card server source (CardEngine=CleanRoom, docs/CARD-ENGINE.md) is the pinned submodule external/exvs2-client
+  git -C "$WT/src" submodule update --init external/exvs2-client >/dev/null
   echo "== building $SHA ($(git -C "$REPO" log -1 --format=%s "$SHA"))"
   # Not single-file: a global PublishSingleFile also hits the Blazor WebUI client project and fails (NETSDK1098).
   dotnet publish "$WT/src/Server-Infinite/Server-Infinite.csproj" -c Release -r linux-x64 \

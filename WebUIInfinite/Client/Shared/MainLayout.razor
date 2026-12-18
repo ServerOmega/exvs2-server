@@ -41,7 +41,7 @@
     </MudDrawer>
     <MudMainContent>
         <MudContainer MaxWidth="MaxWidth.Large" Class="my-16 pt-16">
-            @if (Operator.Status is { IsOperator: true, SetupCompleted: false } && !Nav.Uri.Contains("/setup", StringComparison.OrdinalIgnoreCase))
+            @if (Operator.Status is { IsOperator: true, SetupCompleted: false } && Operator.Can("settings") && !Nav.Uri.Contains("/setup", StringComparison.OrdinalIgnoreCase))
             {
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@localizer["op_setup_banner"] <MudLink Href="setup">@localizer["op_open_setup"]</MudLink></MudAlert>
             }
@@ -72,7 +72,9 @@
         var s = Operator.Status;
         if (s is null) return false;
         var path = "/" + Nav.ToBaseRelativePath(Nav.Uri);
-        if (!WebUIInfinite.Shared.Setup.SetupRedirectRules.ShouldRedirect(path, s.IsOperator, s.SetupCompleted)) return false;
+        // [2026-12-17 server accounts] no admin yet: this PC's browser goes to /setup to create it
+        var firstAdmin = s.NeedsFirstAdmin && s.FromThisPc;
+        if (!WebUIInfinite.Shared.Setup.SetupRedirectRules.ShouldRedirect(path, firstAdmin || Operator.Can("settings"), s.SetupCompleted && !firstAdmin)) return false;
         Nav.NavigateTo("setup", replace: true);
         return true;
     }

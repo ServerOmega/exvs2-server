@@ -552,20 +552,16 @@ public class TagKeysTests : IDisposable
 
     // ---- operator API ----
 
-    private TagKeysOperatorController Op(bool signedIn)
+    private TagKeysOperatorController Op(bool loopback)
     {
         var cfg = Cfg("invite");
-        cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        var access = new OperatorAccess(Options.Create(cfg));
-        var http = new DefaultHttpContext();
-        http.Connection.RemoteIpAddress = IPAddress.Loopback;
-        if (signedIn)
-        {
-            access.Login(IPAddress.Loopback, "operator-pass", out var session);
-            http.Request.Headers[OperatorAccess.SessionHeader] = session;
-        }
-        var c = new TagKeysOperatorController(access, _store, Options.Create(cfg),
+        cfg.WebSetup.LoopbackIsOperator = true;
+        var access_ = TestOperators.With(cfg);
+        var c = new TagKeysOperatorController(access_, _store, Options.Create(cfg),
             NullLogger<TagKeysOperatorController>.Instance);
+        var http = new DefaultHttpContext();
+        http.Connection.RemoteIpAddress = loopback ? IPAddress.Loopback : IPAddress.Parse("192.168.1.50");
+        if (loopback) http.Request.Headers[OperatorAccess.SessionHeader] = TestOperators.AdminSession(access_);
         c.ControllerContext = new ControllerContext { HttpContext = http };
         return c;
     }

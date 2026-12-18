@@ -141,7 +141,7 @@ public sealed class OperatorUpdateTests : IDisposable
     {
         var cfg = new CardServerConfig();
         cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        var access = new OperatorAccess(Options.Create(cfg));
+        var access = TestOperators.With(cfg);
         var svc = Service(cfg: cfg);
         var denied = Ctl(access, svc, "192.168.1.40");
         Assert.Equal(403, Code(denied.Get()));
@@ -153,7 +153,7 @@ public sealed class OperatorUpdateTests : IDisposable
 
         Assert.Equal(403, Code(Ctl(access, svc, "127.0.0.1").Get()));
 
-        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Parse("192.168.1.40"), "operator-pass", out var session));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Parse("192.168.1.40"), "admin", "operator-pass", out var session));
         var ok = Ctl(access, svc, "192.168.1.40", session).Get();
         Assert.Equal(200, Code(ok));
         Assert.Equal(BuildInfo.Version, ok.Value!.Version);

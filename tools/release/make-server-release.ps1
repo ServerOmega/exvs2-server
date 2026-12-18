@@ -62,6 +62,9 @@ $built = @()
 try {
   $null = RunGit -C $repo worktree add --detach "$wt\src" $sha
   if ($LASTEXITCODE -ne 0) { Fail "git worktree add failed" }
+  # the card server source (CardEngine=CleanRoom, docs/CARD-ENGINE.md) is the pinned submodule external/exvs2-client
+  $null = RunGit -C "$wt\src" submodule update --init external/exvs2-client
+  if ($LASTEXITCODE -ne 0) { Fail "git submodule update failed (external/exvs2-client)" }
   foreach ($r in $Rid) {
     $isWin = $r.StartsWith('win-')
     $top = "exvs2-server-$r"

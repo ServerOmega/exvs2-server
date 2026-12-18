@@ -38,7 +38,9 @@ public class OperatorConsoleController : ControllerBase
         _matchmaker = matchmaker;
     }
 
-    private bool IsOperator => _access.HasSession(Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault());
+    private OperatorPrincipal? Me => _access.Resolve(HttpContext);
+    private bool Can(string perm) => Me?.Can(perm) == true;
+    private bool SeesIps => Can(OperatorPermissions.PlayerIps);
 
     private ObjectResult Denied() => StatusCode(403, new OperatorSaveResponse
     {
@@ -50,7 +52,7 @@ public class OperatorConsoleController : ControllerBase
     [HttpGet("online")]
     public ActionResult<OnlinePlayersResponse> Online()
     {
-        if (!IsOperator) return Denied();
+        if (!Can(OperatorPermissions.Players) && !Can(OperatorPermissions.Dashboard) && !Can(OperatorPermissions.Moderation)) return Denied();
         Response.Headers.CacheControl = "no-store";
         var reply = _players.Get();
         var name = _cfg.Value.ServerName;
@@ -64,7 +66,7 @@ public class OperatorConsoleController : ControllerBase
             Searching = reply.Searching,
             InMatch = reply.InMatch,
             Matches = reply.Matches,
-            Players = OnlinePlayerList.From(reply, name, addresses),
+            Players = OnlinePlayerList.From(reply, name, SeesIps ? addresses : null),
         };
     }
 
@@ -72,7 +74,7 @@ public class OperatorConsoleController : ControllerBase
     [HttpGet("rooms")]
     public ActionResult<OperatorRoomsResponse> Rooms()
     {
-        if (!IsOperator) return Denied();
+        if (!Can(OperatorPermissions.Dashboard) && !Can(OperatorPermissions.Players)) return Denied();
         Response.Headers.CacheControl = "no-store";
         var server = string.IsNullOrWhiteSpace(_cfg.Value.ServerName) ? "This server" : _cfg.Value.ServerName.Trim();
         var rooms = _rooms?.ForOperator() ?? Array.Empty<OperatorRoomInfo>();
@@ -96,17 +98,17 @@ public class OperatorConsoleController : ControllerBase
     [HttpGet("peers")]
     public ActionResult<OperatorPeersResponse> Peers()
     {
-        if (!IsOperator) return Denied();
+        if (!Can(OperatorPermissions.Federation)) return Denied();
         Response.Headers.CacheControl = "no-store";
         if (_federation is null) return new OperatorPeersResponse();
         return FromPeers(_federation.StatusJson());
     }
 
     /// <summary>Recent structured events, with card codes and addresses already left out of the file.</summary>
-    [HttpGet("logs")]
+    [HttpGet("events")] // renamed on merge: ui/operator/logs is the log manager
     public ActionResult<OperatorLogsResponse> Logs()
     {
-        if (!IsOperator) return Denied();
+        if (!Can(OperatorPermissions.Logs)) return Denied();
         Response.Headers.CacheControl = "no-store";
         var dir = _cfg.Value.StructuredLog.Directory;
         return new OperatorLogsResponse { Lines = OperatorLogTail.Read(dir) };

@@ -11,6 +11,9 @@ public class CardServerConfig
 
     public GameConfigurations GameConfigurations { get; set; } = new();
 
+    /// <summary>Which card server answers the cabinets (Legacy by default). docs/CARD-ENGINE.md</summary>
+    public CardEngineConfigurations CardEngine { get; set; } = new();
+
     // exvs2-lobbies: online matchmaking (experimental)
     public OnlineMatchingConfigurations OnlineMatching { get; set; } = new();
 
@@ -92,6 +95,9 @@ public class CardServerConfig
 
     /// <summary>[exvs2-lobbies 2026-11-20] Hub passes for card sign-in on relay hubs (docs/LM-HUB.md "Card sign-in"). Off by default.</summary>
     public HubPassConfigurations HubPass { get; set; } = new();
+
+    /// <summary>[2026-12-16] Route Battle and partner play across homes (docs/PARTNER-STORE.md). Off by default.</summary>
+    public PartnerStoreConfigurations PartnerStore { get; set; } = new();
 
     // exvs2-lobbies: first-run web setup and operator settings (launcher parity), 2026-11-18
     /// <summary>This server's display name (web page title, /setup step 1). Like the launcher's profile name.</summary>

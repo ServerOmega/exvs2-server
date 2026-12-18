@@ -41,29 +41,17 @@ Log.Logger = new LoggerConfiguration()
     .WriteTo.Console()
     .CreateBootstrapLogger();
 
-Log.Information("+=====================================+");
-Log.Information("+      SERVER-INFINITE FOR IBv13      +");
-Log.Information("+            BY LAZYSHEEP             +");
-Log.Information("+           VERSION: 1.2.0            +");
-Log.Information("+        FORKED FROM EXVS2-POC        +");
-Log.Information("+                                     +");
-Log.Information("+ Disclaimer:                         +");
-Log.Information("+ FREE SOFTWARE, BEWARE OF SCAMMERS!  +");
-Log.Information("+ IF YOU PAID, YOU ARE BEING SCAMMED! +");
-Log.Information("+=====================================+");
+Log.Information("{Line}", ServerInfinite.Common.StartupBanner.Line());
 
 Log.Information("Server starting...");
 var failed = false;
 
 try
 {
-#if !LINUX_HOST
-    DisclaimerMessageBox.Start();
-#endif
     SQLitePCL.Batteries_V2.Init();
     
     // exvs2-lobbies 2026-11-18: --no-browser (don't open /setup in the browser) isn't a configuration key.
-    var (cliArgs, noBrowserFlag) = ServerInfinite.Operator.SetupBrowser.StripFlag(args);
+    var (cliArgs, noBrowserFlag) = ServerInfinite.Operator.SetupBrowser.StripFlag(ServerInfinite.Operator.ServerRestart.WaitForOld(args));
     var builder = WebApplication.CreateBuilder(cliArgs);
 
     // [2026-11-23 result-fixes] presence posts can stall on a slow cab / Wi-Fi link; the default min body rate
@@ -292,6 +280,54 @@ try
     // exvs2-lobbies 2026-11-18: first-run web setup and operator Settings (docs/WEBUI-LAUNCHER-PARITY.md)
     var serverJsonPath = Path.Combine(builder.Environment.ContentRootPath, configurationsDirectory, "server.json");
     builder.Services.AddSingleton(new ServerInfinite.Operator.ServerJsonStore(serverJsonPath));
+    // [2026-12-17 server accounts] admin/operator accounts and the first-time setup code live in Data/ (kept by updates)
+    var operatorDataDir = Path.Combine(builder.Environment.ContentRootPath, "Data");
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorAccess(sp.GetRequiredService<IOptions<CardServerConfig>>(), null,
+        new ServerInfinite.Operator.OperatorAccountStore(Path.Combine(operatorDataDir, "operator-accounts.json")),
+        new ServerInfinite.Operator.OperatorSetupCode(Path.Combine(operatorDataDir, "operator-setup-code.txt"))));
+    builder.Services.AddSingleton(new ServerInfinite.Operator.OperatorAuditLog(Path.Combine(operatorDataDir, "operator-audit.log")));
+    // [2026-12-17 all options] every server.json option in the web UI, and the restart button
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.ConfigOptionsService(sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>(), sp.GetRequiredService<ServerInfinite.Operator.OperatorAuditLog>()));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.ServerRestart(sp.GetRequiredService<IHostApplicationLifetime>()));
+    // [2026-12-17 management] dashboard, maintenance/drain + restart schedule, logs, updates, backups, security, alerts
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.LogManager(builder.Environment.ContentRootPath,
+        sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog.Directory));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.UpdateStatusService(builder.Environment.ContentRootPath,
+        () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.AutoUpdate));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.ConfigBackupService(sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(),
+        sp.GetRequiredService<ServerInfinite.Operator.OperatorAuditLog>()));
+    builder.Services.AddSingleton(new ServerInfinite.Operator.OperatorSecuritySettings(Path.Combine(operatorDataDir, "operator-security.json")));
+    builder.Services.AddSingleton(sp =>
+    {
+        var mm = sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>();
+        var restart = sp.GetRequiredService<ServerInfinite.Operator.ServerRestart>();
+        return new ServerInfinite.Operator.MaintenanceService(Path.Combine(operatorDataDir, "operator-maintenance.json"),
+            () => { var c = mm.GetStatusCounts(System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency); return (c.InMatch, c.Searching); },
+            () => restart.Restart(), sp.GetRequiredService<ServerInfinite.Operator.OperatorAuditLog>());
+    });
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.DashboardService(
+        sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>(), sp.GetRequiredService<ServerInfinite.Operator.OperatorPlayerList>(),
+        sp.GetRequiredService<ServerInfinite.Operator.LogManager>(), sp.GetRequiredService<ServerInfinite.Operator.UpdateStatusService>(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>(),
+        () => sp.GetService<ServerInfinite.Federation.FederationNode>()?.StatusJson(),
+        () => sp.GetService<ServerInfinite.Matchmaking.CustomRoomStore>()?.Count ?? 0, master: () =>
+        {
+            var mv = sp.GetRequiredService<ServerInfinite.MasterList.MasterServerService>().View(false);
+            return (mv.Enabled, mv.Phase, mv.LastError);
+        }));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.DiscordAlerts(
+        sp.GetRequiredService<ServerInfinite.Operator.OperatorSecuritySettings>(), sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ServerName,
+        sp.GetRequiredService<ServerInfinite.Operator.LogManager>(), sp.GetRequiredService<ServerInfinite.Operator.UpdateStatusService>(),
+        () => sp.GetService<ServerInfinite.Federation.FederationNode>()?.StatusJson()));
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.FederationPeersService(
+        sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<ServerInfinite.Operator.OperatorAuditLog>()));
+    // [2026-12-17 operator player list] cached join of the public list and presence (docs/SERVER-ACCOUNTS.md)
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorPlayerList(
+        sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerListStatus>(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds,
+        () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency));
+    // [#30] operator Update page service and Cards page service
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorUpdateService(
         sp.GetRequiredService<IOptions<CardServerConfig>>(),
         sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(),
@@ -303,7 +339,6 @@ try
             return (s.Online, s.Searching, s.InMatch, s.Matches);
         }));
     builder.Services.AddScoped<ServerInfinite.Operator.OperatorCardService>();
-    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorAccess(sp.GetRequiredService<IOptions<CardServerConfig>>()));
     builder.Services.AddSingleton<ServerInfinite.Operator.IImageLabeler, ServerInfinite.Operator.NotBuiltImageLabeler>(); // STUB until the labeler exists
     builder.Services.AddSingleton<ServerInfinite.Operator.OutboundTagSecret>();
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorSettingsService(
@@ -572,6 +607,9 @@ try
             RelayUnsupportedRememberSeconds = mm.RelayUnsupportedRememberSeconds,   // [2026-12-10 relay support]
             TeamCrossHoldSeconds = mm.TeamCrossHoldSeconds,                         // [2026-12-10 team hold]
             PairReentryHoldSeconds = mm.PairReentryHoldSeconds,                     // [2026-12-12 pair re-entry hold]
+            RegroupFixedPartners = mm.RegroupFixedPartners,
+            FixedRegroupWindowSeconds = mm.FixedRegroupWindowSeconds,
+            FixedRegroupHoldSeconds = mm.FixedRegroupHoldSeconds,                     // [2026-12-12 pair re-entry hold]
         };
     });
     // exvs2-lobbies 2026-11-17: structured match events (JSON lines through a background writer), StructuredLog.*
@@ -638,6 +676,8 @@ try
     builder.Services.AddSingleton(sp => new ServerInfinite.Matchmaking.PlayerPresenceStore
     {
         ProfileKeyOf = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>().KeyOf,
+        // [2026-12-16 player list level] a row with no presence level shows the level from the profile summary the profile viewer reads
+        ProfileLevelOf = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>().LevelOf,
         RegionCode = () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value.RegionCode,
         // [2026-12-10 bars] /players says whether this server measures bars (probes run and bars are shown)
         BarsMeasured = () => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().BarsMeasured,
@@ -704,6 +744,14 @@ try
         sp.GetRequiredService<IHttpClientFactory>().CreateClient("master"), builder.Environment.ContentRootPath,
         sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterPublisher>>()));
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>());
+    builder.Services.AddSingleton(sp => new ServerInfinite.MasterList.MasterConfigSyncService(
+        () => sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>().ReadConfig(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>().Value,
+        sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>(),
+        sp.GetRequiredService<IHttpClientFactory>().CreateClient("master"),
+        builder.Environment.ContentRootPath,
+        sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterConfigSyncService>>()));
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.MasterList.MasterConfigSyncService>());
     // exvs2-lobbies 2026-12-06 combined board: signed GET /fed/v1/board for a master this server publishes to
     // (Leaderboard.ShareWithMasters). The master signs with the key it issued for heartbeats; every master key file is accepted.
     builder.Services.AddSingleton(sp =>
@@ -724,11 +772,21 @@ try
     builder.Services.AddSingleton(sp => new ServerInfinite.MasterList.MasterServerService(
         sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<ServerInfinite.MasterList.IMasterHeartbeatSource>(),
         sp.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>(), builder.Environment.ContentRootPath,
-        sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterServerService>>()));
+        sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterServerService>>(),
+        sp.GetRequiredService<ServerInfinite.MasterList.MasterConfigSyncService>()));
     // exvs2-lobbies 2026-11-20: hub passes for card sign-in on relay hubs (HubPass.*, off by default; docs/LM-HUB.md "Card sign-in")
     builder.Services.AddSingleton(sp => new ServerInfinite.HubPass.HubPassService(
         sp.GetRequiredService<IOptions<CardServerConfig>>().Value.HubPass, builder.Environment.ContentRootPath,
         sp.GetRequiredService<ILogger<ServerInfinite.HubPass.HubPassService>>()));
+    // [2026-12-16] partner stores (PartnerStore.*, off by default; docs/PARTNER-STORE.md): while two cards are paired,
+    // every hub pass for them names their store
+    builder.Services.AddSingleton(sp =>
+    {
+        var mm = sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>();
+        var svc = new ServerInfinite.PartnerStore.PartnerStoreService(sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PartnerStore, () => mm.Relay);
+        sp.GetRequiredService<ServerInfinite.HubPass.HubPassService>().StoreFor = svc.StoreFor;
+        return svc;
+    });
     builder.Services.AddSingleton<ServerInfinite.PlayerList.PresenceSender>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.PlayerList.PresenceSender>());
     // exvs2-lobbies post-match trace (logging only, default on): OnlineMatching.LogPostMatchTraffic
@@ -885,6 +943,7 @@ try
     builder.Services.AddSingleton(sp => new ServerInfinite.Common.Friends.Federated.FederatedFriendsHolder(
         ServerInfinite.Common.Friends.Federated.FederatedFriendsSetup.Create(sp)));
     builder.Services.AddHostedService<ServerInfinite.Common.Friends.Federated.FederatedFriendsWorker>();
+    builder.Services.AddSingleton<ServerInfinite.CardEngine.CleanRoomCardServer>();
     var app = builder.Build();
     _ = app.Services.GetRequiredService<ServerInfinite.Common.Friends.Federated.FederatedFriendsHolder>();
     
@@ -919,6 +978,13 @@ try
         config.OnlineMatching.SamePublicIpUseLan, config.OnlineMatching.TeamUpWaitPracticeRoster, config.OnlineMatching.TeamUpWaitPracticeCpuBattle);
     var serverIdFile = string.IsNullOrWhiteSpace(config.OnlineTag.ServerIdFile) ? "tag_server_id.txt" : config.OnlineTag.ServerIdFile;
     ServerInfinite.Matchmaking.PilotId.Initialize(config.OnlineTag.ServerId, serverIdFile, s => Log.Information("{Message}", s));
+    // CardEngine.Mode = CleanRoom: open our own card server now (after PilotId: the first-run import keeps pilot ids).
+    // Legacy (default): nothing happens here. docs/CARD-ENGINE.md
+    {
+        var cardEngine = app.Services.GetRequiredService<ServerInfinite.CardEngine.CleanRoomCardServer>();
+        Log.Information("Card engine: {Mode}", cardEngine.Enabled ? "clean-room card server" : "legacy");
+        if (cardEngine.Enabled) cardEngine.Start();
+    }
     if (config.Federation.Enabled)
     {
         // after PilotId: the descriptor carries this server's wire block
@@ -964,6 +1030,13 @@ try
             ServerInfinite.Matchmaking.TagAccess.Name(access), tagKeys.KeyCount, config.OnlineTag.RegisterPerHour,
             config.OnlineTag.RegisterBurst, config.OnlineTag.TagKeyStateFile);
         app.Lifetime.ApplicationStopping.Register(tagKeys.Flush);
+        // [2026-12-17 alerts] optional Discord alerts for start, clean stop and an unexpected previous stop
+        {
+            var alerts = app.Services.GetRequiredService<ServerInfinite.Operator.DiscordAlerts>();
+            var marker = Path.Combine(operatorDataDir, "operator-running.marker");
+            app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(() => alerts.OnStartedAsync(marker)));
+            app.Lifetime.ApplicationStopping.Register(() => { try { alerts.OnStoppingAsync(marker).Wait(TimeSpan.FromSeconds(5)); } catch (Exception) { } });
+        }
     }
     Log.Information("Friends: Enabled={Enabled} Mode={Mode} AutoCreateTagTeam={Auto} SendNgList={Ng} (max {NgMax})",
         config.Friends.Enabled, string.IsNullOrEmpty(inviteUrl) ? "in-process" : "http /tag/friends",
@@ -1071,6 +1144,7 @@ try
     }
 
     // exvs2-lobbies 2026-11-18: operator's first page load while setup is incomplete → /setup (pages only).
+    app.UseMiddleware<ServerInfinite.Operator.OperatorAllowlistMiddleware>();
     app.UseMiddleware<ServerInfinite.Operator.SetupRedirectMiddleware>();
     app.UseBlazorFrameworkFiles();
 	app.MapControllers();
@@ -1109,16 +1183,29 @@ try
     }
     app.Lifetime.ApplicationStarted.Register(() =>
     {
-        if (config.WebSetup.Completed) return;
+        var operatorAccess = app.Services.GetRequiredService<ServerInfinite.Operator.OperatorAccess>();
+        string? setupCode = null;
+        if (operatorAccess.Accounts.UnreadableFileMovedTo is { } badFile)
+            Log.Warning("The operator accounts file couldn't be read and was moved to {File}. Create the admin account again with the setup code.", badFile);
+        if (operatorAccess.NeedsFirstAdmin)
+        {
+            setupCode = operatorAccess.SetupCode.Generate();
+            Log.Information("First-time setup code: {SetupCode} (also in {File}). Enter it on the Setup page to create the admin account.", setupCode, operatorAccess.SetupCode.FilePath);
+            if (operatorAccess.LegacyPasswordSet)
+                Log.Information("This server used one operator password before. You can also enter that old password once on the Setup page to create the admin account; after that it stops working.");
+        }
+        else operatorAccess.SetupCode.Clear();
+        var setupDone = config.WebSetup.Completed && !operatorAccess.NeedsFirstAdmin;
+        if (setupDone) return;
         var addresses = app.Services.GetService<Microsoft.AspNetCore.Hosting.Server.IServer>()?
             .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses;
         Log.Information("{SetupLine}", ServerInfinite.Operator.SetupUrl.Line(addresses));
         try
         {
-            var action = ServerInfinite.Operator.SetupBrowser.DecideForThisMachine(config.WebSetup.Completed, config.WebSetup.OpenSetupInBrowser, noBrowserFlag);
+            var action = ServerInfinite.Operator.SetupBrowser.DecideForThisMachine(setupDone, config.WebSetup.OpenSetupInBrowser, noBrowserFlag);
             if (action == ServerInfinite.Operator.SetupBrowserAction.None) return;
             var xdg = OperatingSystem.IsLinux() ? ServerInfinite.Operator.SetupBrowser.FindXdgOpen(Environment.GetEnvironmentVariable("PATH")) : null;
-            var why = ServerInfinite.Operator.SetupBrowser.TryOpen(ServerInfinite.Operator.SetupUrl.Url(addresses), action, xdg);
+            var why = ServerInfinite.Operator.SetupBrowser.TryOpen(ServerInfinite.Operator.SetupUrl.Url(addresses) + (setupCode is null ? "" : "#code=" + setupCode.Replace("-", "")), action, xdg);
             if (why is null) Log.Information("Opened the setup page in your browser");
             else Log.Information("Couldn't open a browser ({Reason}); open the address above yourself", why);
         }

@@ -8,7 +8,7 @@
 <h1>Rooms</h1>
 <p class="hint">Custom rooms kept by this server today. Room codes are not shown. Lobby machines are on <a href="operator/lm">LM setup</a>.</p>
 
-<OperatorGate OnOperator="Load">
+<OperatorGate OnOperator="Load" Permission="dashboard">
     <section class="card">
         <h2>Custom rooms</h2>
         @if (_rooms is null)

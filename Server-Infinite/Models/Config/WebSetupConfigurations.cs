@@ -21,9 +21,9 @@ public class WebSetupConfigurations
     [JsonIgnore]
     public string OperatorPasswordHash { get; set; } = "";
 
-    /// <summary>A browser on the PC running the server (127.0.0.1 / ::1) is the operator without a password. Turn off
-    /// if a reverse proxy on this PC forwards outside traffic (it would look like loopback).</summary>
-    public bool LoopbackIsOperator { get; set; } = true;
+    /// <summary>Retired (2026-12-17, sign-in everywhere): ignored. Everyone, including a browser on the PC running the
+    /// server, signs in with an account. Kept so old server.json files still load.</summary>
+    public bool LoopbackIsOperator { get; set; } = false;
 
     /// <summary>Folder the operator fills with suit and pilot images (never bundled or downloaded).</summary>
     public string ImagesFolder { get; set; } = "";

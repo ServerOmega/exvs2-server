@@ -14,17 +14,19 @@ public sealed class OperatorApi
     private readonly HttpClient _http;
     private readonly IJSRuntime _js;
     private string? _session;
-    private bool _loaded;
 
     public OperatorApi(HttpClient http, IJSRuntime js) { _http = http; _js = js; }
 
     public OperatorStatusResponse? Status { get; private set; }
     public event Action? Changed;
 
-    private async Task LoadSession()
+    private Task? _loading;
+
+    // Callers that arrive while the first read is still running wait for it, so none sends a request without the saved session.
+    private Task LoadSession() => _loading ??= ReadSession();
+
+    private async Task ReadSession()
     {
-        if (_loaded) return;
-        _loaded = true;
         try { _session = await _js.InvokeAsync<string?>("sessionStorage.getItem", StorageKey); } catch (JSException) { }
     }
 
@@ -46,17 +48,34 @@ public sealed class OperatorApi
         return Status;
     }
 
-    public async Task<OperatorLoginResponse> Login(string password)
+    public async Task<OperatorLoginResponse> Login(string username, string password)
     {
-        var r = await Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/login", new { password }) ?? new OperatorLoginResponse { Status = "Error" };
-        if (r.Success && r.Session is not null)
-        {
-            _session = r.Session;
-            try { await _js.InvokeVoidAsync("sessionStorage.setItem", StorageKey, r.Session); } catch (JSException) { }
-        }
+        var r = await Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/login", new { username, password }) ?? new OperatorLoginResponse { Status = "Error" };
+        if (r.Success && r.Session is not null) await UseSession(r.Session);
         await RefreshStatus();
         return r;
     }
+
+    /// <summary>[2026-12-17 server accounts] First-time setup: create the admin account (setup code, or the old operator password).</summary>
+    public async Task<OperatorLoginResponse> CreateFirstAdmin(string setupCode, string legacyPassword, string username, string password)
+    {
+        var r = await Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/accounts/first-admin", new { setupCode, legacyPassword, username, password })
+                ?? new OperatorLoginResponse { Status = "Error" };
+        if (r.Success && r.Session is not null) await UseSession(r.Session);
+        await RefreshStatus();
+        return r;
+    }
+
+    /// <summary>Keep a new session (after sign-in, or after changing your own password).</summary>
+    public async Task UseSession(string session)
+    {
+        _session = session;
+        try { await _js.InvokeVoidAsync("sessionStorage.setItem", StorageKey, session); } catch (JSException) { }
+    }
+
+    /// <summary>What the signed-in operator may do (the server checks again on every request).</summary>
+    public bool Can(string? permission) =>
+        Status is { IsOperator: true } s && (permission is null || s.IsAdmin || (permission != "admin" && s.Permissions.Contains(permission)));
 
     public async Task Logout()
     {
@@ -83,6 +102,32 @@ public sealed class OperatorApi
             return await res.Content.ReadFromJsonAsync<T>();
         }
         catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or NotSupportedException) { return null; }
+    }
+
+    /// <summary>[2026-12-17 2FA] Second sign-in step: the authenticator code or a recovery code.</summary>
+    public async Task<OperatorLoginResponse> LoginCode(string pending, string code)
+    {
+        var r = await Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/login-code", new { pending, code }) ?? new OperatorLoginResponse { Status = "Error" };
+        if (r.Success && r.Session is not null) await UseSession(r.Session);
+        await RefreshStatus();
+        return r;
+    }
+
+    /// <summary>[2026-12-17 management] Downloads a file that needs the operator session.</summary>
+    public async Task<bool> Download(string url, string name)
+    {
+        await LoadSession();
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrEmpty(_session)) req.Headers.Add(SessionHeader, _session);
+        try
+        {
+            using var res = await _http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return false;
+            var bytes = await res.Content.ReadAsByteArrayAsync();
+            await _js.InvokeVoidAsync("exvsUi.downloadBase64", name, Convert.ToBase64String(bytes), res.Content.Headers.ContentType?.MediaType);
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JSException) { return false; }
     }
 
     /// <summary>For the operator's screen (may be on stream): ho•••st:28090. "Show addresses" shows the full value.</summary>

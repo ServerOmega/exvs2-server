@@ -21,5 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Server-Infinite\Server-Infinite.csproj" />
+    <!-- The card server is built with the same settings the server passes it (no bundled game tables). -->
+    <ProjectReference Include="..\..\external\exvs2-client\exvs2-card-server\src\Exvs2.CardServer.Core\Exvs2.CardServer.Core.csproj" AdditionalProperties="AllowNoGameTables=true;Exvs2GameTables=" />
   </ItemGroup>
 </Project>

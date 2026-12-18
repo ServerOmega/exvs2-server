@@ -548,7 +548,7 @@ public sealed class GameFoldersControllerTests : IDisposable
         var store = new ServerJsonStore(path);
         var live = store.ReadConfig();
         live.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        _access = new OperatorAccess(Options.Create(live));
+        _access = TestOperators.With(live);
         _svc = new GameFoldersService(store, Options.Create(live), new FakeCabCheck(), new ListLogger<GameFoldersService>());
     }
 
@@ -580,14 +580,12 @@ public sealed class GameFoldersControllerTests : IDisposable
     }
 
     [Fact]
-    public void Operator_LoopbackOrSession_IsAllowed()
+    public void Operator_Session_IsAllowed_ServerPcWithoutSignIn_IsNot()
     {
         var cab = GameFixtures.MakeCab(_dir, "EXVS2IB_V29");
-        Assert.Equal(403, Code(Ctl("127.0.0.1").List()));
-        Assert.Equal(403, Code(Ctl("127.0.0.1").Folders(new GameFolderEditRequest { Op = "add", Name = "Main", Path = cab })));
-        _access.Login(IPAddress.Loopback, "operator-pass", out var localSession);
-        Assert.Equal(200, Code(Ctl("127.0.0.1", localSession).Folders(new GameFolderEditRequest { Op = "add", Name = "Main", Path = cab })));
-        _access.Login(IPAddress.Parse("192.168.1.50"), "operator-pass", out var s);
+        Assert.Equal(403, Code(Ctl("127.0.0.1").Folders(new GameFolderEditRequest { Op = "add", Name = "Nope", Path = cab })));
+        Assert.Equal(200, Code(Ctl("127.0.0.1", TestOperators.AdminSession(_access)).Folders(new GameFolderEditRequest { Op = "add", Name = "Main", Path = cab })));
+        _access.Login(IPAddress.Parse("192.168.1.50"), "admin", "operator-pass", out var s);
         Assert.Single(Ctl("192.168.1.50", s).List().Value!.Cabs);
     }
 
@@ -804,7 +802,7 @@ public sealed class ServerProbeControllerTests : IDisposable
         File.Copy(Path.Combine(ServerJsonStoreTests.RepoRoot(), "Server-Infinite", "Configurations", "server.json"), path);
         _live = new ServerJsonStore(path).ReadConfig();
         _live.LmBrowser.ServerBrowser.Enabled = true;
-        _access = new OperatorAccess(Options.Create(_live));
+        _access = TestOperators.With(_live);
         _probe = new StatusProbe((_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }), (_, _) => new Handler(this));
     }
 
@@ -826,6 +824,14 @@ public sealed class ServerProbeControllerTests : IDisposable
         var browser = new ServerBrowserService(new HttpClient(), _live.LmBrowser.ServerBrowser, null);
         return new LmBrowserUiController(null!, browser, Options.Create(_live), _probe, _limiter, _access)
             { ControllerContext = new ControllerContext { HttpContext = ctx } };
+    }
+
+    /// <summary>A probe from the server PC by a signed-in operator.</summary>
+    private LmBrowserUiController CtlOp()
+    {
+        var c = Ctl("127.0.0.1");
+        c.ControllerContext.HttpContext.Request.Headers[OperatorAccess.SessionHeader] = TestOperators.AdminSession(_access);
+        return c;
     }
 
     private static int Code<T>(ActionResult<T> r) => r.Result is ObjectResult o ? o.StatusCode ?? 200 : 200;
@@ -851,8 +857,8 @@ public sealed class ServerProbeControllerTests : IDisposable
         Assert.Equal(limit, _calls);
 
         for (var i = 0; i < limit + 3; i++)
-            Assert.Equal(200, Code(await Ctl("127.0.0.1").Probe(new ServerProbeRequest { Name = "LAN", Url = "192.168.1.5:28090" }, default)));
-        var opLan = await Ctl("127.0.0.1").Probe(new ServerProbeRequest { Name = "LAN", Url = "192.168.1.5:28090" }, default);
+            Assert.Equal(200, Code(await CtlOp().Probe(new ServerProbeRequest { Name = "LAN", Url = "192.168.1.5:28090" }, default)));
+        var opLan = await CtlOp().Probe(new ServerProbeRequest { Name = "LAN", Url = "192.168.1.5:28090" }, default);
         Assert.True(opLan.Value!.Success);
     }
 }
@@ -860,11 +866,11 @@ public sealed class ServerProbeControllerTests : IDisposable
 public class SetupGamesStepTests
 {
     [Fact]
-    public void GamesStep_ComesBeforeThePassword()
+    public void GamesStep_IsASetupStep()
     {
         var steps = OperatorSettingsService.Steps;
         Assert.Contains("games", steps);
-        Assert.True(Array.IndexOf(steps, "games") < Array.IndexOf(steps, "password"));
+        Assert.True(Array.IndexOf(steps, "games") < Array.IndexOf(steps, "master"));
     }
 }
 

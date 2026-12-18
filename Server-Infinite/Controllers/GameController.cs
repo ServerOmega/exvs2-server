@@ -21,12 +21,15 @@ public class GameController : BaseController<GameController>
     private readonly IServiceScopeFactory scopeFactory;
     private readonly ServerInfinite.Lobbies.CardEventTracker? events;
     private readonly ServerInfinite.Moderation.ModerationGate? _moderation;
+    private readonly ServerInfinite.CardEngine.CleanRoomCardServer? _cleanRoom;
     
     public GameController(IMediator mediator, ServerDbContext context,
         IOptions<ServerInfinite.Models.Config.CardServerConfig> options, IServiceScopeFactory scopeFactory,
         ServerInfinite.Lobbies.CardEventTracker? events = null,
-        ServerInfinite.Moderation.ModerationGate? moderation = null)
+        ServerInfinite.Moderation.ModerationGate? moderation = null,
+        ServerInfinite.CardEngine.CleanRoomCardServer? cleanRoom = null)
     {
+        _cleanRoom = cleanRoom is { Enabled: true } ? cleanRoom : null;
         this.events = events;
         this.mediator = mediator;
         this.context = context;
@@ -66,6 +69,14 @@ public class GameController : BaseController<GameController>
         if (config.LogResultGap)
             foreach (var line in ResultGap.Observe(request.Type, request.PcbSerial, Environment.TickCount64 / 1000.0))
                 Logger.LogInformation("{Line}", line);
+
+        // CardEngine.Mode = CleanRoom: our own card server answers (moderation above and the event log below still apply)
+        if (_cleanRoom is not null)
+        {
+            var answer = await _cleanRoom.HandleAsync(request, HttpContext.Connection.RemoteIpAddress, baseAddress, HttpContext.RequestAborted);
+            events?.Observe(request, answer);
+            return Ok(answer);
+        }
 
         // exvs2-lobbies results-hang draft: PostMatchWatchdogMs (default 0 = off). The handler runs in its own DI scope so
         // it can finish (and save) after the early reply.

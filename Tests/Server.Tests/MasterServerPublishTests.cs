@@ -390,11 +390,11 @@ public sealed class MasterServerServiceTests : IDisposable
     }
 
     [Fact]
-    public void Setup_has_a_master_step_before_the_password()
+    public void Setup_has_a_master_step_after_games()
     {
         var steps = OperatorSettingsService.Steps;
         Assert.Contains("master", steps);
-        Assert.True(Array.IndexOf(steps, "master") < Array.IndexOf(steps, "password"));
+        Assert.DoesNotContain("password", steps); // [2026-12-17] the admin account replaces the password step
         Assert.True(Array.IndexOf(steps, "games") < Array.IndexOf(steps, "master"));
     }
 

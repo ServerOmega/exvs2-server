@@ -1,0 +1,154 @@
+@page "/operator/security"
+@layout OperatorLayout
+@* [2026-12-17 security] Own sessions, sign out everywhere, two-factor sign-in for admins, operator-page allowlist,
+   Discord alerts, HTTPS status. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+
+<PageTitle>@localizer["sec_nav"]</PageTitle>
+<h1>@localizer["sec_nav"]</h1>
+<p class="hint mb-4">@localizer["sec_help"]</p>
+
+<OperatorGate OnOperator="Load">
+    @if (_v is not null)
+    {
+        <MudGrid Spacing="3">
+            <MudItem xs="12">
+                <MudPaper Outlined="true" Class="pa-4 mb-3">
+                    <MudText Typo="Typo.h6" Class="mb-1">@localizer["sec_sessions"]</MudText>
+                    <MudText Typo="Typo.body2" Class="mb-2">@localizer["sec_sessions_help"]</MudText>
+                    <MudSimpleTable Dense="true" Elevation="0" Class="sessions">
+                        @{ var anyOther = _v.Sessions.Any(x => !x.Current); }
+                        <tbody>
+                            @foreach (var s in _v.Sessions)
+                            {
+                                <tr>
+                                    <td>@s.Username @if (s.Current) { <span class="sess-here">(@localizer["sec_this_browser"])</span> }</td>
+                                    <td style="white-space:nowrap">@s.LastSeenUtc.ToLocalTime().ToString("g")</td>
+                                    <td style="white-space:nowrap">@s.Ip</td>
+                                    @if (anyOther) { <td>@if (!s.Current) { <MudButton Size="Size.Small" OnClick="@(() => End(s.Id))">@localizer["op_sign_out"]</MudButton> }</td> }
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Warning" Class="mt-2" OnClick="EndAll">@localizer["sec_sign_out_all"]</MudButton>
+                </MudPaper>
+
+                @if (_v.IsAdmin)
+                {
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudText Typo="Typo.h6" Class="mb-1">@localizer["sec_2fa"]</MudText>
+                        <MudText Typo="Typo.body2" Class="mb-2">@localizer["sec_2fa_help"]</MudText>
+                        @if (_v.TotpEnabled)
+                        {
+                            <MudChip T="string" Color="Color.Success" Variant="Variant.Outlined">@localizer["sec_2fa_on"] · @string.Format(localizer["sec_recovery_left"], _v.RecoveryCodesLeft)</MudChip>
+                            <MudTextField T="string" @bind-Value="_pw" Label="@localizer["acc_password"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2" autocomplete="current-password" />
+                            <MudButton Variant="Variant.Outlined" Color="Color.Error" Class="mt-2" OnClick="Disable2fa">@localizer["sec_2fa_off"]</MudButton>
+                        }
+                        else if (_setup is null)
+                        {
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Begin2fa">@localizer["sec_2fa_setup"]</MudButton>
+                        }
+                        else
+                        {
+                            <MudText Typo="Typo.body2">@localizer["sec_2fa_enter_secret"]</MudText>
+                            <MudText Typo="Typo.h6" Style="letter-spacing:2px" Class="my-2">@_setup.Secret</MudText>
+                            <MudText Typo="Typo.caption" Class="d-block mb-2" Style="word-break:break-all">@_setup.Uri</MudText>
+                            <MudTextField T="string" @bind-Value="_code" Label="@localizer["sec_code"]" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="Confirm2fa">@localizer["sec_2fa_confirm"]</MudButton>
+                        }
+                        @if (_recovery.Count > 0)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">@localizer["sec_recovery_help"]</MudAlert>
+                            <pre class="mt-2">@string.Join("\n", _recovery)</pre>
+                        }
+                    </MudPaper>
+                }
+            </MudItem>
+
+            @if (_v.IsAdmin)
+            {
+                <MudItem xs="12" md="6">
+                    <MudPaper Outlined="true" Class="pa-4 mb-3">
+                        <MudText Typo="Typo.h6" Class="mb-1">@localizer["sec_allowlist"]</MudText>
+                        <MudText Typo="Typo.body2" Class="mb-2">@localizer["sec_allowlist_help"]</MudText>
+                        <MudTextField T="string" @bind-Value="_allow" Lines="3" Variant="Variant.Outlined" Margin="Margin.Dense" Placeholder="203.0.113.0/24" />
+                    </MudPaper>
+                    <MudPaper Outlined="true" Class="pa-4 mb-3">
+                        <MudText Typo="Typo.h6" Class="mb-1">@localizer["sec_discord"]</MudText>
+                        <MudText Typo="Typo.body2" Class="mb-2">@localizer["sec_discord_help"]</MudText>
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(_v.DiscordWebhookSet ? Color.Success : Color.Default)">@localizer[_v.DiscordWebhookSet ? "op_tag_set" : "op_tag_not_set"]</MudChip>
+                        <MudTextField T="string" @bind-Value="_hook" Label="@localizer["sec_discord_url"]" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2" autocomplete="off" Placeholder="@localizer["opt_secret_placeholder"]" />
+                        <MudSwitch T="bool" @bind-Value="_set.AlertUpdateAvailable" Color="Color.Primary" Label="@localizer["sec_alert_update"]" />
+                        <MudSwitch T="bool" @bind-Value="_set.AlertErrorSpike" Color="Color.Primary" Label="@localizer["sec_alert_errors"]" />
+                        <MudSwitch T="bool" @bind-Value="_set.AlertPeerDropped" Color="Color.Primary" Label="@localizer["sec_alert_peer"]" />
+                        <MudNumericField T="int" @bind-Value="_set.ErrorSpikeThreshold" Label="@localizer["sec_spike"]" Min="1" Max="10000" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        <MudStack Row="true" Spacing="2" Class="mt-3">
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveSettings">@localizer["op_save"]</MudButton>
+                            @if (_v.DiscordWebhookSet)
+                            {
+                                <MudButton Variant="Variant.Outlined" OnClick="TestAlert">@localizer["sec_test_alert"]</MudButton>
+                                <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="RemoveHook">@localizer["opt_clear"]</MudButton>
+                            }
+                        </MudStack>
+                    </MudPaper>
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudText Typo="Typo.h6" Class="mb-1">HTTPS</MudText>
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(_v.Https ? Color.Success : Color.Warning)">@localizer[_v.Https ? "sec_https_on" : "sec_https_off"]</MudChip>
+                        <MudText Typo="Typo.body2" Class="mt-2">@localizer["sec_https_help"]</MudText>
+                    </MudPaper>
+                </MudItem>
+            }
+        </MudGrid>
+    }
+</OperatorGate>
+
+@code {
+    private SecurityView? _v;
+    private SecuritySettingsRequest _set = new();
+    private TotpSetupResponse? _setup;
+    private List<string> _recovery = new();
+    private string _allow = "", _hook = "", _pw = "", _code = "";
+
+    private async Task Load()
+    {
+        _v = await Api.Send<SecurityView>(HttpMethod.Get, "ui/operator/security", null);
+        if (_v is not null)
+        {
+            _allow = string.Join("\n", _v.OperatorAllowlist);
+            _set = new SecuritySettingsRequest { AlertUpdateAvailable = _v.AlertUpdateAvailable, AlertErrorSpike = _v.AlertErrorSpike, AlertPeerDropped = _v.AlertPeerDropped, AlertRestart = _v.AlertRestart, ErrorSpikeThreshold = _v.ErrorSpikeThreshold };
+        }
+        StateHasChanged();
+    }
+
+    private void Say(ManageResult? r) => Snackbar.Add(r?.Message ?? localizer["op_error"], r?.Success == true ? Severity.Success : Severity.Warning);
+
+    private async Task End(string id) { Say(await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/security/sessions/end", new CodeRequest { Id = id })); await Load(); }
+    private async Task EndAll() { Say(await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/security/sessions/end-all", new { })); await Load(); }
+
+    private async Task Begin2fa() { _setup = await Api.Send<TotpSetupResponse>(HttpMethod.Post, "ui/operator/security/totp/begin", new { }); if (_setup?.Success != true) Snackbar.Add(_setup?.Message ?? localizer["op_error"], Severity.Warning); }
+
+    private async Task Confirm2fa()
+    {
+        var r = await Api.Send<TotpSetupResponse>(HttpMethod.Post, "ui/operator/security/totp/confirm", new CodeRequest { Code = _code });
+        if (r?.Success == true) { _recovery = r.RecoveryCodes; _setup = null; Snackbar.Add(r.Message, Severity.Success); await Load(); }
+        else Snackbar.Add(r?.Message ?? localizer["op_error"], Severity.Warning);
+    }
+
+    private async Task Disable2fa() { Say(await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/security/totp/disable", new CodeRequest { Password = _pw })); _pw = ""; await Load(); }
+
+    private async Task SaveSettings()
+    {
+        _set.OperatorAllowlist = _allow.Split(new[] { '\n', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        _set.DiscordWebhook = string.IsNullOrWhiteSpace(_hook) ? null : _hook.Trim();
+        Say(await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/security/settings", _set));
+        _hook = "";
+        await Load();
+    }
+
+    private async Task RemoveHook() { _set.DiscordWebhook = ""; _set.OperatorAllowlist = null; Say(await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/security/settings", _set)); await Load(); }
+    private async Task TestAlert() => Say(await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/security/alerts/test", new { }));
+}

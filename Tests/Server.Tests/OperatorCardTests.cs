@@ -99,7 +99,7 @@ public sealed class OperatorCardTests : IDisposable
     {
         var cfg = new CardServerConfig();
         cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        var access = new OperatorAccess(Options.Create(cfg));
+        var access = TestOperators.With(cfg);
         var ctl = new OperatorCardController(access, _cards)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
@@ -108,7 +108,7 @@ public sealed class OperatorCardTests : IDisposable
         Assert.Equal(403, denied.Result is ObjectResult o ? o.StatusCode : 0);
         Assert.DoesNotContain("Pilot", System.Text.Json.JsonSerializer.Serialize(denied.Result));
 
-        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Parse("198.51.100.20"), "operator-pass", out var session));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Parse("198.51.100.20"), "admin", "operator-pass", out var session));
         ctl.ControllerContext.HttpContext.Request.Headers[OperatorAccess.SessionHeader] = session;
         _db.CardProfiles.Add(Card("Pilot", "ACCESSCODE01"));
         _db.SaveChangesAsync().GetAwaiter().GetResult();

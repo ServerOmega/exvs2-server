@@ -1,0 +1,3 @@
+[submodule "external/exvs2-client"]
+	path = external/exvs2-client
+	url = https://github.com/ServerOmega/exvs2-client

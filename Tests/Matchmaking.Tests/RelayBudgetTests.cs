@@ -29,7 +29,7 @@ public class RelayBudgetTests
     private static Room Make(int pps = 30, int bps = 1 << 20, double now = 0)
     {
         var r = new Room();
-        r.H = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093)) { PacketsPerSecondPerLeg = pps, BytesPerSecondPerLeg = bps, Log = r.Log.Add };
+        r.H = new RelayHub(Secret, new IPEndPoint(IPAddress.Parse("198.51.100.1"), 28093)) { PacketsPerSecondPerLeg = pps, BytesPerSecondPerLeg = bps, Log = r.Log.Add, ForwardData = true };
         Assert.True(r.H.EnsureHosted(9, Enumerable.Range(0, 4).Select(i => M(i, (uint)(20 + i), "203.0.113." + (i + 1))).ToArray(), now));
         for (var i = 0; i < 4; i++)
         {

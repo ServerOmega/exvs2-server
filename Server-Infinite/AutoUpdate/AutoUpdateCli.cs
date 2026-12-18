@@ -39,6 +39,14 @@ public static class AutoUpdateCli
                     if (lk is null) { host.Log("another updater run is in progress; exiting"); return AutoUpdater.ExitOk; }
                     return await u.RunAsync(args.Contains("--check-now"));
                 }
+                case "web-request":
+                {
+                    var cfg = LoadConfig(install);
+                    using var host = new SystemUpdateHost(Path.Combine(state, "update.log"));
+                    using var lk = Directory.Exists(state) ? TryLock(state) : null;
+                    if (Directory.Exists(state) && lk is null) { host.Log("another updater run is in progress; the web request stays queued"); return AutoUpdater.ExitOk; }
+                    return await WebUpdateRequests.RunAsync(new AutoUpdater(cfg, install, state, host), install);
+                }
                 case "status":
                 {
                     var cfg = LoadConfig(install);
@@ -171,6 +179,7 @@ public sealed class SystemUpdateHost : IUpdateHost, IDisposable
 
     public async Task<StatusSnapshot?> GetStatusAsync(string url, CancellationToken ct)
     {
+        if (!AutoUpdater.IsAllowedStatusUrl(url)) return null;
         try
         {
             using var r = await _local.GetAsync(url, ct);
@@ -188,9 +197,12 @@ public sealed class SystemUpdateHost : IUpdateHost, IDisposable
 
     public async Task<bool> ServiceAsync(string verb, string service, CancellationToken ct)
     {
+        if (!AutoUpdater.IsValidServiceName(service))
+            throw new InvalidOperationException("AutoUpdate.ServiceName is invalid.");
         var psi = new ProcessStartInfo("systemctl") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.ArgumentList.Add(verb);
         if (verb == "is-active") psi.ArgumentList.Add("--quiet");
+        psi.ArgumentList.Add("--");
         psi.ArgumentList.Add(service);
         using var p = Process.Start(psi) ?? throw new IOException("couldn't start systemctl");
         await p.WaitForExitAsync(ct);

@@ -5,8 +5,20 @@ public class OperatorStatusResponse
 {
     public bool IsOperator { get; set; }
     public bool IsLoopback { get; set; }
+    /// <summary>Signing in with an account is possible (at least one account exists).</summary>
     public bool PasswordSet { get; set; }
     public bool SetupCompleted { get; set; }
+    /// <summary>[2026-12-17 server accounts] No account yet: only "create the admin account" (setup code) works.</summary>
+    public bool NeedsFirstAdmin { get; set; }
+    /// <summary>Upgraded server: the old operator password can be used once instead of the setup code.</summary>
+    public bool LegacyPasswordSet { get; set; }
+    /// <summary>The browser is on the PC running the server (whether or not it counts as an operator yet).</summary>
+    public bool FromThisPc { get; set; }
+    /// <summary>Signed-in account name ("This PC" for the server's own browser); empty for players.</summary>
+    public string Username { get; set; } = "";
+    public bool IsAdmin { get; set; }
+    /// <summary>What this operator may do (every permission for an admin). See OperatorPermissions on the server.</summary>
+    public List<string> Permissions { get; set; } = new();
     public string ServerName { get; set; } = "";
     /// <summary>[2026-11-19] This server's version, e.g. "0.7.0+0f850d1".</summary>
     public string ServerVersion { get; set; } = "";
@@ -18,6 +30,14 @@ public class OperatorLoginResponse
     public string Status { get; set; } = "";
     public string? Message { get; set; }
     public string? Session { get; set; }
+    /// <summary>[2026-12-17 2FA] Set when the password was right and the account needs its authenticator code.</summary>
+    public string? Pending { get; set; }
+}
+
+public class OperatorLoginCodeRequest
+{
+    public string Pending { get; set; } = "";
+    public string Code { get; set; } = "";
 }
 
 public class OperatorServerEntry

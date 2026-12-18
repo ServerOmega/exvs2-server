@@ -1,0 +1,22 @@
+@* [2026-12-17 server accounts] Tick boxes for what an operator may do, with one plain line each. *@
+<MudGrid Spacing="0" Class="mt-1">
+    @foreach (var p in All)
+    {
+        var perm = p;
+        <MudItem xs="12" sm="6">
+            <MudCheckBox T="bool" Value="@Selected.Contains(perm)" ValueChanged="@(v => Toggle(perm, v))" Color="Color.Primary" Dense="true"
+                         Label="@localizer["perm_" + perm]" />
+        </MudItem>
+    }
+</MudGrid>
+
+@code {
+    [Parameter] public List<string> All { get; set; } = new();
+    [Parameter] public List<string> Selected { get; set; } = new();
+
+    private void Toggle(string p, bool on)
+    {
+        if (on && !Selected.Contains(p)) Selected.Add(p);
+        if (!on) Selected.Remove(p);
+    }
+}

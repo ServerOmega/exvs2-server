@@ -30,13 +30,13 @@ public class MasterServerOperatorController : BaseController<MasterServerOperato
 
     private IPAddress? Remote => HttpContext.Connection.RemoteIpAddress;
     private string? Session => Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault();
-    private bool IsOperator => _access.HasSession(Session);
-    private bool IsLoopback => _access.IsLoopbackOperator(Remote);
+    private bool IsOperator => _access.Can(HttpContext, OperatorPermissions.MasterList);
+    private bool IsLoopback => OperatorAccess.FromServerPc(Remote); // signed in already; only limits server-PC-only details
 
     private ObjectResult NotOperator() => StatusCode(403, new MasterServerSaveResponse
     {
         Status = "NotOperator",
-        Messages = { _access.PasswordSet ? "Sign in with the operator password." : "Open this page on the PC running the server (http://localhost)." },
+        Messages = { _access.DeniedMessage(HttpContext) },
     });
 
     [HttpGet]
@@ -57,4 +57,12 @@ public class MasterServerOperatorController : BaseController<MasterServerOperato
 
     [HttpPost("publish")]
     public ActionResult<MasterServerSaveResponse> Publish() => IsOperator ? _svc.PublishNow(IsLoopback) : NotOperator();
+
+    [HttpPost("config-sync/toggle")]
+    public ActionResult<MasterServerSaveResponse> ToggleConfigSync([FromBody] MasterConfigSyncToggleRequest r) =>
+        IsOperator ? _svc.ToggleConfigSync(r.Enabled, IsLoopback) : NotOperator();
+
+    [HttpPost("config-sync/now")]
+    public async Task<ActionResult<MasterServerSaveResponse>> SyncConfigNow(CancellationToken ct) =>
+        IsOperator ? await _svc.SyncConfigNowAsync(IsLoopback, ct) : NotOperator();
 }

@@ -231,6 +231,7 @@ public static class MasterSigning
     public const string DescriptorsPath = "/api/v1/descriptors";
     /// <summary>Shared ban list (hashes, reasons, timeout ends). GET is the list; POST publishes one server's own rows.</summary>
     public const string BansPath = "/api/v1/bans";
+    public const string SharedConfigPath = "/api/v1/shared-config";
 
     public static string BodyHash(ReadOnlySpan<byte> body) => Convert.ToHexString(SHA256.HashData(body)).ToLowerInvariant();
 
