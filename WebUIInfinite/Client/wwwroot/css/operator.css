@@ -16,7 +16,7 @@
   --row:#e7f5fa;--h2-line:linear-gradient(90deg,#0a6e9688,transparent);
   --top-h:94px;--side-w:272px;--radius:10px;--backdrop:#0006;
   color-scheme:light;background:var(--bg);color:var(--ink);
-  font:15px/1.5 "M PLUS 1p",system-ui,-apple-system,"Segoe UI",sans-serif;
+  font:15px/1.5 "M PLUS 1p",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   min-height:100vh;
 }
 html[data-op-theme=dark] .opshell{
@@ -185,3 +185,24 @@ body.op-mode .mud-overlay{background:var(--backdrop,#0006)}
 .opshell label.mud-checkbox,.opshell label.mud-switch,.opshell label.mud-radio{display:inline-flex;flex-direction:row;align-items:center;margin:0}
 .opshell .mud-button-root{text-transform:none;letter-spacing:0}
 .opshell .mud-select .mud-input-slot{color:var(--ink)!important}
+/* [2026-12-17 operator UI check] same font stack as the Client body, also for dialogs and popovers that render outside .opshell */
+body.op-mode{font:15px/1.5 "M PLUS 1p",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body.op-mode .mud-dialog,body.op-mode .mud-popover,body.op-mode .mud-snackbar{font-family:"M PLUS 1p",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+/* MudBlazor buttons lay out their icon and text in a row; the plain button rule above made them block boxes, so icons dropped under the label and buttons grew tall */
+.opshell button.mud-button-root{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle}
+.opshell button.mud-chip{display:inline-flex;align-items:center;vertical-align:middle}
+.opshell .mud-button-label{display:inline-flex;align-items:center}
+/* a disabled text button (for example Back on the first setup step) kept MudBlazor's dark disabled color on the dark fill */
+.opshell button.mud-button-root:disabled{color:var(--brand-ink)!important;opacity:.45}
+/* one log line per row even when a line has no trailing newline */
+.opshell .log>span{display:block}
+/* warning and error MudBlazor buttons kept their dark text colors on the dark navy fill, hard to read in the light theme */
+.opshell button.mud-button-root.mud-button-outlined-warning,.opshell button.mud-button-root.mud-button-text-warning{color:#f0d27a;border-color:#d0b050}
+.opshell button.mud-button-root.mud-button-outlined-error,.opshell button.mud-button-root.mud-button-text-error{color:#ffb4b4;border-color:#e08a8a}
+/* session list: keep the name, time and address on one line each instead of breaking "(this browser)" and the time */
+.opshell .mud-simple-table td{vertical-align:middle}
+/* placeholders in the teal input fields were the browser's dark gray, hard to read */
+.opshell input::placeholder,.opshell textarea::placeholder{color:rgba(244,251,255,.75);opacity:1}
+/* sessions list in a half-width card: tighter cell padding, and "(this browser)" may drop to its own line so the table fits without a horizontal scrollbar */
+.opshell .sessions td{padding:6px 8px}
+.opshell .sessions .sess-here{white-space:normal}

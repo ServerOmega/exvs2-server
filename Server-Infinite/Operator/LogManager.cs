@@ -52,7 +52,7 @@ public sealed partial class LogManager
         return _dirs.Any(d => full.StartsWith(Path.GetFullPath(d) + Path.DirectorySeparatorChar, StringComparison.Ordinal)) && File.Exists(full) ? full : null;
     }
 
-    [GeneratedRegex(@"\b(ERR|FTL|Error|Fatal|Exception)\b|[(ERR|FTL)]")]
+    [GeneratedRegex(@"\b(ERR|FTL|Error|Fatal|Exception)\b|\[(ERR|FTL)\]")]
     private static partial Regex ErrorRx();
 
     /// <summary>The newest lines (optionally of one file), filtered by search text and level.</summary>
