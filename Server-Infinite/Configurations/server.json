@@ -1,4 +1,4 @@
-﻿{
+{
   "CardServerConfig": {
     "IgnoreUploadSaving": false,
     "NeedToDataPatchOfflineData": true,
@@ -243,7 +243,9 @@
       "ShareLms": true,
       "SharedQueues": false,
       "HeartbeatSeconds": 30,
-      "TimeoutSeconds": 10
+      "TimeoutSeconds": 10,
+      "SyncConfig": true,
+      "ConfigSyncSeconds": 60
     },
     "ServerName": "",
     "RegionCode": "",

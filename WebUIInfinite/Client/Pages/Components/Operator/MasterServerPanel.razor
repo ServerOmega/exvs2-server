@@ -119,6 +119,60 @@ else
             <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="@(() => _extra.Add(new ExtraRow()))">@localizer["ms_extra_add"]</MudButton>
         }
     }
+    <MudPaper Outlined="true" Class="pa-3 mt-3">
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Spacing="2">
+            <MudText Typo="Typo.subtitle1">Master config sync</MudText>
+            <MudChip T="string" Size="Size.Small" Color="SyncPhaseColor" Variant="Variant.Outlined">@SyncPhaseText</MudChip>
+        </MudStack>
+        <MudSwitch T="bool" Value="_syncConfig" ValueChanged="ToggleConfigSync" Disabled="_busy" Color="Color.Primary"
+                   Label="Sync shared matchmaking &amp; policy config from master server" />
+        <MudText Typo="Typo.caption" Class="d-block">
+            On by default when a master server URL is set so all servers stay on the same page. Turn off at any time to use and edit your own local server.json settings. Local secrets, keys, addresses, and relay settings are never synced.
+        </MudText>
+        @if (_v.ConfigSync is { } cs && _syncConfig)
+        {
+            <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Spacing="2" Class="mt-2">
+                @if (!string.IsNullOrWhiteSpace(cs.MasterUrl))
+                {
+                    <MudText Typo="Typo.caption">Master: @(ShowAddresses ? cs.MasterUrl : MaskUrl(cs.MasterUrl))</MudText>
+                }
+                @if (cs.LastSyncUtc is { } synced)
+                {
+                    <MudText Typo="Typo.caption">Last synced: @synced.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</MudText>
+                }
+                @if (cs.Version > 0 || !string.IsNullOrWhiteSpace(cs.Hash))
+                {
+                    <MudText Typo="Typo.caption">
+                        Version: v@(cs.Version)@(!string.IsNullOrWhiteSpace(cs.Hash) ? $" ({cs.Hash[..Math.Min(8, cs.Hash.Length)]})" : "")
+                    </MudText>
+                }
+                @if (!string.IsNullOrWhiteSpace(cs.MasterUrl))
+                {
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="SyncConfigNow">Sync now</MudButton>
+                }
+            </MudStack>
+            @if (!string.IsNullOrWhiteSpace(cs.LastError))
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@cs.LastError</MudAlert>
+            }
+            @if (cs.AppliedKeys.Count > 0)
+            {
+                <MudExpansionPanels Dense="true" Class="mt-2">
+                    <MudExpansionPanel Text="@($"Synced settings ({cs.AppliedKeys.Count})")">
+                        <MudSimpleTable Dense="true" Hover="true">
+                            <thead><tr><th>Setting</th><th>Synced value</th></tr></thead>
+                            <tbody>
+                                @foreach (var kv in cs.AppliedKeys.OrderBy(k => k.Key, StringComparer.Ordinal))
+                                {
+                                    <tr><td><code>@kv.Key</code></td><td><code>@kv.Value</code></td></tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    </MudExpansionPanel>
+                </MudExpansionPanels>
+            }
+        }
+    </MudPaper>
     <MudText Typo="Typo.caption" Class="d-block mt-2">@localizer["ms_privacy"]</MudText>
     <MudStack Row="true" Spacing="2" Class="mt-3">
         <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="Save">@localizer["op_save"]</MudButton>
@@ -139,7 +193,7 @@ else
     [Parameter] public bool Compact { get; set; }
 
     private MasterServerView? _v;
-    private bool _busy, _enabled, _listed = true, _shareLms = true, _sharedQueues;
+    private bool _busy, _enabled, _listed = true, _shareLms = true, _sharedQueues, _syncConfig = true;
     private string _url = "", _credential = "", _endpoint = "", _name = "", _region = "", _description = "";
     private int _heartbeat = 30;
     private sealed class ExtraRow { public string Url { get; set; } = ""; public string Credential { get; set; } = ""; public bool KeySet; public string? KeyServerId; }
@@ -152,7 +206,7 @@ else
         if (v is null) return;
         _v = v;
         _enabled = v.Enabled; _url = v.Url; _endpoint = v.PublicEndpoint; _name = v.PublicName; _region = v.Region; _description = v.Description;
-        _listed = v.Listed; _shareLms = v.ShareLms; _sharedQueues = v.SharedQueues; _heartbeat = v.HeartbeatSeconds;
+        _listed = v.Listed; _shareLms = v.ShareLms; _sharedQueues = v.SharedQueues; _heartbeat = v.HeartbeatSeconds; _syncConfig = v.SyncConfig;
         _extra = v.ExtraMasters.Select(x => new ExtraRow { Url = x.Url, KeySet = x.KeySet, KeyServerId = x.KeyServerId }).ToList();
     }
 
@@ -180,13 +234,37 @@ else
     private Task Save() => Post("ui/operator/master", new MasterServerSettingsRequest
     {
         Enabled = _enabled, Url = _url, PublicEndpoint = _endpoint, PublicName = _name, Region = _region, Description = _description,
-        Listed = _listed, ShareLms = _shareLms, SharedQueues = _sharedQueues, HeartbeatSeconds = Compact ? null : _heartbeat,
+        Listed = _listed, ShareLms = _shareLms, SharedQueues = _sharedQueues, HeartbeatSeconds = Compact ? null : _heartbeat, SyncConfig = _syncConfig,
         Credential = _credential.Trim().Length > 0 ? _credential.Trim() : null,
         ExtraMasters = Compact ? null : _extra.Select(x => new ExtraMasterEdit { Url = x.Url.Trim(), Credential = x.Credential.Trim().Length > 0 ? x.Credential.Trim() : null }).ToList(),
     });
 
     private Task ClearKey() => Post("ui/operator/master", new MasterServerSettingsRequest { ClearCredential = true });
     private Task PublishNow() => Post("ui/operator/master/publish", new { });
+    private Task SyncConfigNow() => Post("ui/operator/master/config-sync/now", new { });
+    private async Task ToggleConfigSync(bool enabled)
+    {
+        _syncConfig = enabled;
+        await Post("ui/operator/master/config-sync/toggle", new MasterConfigSyncToggleRequest { Enabled = enabled });
+    }
+
+    private Color SyncPhaseColor => _v?.ConfigSync?.Phase switch
+    {
+        "ok" => Color.Success,
+        "fallback" => Color.Warning,
+        "error" => Color.Error,
+        _ => Color.Default,
+    };
+
+    private string SyncPhaseText => _v?.ConfigSync?.Phase switch
+    {
+        "ok" => "Synced",
+        "fallback" => "Fallback (cached)",
+        "error" => "Error (using local)",
+        "no_master" => "No master URL",
+        "off" => "Off (local config)",
+        _ => "Off (local config)",
+    };
 
     private async Task Post(string url, object body)
     {

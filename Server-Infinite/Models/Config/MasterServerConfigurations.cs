@@ -42,4 +42,9 @@ public class MasterServerConfigurations
     /// <summary>Heartbeat interval; the master may ask for a different one.</summary>
     public int HeartbeatSeconds { get; set; } = 30;
     public int TimeoutSeconds { get; set; } = 10;
+    /// <summary>Opt-out master server shared-config sync (on by default when a master URL is set).
+    /// Turn off to use and edit local server.json settings exclusively.</summary>
+    public bool SyncConfig { get; set; } = true;
+    /// <summary>How often to poll the master server for shared-config updates (seconds, 10..3600).</summary>
+    public int ConfigSyncSeconds { get; set; } = 60;
 }

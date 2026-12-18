@@ -32,6 +32,7 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddSingleton<MasterLimiters>();
 builder.Services.AddSingleton<ListCache>();
 builder.Services.AddSingleton<OperatorAuth>();
+builder.Services.AddSingleton(sp => new SharedConfigStore(sp.GetRequiredService<IOptions<MasterOptions>>().Value.SharedConfigPath, sp.GetRequiredService<IClock>()));
 builder.Services.AddSingleton<MaintenanceService>();
 builder.Services.AddSingleton(sp => new DescriptorStore(sp.GetRequiredService<IClock>(),
     () => sp.GetRequiredService<IOptionsMonitor<MasterOptions>>().CurrentValue.MaxServers * 2));

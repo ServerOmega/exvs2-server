@@ -15,6 +15,9 @@ public class MasterServerView
     public bool ShareLms { get; set; } = true;
     public bool SharedQueues { get; set; }
     public int HeartbeatSeconds { get; set; } = 30;
+    /// <summary>Whether master shared-config sync is enabled (default true).</summary>
+    public bool SyncConfig { get; set; } = true;
+    public MasterConfigSyncView ConfigSync { get; set; } = new();
     public bool KeySet { get; set; }
     /// <summary>The key's server id (not secret), e.g. "srv-0a1b2c3d4e".</summary>
     public string? KeyServerId { get; set; }
@@ -66,4 +69,19 @@ public class MasterServerSaveResponse
     public string Status { get; set; } = "";
     public List<string> Messages { get; set; } = new();
     public MasterServerView? View { get; set; }
+}
+
+public class MasterConfigSyncView
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>off | no_master | ok | fallback | error</summary>
+    public string Phase { get; set; } = "no_master";
+    public string? MasterUrl { get; set; }
+    public DateTime? LastSyncUtc { get; set; }
+    public DateTime? LastAttemptUtc { get; set; }
+    public string? LastError { get; set; }
+    public long Version { get; set; }
+    public string? Hash { get; set; }
+    public DateTime? UpdatedAtUtc { get; set; }
+    public Dictionary<string, string> AppliedKeys { get; set; } = new();
 }

@@ -27,6 +27,7 @@
   <ItemGroup>
     <!-- exvs2-lobbies 2026-11-19: master server wire protocol, shared with MasterServer (docs/MASTER-SERVER.md) -->
     <Compile Include="..\MasterServer\Protocol\MasterProtocol.cs" Link="MasterList\MasterProtocol.cs" />
+    <Compile Include="..\MasterServer\Protocol\SharedConfigProtocol.cs" Link="MasterList\SharedConfigProtocol.cs" />
     <Compile Include="..\MasterServer\Protocol\BanLog.cs" Link="MasterList\BanLog.cs" />
     <Compile Include="..\MasterServer\Protocol\RegionCodes.cs" Link="MasterList\RegionCodes.cs" />
     <Compile Include="..\MasterServer\Protocol\FedIdentity.cs" Link="Federation\FedIdentity.cs" />
