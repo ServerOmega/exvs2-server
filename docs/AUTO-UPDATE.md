@@ -133,3 +133,7 @@ protected the way the Client key walkthrough describes.
 
 The state directory defaults to the install directory with "-update" appended (/opt/exvs2-mm-update). It holds
 state.json (last check, staged version, failed versions, history), staging/, previous/ and update.log.
+
+## One-click install and rollback from the web UI (2026-12-17)
+
+See docs/SERVER-ACCOUNTS.md, "Managing the server from the web UI". The root helper is exvs2-mm-update-request.path/.service.

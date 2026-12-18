@@ -1,0 +1,17 @@
+[Unit]
+Description=EXVS2 matchmaker: one-click update or rollback requested from the web UI (docs/AUTO-UPDATE.md)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# root, like exvs2-mm-update.service: it stops/starts exvs2-mm and replaces program files.
+User=root
+WorkingDirectory=/opt/exvs2-mm
+ExecStart=/opt/exvs2-mm/Server-Infinite auto-update web-request --install-dir /opt/exvs2-mm --state-dir /opt/exvs2-mm-update
+TimeoutStartSec=30min
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+Environment=DOTNET_gcServer=0
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=exvs2-mm-update
+Nice=10

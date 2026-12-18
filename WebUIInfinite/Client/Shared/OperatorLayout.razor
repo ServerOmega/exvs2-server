@@ -21,37 +21,13 @@
         </a>
         <div class="hud">
             <button type="button" class="ghost" @onclick="ToggleTheme" aria-label="@ThemeAria">@_themeLabel</button>
+            <a class="btn ghost" href="">Player pages</a>
         </div>
     </header>
     <div class="signin">
-        <section class="card">
-            <h1>Sign in</h1>
-            @if (Operator.Status is { PasswordSet: false, IsLoopback: true })
-            {
-                <p class="hint">Create the operator password for this server. Nothing else is shown until you sign in with it.</p>
-                <label>New password
-                    <input type="password" @bind="_pw1" autocomplete="new-password" />
-                </label>
-                <label>Confirm password
-                    <input type="password" @bind="_pw2" autocomplete="new-password" />
-                </label>
-                @if (!string.IsNullOrEmpty(_error)) { <p class="banner bad">@_error</p> }
-                <div class="row"><button type="button" disabled="@(_busy || _pw1.Length < 8 || _pw1 != _pw2)" @onclick="CreatePassword">Create password</button></div>
-            }
-            else if (Operator.Status is { PasswordSet: false })
-            {
-                <p class="hint">No operator password is set. Create one on the PC running the server, then sign in here.</p>
-            }
-            else
-            {
-                <p class="hint">Enter the operator password. Player lists, bans, and server status stay hidden until you sign in.</p>
-                <label>Operator password
-                    <input type="password" @bind="_pw1" autocomplete="current-password" @onkeyup="OnKey" />
-                </label>
-                @if (!string.IsNullOrEmpty(_error)) { <p class="banner bad">@_error</p> }
-                <div class="row"><button type="button" disabled="@(_busy || _pw1.Length == 0)" @onclick="SignIn">Sign in</button></div>
-            }
-        </section>
+        @* [2026-12-17 server accounts] the page's own gate shows account sign-in (username, password, 2FA code)
+           or first-time admin setup with the setup code. Nothing else is shown until someone signs in. *@
+        <div class="signin-body">@Body</div>
     </div>
 }
 else
@@ -76,7 +52,7 @@ else
             <div class="side-in">
                 <div class="side-h">Operator</div>
                 <nav class="sidenav" aria-label="Operator sections">
-                    @foreach (var item in Items)
+                    @foreach (var item in VisibleItems)
                     {
                         <a href="@item.Href" class="@(On(item.Href) ? "on" : null)">
                             <span><b>@item.Title</b><small>@item.Help</small></span>
@@ -95,19 +71,44 @@ else
 </div>
 
 @code {
-    private static readonly (string Href, string Title, string Help)[] Items =
+    private sealed record Item(string Href, string Title, string Help, string? Permission);
+
+    private static readonly Item[] Items =
     {
-        ("operator", "Overview", "Status of this server"),
-        ("operator/players", "Players online", "Who is connected right now"),
-        ("operator/rooms", "Rooms", "Custom rooms today"),
-        ("operator/lm", "LM setup", "Lobby machines and the hub"),
-        ("operator/cards", "Cards", "Find and edit a card"),
-        ("moderation", "Moderation", "Ban or time out a player"),
-        ("operator/federation", "Federation", "Linked servers and the master list"),
-        ("settings", "Settings", "Name, password, and matchmaking"),
-        ("operator/update", "Update", "Version and signed updates"),
-        ("operator/logs", "Logs", "Recent server events"),
+        new("operator", "Overview", "Status of this server", "dashboard"),
+        new("operator/players", "Players online", "Who is connected right now", "players"),
+        new("operator/rooms", "Rooms", "Custom rooms today", "dashboard"),
+        new("operator/cards", "Cards", "Find and edit a card", "cards"),
+        new("moderation", "Moderation", "Ban or time out a player", "moderation"),
+        new("operator/lm", "LM setup", "Lobby machines and the hub", "lmhub"),
+        new("operator/federation", "Linked servers", "Linked servers and the master list", "federation"),
+        new("settings", "Settings", "Name, network, and matchmaking", "settings"),
+        new("operator/options", "All options", "Every server setting", "config_view"),
+        new("operator/maintenance", "Maintenance", "Drain, restart, and schedule", "maintenance"),
+        new("operator/logs", "Logs", "Server logs and recent events", "logs"),
+        new("operator/update", "Update", "Version and signed updates", "updates"),
+        new("operator/backups", "Backups", "Save and restore settings", "admin"),
+        new("operator/security", "Security", "Your password, 2FA, and sessions", null),
+        new("operator/accounts", "Accounts", "Operator accounts and permissions", null),
+        new("operator/audit", "Audit log", "Who changed what", "admin"),
     };
+
+    private IEnumerable<Item> VisibleItems
+    {
+        get
+        {
+            var st = Operator.Status;
+            if (st is { SetupCompleted: false } && Operator.Can("settings"))
+                yield return new("setup", "Setup", "Finish setting up this server", "settings");
+            foreach (var i in Items)
+            {
+                if (i.Href == "operator/accounts")
+                    yield return i with { Title = st is { IsAdmin: true } ? "Accounts" : "My account", Help = st is { IsAdmin: true } ? "Operator accounts and permissions" : "Your account" };
+                else if (Operator.Can(i.Permission))
+                    yield return i;
+            }
+        }
+    }
 
     private readonly MudTheme _theme = new()
     {
@@ -163,18 +164,13 @@ else
         },
     };
 
-    private string _pw1 = "";
-    private string _pw2 = "";
-    private string? _error;
-    private bool _busy;
     private bool _dark;
     private string _themeLabel = "Theme";
     private string ThemeAria => _dark ? "Switch to light" : "Switch to dark";
 
     private string Who => Operator.Status switch
     {
-        { IsOperator: true, IsLoopback: true } => "This machine",
-        { IsOperator: true } => "Signed in",
+        { IsOperator: true } s => string.IsNullOrEmpty(s.Username) ? "Signed in" : s.Username + (s.IsAdmin ? " (admin)" : ""),
         { PasswordSet: true } => "Sign in required",
         _ => "",
     };
@@ -190,7 +186,19 @@ else
     {
         Operator.Changed += Refresh;
         NavMan.LocationChanged += LocationChanged;
-        if (Operator.Status is null) await Operator.RefreshStatus();
+        if (Operator.Status is null) await Operator.RefreshStatus(); else RedirectToSetup();
+    }
+
+    // Same rule as MainLayout: with no admin yet, this PC's browser goes to /setup; an admin who hasn't finished setup goes there too.
+    private bool RedirectToSetup()
+    {
+        var s = Operator.Status;
+        if (s is null) return false;
+        var path = "/" + NavMan.ToBaseRelativePath(NavMan.Uri);
+        var firstAdmin = s.NeedsFirstAdmin && s.FromThisPc;
+        if (!WebUIInfinite.Shared.Setup.SetupRedirectRules.ShouldRedirect(path, firstAdmin || Operator.Can("settings"), s.SetupCompleted && !firstAdmin)) return false;
+        NavMan.NavigateTo("setup", replace: true);
+        return true;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -202,8 +210,8 @@ else
         }
     }
 
-    private void Refresh() => InvokeAsync(StateHasChanged);
-    private void LocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
+    private void Refresh() => InvokeAsync(() => { if (!RedirectToSetup()) StateHasChanged(); });
+    private void LocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(() => { if (!RedirectToSetup()) StateHasChanged(); });
 
     private async Task SignOut() => await Operator.Logout();
 
@@ -226,34 +234,6 @@ else
             _themeLabel = _dark ? "Dark" : "Light";
         }
         catch (JSException) { }
-    }
-
-    private async Task OnKey(KeyboardEventArgs e) { if (e.Key == "Enter") await SignIn(); }
-
-    private async Task SignIn()
-    {
-        _busy = true;
-        _error = null;
-        var r = await Operator.Login(_pw1);
-        _pw1 = "";
-        _busy = false;
-        if (!r.Success) _error = r.Message ?? r.Status;
-    }
-
-    private async Task CreatePassword()
-    {
-        _busy = true;
-        _error = null;
-        var res = await Operator.Send<OperatorLoginResponse>(HttpMethod.Post, "ui/operator/first-password", new { password = _pw1 });
-        _busy = false;
-        if (res is { Success: true })
-        {
-            var pw = _pw1;
-            _pw1 = _pw2 = "";
-            var login = await Operator.Login(pw);
-            if (!login.Success) _error = login.Message ?? "Password saved. Sign in to continue.";
-        }
-        else _error = res?.Message ?? "Could not save that password.";
     }
 
     public void Dispose()

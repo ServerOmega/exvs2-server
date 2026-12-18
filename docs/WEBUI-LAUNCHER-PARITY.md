@@ -59,14 +59,15 @@ Status:
 | Settings | Queue notifications (sound / Windows) | Later | browser notifications from the matchmaker status |
 | Diagnostics, Troubleshooting | Diagnostics zip, guided checks | Local agent (zip) / Later (checks) | |
 | (new) | Images folder + bulk labeler | **Built now** (labeler is a STUB) | Setup step 4, Settings → Images. The hook (`IImageLabeler`) says "not built yet" and changes nothing |
-| (new) | Operator password | **Built now** | Setup step 6, Settings → Operator access |
+| (new) | Operator accounts (replaced the single operator password, 2026-12-17) | **Built now** | First-time setup, Accounts page ([SERVER-ACCOUNTS.md](SERVER-ACCOUNTS.md)) |
 
 Summary (45 rows): 15 built now, 11 done before, 12 need the local agent, 6 later, 1 split (diagnostics zip local, guided checks later). "Cabs on this PC" = game folders on the PC that runs this server; cabs on other PCs still need the local agent.
 
 ## Access rules (built now)
 
-- **Operator** = a browser on the PC running the server (127.0.0.1 / ::1, setting `WebSetup.LoopbackIsOperator`,
-  default on), or a browser signed in with the operator password (PBKDF2-SHA256, 210k iterations, stored only as a
+- **Operator** (changed 2026-12-17: everyone signs in, see [SERVER-ACCOUNTS.md](SERVER-ACCOUNTS.md)) = a browser signed
+  in with an operator account. Before that it was a browser on the PC running the server (127.0.0.1 / ::1, setting
+  `WebSetup.LoopbackIsOperator`, default on), or a browser signed in with the operator password (PBKDF2-SHA256, 210k iterations, stored only as a
   hash in `WebSetup.OperatorPasswordHash`; session token in sessionStorage, header `X-Operator-Session`, 12 h;
   5 wrong passwords per minute per source, then refused). Without a password, setup and settings answer loopback only.
 - **Players** can never change server settings. The normal `/ui` source rules still apply (LAN only unless

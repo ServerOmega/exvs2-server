@@ -43,7 +43,7 @@ public sealed class RelayHub
     public const double ThrottleLogEverySeconds = 10;
     /// <summary>[2026-12-11] Relay.ForwardData: false = signaling only; relayed game datagrams (DATA) are dropped, while
     /// HELLO/KEEPALIVE, punch coordination, probes, IPv6 exchange, DEAD reports and BYE keep working.</summary>
-    public bool ForwardData { get; init; } = true;
+    public bool ForwardData { get; init; } = false;
     public bool PredictFirst { get; init; } = true;
     /// <summary>Coordinate hole punches (Relay.HolePunch) for cabs that say they can.</summary>
     public bool PunchEnabled { get; init; } = true;

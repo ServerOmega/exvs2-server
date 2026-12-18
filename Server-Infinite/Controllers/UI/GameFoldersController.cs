@@ -24,12 +24,12 @@ public class GameFoldersController : BaseController<GameFoldersController>
         _svc = svc;
     }
 
-    private bool IsOperator => _access.HasSession(Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault());
+    private bool IsOperator => _access.Can(HttpContext, OperatorPermissions.GameFolders);
 
     private ObjectResult NotOperator() => StatusCode(403, new GameCabChangeResponse
     {
         Status = "NotOperator",
-        Messages = { _access.PasswordSet ? "Sign in with the operator password." : "Open this page on the PC running the server (http://localhost)." },
+        Messages = { _access.DeniedMessage(HttpContext) },
     });
 
     [HttpGet("")]

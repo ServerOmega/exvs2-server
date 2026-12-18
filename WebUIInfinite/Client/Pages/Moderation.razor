@@ -1,131 +1,107 @@
 @page "/moderation"
 @layout OperatorLayout
-@using WebUIInfinite.Client.Pages.Components.Operator
 @using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
 @using WebUIInfinite.Shared.Dto.Request
 @using WebUIInfinite.Shared.Dto.Response
 @inject OperatorApi Api
 @inject ISnackbar Snackbar
-@implements IDisposable
 
-<PageTitle>Moderation</PageTitle>
-<h1>Moderation</h1>
-<p class="hint">Ban or time out a player. A ban on this server stays here. A master-server ban is shared with the servers you trust. The player is told the reason.</p>
+<PageTitle>@localizer["mod_title"]</PageTitle>
+<h1>@localizer["mod_title"]</h1>
+<p class="hint mb-4">@localizer["mod_help"]</p>
 
-<OperatorGate OnOperator="Watch">
-    <section class="card">
-        <h2>Players online</h2>
-        <p class="hint">Everyone online right now. Ban uses their pilot ID. You still confirm the reason before it is saved.</p>
-        <OnlineRoster Players="_players" OnChanged="LoadBans" />
-    </section>
-
-    <section class="card">
-        <h2>Ban by ID</h2>
-        <p class="hint">Use this when the player is not in the list above. Enter an access code, a pilot ID, or an IP address.</p>
-        <div class="row">
-            <label>Where
-                <select @bind="_scope">
-                    <option value="local">This server only</option>
-                    <option value="master">Master server list</option>
-                </select>
-            </label>
-            <label>Kind
-                <select @bind="_kind">
-                    <option value="card-ban">Ban card</option>
-                    <option value="card-timeout">Time out card</option>
-                    <option value="ip-ban">Ban IP</option>
-                </select>
-            </label>
-            <label>Card or address
-                <input @bind="_subject" maxlength="64" placeholder="Access code, pilot ID, or IP" />
-            </label>
-            <label>Reason
-                <input @bind="_reason" maxlength="200" placeholder="What the player will see" />
-            </label>
+<OperatorGate OnOperator="Load" Permission="moderation">
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <MudGrid Spacing="2">
+            <MudItem xs="12" sm="6" md="3">
+                <MudSelect T="string" @bind-Value="_scope" Label="@localizer["mod_scope"]" Variant="Variant.Outlined" Margin="Margin.Dense">
+                    <MudSelectItem T="string" Value="@("local")">@localizer["mod_scope_local"]</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("master")">@localizer["mod_scope_master"]</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="3">
+                <MudSelect T="string" @bind-Value="_kind" Label="@localizer["mod_kind"]" Variant="Variant.Outlined" Margin="Margin.Dense">
+                    <MudSelectItem T="string" Value="@("card-ban")">@localizer["mod_kind_card"]</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("card-timeout")">@localizer["mod_kind_timeout"]</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("ip-ban")">@localizer["mod_kind_ip"]</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="3">
+                <MudTextField T="string" @bind-Value="_subject" Label="@localizer["mod_subject"]" Placeholder="@localizer["mod_subject_ph"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" MaxLength="64" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="3">
+                <MudTextField T="string" @bind-Value="_reason" Label="@localizer["mod_reason"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" MaxLength="200" />
+            </MudItem>
             @if (_kind == "card-timeout")
             {
-                <label>Minutes
-                    <input type="number" min="1" max="525600" @bind="_minutes" />
-                </label>
+                <MudItem xs="12" sm="4" md="2">
+                    <MudNumericField T="int" @bind-Value="_minutes" Label="@localizer["mod_minutes"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="1" Max="525600" />
+                </MudItem>
             }
-        </div>
-        <div class="row">
-            <button type="button" disabled="@(_busy || string.IsNullOrWhiteSpace(_subject) || string.IsNullOrWhiteSpace(_reason))" @onclick="AskManual">Add</button>
-        </div>
-    </section>
+            <MudItem xs="12">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_subject) || string.IsNullOrWhiteSpace(_reason))" OnClick="Add">@localizer["mod_add"]</MudButton>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
 
-    <section class="card">
-        <h2>Current bans</h2>
-        <p class="hint">Active bans and timeouts. Unban and remove timeout are shared the same way the ban was.</p>
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2">
+            <MudText Typo="Typo.h6">@localizer["mod_title"]</MudText>
+            <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="Load">@localizer["mod_refresh"]</MudButton>
+        </MudStack>
         @if (_rows is null)
         {
-            <p class="muted">Loading…</p>
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
         }
         else if (_rows.Count == 0)
         {
-            <p class="muted">No bans or timeouts.</p>
+            <MudText Typo="Typo.body2">@localizer["mod_empty"]</MudText>
         }
         else
         {
-            <div class="scroll">
-                <table class="tbl">
-                    <thead>
+            <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+                <thead>
+                    <tr>
+                        <th>@localizer["mod_col_kind"]</th>
+                        <th>@localizer["mod_col_where"]</th>
+                        <th>@localizer["mod_col_subject"]</th>
+                        <th>@localizer["mod_col_reason"]</th>
+                        <th>@localizer["mod_col_until"]</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in _rows)
+                    {
+                        var item = row;
                         <tr>
-                            <th>Kind</th>
-                            <th>Where</th>
-                            <th>Card or address</th>
-                            <th>Reason</th>
-                            <th>Until (UTC)</th>
-                            <th></th>
+                            <td>
+                                @KindLabel(item.Kind)
+                                @if (item.Ended)
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Default" Variant="Variant.Outlined" Class="ml-1">@localizer["mod_ended"]</MudChip>
+                                }
+                            </td>
+                            <td>@WhereLabel(item)</td>
+                            <td>@(string.IsNullOrEmpty(item.Subject) ? localizer["mod_shared"] : item.Subject)</td>
+                            <td>@item.Reason</td>
+                            <td>@(string.IsNullOrEmpty(item.Until) ? localizer["mod_until_removed"] : item.Until)</td>
+                            <td>
+                                @if (!item.Ended)
+                                {
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="_busy" OnClick="() => Remove(item)">
+                                        @(item.Kind == "card-timeout" ? localizer["mod_untimeout"] : localizer["mod_unban"])
+                                    </MudButton>
+                                }
+                            </td>
                         </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var row in _rows)
-                        {
-                            var item = row;
-                            <tr>
-                                <td>
-                                    @KindLabel(item.Kind)
-                                    @if (item.Ended) { <span class="pill">Ended</span> }
-                                </td>
-                                <td>@WhereLabel(item)</td>
-                                <td class="mono">@(string.IsNullOrEmpty(item.Subject) ? "Shared" : item.Subject)</td>
-                                <td>@item.Reason</td>
-                                <td>@(string.IsNullOrEmpty(item.Until) ? "Until removed" : item.Until)</td>
-                                <td>
-                                    @if (!item.Ended)
-                                    {
-                                        <button type="button" class="danger small" disabled="_busy" @onclick="() => Remove(item)">
-                                            @(item.Kind == "card-timeout" ? "Remove timeout" : "Unban")
-                                        </button>
-                                    }
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
+                    }
+                </tbody>
+            </MudSimpleTable>
         }
-        <div class="row"><button type="button" class="ghost" disabled="_busy" @onclick="LoadAll">Refresh</button></div>
-    </section>
+    </MudPaper>
 </OperatorGate>
-
-@if (_manualConfirm)
-{
-    <div class="modalback">
-        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="manual-title">
-            <h2 id="manual-title">Add this ban?</h2>
-            <p>@KindLabel(_kind) · @(_scope == "master" ? "Master server list" : "This server only")</p>
-            <p class="mono">@_subject</p>
-            <p>@_reason</p>
-            @if (_kind == "card-timeout") { <p class="hint">@_minutes minutes.</p> }
-            <div class="row end">
-                <button type="button" class="ghost" @onclick="() => _manualConfirm = false">Cancel</button>
-                <button type="button" class="danger" disabled="_busy" @onclick="Add">Confirm</button>
-            </div>
-        </div>
-    </div>
-}
 
 @code {
     private string _scope = "local";
@@ -134,62 +110,26 @@
     private string _reason = "";
     private int _minutes = 60;
     private bool _busy;
-    private bool _manualConfirm;
     private List<ModerationRowDto>? _rows;
-    private List<OnlinePlayerDto>? _players;
-    private CancellationTokenSource? _cts;
 
     private string WhereLabel(ModerationRowDto item) => item.Scope == "master"
-        ? (item.Own ? "Master list (this server)" : "Master list")
-        : "This server";
+        ? (item.Own ? localizer["mod_where_master_own"] : localizer["mod_where_master"])
+        : localizer["mod_where_local"];
 
-    private static string KindLabel(string kind) => kind switch
+    private string KindLabel(string kind) => kind switch
     {
-        "card-timeout" => "Timeout",
-        "ip-ban" => "IP ban",
-        _ => "Card ban",
+        "card-timeout" => localizer["mod_kind_timeout"],
+        "ip-ban" => localizer["mod_kind_ip"],
+        _ => localizer["mod_kind_card"],
     };
 
-    private async Task Watch()
-    {
-        _cts?.Cancel();
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
-        await LoadAll();
-        try
-        {
-            while (!token.IsCancellationRequested)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(10), token);
-                await LoadPlayers();
-            }
-        }
-        catch (OperationCanceledException) { }
-    }
-
-    private async Task LoadAll()
-    {
-        await LoadPlayers();
-        await LoadBans();
-    }
-
-    private async Task LoadPlayers()
-    {
-        var list = await Api.Send<OnlinePlayersResponse>(HttpMethod.Get, "ui/operator/online", null);
-        _players = list?.Players ?? new List<OnlinePlayerDto>();
-        StateHasChanged();
-    }
-
-    private async Task LoadBans()
+    private async Task Load()
     {
         _busy = true;
         var list = await Api.Send<ModerationListResponse>(HttpMethod.Get, "ui/operator/moderation", null);
         _rows = list?.Rows ?? new List<ModerationRowDto>();
         _busy = false;
-        StateHasChanged();
     }
-
-    private void AskManual() => _manualConfirm = true;
 
     private async Task Add()
     {
@@ -199,15 +139,14 @@
             Scope = _scope, Kind = _kind, Subject = _subject, Reason = _reason, Minutes = _minutes,
         });
         _busy = false;
-        _manualConfirm = false;
         if (res is { Status: "Ok" })
         {
-            Snackbar.Add("Saved.", Severity.Success);
+            Snackbar.Add(localizer["mod_saved"], Severity.Success);
             _subject = "";
             _reason = "";
-            await LoadBans();
+            await Load();
         }
-        else Snackbar.Add(res?.Messages.FirstOrDefault() ?? "Could not save that ban.", Severity.Warning);
+        else Snackbar.Add(res?.Messages.FirstOrDefault() ?? localizer["mod_failed"], Severity.Warning);
     }
 
     private async Task Remove(ModerationRowDto row)
@@ -218,9 +157,7 @@
             Issuer = row.Issuer, Id = row.Id,
         });
         _busy = false;
-        if (res is { Status: "Ok" }) await LoadBans();
-        else Snackbar.Add(res?.Messages.FirstOrDefault() ?? "Could not remove that.", Severity.Warning);
+        if (res is { Status: "Ok" }) await Load();
+        else Snackbar.Add(res?.Messages.FirstOrDefault() ?? localizer["mod_failed"], Severity.Warning);
     }
-
-    public void Dispose() => _cts?.Cancel();
 }

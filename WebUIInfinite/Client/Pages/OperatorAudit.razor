@@ -1,0 +1,39 @@
+@page "/operator/audit"
+@layout OperatorLayout
+@* [2026-12-17 server accounts] Admin-only audit log: who did what, when (newest first). *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+
+<PageTitle>@localizer["audit_title"]</PageTitle>
+<h1>@localizer["audit_title"]</h1>
+<p class="hint mb-4">@localizer["audit_help"]</p>
+
+<OperatorGate OnOperator="Load" Permission="admin">
+    <MudStack Row="true" Spacing="2" Class="mb-2">
+        <MudTextField T="string" @bind-Value="_search" Label="@localizer["pl_search"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" OnKeyUp="@(async e => { if (e.Key == "Enter") await Load(); })" Style="max-width:320px" />
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="Load">@localizer["pl_refresh"]</MudButton>
+    </MudStack>
+    <MudSimpleTable Dense="true" Hover="true" Outlined="true">
+        <thead><tr><th>@localizer["audit_when"]</th><th>@localizer["audit_who"]</th><th>@localizer["audit_what"]</th><th>@localizer["audit_target"]</th><th>@localizer["audit_detail"]</th></tr></thead>
+        <tbody>
+            @foreach (var e in _rows)
+            {
+                <tr><td style="white-space:nowrap">@e.When</td><td>@e.Who</td><td>@e.Action</td><td>@e.Target</td><td>@e.Detail</td></tr>
+            }
+        </tbody>
+    </MudSimpleTable>
+</OperatorGate>
+
+@code {
+    private List<OperatorAuditRow> _rows = new();
+    private string _search = "";
+
+    private async Task Load()
+    {
+        var r = await Api.Send<OperatorAuditResponse>(HttpMethod.Get, "ui/operator/audit?max=500&search=" + Uri.EscapeDataString(_search), null);
+        _rows = r?.Entries ?? new();
+        StateHasChanged();
+    }
+}

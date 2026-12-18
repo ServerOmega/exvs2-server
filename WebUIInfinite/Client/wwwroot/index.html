@@ -81,6 +81,16 @@
             a.download = name || 'download.txt';
             a.click();
             URL.revokeObjectURL(a.href);
+        },
+        // [2026-12-17 management] download of a file fetched with the operator session (base64)
+        downloadBase64: (name, b64, type) => {
+            const bin = atob(b64); const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([arr], { type: type || 'application/octet-stream' }));
+            a.download = name || 'download';
+            a.click();
+            URL.revokeObjectURL(a.href);
         }
     };
 

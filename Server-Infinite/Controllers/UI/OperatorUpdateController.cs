@@ -19,7 +19,8 @@ public class OperatorUpdateController : ControllerBase
         _updates = updates;
     }
 
-    private bool SignedIn => _access.HasSession(Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault());
+    private bool SignedIn => _access.Can(HttpContext, OperatorPermissions.Updates);
+    private bool IsAdmin => _access.IsAdmin(HttpContext);
 
     private ObjectResult Denied() => StatusCode(403, new OperatorSaveResponse
     {
@@ -47,6 +48,8 @@ public class OperatorUpdateController : ControllerBase
     public ActionResult<OperatorUpdateActionResponse> Run([FromBody] OperatorUpdateRunRequest? body)
     {
         if (!SignedIn) return Denied();
+        if (!IsAdmin) return Denied();
+        if (!IsAdmin) return Denied();
         return _updates.UpdateNow(body?.ConfirmBusy == true);
     }
 
@@ -54,6 +57,8 @@ public class OperatorUpdateController : ControllerBase
     public ActionResult<OperatorUpdateActionResponse> Enabled([FromBody] OperatorUpdateEnabledRequest? body)
     {
         if (!SignedIn) return Denied();
+        if (!IsAdmin) return Denied();
+        if (!IsAdmin) return Denied();
         return _updates.SetEnabled(body?.Enabled == true);
     }
 }

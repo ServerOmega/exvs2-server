@@ -56,31 +56,67 @@ public class OperatorAccessTests
     private static (OperatorAccess access, CardServerConfig cfg, Func<DateTime> clock, Action<TimeSpan> advance) Make(string? password = null)
     {
         var cfg = new CardServerConfig();
-        if (password is not null) cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash(password, 20_000);
         var now = new DateTime(2026, 11, 18, 12, 0, 0, DateTimeKind.Utc);
         Func<DateTime> clock = () => now;
-        return (new OperatorAccess(Options.Create(cfg), clock), cfg, clock, d => now += d);
+        var a = password is null ? TestOperators.Empty(cfg, clock) : TestOperators.With(cfg, clock, password);
+        return (a, cfg, clock, d => now += d);
     }
 
     [Theory]
-    [InlineData("127.0.0.1", true)]
-    [InlineData("::1", true)]
-    [InlineData("::ffff:127.0.0.1", true)]
-    [InlineData("192.168.1.20", false)]
-    [InlineData("10.0.0.5", false)]
-    public void Loopback_IsTheOperator_LanIsNot(string ip, bool op)
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    [InlineData("::ffff:127.0.0.1")]
+    [InlineData("192.168.1.20")]
+    [InlineData("10.0.0.5")]
+    public void Nobody_IsTheOperator_WithoutSigningIn_ServerPcIncluded(string ip)
     {
-        var (a, _, _, _) = Make();
-        Assert.Equal(op, a.IsOperator(IPAddress.Parse(ip), null));
+        var (a, _, _, _) = Make("operator-pw");
+        Assert.False(a.IsOperator(IPAddress.Parse(ip), null));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(IPAddress.Parse(ip), "admin", "operator-pw", out var s));
+        Assert.True(a.IsOperator(IPAddress.Parse(ip), s));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RetiredLoopbackSetting_IsIgnored_EvenWhenAnOldServerJsonSaysTrue(bool setting)
+    {
+        var (a, cfg, _, _) = Make("operator-pw");
+        cfg.WebSetup.LoopbackIsOperator = setting; // old servers keep "true" in server.json
+        Assert.False(a.IsOperator(IPAddress.Loopback, null));
+        Assert.False(a.IsLoopbackOperator(IPAddress.Loopback));
+        Assert.Null(a.Resolve(IPAddress.Loopback, null));
+        Assert.False(new WebSetupConfigurations().LoopbackIsOperator);
     }
 
     [Fact]
-    public void LoopbackOff_NeedsThePassword()
+    public void SignedInOperator_OnTheServerPc_KeepsTheirOwnRole()
+    {
+        var (a, _, _, _) = Make("operator-pw");
+        Assert.True(a.Accounts.Create("op1x", "long-enough-pw", "operator", new[] { "players" }).Ok);
+        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(IPAddress.Loopback, "op1x", "long-enough-pw", out var s));
+        var p = a.Resolve(IPAddress.Loopback, s)!;
+        Assert.False(p.IsAdmin);
+        Assert.False(p.FromThisPc);
+        Assert.True(p.Can("players"));
+        Assert.False(p.Can("settings"));
+    }
+
+    [Fact]
+    public void Loopback_IsNobody_UntilTheFirstAdminExists()
+    {
+        var (a, _, _, _) = Make();
+        Assert.False(a.IsOperator(IPAddress.Loopback, null));
+        Assert.True(a.NeedsFirstAdmin);
+    }
+
+    [Fact]
+    public void LoopbackOff_NeedsSignIn()
     {
         var (a, cfg, _, _) = Make("operator-pw");
         cfg.WebSetup.LoopbackIsOperator = false;
         Assert.False(a.IsOperator(IPAddress.Loopback, null));
-        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(IPAddress.Loopback, "operator-pw", out var s));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(IPAddress.Loopback, "admin", "operator-pw", out var s));
         Assert.True(a.IsOperator(IPAddress.Loopback, s));
     }
 
@@ -89,36 +125,33 @@ public class OperatorAccessTests
     {
         var (a, _, _, advance) = Make("operator-pw");
         var lan = IPAddress.Parse("192.168.1.20");
-        Assert.Equal(OperatorAccess.LoginResult.Wrong, a.Login(lan, "nope", out var none));
+        Assert.Equal(OperatorAccess.LoginResult.Wrong, a.Login(lan, "admin", "nope", out var none));
         Assert.Null(none);
-        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(lan, "operator-pw", out var s));
+        Assert.Equal(OperatorAccess.LoginResult.Wrong, a.Login(lan, "nobody", "operator-pw", out _));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(lan, "ADMIN", "operator-pw", out var s)); // names ignore case
         Assert.Equal(64, s!.Length);
         Assert.True(a.IsOperator(lan, s));
         Assert.False(a.IsOperator(lan, s + "0"));
         a.Logout(s);
         Assert.False(a.IsOperator(lan, s));
 
-        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(lan, "operator-pw", out var s2));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(lan, "admin", "operator-pw", out var s2));
         advance(TimeSpan.FromHours(13));
         Assert.False(a.IsOperator(lan, s2));
 
         var other = IPAddress.Parse("192.168.1.30");
-        for (var i = 0; i < OperatorAccess.MaxFailuresPerMinute; i++) a.Login(other, "bad", out _);
-        Assert.Equal(OperatorAccess.LoginResult.TooMany, a.Login(other, "operator-pw", out _));
-        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(lan, "operator-pw", out _)); // per source
+        for (var i = 0; i < OperatorAccess.MaxFailuresPerMinute; i++) a.Login(other, "admin", "bad", out _);
+        Assert.Equal(OperatorAccess.LoginResult.TooMany, a.Login(other, "admin", "operator-pw", out _));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(lan, "admin", "operator-pw", out _)); // per source
         advance(TimeSpan.FromMinutes(2));
-        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(other, "operator-pw", out _));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, a.Login(other, "admin", "operator-pw", out _));
     }
 
     [Fact]
-    public void NoPassword_NoSessions_AndRemovingItEndsThem()
+    public void NoAccounts_NoSignIn()
     {
-        var (a, cfg, _, _) = Make();
-        Assert.Equal(OperatorAccess.LoginResult.NoPassword, a.Login(IPAddress.Parse("192.168.1.20"), "anything", out _));
-        cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pw", 20_000);
-        a.Login(IPAddress.Parse("192.168.1.20"), "operator-pw", out var s);
-        cfg.WebSetup.OperatorPasswordHash = "";
-        Assert.False(a.HasSession(s));
+        var (a, _, _, _) = Make();
+        Assert.Equal(OperatorAccess.LoginResult.NoAccounts, a.Login(IPAddress.Parse("192.168.1.20"), "admin", "anything", out _));
     }
 }
 
@@ -192,7 +225,7 @@ public sealed class ServerJsonStoreTests : IDisposable
         var shipped = Path.Combine(RepoRoot(), "Server-Infinite", "Configurations", "server.json");
         var cfg = ServerJsonStore.Bind(File.ReadAllText(shipped).TrimStart('\uFEFF'))!;
         Assert.False(cfg.WebSetup.Completed);
-        Assert.True(cfg.WebSetup.LoopbackIsOperator);
+        Assert.False(cfg.WebSetup.LoopbackIsOperator);
         Assert.Equal("", cfg.WebSetup.OperatorPasswordHash);
         Assert.Equal("", cfg.ServerName);
     }
@@ -222,7 +255,7 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         File.Copy(Path.Combine(ServerJsonStoreTests.RepoRoot(), "Server-Infinite", "Configurations", "server.json"), _path);
         var store = new ServerJsonStore(_path);
         _live = store.ReadConfig();
-        _access = new OperatorAccess(Options.Create(_live));
+        _access = TestOperators.With(_live);
         _browser = new ServerBrowserService(new HttpClient(), _live.LmBrowser.ServerBrowser, null);
         _svc = new OperatorSettingsService(store, Options.Create(_live), _access, new NotBuiltImageLabeler(), _log, _browser);
     }
@@ -429,36 +462,22 @@ public sealed class OperatorSettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public void Password_SetChangeRemove_RulesAndHashOnly()
+    public void OldPasswordFields_AreRefused_PasswordsBelongToAccounts()
     {
         var r = _svc.Save(new OperatorSettingsRequest { NewPassword = "first-password" }, true);
-        Assert.True(r.Success, string.Join(" ", r.Messages));
-        Assert.True(_access.PasswordSet);
-        Assert.DoesNotContain("first-password", AllText());
-        Assert.True(OperatorPassword.Verify("first-password", File_().WebSetup.OperatorPasswordHash));
-        Assert.DoesNotContain("pbkdf2", JsonSerializer.Serialize(r));
-
-        // From another device: the current password is needed to change or remove it.
-        Assert.False(_svc.Save(new OperatorSettingsRequest { NewPassword = "second-password" }, false).Success);
-        Assert.False(_svc.Save(new OperatorSettingsRequest { NewPassword = "second-password", CurrentPassword = "wrong-one" }, false).Success);
-        _access.Login(IPAddress.Parse("192.168.1.20"), "first-password", out var session);
-        Assert.True(_svc.Save(new OperatorSettingsRequest { NewPassword = "second-password", CurrentPassword = "first-password" }, false).Success);
-        Assert.False(_access.HasSession(session)); // a change signs everyone out
-        Assert.False(_svc.Save(new OperatorSettingsRequest { NewPassword = "tiny" }, true).Success);
-
-        Assert.True(_svc.Save(new OperatorSettingsRequest { RemovePassword = true }, true).Success); // this PC needs no current password
-        Assert.False(_access.PasswordSet);
+        Assert.False(r.Success);
+        Assert.Contains("Accounts", r.Messages.Single());
+        Assert.False(_svc.Save(new OperatorSettingsRequest { RemovePassword = true }, true).Success);
         Assert.Equal("", File_().WebSetup.OperatorPasswordHash);
     }
 
     [Fact]
-    public void LoopbackOff_NeedsAPassword_SoNobodyIsLockedOut()
+    public void LoopbackSetting_IsRetired_AndRefused()
     {
-        Assert.False(_svc.Save(new OperatorSettingsRequest { LoopbackIsOperator = false }, true).Success);
-        Assert.True(_svc.Save(new OperatorSettingsRequest { NewPassword = "operator-pass" }, true).Success);
-        Assert.True(_svc.Save(new OperatorSettingsRequest { LoopbackIsOperator = false }, true).Success);
+        var r = _svc.Save(new OperatorSettingsRequest { LoopbackIsOperator = true }, true);
+        Assert.False(r.Success); // retired: sign-in everywhere
+        Assert.Contains(r.Messages, m => m.Contains("retired"));
         Assert.False(_access.IsOperator(IPAddress.Loopback, null));
-        Assert.False(_svc.Save(new OperatorSettingsRequest { RemovePassword = true, CurrentPassword = "operator-pass" }, false).Success);
     }
 
     [Fact]
@@ -552,10 +571,10 @@ public sealed class OperatorSettingsServiceTests : IDisposable
         Assert.Equal("Home", _live.ServerName); // only the step's own field is used
         Assert.DoesNotContain(Secret, JsonSerializer.Serialize(t));
         Assert.True(_svc.SetupStep(new OperatorSetupStepRequest { Step = "images", Skip = true }, true).Success);
-        Assert.True(_svc.SetupStep(new OperatorSetupStepRequest { Step = "password", Skip = true }, true).Success);
+        Assert.False(_svc.SetupStep(new OperatorSetupStepRequest { Step = "password", Skip = true }, true).Success); // replaced by the admin account
         Assert.False(_svc.SetupStep(new OperatorSetupStepRequest { Step = "bogus" }, true).Success);
         var f = File_();
-        Assert.Equal(new[] { "name", "matchmaking", "tagsecret", "images", "password" }, f.WebSetup.StepsDone);
+        Assert.Equal(new[] { "name", "matchmaking", "tagsecret", "images" }, f.WebSetup.StepsDone);
         Assert.False(f.WebSetup.Completed);
         var fin = _svc.SetupStep(new OperatorSetupStepRequest { Step = "finish" }, true);
         Assert.True(fin.Success);
@@ -708,7 +727,7 @@ public sealed class OperatorControllerTests : IDisposable
         var store = new ServerJsonStore(path);
         var live = store.ReadConfig();
         live.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        _access = new OperatorAccess(Options.Create(live));
+        _access = TestOperators.With(live);
         _svc = new OperatorSettingsService(store, Options.Create(live), _access, new NotBuiltImageLabeler(), new ListLogger<OperatorSettingsService>());
     }
 
@@ -749,20 +768,18 @@ public sealed class OperatorControllerTests : IDisposable
     }
 
     [Fact]
-    public void Loopback_AndPasswordSession_AreAllowed()
+    public void SignedInSession_IsAllowed_ServerPcWithoutSignIn_IsNot()
     {
         Assert.Equal(403, Code(Ctl("127.0.0.1").Settings()));
-        var unsigned = Body(Ctl("127.0.0.1").Status())!;
-        Assert.False(unsigned.IsOperator);
-        Assert.Equal("", unsigned.ServerName);
-        var login = Ctl("192.168.1.50").Login(new OperatorLoginRequest { Password = "operator-pass" }).Value!;
+        Assert.Equal(200, Code(Ctl("127.0.0.1", TestOperators.AdminSession(_access)).Settings()));
+        var login = Ctl("192.168.1.50").Login(new OperatorLoginRequest { Username = "admin", Password = "operator-pass" }).Value!;
         Assert.True(login.Success);
         var c = Ctl("192.168.1.50", login.Session);
         Assert.True(c.Status().Value!.IsOperator);
         Assert.False(c.Status().Value!.IsLoopback);
         var save = c.Save(new OperatorSettingsRequest { ServerName = "Remote" }).Value!;
         Assert.True(save.Success);
-        Assert.Equal("Wrong", Ctl("192.168.1.50").Login(new OperatorLoginRequest { Password = "nope" }).Value!.Status);
+        Assert.Equal("Wrong", Ctl("192.168.1.50").Login(new OperatorLoginRequest { Username = "admin", Password = "nope" }).Value!.Status);
     }
 
     [Fact]
@@ -776,8 +793,7 @@ public sealed class OperatorControllerTests : IDisposable
         Assert.Equal("NotOperator", deniedBody.Status);
         Assert.Null(deniedBody.TagSecret);
 
-        var session = Ctl("127.0.0.1").Login(new OperatorLoginRequest { Password = "operator-pass" }).Value!.Session;
-        var ok = Ctl("127.0.0.1", session).GenerateTagSecret();
+        var ok = Ctl("127.0.0.1", TestOperators.AdminSession(_access)).GenerateTagSecret();
         Assert.Equal(200, Code(ok));
         var body = ok.Value ?? Body<OperatorGenerateTagSecretResponse>(ok);
         Assert.NotNull(body);

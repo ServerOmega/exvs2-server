@@ -1,3 +1,4 @@
+using ServerInfinite.Operator;
 using ServerInfinite.Models.Config;
 using ServerInfinite.RelayFallback;
 using Xunit;
@@ -14,12 +15,23 @@ public class RelayForwardDataConfigTests
     }
 
     [Fact]
-    public void Defaults_ForwardDataOn_AndRelayFirstFollowsPrediction()
+    public void Defaults_ForwardDataOff_SignalingOnly()
     {
-        Assert.True(new RelayConfigurations().ForwardData);
+        // [2026-12-17] game-packet relaying is off unless server.json turns it on
+        Assert.False(new RelayConfigurations().ForwardData);
         var h = Create(new RelayConfigurations { PublicIp = "198.51.100.1" })!;
-        Assert.True(h.ForwardData);
-        Assert.True(h.PredictFirst);
+        Assert.False(h.ForwardData);
+        Assert.False(h.PredictFirst); // relay-first prediction follows ForwardData
+        Assert.True(h.PunchEnabled); // signaling stays on
+    }
+
+    [Fact]
+    public void ShippedServerJson_WithoutRelayForwardData_BindsToOff()
+    {
+        var shipped = Path.Combine(ServerJsonStoreTests.RepoRoot(), "Server-Infinite", "Configurations", "server.json");
+        var text = File.ReadAllText(shipped);
+        Assert.DoesNotContain("\"ForwardData\": true", text);
+        Assert.False(ServerJsonStore.Bind(text.TrimStart('\uFEFF'))!.Relay.ForwardData);
     }
 
     [Fact]

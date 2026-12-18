@@ -1,0 +1,156 @@
+@page "/operator/options"
+@layout OperatorLayout
+@* [2026-12-17 all options] Every card server, matchmaking and LM option in server.json, in plain sections. Change
+   values, then Save (all or nothing). Each option shows its default and has "Reset". Secrets are write-only. Options
+   that need a restart say so; the Restart button needs its own permission. The server validates, backs up the file and
+   writes the audit log. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Request
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+<PageTitle>@localizer["opt_title"]</PageTitle>
+<h1>@localizer["opt_title"]</h1>
+<p class="hint mb-4">@localizer["opt_help"]</p>
+
+<OperatorGate OnOperator="Load" Permission="config_view">
+    @if (_view is not null)
+    {
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" AlignItems="AlignItems.Center" Class="mb-3">
+            <MudTextField T="string" @bind-Value="_filter" Label="@localizer["opt_find"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Style="max-width:320px" />
+            <MudSwitch T="bool" @bind-Value="_changedOnly" Color="Color.Primary" Label="@localizer["opt_changed_only"]" />
+            <MudSwitch T="bool" @bind-Value="_advanced" Color="Color.Primary" Label="@localizer["opt_advanced"]" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _edits.Count == 0)" OnClick="Save" StartIcon="@Icons.Material.Filled.Save">@string.Format(localizer["opt_save"], _edits.Count)</MudButton>
+            @if (_edits.Count > 0) { <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="() => _edits.Clear()">@localizer["op_cancel"]</MudButton> }
+            @if (_view.CanRestart)
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="_busy" OnClick="Restart" StartIcon="@Icons.Material.Filled.RestartAlt">@localizer["opt_restart"]</MudButton>
+            }
+        </MudStack>
+        @if (_view.RestartPending > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@string.Format(localizer["opt_restart_pending"], _view.RestartPending)</MudAlert>
+        }
+        <MudExpansionPanels MultiExpansion="true">
+            @foreach (var sec in _view.Sections)
+            {
+                var rows = sec.Options.Where(Show).ToList();
+                if (rows.Count == 0) continue;
+                <MudExpansionPanel Text="@($"{sec.Name} ({rows.Count})")" Expanded="@(!string.IsNullOrWhiteSpace(_filter))">
+                    @foreach (var o in rows)
+                    {
+                        var opt = o;
+                        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="py-2" Style="border-bottom:1px solid var(--mud-palette-lines-default)">
+                            <div style="flex:1 1 280px;min-width:240px">
+                                <MudText Typo="Typo.subtitle2">@opt.Name</MudText>
+                                @if (!string.IsNullOrEmpty(opt.Description)) { <MudText Typo="Typo.caption" Class="d-block">@opt.Description</MudText> }
+                                <MudText Typo="Typo.caption" Class="d-block mud-text-secondary">
+                                    @(opt.Secret ? localizer[opt.IsSet ? "op_tag_set" : "op_tag_not_set"] : string.Format(localizer["opt_default"], string.IsNullOrEmpty(opt.Default) ? "—" : opt.Default))
+                                    @(opt.Live ? " · " + localizer["opt_live"] : " · " + localizer["opt_after_restart"])
+                                </MudText>
+                                @if (opt.PendingRestart) { <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">@string.Format(localizer["opt_running"], opt.Running)</MudChip> }
+                                @if (opt.Locked) { <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block">🔒 @opt.LockReason</MudText> }
+                            </div>
+                            <div style="flex:0 1 320px;min-width:220px">
+                                @if (!opt.CanEdit)
+                                {
+                                    <MudText Typo="Typo.body2">@(opt.Secret ? (opt.IsSet ? "••••••" : "—") : (string.IsNullOrEmpty(opt.Value) ? "—" : opt.Value))</MudText>
+                                }
+                                else
+                                {
+                                    @switch (opt.Kind)
+                                    {
+                                        case "toggle":
+                                            <MudSwitch T="bool" Value="@(Cur(opt) == "true")" ValueChanged="@(v => Edit(opt, v ? "true" : "false"))" Color="Color.Primary" />
+                                            break;
+                                        case "choice":
+                                            <MudSelect T="string" Value="@Cur(opt)" ValueChanged="@(v => Edit(opt, v))" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                                @foreach (var c in opt.Choices ?? new()) { <MudSelectItem T="string" Value="@c">@c</MudSelectItem> }
+                                            </MudSelect>
+                                            break;
+                                        case "integer":
+                                        case "number":
+                                            <MudTextField T="string" Value="@Cur(opt)" ValueChanged="@(v => Edit(opt, v))" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                          InputType="InputType.Number" HelperText="@Range(opt)" />
+                                            break;
+                                        default:
+                                            <MudTextField T="string" Value="@(opt.Secret ? (_edits.TryGetValue(opt.Path, out var e) ? e.Value : "") : Cur(opt))" ValueChanged="@(v => Edit(opt, v))"
+                                                          Variant="Variant.Outlined" Margin="Margin.Dense" InputType="@(opt.Secret ? InputType.Password : InputType.Text)"
+                                                          Placeholder="@(opt.Secret ? localizer["opt_secret_placeholder"] : null)" autocomplete="off"
+                                                          HelperText="@(opt.Kind == "list" ? localizer["opt_list_help"] : null)" />
+                                            break;
+                                    }
+                                    @if (!opt.IsDefault)
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => ResetOpt(opt)">@localizer[opt.Secret ? "opt_clear" : "opt_reset"]</MudButton>
+                                    }
+                                    @if (_edits.ContainsKey(opt.Path)) { <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">@localizer["opt_unsaved"]</MudChip> }
+                                }
+                            </div>
+                        </MudStack>
+                    }
+                </MudExpansionPanel>
+            }
+        </MudExpansionPanels>
+    }
+</OperatorGate>
+
+@code {
+    private ConfigOptionsView? _view;
+    private readonly Dictionary<string, ConfigChange> _edits = new();
+    private string _filter = "";
+    private bool _busy, _changedOnly, _advanced;
+
+    private async Task Load()
+    {
+        _view = await Api.Send<ConfigOptionsView>(HttpMethod.Get, "ui/operator/options", null);
+        StateHasChanged();
+    }
+
+    /// <summary>Simple view: the options a new operator usually changes. Advanced shows everything.</summary>
+    private static readonly HashSet<string> Simple = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ServerName", "RegionCode", "GameConfigurations.TrainingMinutes", "PlayerList.PublicPlayerList", "PlayerList.ListPublicRooms",
+        "LoadBlackList.ThresholdDelayedRtt", "LoadBlackList.ThresholdDelayedFrame", "Logs.RetentionDays", "OnlineMatching.MatchUrl",
+        "Federation.Enabled", "MasterServer.Enabled", "LmHub.Enabled", "Status.PublicStatus", "CustomRooms.Enabled",
+    };
+
+    private bool Show(ConfigOptionView o) =>
+        (_advanced || Simple.Contains(o.Path) || !o.IsDefault || _edits.ContainsKey(o.Path) || !string.IsNullOrWhiteSpace(_filter))
+        && (!_changedOnly || !o.IsDefault || _edits.ContainsKey(o.Path))
+        && (string.IsNullOrWhiteSpace(_filter) || o.Path.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase)
+            || o.Description.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private string Cur(ConfigOptionView o) => _edits.TryGetValue(o.Path, out var e) ? (e.Reset ? o.Default : e.Value ?? "") : o.Value;
+
+    private static string? Range(ConfigOptionView o) =>
+        o.Min is null && o.Max is null ? null : o.Max is null || o.Max > 1e9 ? $"≥ {o.Min}" : $"{o.Min} – {o.Max}";
+
+    private void Edit(ConfigOptionView o, string v)
+    {
+        if (!o.Secret && v == o.Value) _edits.Remove(o.Path);
+        else _edits[o.Path] = new ConfigChange { Path = o.Path, Value = v };
+    }
+
+    private void ResetOpt(ConfigOptionView o) => _edits[o.Path] = new ConfigChange { Path = o.Path, Reset = true };
+
+    private async Task Save()
+    {
+        _busy = true;
+        var r = await Api.Send<ConfigSaveResponse>(HttpMethod.Post, "ui/operator/options", new ConfigSaveRequest { Changes = _edits.Values.ToList() });
+        _busy = false;
+        if (r is null) { Snackbar.Add(localizer["op_error"], Severity.Error); return; }
+        Snackbar.Add(string.Join(" ", r.Messages), r.Success ? Severity.Success : Severity.Warning);
+        if (r.Success) { _edits.Clear(); await Load(); }
+    }
+
+    private async Task Restart()
+    {
+        if (await DialogService.ShowMessageBox(localizer["opt_restart"], localizer["opt_restart_confirm"], yesText: localizer["opt_restart"], cancelText: localizer["op_cancel"]) != true) return;
+        var r = await Api.Send<ConfigSaveResponse>(HttpMethod.Post, "ui/operator/options/restart", new { });
+        Snackbar.Add(r is null ? localizer["op_error"] : string.Join(" ", r.Messages), r?.Success == true ? Severity.Info : Severity.Warning);
+    }
+}

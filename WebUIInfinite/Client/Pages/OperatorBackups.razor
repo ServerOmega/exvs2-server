@@ -1,0 +1,70 @@
+@page "/operator/backups"
+@layout OperatorLayout
+@* [2026-12-17 config backup] Download server.json, restore an uploaded file, change history with revert. Admins only. *@
+@using WebUIInfinite.Client.Services
+@using WebUIInfinite.Client.Pages.Components.Operator
+@using WebUIInfinite.Shared.Dto.Response
+@inject OperatorApi Api
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+<PageTitle>@localizer["bk_nav"]</PageTitle>
+<h1>@localizer["bk_nav"]</h1>
+<p class="hint mb-4">@localizer["bk_help"]</p>
+
+<OperatorGate OnOperator="Load" Permission="admin">
+    <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-4">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Download" StartIcon="@Icons.Material.Filled.Download">@localizer["bk_download"]</MudButton>
+        <MudFileUpload T="IBrowserFile" FilesChanged="Restore" Accept=".json">
+            <ActivatorContent>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Upload">@localizer["bk_restore"]</MudButton>
+            </ActivatorContent>
+        </MudFileUpload>
+    </MudStack>
+    <MudText Typo="Typo.caption" Class="d-block mb-3">@localizer["bk_locked_note"]</MudText>
+    <MudText Typo="Typo.h6">@localizer["bk_history"]</MudText>
+    @if (_v is not null)
+    {
+        <MudTable Items="_v.History" Dense="true" Outlined="true" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>@localizer["audit_when"]</MudTh>
+                <MudTh>@localizer["bk_changed"]</MudTh>
+                <MudTh></MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="@localizer["audit_when"]">@context.Utc.ToLocalTime().ToString("g")</MudTd>
+                <MudTd DataLabel="@localizer["bk_changed"]">@context.Summary</MudTd>
+                <MudTd><MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => Revert(context))">@localizer["bk_revert"]</MudButton></MudTd>
+            </RowTemplate>
+        </MudTable>
+    }
+</OperatorGate>
+
+@code {
+    private ConfigBackupsView? _v;
+    private async Task Load() { _v = await Api.Send<ConfigBackupsView>(HttpMethod.Get, "ui/operator/backups", null); StateHasChanged(); }
+
+    private async Task Download()
+    {
+        if (!await Api.Download("ui/operator/backups/download", "server.json")) Snackbar.Add(localizer["op_error"], Severity.Warning);
+    }
+
+    private async Task Restore(IBrowserFile? f)
+    {
+        if (f is null) return;
+        if (await DialogService.ShowMessageBox(localizer["bk_restore"], localizer["bk_restore_confirm"], yesText: localizer["bk_restore"], cancelText: localizer["op_cancel"]) != true) return;
+        using var sr = new StreamReader(f.OpenReadStream(2 * 1024 * 1024));
+        var text = await sr.ReadToEndAsync();
+        var r = await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/backups/restore", new ConfigRestoreRequest { Text = text });
+        Snackbar.Add(r?.Message ?? localizer["op_error"], r?.Success == true ? Severity.Success : Severity.Warning);
+        await Load();
+    }
+
+    private async Task Revert(ConfigHistoryDto h)
+    {
+        if (await DialogService.ShowMessageBox(localizer["bk_revert"], string.Format(localizer["bk_revert_confirm"], h.Utc.ToLocalTime().ToString("g")), yesText: localizer["bk_revert"], cancelText: localizer["op_cancel"]) != true) return;
+        var r = await Api.Send<ManageResult>(HttpMethod.Post, "ui/operator/backups/restore", new ConfigRestoreRequest { Id = h.Id });
+        Snackbar.Add(r?.Message ?? localizer["op_error"], r?.Success == true ? Severity.Success : Severity.Warning);
+        await Load();
+    }
+}

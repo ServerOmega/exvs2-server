@@ -1,70 +1,167 @@
-@* exvs2-lobbies 2026-11-18: shows the content only to the server operator (a browser on the server's PC, or signed in
-   with the operator password). Players see why they can't open it. *@
+@* exvs2-lobbies 2026-11-18: shows the content only to the server operator. [2026-12-17 server accounts] People sign in
+   with their own username and password; Permission picks what the page needs ("admin" = admins only, null = any
+   operator). With no admin account yet, it shows first-time setup: create the admin with the setup code from the
+   server console (or, on an upgraded server, the old operator password). The server checks again on every request. *@
 @using WebUIInfinite.Client.Services
 @inject OperatorApi Api
+@inject NavigationManager Nav
+@implements IDisposable
 
 @if (_status is null)
 {
     <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
 }
-else if (_status.IsOperator)
+else if (_status.NeedsFirstAdmin)
 {
-    @ChildContent
+    <MudPaper Outlined="true" Class="pa-4" Style="max-width:520px">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
+            <MudIcon Icon="@Icons.Material.Filled.AdminPanelSettings" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@localizer["acc_first_title"]</MudText>
+        </MudStack>
+        <MudText Typo="Typo.body2" Class="mb-3">@localizer["acc_first_help"]</MudText>
+        @if (_status.LegacyPasswordSet)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@localizer["acc_first_legacy_help"]</MudAlert>
+            <MudRadioGroup T="bool" @bind-Value="_useLegacy" Class="mb-2">
+                <MudRadio T="bool" Value="false" Color="Color.Primary">@localizer["acc_use_code"]</MudRadio>
+                <MudRadio T="bool" Value="true" Color="Color.Primary">@localizer["acc_use_old_password"]</MudRadio>
+            </MudRadioGroup>
+        }
+        @if (_useLegacy && _status.LegacyPasswordSet)
+        {
+            <MudTextField T="string" @bind-Value="_legacy" Label="@localizer["acc_old_password"]" InputType="InputType.Password" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Immediate="true" autocomplete="current-password" />
+        }
+        else
+        {
+            <MudTextField T="string" @bind-Value="_code" Label="@localizer["acc_setup_code"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Immediate="true" autocomplete="off" HelperText="@localizer["acc_setup_code_help"]" />
+        }
+        <MudTextField T="string" @bind-Value="_user" Label="@localizer["acc_username"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                      autocomplete="username" Class="mt-3" MaxLength="32" HelperText="@localizer["acc_username_help"]" />
+        <MudTextField T="string" @bind-Value="_password" Label="@localizer["acc_password"]" InputType="InputType.Password" Variant="Variant.Outlined"
+                      Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Class="mt-2" HelperText="@localizer["acc_password_help"]" />
+        <MudTextField T="string" @bind-Value="_password2" Label="@localizer["op_pw_confirm"]" InputType="InputType.Password" Variant="Variant.Outlined"
+                      Margin="Margin.Dense" Immediate="true" autocomplete="new-password" Class="mt-2" />
+        @if (_error is not null) { <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@_error</MudAlert> }
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-3" StartIcon="@Icons.Material.Filled.PersonAdd"
+                   Disabled="@(_busy || !CanCreate)" OnClick="CreateAdmin">@localizer["acc_first_create"]</MudButton>
+    </MudPaper>
 }
-else
+else if (!_status.IsOperator && _pending is not null)
+{
+    <MudPaper Outlined="true" Class="pa-4" Style="max-width:480px">
+        <MudText Typo="Typo.h6" Class="mb-2">@localizer["sec_2fa"]</MudText>
+        <MudText Typo="Typo.body2" Class="mb-3">@localizer["sec_2fa_code_help"]</MudText>
+        <MudTextField T="string" @bind-Value="_totp" Label="@localizer["sec_code"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" autocomplete="one-time-code" />
+        @if (_error is not null) { <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@_error</MudAlert> }
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-3" Disabled="@(_busy || string.IsNullOrWhiteSpace(_totp))" OnClick="SignInCode">@localizer["op_sign_in"]</MudButton>
+    </MudPaper>
+}
+else if (!_status.IsOperator)
 {
     <MudPaper Outlined="true" Class="pa-4" Style="max-width:480px">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
             <MudIcon Icon="@Icons.Material.Filled.AdminPanelSettings" Color="Color.Primary" />
             <MudText Typo="Typo.h6">@localizer["op_gate_title"]</MudText>
         </MudStack>
-        @if (_status.PasswordSet)
-        {
-            <MudText Typo="Typo.body2" Class="mb-3">@localizer["op_gate_password_help"]</MudText>
-            <MudTextField T="string" @bind-Value="_password" Label="@localizer["op_password"]" InputType="InputType.Password" Variant="Variant.Outlined"
-                          Margin="Margin.Dense" Immediate="true" autocomplete="current-password" OnKeyUp="KeyUp" />
-            @if (_error is not null) { <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@_error</MudAlert> }
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-3" StartIcon="@Icons.Material.Filled.Login"
-                       Disabled="@(_busy || string.IsNullOrEmpty(_password))" OnClick="SignIn">@localizer["op_sign_in"]</MudButton>
-        }
-        else
-        {
-            <MudAlert Severity="Severity.Info" Dense="true">@localizer["op_gate_local_only"]</MudAlert>
-        }
+        <MudText Typo="Typo.body2" Class="mb-3">@localizer["acc_sign_in_help"]</MudText>
+        <MudTextField T="string" @bind-Value="_user" Label="@localizer["acc_username"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                      Immediate="true" autocomplete="username" />
+        <MudTextField T="string" @bind-Value="_password" Label="@localizer["acc_password"]" InputType="InputType.Password" Variant="Variant.Outlined"
+                      Margin="Margin.Dense" Immediate="true" autocomplete="current-password" OnKeyUp="KeyUp" Class="mt-2" />
+        @if (_error is not null) { <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@_error</MudAlert> }
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-3" StartIcon="@Icons.Material.Filled.Login"
+                   Disabled="@(_busy || string.IsNullOrEmpty(_password) || string.IsNullOrWhiteSpace(_user))" OnClick="SignIn">@localizer["op_sign_in"]</MudButton>
         <MudText Typo="Typo.caption" Class="d-block mt-3">@localizer["op_gate_players"]</MudText>
     </MudPaper>
+}
+else if (!Api.Can(Permission))
+{
+    <MudAlert Severity="Severity.Info" Style="max-width:520px">@localizer["acc_no_permission"]</MudAlert>
+}
+else
+{
+    @ChildContent
 }
 
 @code {
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public EventCallback OnOperator { get; set; }
-    private OperatorStatusView? _status;
-    private string _password = "";
+    /// <summary>Permission this page needs (see OperatorPermissions on the server); "admin" = admins only; null = any operator.</summary>
+    [Parameter] public string? Permission { get; set; }
+    private WebUIInfinite.Shared.Dto.Response.OperatorStatusResponse? _status;
+    private string _password = "", _password2 = "", _user = "", _code = "", _legacy = "", _totp = "";
+    private string? _pending;
     private string? _error;
-    private bool _busy;
+    private bool _busy, _useLegacy;
 
-    private sealed record OperatorStatusView(bool IsOperator, bool PasswordSet);
+    private bool CanCreate => _user.Trim().Length >= 3 && _password.Length >= 8 && _password == _password2
+                              && (_useLegacy ? _legacy.Length > 0 : _code.Trim().Length > 0);
 
     protected override async Task OnInitializedAsync()
     {
-        var s = await Api.RefreshStatus();
-        _status = new OperatorStatusView(s?.IsOperator == true, s?.PasswordSet == true);
-        if (_status.IsOperator) await OnOperator.InvokeAsync();
+        // The browser the server opened at start carries the setup code after "#code=" (never sent to the server in the URL).
+        var hash = Nav.Uri.IndexOf("#code=", StringComparison.Ordinal);
+        if (hash >= 0) _code = Uri.UnescapeDataString(Nav.Uri[(hash + 6)..]);
+        Api.Changed += StatusChanged;
+        _status = await Api.RefreshStatus() ?? new();
+        if (_status.IsOperator && Api.Can(Permission)) await OnOperator.InvokeAsync();
     }
+
+    // Follow sign-in, sign-out and status refreshes made elsewhere (the layout, another gate on the page).
+    private void StatusChanged() => InvokeAsync(async () =>
+    {
+        var next = Api.Status ?? new();
+        var wasShown = _status is { IsOperator: true } && Api.Can(Permission);
+        var wasOperator = _status?.IsOperator;
+        _status = next;
+        var shown = next.IsOperator && Api.Can(Permission);
+        if (shown && !wasShown) await OnOperator.InvokeAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Api.Changed -= StatusChanged;
 
     private async Task KeyUp(KeyboardEventArgs e) { if (e.Key == "Enter" && !string.IsNullOrEmpty(_password)) await SignIn(); }
 
     private async Task SignIn()
     {
         _busy = true; _error = null;
-        var r = await Api.Login(_password);
+        var r = await Api.Login(_user.Trim(), _password);
         _password = "";
+        _busy = false;
+        if (r.Success) await Done();
+        else if (r.Status == "NeedsCode") _pending = r.Pending;
+        else _error = r.Message ?? r.Status;
+    }
+
+    private async Task SignInCode()
+    {
+        _busy = true; _error = null;
+        var r = await Api.LoginCode(_pending ?? "", _totp.Trim());
+        _totp = "";
+        _busy = false;
+        if (r.Success) { _pending = null; await Done(); }
+        else _error = r.Message ?? r.Status;
+    }
+
+    private async Task CreateAdmin()
+    {
+        _busy = true; _error = null;
+        var r = await Api.CreateFirstAdmin(_useLegacy ? "" : _code, _useLegacy ? _legacy : "", _user.Trim(), _password);
         _busy = false;
         if (r.Success)
         {
-            _status = new OperatorStatusView(true, true);
-            await OnOperator.InvokeAsync();
+            _password = _password2 = _legacy = _code = "";
+            await Done();
         }
         else _error = r.Message ?? r.Status;
+    }
+
+    private async Task Done()
+    {
+        _status = Api.Status ?? new();
+        if (_status.IsOperator && Api.Can(Permission)) await OnOperator.InvokeAsync();
     }
 }

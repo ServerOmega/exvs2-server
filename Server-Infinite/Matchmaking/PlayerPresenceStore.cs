@@ -382,6 +382,10 @@ public sealed class PlayerPresenceStore
         public string? Activity;
         public double ActivityAt;
         public double At;
+        /// <summary>[2026-12-17 operator player list] When this presence started, and the address its reports come from
+        /// (memory only; shown only to operators with the player IP permission).</summary>
+        public double Since;
+        public string Ip = "";
     }
 
     public int Count
@@ -395,7 +399,8 @@ public sealed class PlayerPresenceStore
         lock (_gate)
         {
             if (!_byPilot.TryGetValue(report.PilotId, out var h))
-                _byPilot[report.PilotId] = h = new Held();
+                _byPilot[report.PilotId] = h = new Held { Since = now };
+            if (from is not null) h.Ip = (from.IsIPv4MappedToIPv6 ? from.MapToIPv4() : from).ToString();
             _gone.Remove(report.PilotId);
             var name = TagInviteStore.CleanName(report.Name);
             if (name.Length > 0) h.Name = name;
@@ -654,6 +659,25 @@ public sealed class PlayerPresenceStore
         return v == a || v == b ? v : fallback;
     }
 
+    /// <summary>[2026-12-17 operator player list] Every fresh presence (hidden ones too) with the fields the operator page
+    /// needs. One copy under the lock; callers cache it (OperatorPlayerList), so the matchmaker never waits on the page.</summary>
+    public List<OperatorPresence> OperatorSnapshot(double now, double ttl)
+    {
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+        {
+            var list = new List<OperatorPresence>(_byPilot.Count);
+            foreach (var (id, h) in _byPilot)
+            {
+                if (now - h.At > ttl) continue;
+                var region = !string.IsNullOrEmpty(h.DetectedRegion) ? h.DetectedRegion : h.PlayerRegion;
+                list.Add(new OperatorPresence(id, h.Name, h.Level, h.ClassId, h.Grade, h.ClientVersion, h.GameVersion,
+                    string.IsNullOrEmpty(h.HookKey) ? "" : h.HookKey, h.Connection, region ?? "", h.Activity, h.Since, h.At, h.Ip));
+            }
+            return list;
+        }
+    }
+
     public PlayerListReply Build(Matchmaker.StatusCounts counts, IReadOnlyList<LiveCabinet> live, double now,
         double ttl, int maxPlayers, string version, int cacheSeconds, DateTime updatedAt)
     {
@@ -798,3 +822,8 @@ public sealed class PlayerPresenceStore
             level);
     }
 }
+
+/// <summary>[2026-12-17 operator player list] One presence as the operator page sees it. <see cref="Ip"/> is only sent
+/// to operators allowed to see player IPs.</summary>
+public sealed record OperatorPresence(uint PilotId, string Name, uint Level, uint ClassId, uint Grade, string ClientVersion,
+    string GameVersion, string HookKey, string Connection, string Region, string? Activity, double Since, double LastReport, string Ip);

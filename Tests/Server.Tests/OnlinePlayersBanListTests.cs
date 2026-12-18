@@ -133,7 +133,7 @@ public class OnlinePlayersBanListTests : IDisposable
             presence.Upsert(new PresenceReport { PilotId = 77, Name = "Visitor" }, now));
         var cfg = new CardServerConfig { ServerName = "West Server" };
         cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        var access = new OperatorAccess(Options.Create(cfg));
+        var access = TestOperators.With(cfg);
         var ctl = Ctl(access, status, cfg, "192.168.1.40");
 
         var denied = ctl.Online();
@@ -146,7 +146,7 @@ public class OnlinePlayersBanListTests : IDisposable
         Assert.Null(loopback.Value);
         Assert.DoesNotContain("Visitor", JsonSerializer.Serialize(loopback.Result));
 
-        var login = access.Login(IPAddress.Parse("192.168.1.40"), "operator-pass", out var session);
+        var login = access.Login(IPAddress.Parse("192.168.1.40"), "admin", "operator-pass", out var session);
         Assert.Equal(OperatorAccess.LoginResult.Ok, login);
         var body = Ctl(access, status, cfg, "192.168.1.40", session).Online().Value!;
         var player = Assert.Single(body.Players);
@@ -167,9 +167,9 @@ public class OnlinePlayersBanListTests : IDisposable
 
         var cfg = new CardServerConfig { ServerName = "West Server" };
         cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        var access = new OperatorAccess(Options.Create(cfg));
+        var access = TestOperators.With(cfg);
         var (status, _) = Players(10, Array.Empty<LiveCabinet>(), _ => { });
-        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Loopback, "operator-pass", out var session));
+        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Loopback, "admin", "operator-pass", out var session));
         var denied = new OperatorConsoleController(access, status, Options.Create(cfg), store)
         {
             ControllerContext = new ControllerContext { HttpContext = Context("127.0.0.1", null) },
@@ -260,8 +260,8 @@ public class OnlinePlayersBanListTests : IDisposable
             presence.Upsert(new PresenceReport { PilotId = 77, Name = "Visitor" }, 10));
         var cfg = new CardServerConfig { ServerName = "West Server" };
         cfg.WebSetup.OperatorPasswordHash = OperatorPassword.Hash("operator-pass", 20_000);
-        var access = new OperatorAccess(Options.Create(cfg));
-        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Parse("192.168.1.40"), "operator-pass", out var session));
+        var access = TestOperators.With(cfg);
+        Assert.Equal(OperatorAccess.LoginResult.Ok, access.Login(IPAddress.Parse("192.168.1.40"), "admin", "operator-pass", out var session));
         var ctl = new OperatorConsoleController(access, status, Options.Create(cfg), null, null, mm)
         {
             ControllerContext = new ControllerContext { HttpContext = Context("192.168.1.40", session) },

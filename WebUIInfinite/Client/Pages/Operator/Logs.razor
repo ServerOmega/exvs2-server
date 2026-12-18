@@ -1,39 +1,8 @@
-@page "/operator/logs"
+@page "/operator/events"
+@* Old address; this page now lives at operator/logs *@
 @layout OperatorLayout
-@using WebUIInfinite.Client.Pages.Components.Operator
-@using WebUIInfinite.Client.Services
-@using WebUIInfinite.Shared.Dto.Response
-@inject OperatorApi Api
-
-<PageTitle>Logs</PageTitle>
-<h1>Logs</h1>
-<p class="hint">Recent match events from this server. Card codes and addresses are left out.</p>
-
-<OperatorGate OnOperator="Load">
-    <section class="card">
-        <h2>Recent events</h2>
-        @if (_logs is null)
-        {
-            <p class="muted">Loading…</p>
-        }
-        else if (_logs.Lines.Count == 0)
-        {
-            <p class="muted">No events yet.</p>
-        }
-        else
-        {
-            <div class="log" role="log">@string.Join("\n", _logs.Lines.Select(l => $"{l.Time}  {l.Event}  {l.Detail}".Trim()))</div>
-        }
-        <p class="hint">@_logs?.Note</p>
-        <div class="row"><button type="button" class="ghost" @onclick="Load">Refresh</button></div>
-    </section>
-</OperatorGate>
+@inject NavigationManager Nav
 
 @code {
-    private OperatorLogsResponse? _logs;
-
-    private async Task Load()
-    {
-        _logs = await Api.Send<OperatorLogsResponse>(HttpMethod.Get, "ui/operator/logs", null) ?? new OperatorLogsResponse();
-    }
+    protected override void OnInitialized() => Nav.NavigateTo("operator/logs", replace: true);
 }

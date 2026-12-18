@@ -1,0 +1,8 @@
+@page "/operator/updates"
+@* Old address; this page now lives at operator/update *@
+@layout OperatorLayout
+@inject NavigationManager Nav
+
+@code {
+    protected override void OnInitialized() => Nav.NavigateTo("operator/update", replace: true);
+}

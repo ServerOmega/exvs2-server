@@ -19,7 +19,8 @@ public class OperatorCardController : ControllerBase
         _cards = cards;
     }
 
-    private bool IsOperator => _access.HasSession(Request.Headers[OperatorAccess.SessionHeader].FirstOrDefault());
+    private bool IsOperator => _access.Can(HttpContext, OperatorPermissions.Cards);
+    private bool CanEdit => _access.Can(HttpContext, OperatorPermissions.CardsManage);
 
     private ObjectResult Denied() => StatusCode(403, new OperatorCardSaveDto
     {
@@ -49,7 +50,7 @@ public class OperatorCardController : ControllerBase
     [HttpPost("{id:int}")]
     public ActionResult<OperatorCardSaveDto> Save(int id, [FromBody] OperatorCardEditRequest body)
     {
-        if (!IsOperator) return Denied();
+        if (!CanEdit) return Denied();
         var saved = _cards.Save(id, body ?? new OperatorCardEditRequest());
         return saved.Success ? saved : BadRequest(saved);
     }
@@ -57,7 +58,7 @@ public class OperatorCardController : ControllerBase
     [HttpPost("{id:int}/lock")]
     public ActionResult<OperatorCardSaveDto> Lock(int id, [FromBody] OperatorCardLockRequest body)
     {
-        if (!IsOperator) return Denied();
+        if (!CanEdit) return Denied();
         var saved = _cards.SetLocked(id, body?.Locked ?? false);
         return saved.Success ? saved : BadRequest(saved);
     }
@@ -65,7 +66,7 @@ public class OperatorCardController : ControllerBase
     [HttpPost("{id:int}/delete")]
     public ActionResult<OperatorCardSaveDto> Delete(int id, [FromBody] OperatorCardDeleteRequest body)
     {
-        if (!IsOperator) return Denied();
+        if (!CanEdit) return Denied();
         var saved = _cards.Delete(id, body?.Confirm ?? false);
         return saved.Success ? saved : BadRequest(saved);
     }
@@ -73,7 +74,7 @@ public class OperatorCardController : ControllerBase
     [HttpPost("import")]
     public ActionResult<OperatorCardSaveDto> Import([FromBody] OperatorCardImportRequest body)
     {
-        if (!IsOperator) return Denied();
+        if (!CanEdit) return Denied();
         var saved = _cards.Import(body ?? new OperatorCardImportRequest());
         return saved.Success ? saved : BadRequest(saved);
     }
