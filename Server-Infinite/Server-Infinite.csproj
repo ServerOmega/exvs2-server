@@ -24,9 +24,6 @@
     <PublishSingleFile>false</PublishSingleFile>
     <DefineConstants>$(DefineConstants);LINUX_HOST</DefineConstants>
   </PropertyGroup>
-  <ItemGroup Condition="'$(LinuxHost)' == 'true'">
-    <Compile Remove="Common\Disclaimer\**" />
-  </ItemGroup>
   <ItemGroup>
     <!-- exvs2-lobbies 2026-11-19: master server wire protocol, shared with MasterServer (docs/MASTER-SERVER.md) -->
     <Compile Include="..\MasterServer\Protocol\MasterProtocol.cs" Link="MasterList\MasterProtocol.cs" />
@@ -119,5 +116,22 @@
   <ItemGroup>
     <ProjectReference Include="..\WebUIInfinite\Client\WebUIInfinite.Client.csproj" />
     <ProjectReference Include="..\WebUIInfinite\Shared\WebUIInfinite.Shared.csproj" />
+  </ItemGroup>
+  <!-- Our own card server (GPL-3.0, written from scratch in ServerOmega/exvs2-client), shared as the git submodule
+       external/exvs2-client pinned to a reviewed commit. Only Core and Protocol are used: no Client UI, no LM.
+       Game tables are never bundled into the server build; CardEngine=CleanRoom reads them from gameData.tablesPath.
+       See docs/CARD-ENGINE.md. After cloning run "git submodule update &#45;&#45;init". -->
+  <PropertyGroup>
+    <CleanRoomCardServerDir Condition="'$(CleanRoomCardServerDir)' == ''">$(MSBuildThisFileDirectory)..\external\exvs2-client\exvs2-card-server</CleanRoomCardServerDir>
+  </PropertyGroup>
+  <Target Name="CheckCleanRoomCardServer" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="!Exists('$(CleanRoomCardServerDir)\src\Exvs2.CardServer.Core\Exvs2.CardServer.Core.csproj')" Text="The card server source is missing at $(CleanRoomCardServerDir). Run: git submodule update --init" />
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="$(CleanRoomCardServerDir)\src\Exvs2.CardServer.Core\Exvs2.CardServer.Core.csproj" AdditionalProperties="AllowNoGameTables=true;Exvs2GameTables=" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The card server's SQLite bundle and the server's SQLite3MC bundle both ship SQLitePCLRaw.batteries_v2: keep the server's. -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" ExcludeAssets="all" />
   </ItemGroup>
 </Project>

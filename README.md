@@ -53,6 +53,12 @@ Class and Mix boards, with a public `/leaderboard` page. Each row is keyed by a 
 
 The operator sets a server region tag (`RegionCode`: NA, EU, TWN, JP, and others listed in `docs/REGIONS.md`). Players can set their own region; the server's tag is the fallback. The tag is shown on the player list, social lists, leaderboards and the master list.
 
+### Card engine
+
+The cabinets' card requests are answered by the legacy card handlers by default. `CardEngine.Mode = CleanRoom` switches
+them to our own card server (the one in the EXVS2 Client) with a one-time import of the existing cards. It is for test
+servers until the parity check is done; see [docs/CARD-ENGINE.md](docs/CARD-ENGINE.md).
+
 ### Web UI
 
 `WebUIInfinite` is a Blazor WebAssembly UI served by Server-Infinite: card login and customization, teams, friends, rooms, leaderboards, a server browser and LM picker, a first-run setup wizard, and operator settings (matchmaking, connection filter, master server, LM hub, region and game folders).
@@ -68,7 +74,8 @@ More detail is in `docs/` and `ONLINE_MATCHMAKING.md`.
 
 ## Build
 
-This project targets .NET 9.
+This project targets .NET 9. Our own card server is the git submodule `external/exvs2-client`, so clone with
+`--recurse-submodules` or run `git submodule update --init` first (docs/CARD-ENGINE.md).
 
 ```bash
 # Server-Infinite (Windows)
@@ -141,4 +148,6 @@ default path is used; if the file is missing, Auto shows no chip rather than the
 
 ## Credits
 
-Started from [Chiang-17/EXVS2-IB-Server](https://github.com/Chiang-17/EXVS2-IB-Server).
+Started from [Chiang-17/EXVS2-IB-Server](https://github.com/Chiang-17/EXVS2-IB-Server) (Server-Infinite), which is partly
+forked from [asesidaa/EXVS2-POC](https://github.com/asesidaa/EXVS2-POC). See [CREDITS.md](CREDITS.md) for what upstream
+code remains and its license status.
