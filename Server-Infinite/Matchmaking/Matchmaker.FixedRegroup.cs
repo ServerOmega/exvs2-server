@@ -67,16 +67,17 @@ public sealed partial class Matchmaker
     private void FixedRegroupRegistration(IReadOnlyList<uint> ids, string? source)
     {
         if (!RegroupFixedPartners) return;
-        var normalized = NetDiag.Norm(source);
         foreach (var pair in _fixedPairs.Values.Distinct())
-            if (ids.Contains(pair.A.Node) || ids.Contains(pair.B.Node) ||
-                normalized.Length > 0 && (pair.A.Global == normalized || pair.B.Global == normalized ||
-                    pair.A.Source == normalized || pair.B.Source == normalized)) pair.Used = true;
+            // Registration has no cabinet identity: a shared public IP is not enough to revoke another cab's chance.
+            // A later accepted entry with the same cabinet and a new node is checked by ObserveFixedEntry.
+            if (ids.Contains(pair.A.Node) || ids.Contains(pair.B.Node)) pair.Used = true;
     }
 
     private bool IsFixedSplitRequest(Unit u, double now) =>
-        RegroupFixedPartners && SplitFixedEntry(u) && _fixedPairs.TryGetValue(u.LeaderNode, out var pair) &&
+        RegroupFixedPartners && RegroupWindow > 0 && SplitFixedEntry(u) && _fixedPairs.TryGetValue(u.LeaderNode, out var pair) &&
         !pair.Used && pair.Key == u.Key && pair.Seat(u.LeaderNode) is { } seat && FixedSeatMatches(u, seat) &&
+        _byNode.TryGetValue(u.LeaderNode, out var current) && current.Room?.RoomId == pair.Room &&
+        (pair.First is not double first || now >= first && now - first <= RegroupWindow) &&
         now >= pair.At && now - pair.At <= ContinuePairWindow;
 
     private static bool SplitFixedEntry(Unit u) =>
@@ -128,8 +129,9 @@ public sealed partial class Matchmaker
 
     private bool FixedRegroupHeld(Unit u, double now, out bool recognized)
     {
-        recognized = RegroupFixedPartners && _fixedPairs.TryGetValue(u.LeaderNode, out _);
-        if (!recognized || !_fixedPairs.TryGetValue(u.LeaderNode, out var pair) || !FixedEntryEligible(u, pair, now)) return false;
+        recognized = RegroupFixedPartners && RegroupWindow > 0 && _fixedPairs.TryGetValue(u.LeaderNode, out var candidate) &&
+            FixedEntryEligible(u, candidate, now);
+        if (!recognized || !_fixedPairs.TryGetValue(u.LeaderNode, out var pair)) return false;
         var held = now - pair.First!.Value < RegroupHold;
         if (held && u.ReentryHold == 0)
         {

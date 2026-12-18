@@ -118,6 +118,68 @@ public sealed class FixedRegroupTests
         Assert.NotNull(s.Mm.Check(10, 304).Room);
     }
 
+    [Fact]
+    public void RememberedPairCannotBypassLoadingProtectionForADifferentRoom()
+    {
+        var s = new Scenario();
+        s.Mm.Entry(Entry(10, apply: 2), 301);
+        s.Mm.Entry(Entry(70), 302);
+        s.Opponents(308); // Original partner absent; the bounded hold has yielded to an ordinary room.
+        var newer = Assert.IsType<Matchmaker.Room>(s.Mm.Check(10, 308).Room);
+        Assert.NotEqual(s.Original.RoomId, newer.RoomId);
+        s.Mm.Entry(Entry(10, cpu: true, apply: 3), 309);
+        Assert.Equal(newer.RoomId, s.Mm.Check(10, 309).Room!.RoomId);
+        Assert.DoesNotContain(s.Log, l => l.StartsWith("fixed-regroup: reunited"));
+    }
+
+    [Theory]
+    [InlineData("canceled")]
+    [InlineData("expired")]
+    [InlineData("used")]
+    public void UnusableRegroupChanceFallsBackToLegacyFirstCabHold(string state)
+    {
+        var s = new Scenario();
+        s.Mm.PlaceCpuPartnerTeams = true;
+        s.Mm.Entry(Entry(10, cpu: true, apply: 2), 301);
+        double retryAt;
+        if (state == "canceled")
+        {
+            s.Mm.Cancel(10, 302, applyId: 2);
+            retryAt = 303;
+        }
+        else if (state == "expired")
+        {
+            s.Mm.Check(999, 322);
+            retryAt = 323;
+        }
+        else
+        {
+            s.Mm.Entry(Entry(20, cpu: true, apply: 3), 302);
+            s.Opponents(303);
+            Assert.NotNull(s.Mm.Check(10, 303).Room);
+            s.Mm.Check(20, 303);
+            s.Mm.Check(999, 400);
+            retryAt = 401;
+        }
+        s.Mm.Entry(Entry(10, cpu: true, apply: 11), retryAt);
+        s.Mm.Entry(Entry(80), retryAt + 1);
+        s.Mm.Entry(Entry(90), retryAt + 1);
+        Assert.Null(s.Mm.Check(10, retryAt + 2).Room); // Legacy hold survives a remembered but unusable regroup.
+        Assert.NotNull(s.Mm.Check(10, retryAt + 6.1).Room);
+    }
+
+    [Fact]
+    public void AnotherCabRegistrationOnSharedPublicIpDoesNotCancelFixedPartners()
+    {
+        var s = new Scenario();
+        s.Mm.Entry(Entry(10, cpu: true, apply: 11), 301);
+        s.Mm.RegisterIssued(new uint[] { 70, 71 }, "203.0.113.20", 302);
+        s.Mm.Entry(Entry(20, cpu: true, apply: 27), 303);
+        s.Opponents(304);
+        Assert.NotNull(s.Mm.Check(10, 304).Room);
+        Assert.Contains(s.Log, l => l.StartsWith("fixed-regroup: reunited"));
+    }
+
     [Theory]
     [InlineData("cancel")]
     [InlineData("mode")]
@@ -140,7 +202,7 @@ public sealed class FixedRegroupTests
         if (reason == "pilot") second.Myplayer.BanapassportAmId = 999;
         if (reason == "source") second.Myclient.GlobalIpaddress = "198.51.100.70";
         if (reason == "card-out") s.Mm.CardIn = (_, _) => false;
-        if (reason == "registration") s.Mm.RegisterIssued(new uint[] { 70, 71 }, "203.0.113.20", 302);
+        if (reason == "registration") s.Mm.RegisterIssued(new uint[] { 20, 21 }, "203.0.113.20", 302);
         s.Mm.Entry(second, reason == "late" ? 322 : 303);
         Assert.DoesNotContain(s.Log, l => l.StartsWith("fixed-regroup: reunited"));
     }

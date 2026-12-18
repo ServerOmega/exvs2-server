@@ -32,8 +32,10 @@ Under `CardServerConfig.OnlineMatching`:
 | `FixedRegroupHoldSeconds` | `6` | Hold the first partner before ordinary matching, clamped to the smaller of10s and the window. Zero means no extra hold. |
 
 The existing `PairReentryHoldSeconds=6` behavior is unchanged when this feature
-is off. When a previous fixed pair is recognized, the new one-shot hold controls
-it instead of stacking another legacy hold. The normal five-second CPU-partner
+is off. While a previous fixed pair's regroup chance is actually eligible, the new one-shot hold controls
+it instead of stacking another legacy hold. Once used, canceled, expired or otherwise
+unusable, the existing legacy hold applies normally; dictionary membership alone
+does not disable it. The normal five-second CPU-partner
 timeout is suppressed only while this bounded hold is active.
 
 ## Eligibility and intent
@@ -47,9 +49,14 @@ timeout is suppressed only while this bounded hold is active.
   or with the game's CPU partner. A request already naming a new human partner
   is explicit new intent and invalidates the previous opportunity. It is never
   overwritten or stolen.
+- Registration alone contains no cabinet/pilot identity: another cabinet receiving
+  new nodes on the same public IP does not revoke this chance. The later accepted
+  entry still has to match the exact original node/pilot/serial/source tuple;
+  same-cabinet node changes invalidate it then.
 - Preserve the exact prior node epoch, pilot claim, cabinet serial, normalized
   cabinet source, known HTTP source, matching key/world/custom-room/shop scope.
-  New registration, a different cabinet/player, mode/scope change, incoming
+  Re-registration reusing a remembered node, an accepted new-node entry from
+  the same cabinet, a different cabinet/player, mode/scope change, incoming
   accepted cancellation or explicit human partner invalidates the opportunity.
 - `CancelMatching` carries no human-button reason. An incoming protocol cancel
   is treated conservatively as cancellation even if the game generated it
@@ -88,6 +95,11 @@ putting a recognized fixed partner with strangers or CPUs only for its short
 bounded hold; once reformed, the real two-human team participates normally in
 human-first full-room matching. No strangers/CPU seats are invented and teams
 are not split to fill a room.
+
+The exception to the old still-loading-room guard applies only to the exact
+remembered room still attached to that requester, and only while a started regroup
+window has not expired. A remembered pairing from up to900 seconds ago cannot
+release a different newer four-human room.
 
 Federated opponents work through the existing signed ticket/reserve/commit
 flow: an updated serving home exports the reconstructed real team, remote
