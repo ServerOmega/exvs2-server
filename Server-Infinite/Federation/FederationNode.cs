@@ -985,7 +985,11 @@ public sealed class FederationNode
     /// <summary>This server's stored profile for a key (null = none / not sharing). Set by Program.</summary>
     public Func<string, JsonObject?>? LocalProfile { get; set; }
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (double Until, JsonObject? Profile)> _profileCache = new(StringComparer.Ordinal);
+    /// <summary>[2026-12-18 cross-server friend id] The Friend ID (wire pilot id) of the pilot that stored a profile key
+    /// (0 = unknown or expired). Set by Program; when unset the /profile answer carries no pilotId, like older servers.</summary>
+    public Func<string, uint>? LocalProfilePilot { get; set; }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (double Until, JsonObject? Profile, uint Pilot)> _profileCache = new(StringComparer.Ordinal);
     public const double ProfileCacheSeconds = 60, ProfileMissSeconds = 20;
 
     private JsonObject OnProfile(JsonObject o)
@@ -994,7 +998,14 @@ public sealed class FederationNode
         if (key is null) return new JsonObject { ["error"] = "bad key" };
         JsonObject? prof = null;
         try { prof = LocalProfile?.Invoke(key); } catch (Exception) { }
-        return prof is null ? new JsonObject { ["found"] = false } : new JsonObject { ["found"] = true, ["profile"] = prof };
+        if (prof is null) return new JsonObject { ["found"] = false };
+        var reply = new JsonObject { ["found"] = true, ["profile"] = prof };
+        // [2026-12-18 cross-server friend id] the owner's Friend ID beside the profile (never inside it), so the asking
+        // server can show it and offer Add friend. Older peers ignore the extra field.
+        uint pilot = 0;
+        try { pilot = LocalProfilePilot?.Invoke(key) ?? 0; } catch (Exception) { }
+        if (pilot != 0) reply["pilotId"] = pilot;
+        return reply;
     }
 
     /// <summary>
@@ -1002,23 +1013,42 @@ public sealed class FederationNode
     /// so a busy profile page can't flood peers. Re-validated with the same rules as a card server's report.
     /// </summary>
     public async Task<JsonObject?> FetchProfileAsync(string? key, CancellationToken ct)
+        => (await FetchProfileWithPilotAsync(key, ct)).Profile;
+
+    /// <summary>
+    /// [2026-12-18 cross-server friend id] Like <see cref="FetchProfileAsync"/>, plus the peer player's Friend ID (wire pilot id)
+    /// sent beside the profile (0 = the peer is an older server that sends none, or the id is unknown). Cached with the profile.
+    /// </summary>
+    public async Task<(JsonObject? Profile, uint PilotId)> FetchProfileWithPilotAsync(string? key, CancellationToken ct)
     {
         var k = PlayerProfileStore.CleanKey(key);
-        if (!_cfg.Enabled || k is null) return null;
+        if (!_cfg.Enabled || k is null) return (null, 0);
         var now = _clock();
-        if (_profileCache.TryGetValue(k, out var c) && c.Until > now) return (JsonObject?)c.Profile?.DeepClone();
+        if (_profileCache.TryGetValue(k, out var c) && c.Until > now) return ((JsonObject?)c.Profile?.DeepClone(), c.Profile is null ? 0 : c.Pilot);
         if (_profileCache.Count > 2048)
             foreach (var kv in _profileCache.Where(kv => kv.Value.Until <= now).ToList()) _profileCache.TryRemove(kv.Key, out _);
         JsonObject? found = null;
+        uint pilot = 0;
         foreach (var p in Peers.Where(p => p.Enabled && p.Compatible && p.Descriptor is not null))
         {
             var (ok, body, _) = await CallAsync(p, "/profile", new JsonObject { ["key"] = k }, Math.Min(_cfg.RequestTimeoutMs, 3000), ct);
             if (!ok || (bool?)body?["found"] != true) continue;
             found = PlayerProfileStore.FromPeer(body?["profile"], k);
-            if (found is not null) break;
+            if (found is not null) { pilot = PeerPilotId(body?["pilotId"]); break; }
         }
-        _profileCache[k] = (now + (found is null ? ProfileMissSeconds : ProfileCacheSeconds), found);
-        return (JsonObject?)found?.DeepClone();
+        _profileCache[k] = (now + (found is null ? ProfileMissSeconds : ProfileCacheSeconds), found, pilot);
+        return ((JsonObject?)found?.DeepClone(), pilot);
+    }
+
+    /// <summary>A peer's Friend ID beside a profile: a JSON integer in 1..uint.MaxValue, else 0 (missing, older peer, or malformed).</summary>
+    private static uint PeerPilotId(JsonNode? n)
+    {
+        if (n is not JsonValue v) return 0;
+        if (v.TryGetValue<long>(out var l)) return l > 0 && l <= uint.MaxValue ? (uint)l : 0;
+        if (v.TryGetValue<ulong>(out var u)) return u > 0 && u <= uint.MaxValue ? (uint)u : 0;
+        if (v.TryGetValue<int>(out var i)) return i > 0 ? (uint)i : 0;
+        if (v.TryGetValue<uint>(out var x)) return x;
+        return 0;
     }
 
     private JsonObject OnStatus(FedPeer p, JsonObject o)

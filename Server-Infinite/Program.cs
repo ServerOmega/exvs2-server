@@ -834,6 +834,7 @@ try
             log: m => flog.LogInformation("{Message}", m));
         var profiles = sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerProfileStore>();   // [2026-11-22 profiles]
         node.LocalProfile = k => profiles.Get(k, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+        node.LocalProfilePilot = k => profiles.PilotOf(k, System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);   // [2026-12-18 cross-server friend id]
         var masters = ServerInfinite.MasterList.MasterPublisher.Targets(c.MasterServer).Select(t => t.Url).ToList();
         if (f.DiscoverViaMasters && masters.Count > 0)
             node.MasterDescriptors = ServerInfinite.Federation.MasterDescriptorFetcher.For(http, masters);
