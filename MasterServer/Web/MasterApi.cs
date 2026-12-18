@@ -183,6 +183,21 @@ public static class MasterApi
             return Results.Json(new HeartbeatReply { Ok = true, ServerId = check.ServerId!, Listed = false }, Json);
         });
 
+
+        // Shared matchmaking/policy config snapshot (allowlisted keys only, ETag-cached)
+        app.MapGet(MasterSigning.SharedConfigPath, (HttpContext h, SharedConfigStore sharedCfg, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
+        {
+            if (!lim.List.TryTake(ClientAddress(h, opt.CurrentValue))) { h.Response.Headers.RetryAfter = "10"; return Results.StatusCode(429); }
+            h.Response.Headers.CacheControl = "no-store";
+            var snap = sharedCfg.Snapshot();
+            var etag = "\"" + snap.Hash + "\"";
+            h.Response.Headers.ETag = etag;
+            var inm = h.Request.Headers.IfNoneMatch.FirstOrDefault()?.Trim();
+            if (!string.IsNullOrEmpty(inm) && (string.Equals(inm, etag, StringComparison.OrdinalIgnoreCase) || string.Equals(inm.Trim('"'), snap.Hash, StringComparison.OrdinalIgnoreCase)))
+                return Results.StatusCode(304);
+            return Results.Json(snap, Json);
+        });
+
         // Shared ban list. GET is hashes, reasons and timeout ends (no card code or address). POST is one server's own rows.
         app.MapGet(MasterSigning.BansPath, (HttpContext h, BanLog bans, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
         {

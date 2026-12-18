@@ -706,6 +706,14 @@ try
         sp.GetRequiredService<IHttpClientFactory>().CreateClient("master"), builder.Environment.ContentRootPath,
         sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterPublisher>>()));
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>());
+    builder.Services.AddSingleton(sp => new ServerInfinite.MasterList.MasterConfigSyncService(
+        () => sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>().ReadConfig(),
+        sp.GetRequiredService<IOptions<CardServerConfig>>().Value,
+        sp.GetRequiredService<ServerInfinite.Matchmaking.Matchmaker>(),
+        sp.GetRequiredService<IHttpClientFactory>().CreateClient("master"),
+        builder.Environment.ContentRootPath,
+        sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterConfigSyncService>>()));
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerInfinite.MasterList.MasterConfigSyncService>());
     // exvs2-lobbies 2026-12-06 combined board: signed GET /fed/v1/board for a master this server publishes to
     // (Leaderboard.ShareWithMasters). The master signs with the key it issued for heartbeats; every master key file is accepted.
     builder.Services.AddSingleton(sp =>
@@ -726,7 +734,8 @@ try
     builder.Services.AddSingleton(sp => new ServerInfinite.MasterList.MasterServerService(
         sp.GetRequiredService<ServerInfinite.Operator.ServerJsonStore>(), sp.GetRequiredService<ServerInfinite.MasterList.IMasterHeartbeatSource>(),
         sp.GetRequiredService<ServerInfinite.MasterList.MasterPublisher>(), builder.Environment.ContentRootPath,
-        sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterServerService>>()));
+        sp.GetRequiredService<ILogger<ServerInfinite.MasterList.MasterServerService>>(),
+        sp.GetRequiredService<ServerInfinite.MasterList.MasterConfigSyncService>()));
     // exvs2-lobbies 2026-11-20: hub passes for card sign-in on relay hubs (HubPass.*, off by default; docs/LM-HUB.md "Card sign-in")
     builder.Services.AddSingleton(sp => new ServerInfinite.HubPass.HubPassService(
         sp.GetRequiredService<IOptions<CardServerConfig>>().Value.HubPass, builder.Environment.ContentRootPath,

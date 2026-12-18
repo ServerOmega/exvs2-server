@@ -14,6 +14,8 @@ public class MasterServerSettingsRequest
     public bool? ShareLms { get; set; }
     public bool? SharedQueues { get; set; }
     public int? HeartbeatSeconds { get; set; }
+    /// <summary>Opt-out master server shared-config sync (default true).</summary>
+    public bool? SyncConfig { get; set; }
     /// <summary>"serverId:key" from the master operator.</summary>
     public string? Credential { get; set; }
     public bool ClearCredential { get; set; }
@@ -27,4 +29,9 @@ public class ExtraMasterEdit
 {
     public string Url { get; set; } = "";
     public string? Credential { get; set; }
+}
+
+public class MasterConfigSyncToggleRequest
+{
+    public bool Enabled { get; set; }
 }

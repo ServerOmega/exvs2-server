@@ -57,4 +57,12 @@ public class MasterServerOperatorController : BaseController<MasterServerOperato
 
     [HttpPost("publish")]
     public ActionResult<MasterServerSaveResponse> Publish() => IsOperator ? _svc.PublishNow(IsLoopback) : NotOperator();
+
+    [HttpPost("config-sync/toggle")]
+    public ActionResult<MasterServerSaveResponse> ToggleConfigSync([FromBody] MasterConfigSyncToggleRequest r) =>
+        IsOperator ? _svc.ToggleConfigSync(r.Enabled, IsLoopback) : NotOperator();
+
+    [HttpPost("config-sync/now")]
+    public async Task<ActionResult<MasterServerSaveResponse>> SyncConfigNow(CancellationToken ct) =>
+        IsOperator ? await _svc.SyncConfigNowAsync(IsLoopback, ct) : NotOperator();
 }

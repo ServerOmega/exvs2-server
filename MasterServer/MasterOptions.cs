@@ -70,6 +70,7 @@ public sealed class MasterOptions
 
     public string KeysPath => Path.Combine(Path.GetFullPath(DataDir), "keys.json");
     public string OperatorPath => Path.Combine(Path.GetFullPath(DataDir), "operator.json");
+    public string SharedConfigPath => Path.Combine(Path.GetFullPath(DataDir), "shared_config.json");
 }
 
 /// <summary>Swappable clock (tests).</summary>

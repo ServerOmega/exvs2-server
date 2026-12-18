@@ -23,14 +23,16 @@ public sealed class MasterServerService
     private readonly MasterPublisher _pub;
     private readonly string _baseDir;
     private readonly ILogger<MasterServerService>? _log;
+    private readonly MasterConfigSyncService? _configSync;
 
-    public MasterServerService(ServerJsonStore store, IMasterHeartbeatSource src, MasterPublisher pub, string baseDir, ILogger<MasterServerService>? log = null)
+    public MasterServerService(ServerJsonStore store, IMasterHeartbeatSource src, MasterPublisher pub, string baseDir, ILogger<MasterServerService>? log = null, MasterConfigSyncService? configSync = null)
     {
         _store = store;
         _src = src;
         _pub = pub;
         _baseDir = baseDir;
         _log = log;
+        _configSync = configSync;
     }
 
     public MasterServerView View(bool isLoopback)
@@ -46,6 +48,8 @@ public sealed class MasterServerService
             EffectiveName = (string.IsNullOrWhiteSpace(m.PublicName) ? cfg.ServerName : m.PublicName)?.Trim() ?? "",
             Region = m.Region ?? "", Description = m.Description ?? "", PublicEndpoint = m.PublicEndpoint ?? "",
             Listed = m.Listed, ShareLms = m.ShareLms, SharedQueues = m.SharedQueues, HeartbeatSeconds = m.HeartbeatSeconds,
+            SyncConfig = m.SyncConfig,
+            ConfigSync = BuildConfigSyncView(m),
             KeySet = keySet, KeyServerId = id, KeyFile = isLoopback ? MasterPublisher.KeyPath(_baseDir, m) : null,
             Phase = m.Enabled ? st.Phase : "off", LastOkUtc = st.LastOkUtc, LastAttemptUtc = st.LastAttemptUtc,
             LastError = m.Enabled ? st.LastError : null, ListedOnMaster = m.Enabled && st.Phase == "ok" && st.Listed, Warnings = st.Warnings,
@@ -236,6 +240,7 @@ public sealed class MasterServerService
             if (r.ShareLms is { } sl) o["ShareLms"] = sl;
             if (r.SharedQueues is { } sq) o["SharedQueues"] = sq;
             if (r.HeartbeatSeconds is { } h) o["HeartbeatSeconds"] = h;
+            if (r.SyncConfig is { } sc) o["SyncConfig"] = sc;
             if (o["KeyFile"] is null) o["KeyFile"] = "master_server.key";
             if (extra is { } x)
             {
@@ -253,7 +258,70 @@ public sealed class MasterServerService
         else msgs.Add("Master server settings saved.");
         _log?.LogInformation("master server settings saved (publishing {State}); backup {Backup}", enable ? "on" : "off", res.BackupName);
         _pub.Wake();
+        if (r.SyncConfig == false) _configSync?.ApplyOptOutImmediately();
+        else _configSync?.Wake();
         return new MasterServerSaveResponse { Success = !(turningOn && !enable), Status = turningOn && !enable ? "Incomplete" : "Ok", Messages = msgs, View = View(isLoopback) };
+    }
+
+    private MasterConfigSyncView BuildConfigSyncView(MasterServerConfigurations m)
+    {
+        var cs = _configSync?.Current;
+        var primaryUrl = MasterPublisher.Targets(m).FirstOrDefault()?.Url;
+        if (cs is null)
+        {
+            return new MasterConfigSyncView
+            {
+                Enabled = m.SyncConfig,
+                Phase = !m.SyncConfig ? "off" : primaryUrl is null ? "no_master" : "ok",
+                MasterUrl = primaryUrl,
+            };
+        }
+        return new MasterConfigSyncView
+        {
+            Enabled = m.SyncConfig,
+            Phase = !m.SyncConfig ? "off" : primaryUrl is null ? "no_master" : cs.Phase,
+            MasterUrl = cs.MasterUrl ?? primaryUrl,
+            LastSyncUtc = cs.LastSyncUtc,
+            LastAttemptUtc = cs.LastAttemptUtc,
+            LastError = m.SyncConfig ? cs.LastError : null,
+            Version = m.SyncConfig ? cs.Version : 0,
+            Hash = m.SyncConfig ? cs.Hash : null,
+            UpdatedAtUtc = m.SyncConfig ? cs.UpdatedAtUtc : null,
+            AppliedKeys = m.SyncConfig ? cs.AppliedKeys : new(),
+        };
+    }
+
+    public MasterServerSaveResponse ToggleConfigSync(bool enabled, bool isLoopback)
+    {
+        var res = _store.Update(s =>
+        {
+            var o = ServerJsonStore.Obj(s, "MasterServer");
+            o["SyncConfig"] = enabled;
+        });
+        if (!res.Ok) return Fail("WriteFailed", res.Error!, isLoopback);
+        if (!enabled) _configSync?.ApplyOptOutImmediately();
+        else _configSync?.Wake();
+        var msg = enabled
+            ? "Master config sync enabled. Shared settings will sync from the configured master server."
+            : "Master config sync disabled. Using local server.json settings.";
+        _log?.LogInformation("master config sync {State}; backup {Backup}", enabled ? "enabled" : "disabled", res.BackupName);
+        return new MasterServerSaveResponse { Success = true, Status = "Ok", Messages = { msg }, View = View(isLoopback) };
+    }
+
+    public async Task<MasterServerSaveResponse> SyncConfigNowAsync(bool isLoopback, CancellationToken ct = default)
+    {
+        if (_configSync is not null)
+            await _configSync.SyncOnceAsync(ct);
+        var v = View(isLoopback);
+        var msg = v.ConfigSync.Phase switch
+        {
+            "ok" => $"Synced shared config from master (v{v.ConfigSync.Version}, {v.ConfigSync.AppliedKeys.Count} setting(s)).",
+            "off" => "Master config sync is turned off.",
+            "no_master" => "No master server URL is configured.",
+            "fallback" => "Master unreachable; using last-synced config. " + (v.ConfigSync.LastError ?? ""),
+            _ => "Sync failed; using local config. " + (v.ConfigSync.LastError ?? ""),
+        };
+        return new MasterServerSaveResponse { Success = v.ConfigSync.Phase is "ok" or "off" or "no_master", Status = v.ConfigSync.Phase, Messages = { msg }, View = v };
     }
 
     public MasterServerSaveResponse PublishNow(bool isLoopback)

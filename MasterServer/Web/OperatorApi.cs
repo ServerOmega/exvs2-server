@@ -17,6 +17,7 @@ public static class OperatorApi
     private sealed record LabelBody(string? Label);
     private sealed record BanBody(string? Kind, string? Subject, string? Reason, int Minutes);
     private sealed record BanRemoveBody(string? Issuer, string? Id);
+    private sealed record SharedConfigUpdateBody(Dictionary<string, JsonElement>? Values);
 
     private static bool Csrf(HttpContext h) => h.Request.Headers[OperatorAuth.CsrfHeader] == "1";
 
@@ -143,6 +144,30 @@ public static class OperatorApi
             DateTimeOffset? until = b?.Kind == BanLog.KindCardTimeout ? DateTimeOffset.UtcNow.AddMinutes(Math.Clamp(b.Minutes, 0, 525600)) : null;
             var (ok, error, _) = bans.Add(BanLog.ScopeMaster, b?.Kind ?? "", b?.Subject ?? "", b?.Reason ?? "", until);
             return ok ? Results.Json(new { ok = true }, Json) : Results.Json(new { ok = false, error }, Json, statusCode: 400);
+        });
+
+
+        g.MapGet("/shared-config", (HttpContext h, OperatorAuth auth, SharedConfigStore sharedCfg) =>
+        {
+            if (!auth.SignedIn(h)) return Results.StatusCode(403);
+            return Results.Json(new
+            {
+                snapshot = sharedCfg.Snapshot(),
+                allowlist = SharedConfigCatalog.All.Select(s => new
+                {
+                    key = s.Key, section = s.Section, kind = s.Kind.ToString(),
+                    min = s.Min, max = s.Max, allowedValues = s.AllowedValues, maxLength = s.MaxLength, maxArrayLength = s.MaxArrayLength,
+                }),
+            }, Json);
+        });
+
+        g.MapPost("/shared-config", async (HttpContext h, OperatorAuth auth, SharedConfigStore sharedCfg) =>
+        {
+            if (!auth.SignedIn(h) || !Csrf(h)) return Results.StatusCode(403);
+            SharedConfigUpdateBody? b;
+            try { b = await JsonSerializer.DeserializeAsync<SharedConfigUpdateBody>(h.Request.Body, Json); } catch (JsonException) { return Results.Json(new { ok = false, errors = new[] { "Invalid JSON body." } }, Json, statusCode: 400); }
+            var (ok, errors, snap) = sharedCfg.Replace(b?.Values);
+            return ok ? Results.Json(new { ok = true, snapshot = snap }, Json) : Results.Json(new { ok = false, errors }, Json, statusCode: 400);
         });
 
         g.MapPost("/bans/remove", async (HttpContext h, OperatorAuth auth, BanLog bans) =>
