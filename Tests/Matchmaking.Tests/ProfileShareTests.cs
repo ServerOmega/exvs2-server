@@ -199,4 +199,49 @@ public class ProfileShareTests
         await fresh.Pump(2);
         Assert.NotNull(await b.Node.FetchProfileAsync(Key, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task PeersSendTheOwnersFriendIdBesideASharedProfile()
+    {
+        // [2026-12-18 cross-server friend id] the /profile answer carries pilotId beside the profile, and the asking peer keeps it
+        var w = new FedWorld();
+        var la = w.Add("la", 101);
+        var fr = w.Add("fr", 202);
+        var laProfiles = new PlayerProfileStore();
+        w.Start();
+        la.Node.LocalProfile = k => laProfiles.Get(k, 1);
+        la.Node.LocalProfilePilot = k => laProfiles.PilotOf(k, 1);
+        fr.Node.LocalProfile = _ => null;
+        await w.Pump(2);
+        laProfiles.Apply(101_000_005, false, true, Sample(), 1);
+        var (got, pilot) = await fr.Node.FetchProfileWithPilotAsync(Key, CancellationToken.None);
+        Assert.NotNull(got);
+        Assert.Equal(120, (int)got!["level"]!);
+        Assert.False(got.AsObject().ContainsKey("pilotId"));   // never inside the profile
+        Assert.Equal(101_000_005u, pilot);
+        // cached: still there, and the profile-only call still works
+        Assert.Equal(101_000_005u, (await fr.Node.FetchProfileWithPilotAsync(Key, CancellationToken.None)).PilotId);
+        Assert.NotNull(await fr.Node.FetchProfileAsync(Key, CancellationToken.None));
+        // misses carry no id
+        var miss = await fr.Node.FetchProfileWithPilotAsync(Key2, CancellationToken.None);
+        Assert.Null(miss.Profile);
+        Assert.Equal(0u, miss.PilotId);
+    }
+
+    [Fact]
+    public async Task AnOlderPeerThatSendsNoFriendIdStillServesItsProfile()
+    {
+        // an older server never sets LocalProfilePilot, so its /profile answer has no pilotId: profile served, id 0
+        var w = new FedWorld();
+        var la = w.Add("la", 101);
+        var fr = w.Add("fr", 202);
+        var laProfiles = new PlayerProfileStore();
+        w.Start();
+        la.Node.LocalProfile = k => laProfiles.Get(k, 1);
+        await w.Pump(2);
+        laProfiles.Apply(101_000_005, false, true, Sample(), 1);
+        var (got, pilot) = await fr.Node.FetchProfileWithPilotAsync(Key, CancellationToken.None);
+        Assert.NotNull(got);
+        Assert.Equal(0u, pilot);
+    }
 }
