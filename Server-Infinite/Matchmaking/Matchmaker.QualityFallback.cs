@@ -2,13 +2,14 @@ namespace ServerInfinite.Matchmaking;
 
 /// <summary>
 /// Wait fallback for automatic matchmaking, and an immediate bypass for player-created rooms.
-/// Connection-quality limits (link type including Wired only with no Wi-Fi ever and never-widen, minimum bars,
-/// the team's weakest link and strictest filter, region, pair RTT, measured ping cap, ping-aware cap, network realm,
-/// and a cross-server quality gate) are skipped once a player has been searching longer than
-/// <see cref="QualityFallbackSeconds"/> and a full room of hard-compatible players is waiting. The first pass still
-/// prefers a legal higher-quality room, so players who already fit are not held for this. Player-created rooms
-/// (custom, private, password, friend) skip the same limits at once. Game and Client version, mode, card bans and
-/// blocked players stay in force. A pair that just failed to connect is still avoided while another full room exists.
+/// Connection-quality limits (link type, minimum bars, the team's weakest link and strictest filter, region, pair RTT,
+/// measured ping cap, ping-aware cap, network realm, and a cross-server quality gate) are skipped once a player has been
+/// searching longer than <see cref="QualityFallbackSeconds"/> and a full room of hard-compatible players is waiting.
+/// The preferences a player asked never to loosen stay in force (Wired only with no Wi-Fi ever, and with never-widen
+/// the minimum bars and same region): see <see cref="ExplicitPrefsAllowed"/>. The first pass still prefers a legal
+/// higher-quality room, so players who already fit are not held for this. Player-created rooms (custom, private,
+/// password, friend) skip all of these limits at once. Game and Client version, mode, card bans and blocked players
+/// stay in force. A pair that just failed to connect is still avoided while another full room exists.
 /// </summary>
 public sealed partial class Matchmaker
 {
@@ -32,8 +33,45 @@ public sealed partial class Matchmaker
     /// <summary>True when this pair's connection-quality limits are not applied. Custom rooms always; the wait fallback when either side is overdue.</summary>
     private bool IgnoreQualityLimits(Unit a, Unit b, double now) =>
         _humanFirstRelax ||
-        a.CustomRoomId > 0 && b.CustomRoomId > 0 ||
+        PlayerCreatedRoom(a, b) ||
         _qualityFallbackPass && (QualityOverdue(a, now) || QualityOverdue(b, now));
+
+    private static bool PlayerCreatedRoom(Unit a, Unit b) => a.CustomRoomId > 0 && b.CustomRoomId > 0;
+
+    private const int FullyWidenedLevel = 1 << 20;
+
+    /// <summary>
+    /// The preferences a player asked never to loosen, checked even when the human-first relaxed pass, the wait
+    /// fallback or WidenAfterSeconds skip the rest of the connection filter: "Wired only, no Wi-Fi ever"
+    /// (StrictWired), and with "Never widen my search" (NoWiden) the minimum bars and "Same region only". Each side is
+    /// judged as if every widening step had passed, so only those preferences remain. Player-created rooms and chosen
+    /// partners (online tag pair, same-shop in-store) are exempted by the callers before this.
+    /// </summary>
+    private bool ExplicitPrefsAllowed(Unit a, Unit b, double now, bool cross)
+    {
+        var steps = cross ? CrossWidenSteps : ConnFilterWidenSteps;
+        var ca = UnitConn(a, now, steps, fullyWidened: true);
+        var cb = UnitConn(b, now, steps, fullyWidened: true);
+        var pairBarsOk = true;
+        if (cross)
+        {
+            var need = Math.Max(ca.MinBars, cb.MinBars);
+            var hop = HopBetween(a, b);
+            double? pair = ca.RttMs is null || cb.RttMs is null || hop is null ? null : ca.RttMs + cb.RttMs + hop;
+            pairBarsOk = need <= 0 || PairBars(pair) >= need;
+        }
+        var regionOk = ConnectionFilter.RegionAllowed(ca, cb);
+        if (ConnectionFilter.PairAllowed(ca, cb) && ConnectionFilter.BarsAllowed(ca, cb) && pairBarsOk && regionOk) return true;
+        ConnFilterBlocks++;
+        var key = (Math.Min(a.LeaderNode, b.LeaderNode) | 0x40000000u, Math.Max(a.LeaderNode, b.LeaderNode));
+        if (_connLogged.Count > 4096) _connLogged.Clear();
+        if (_connLogged.Add(key))
+            Log?.Invoke($"conn-filter (never-widen{(cross ? ", cross" : "")}): node={a.LeaderNode} ({ConnectionFilter.Name(ca.Kind)} {ca.Bars}b, {ConnectionFilter.Name(ca.Pref)} min{ca.MinBars}b) " +
+                        $"and node={b.LeaderNode} ({ConnectionFilter.Name(cb.Kind)} {cb.Bars}b, {ConnectionFilter.Name(cb.Pref)} min{cb.MinBars}b) kept apart" +
+                        (regionOk ? "" : $" (region {ca.Region ?? "-"}/{cb.Region ?? "-"})") + (pairBarsOk ? "" : " (pair bars)") +
+                        (_humanFirstRelax ? " in human-first" : _qualityFallbackPass ? " in quality-fallback" : ""));
+        return false;
+    }
 
     private bool QualityFallbackDue(double now)
     {

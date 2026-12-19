@@ -1180,13 +1180,20 @@ does not hold a good connection for a worse one. It only removes the exclusion.
 Ignored after the wait, on **both** sides (a picky player who just joined is not protected from a player who has
 already waited):
 
-* link type: Anyone, Wired first, and Wired only with no Wi-Fi ever, including never-widen
-* minimum bars
-* a team's weakest link and its strictest member's filter
-* region ("same region only")
+* link type: Anyone, Wired first, and plain Wired only (not "no Wi-Fi ever")
+* minimum bars (unless that player chose never widen)
+* a team's weakest link and its strictest member's filter (except the never-loosened preferences below)
+* region ("same region only", unless that player chose never widen)
 * estimated pair RTT, the measured cab-to-cab ping cap, and ping-aware caps
 * network realm, and a NAT class that would otherwise keep a cabinet out of a room
 * the same gates on a cross-server pair (pair bars, cross-server RTT cap)
+
+Never loosened by the wait, by the human-first relaxed pass (`MinimizeHumanWait`), or by `WidenAfterSeconds`:
+"Wired only, no Wi-Fi ever", and for a never-widen player their minimum bars (on a cross-server pair, against the pair
+estimate) and "same region only". Each side is judged as if every widening step had passed, so only those
+preferences remain. Log: `conn-filter (never-widen[, cross]): ... kept apart [in human-first | in quality-fallback]`.
+A side with no region (None, not set, a team of mixed regions) still counts as any region. Online tag partners and
+same-shop in-store cabinets chose each other and stay exempt.
 
 Still required: game and Client version, mode, card bans, and blocked players. Mix Match still needs 4 humans. A pair
 that just failed to connect is not put together again while another full room exists; if that pair is the only way to

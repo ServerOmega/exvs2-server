@@ -988,6 +988,30 @@ public class FederationTests
     }
 
     [Fact]
+    public async Task CrossWorld_LocalOnlyRoom_HonorsTheConnectionFilter()
+    {
+        // The local (same-server) cross-world room used to skip the connection filter: only the XMATCH branch checked it.
+        var (w, tw, _) = TwoCross(crossAfter: 600);
+        var strict = Wired(pref: ConnPref.WiredOnly, noWiden: true) with { StrictWired = true };
+        var team = w.Enter(tw, ClassTeam, Wired(), team: true, partnerConn: Wired());
+        var s1 = w.Enter(tw, ClassSolo, strict);
+        var s2 = w.Enter(tw, ClassSolo, Wifi());
+        await w.Pump(4);
+        Assert.Null(w.Room(tw, team.Node));
+        Assert.Null(w.Room(tw, s1.Node));
+        w.Offset += 31;   // after the wait fallback too
+        await w.Pump(4);
+        Assert.Null(w.Room(tw, s1.Node));
+
+        var (w2, tw2, _) = TwoCross(crossAfter: 600);
+        var team2 = w2.Enter(tw2, ClassTeam, Wired(), team: true, partnerConn: Wired());
+        w2.Enter(tw2, ClassSolo, strict);
+        w2.Enter(tw2, ClassSolo, Wired());
+        await w2.Pump(4);
+        Assert.Equal(4, w2.Room(tw2, team2.Node)?.Humans);
+    }
+
+    [Fact]
     public async Task CrossWorld_PairOnA_OneLocalSolo_OneRemoteSolo_MakesFour()
     {
         // 2026-11-21 18:25 PT: winning duo + one loser on Taipei, the other loser on Paris. Local CrossWorld
