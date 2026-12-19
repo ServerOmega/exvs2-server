@@ -212,7 +212,7 @@ public sealed partial class Matchmaker
                 foreach (var k in _shared.OrderBy(kv => kv.Value.At).Take(_shared.Count - SharedRoomsMax).Select(kv => kv.Key).ToList())
                     _shared.Remove(k);
         }
-        if (_curRooms.TryGetValue(roomId, out var cr))
+        if (RetryRoomView(roomId, now) is { } cr)
         {
             foreach (var s in cr.Seats) if (s.PilotKey is not null) sr.Pks.Add(s.PilotKey);
             foreach (var h in cr.Seats.Select(s => s.Home).Append(cr.Host))
@@ -227,8 +227,8 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>Call under _gate: is this per-room pilot key a seat of a room known here (live, partner, or remembered)?</summary>
-    private bool IsRoomSeat(uint roomId, string pk) =>
-        (_curRooms.TryGetValue(roomId, out var cr) && cr.Seats.Any(s => s.PilotKey == pk))
+    private bool IsRoomSeat(uint roomId, string pk, double now) =>
+        (RetryRoomView(roomId, now) is { } cr && cr.Seats.Any(s => s.PilotKey == pk))
         || _partnerRooms.Values.Any(p => p.Room.RoomId == roomId && p.Room.Seats.Any(s => s.PilotKey == pk))
         || (_shared.TryGetValue(roomId, out var sr) && sr.Pks.Contains(pk));
 
@@ -243,7 +243,7 @@ public sealed partial class Matchmaker
         if (clean is null || S(clean["pk"]) != reporterPk) return false;
         lock (_gate)
         {
-            if (!IsRoomSeat(roomId, reporterPk)) return false;
+            if (!IsRoomSeat(roomId, reporterPk, now)) return false;
             var sr = SharedFor(roomId, now);
             if (sr.Reports.TryGetValue(reporterPk, out var had) && JsonNode.DeepEquals(had, clean)) return true;
             sr.Reports[reporterPk] = clean;
@@ -344,7 +344,7 @@ public sealed partial class Matchmaker
         lock (_gate)
         {
             SharedSweep(now);
-            if (!IsRoomSeat(roomId, askerPk)) return null;
+            if (!IsRoomSeat(roomId, askerPk, now)) return null;
             if (!_shared.TryGetValue(roomId, out var sr)) return Array.Empty<JsonObject>();
             return sr.Reports.Values.Select(r => (JsonObject)r.DeepClone()).ToList();
         }
@@ -432,7 +432,7 @@ public sealed partial class Matchmaker
         if (roomId == 0 || string.IsNullOrEmpty(from)) return false;
         lock (_gate)
         {
-            var known = _curRooms.TryGetValue(roomId, out var cr) && (cr.Host == from || cr.Seats.Any(s => s.Home == from)
+            var known = RetryRoomView(roomId, now) is { } cr && (cr.Host == from || cr.Seats.Any(s => s.Home == from)
                 || fromBlock > 0 && cr.Seats.Any(s => !s.Foreign && s.AmId / (uint)PilotId.Block == (uint)fromBlock && IsPeerCard(s.AmId)));
             known |= _partnerRooms.Values.Any(p => p.From == from && p.Room.RoomId == roomId);
             known |= _shared.TryGetValue(roomId, out var had) && had.Peers.Contains(from);
