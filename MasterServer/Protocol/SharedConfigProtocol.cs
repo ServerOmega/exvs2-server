@@ -133,6 +133,11 @@ public static class SharedConfigCatalog
         Bool("ConnectionFilter.MaxP2pPingPastQualityFallback", "ConnectionFilter"),
         Int("ConnectionFilter.PeerRttMinSamples", "ConnectionFilter", 1, 100000),
         Double("ConnectionFilter.PeerRttMaxAgeSeconds", "ConnectionFilter", 0, 3600),
+        Double("ConnectionFilter.PairSeparateRttMs", "ConnectionFilter", 0, 2000),
+        Str("ConnectionFilter.PairSeparateMetric", "ConnectionFilter", 8),
+        Double("ConnectionFilter.PairSeparateCooldownSeconds", "ConnectionFilter", 0, 86400),
+        Double("ConnectionFilter.PairSeparateHoldSeconds", "ConnectionFilter", 0, 150),
+        Bool("ConnectionFilter.PairSeparateAllowAlways", "ConnectionFilter"),
         Bool("ConnectionFilter.QualityFallback", "ConnectionFilter"),
         Double("ConnectionFilter.QualityFallbackSeconds", "ConnectionFilter", 0, 600),
 

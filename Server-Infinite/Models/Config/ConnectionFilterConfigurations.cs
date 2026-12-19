@@ -117,6 +117,26 @@ public class ConnectionFilterConfigurations
     /// <summary>[2026-12-18 max P2P ping] A post-battle peer report older than this (its ageSeconds) is dropped.</summary>
     public double PeerRttMaxAgeSeconds { get; set; } = 600;
 
+    /// <summary>[2026-12-19 pair separation] Server-wide, independent of players' choices: when a post-battle report says two players'
+    /// cab-to-cab ping was over this many ms, keep them out of the same room for <see cref="PairSeparateCooldownSeconds"/>. Default 290
+    /// (a margin under the game's own 300 ms pre-battle limit). 0 = off.</summary>
+    public double PairSeparateRttMs { get; set; } = 290;
+
+    /// <summary>[2026-12-19 pair separation] "p50" (default: the battle median, a sustained lag) or "p95" (spikes; falls back to p50 when
+    /// the Client sends no p95).</summary>
+    public string PairSeparateMetric { get; set; } = "p50";
+
+    /// <summary>[2026-12-19 pair separation] How long a separation lasts, seconds. Default 3600. 0 = off.</summary>
+    public double PairSeparateCooldownSeconds { get; set; } = 3600;
+
+    /// <summary>[2026-12-19 lag separation] "Avoid laggy players: on": seconds either side must have searched before a remembered laggy pair
+    /// may meet as the only full room (applied in the final quality-fallback pass, so never earlier than QualityFallbackSeconds). Default 30.</summary>
+    public double PairSeparateHoldSeconds { get; set; } = 30;
+
+    /// <summary>[2026-12-19 lag separation] POLICY (ServerOmega to decide): players may pick "always" (never in the same room during the
+    /// cooldown; the search may time out). false = "always" acts as "on".</summary>
+    public bool PairSeparateAllowAlways { get; set; } = true;
+
     /// <summary>
     /// Once a player has been searching longer than <see cref="QualityFallbackSeconds"/>, and enough hard-compatible
     /// players are searching to fill a room, ignore connection-quality limits for that player: link type (Anyone,

@@ -40,6 +40,9 @@ public readonly record struct PlayerConn(LinkKind Kind, ConnPref Pref)
     /// <summary>[2026-12-18 max P2P ping] The player's "max P2P ping" in ms (80 / 120 / 160 / 200; 0 = Any, also for old
     /// Clients that never send it). Raw choice; the matchmaker widens it with the search's own wait.</summary>
     public int MaxP2pMs { get; init; }
+    /// <summary>[2026-12-19 lag separation] The player's "Avoid laggy players" choice: 0 = off (old Clients), 1 = on (kept apart from a
+    /// player they lagged with for the hold, then allowed if that is the only room), 2 = always (kept apart for the whole search).</summary>
+    public int AvoidLag { get; init; }
 }
 
 /// <summary>
@@ -215,4 +218,14 @@ public static class ConnectionFilter
         var i = Array.IndexOf(MaxP2pChoices, ms) + level;
         return i < MaxP2pChoices.Length ? MaxP2pChoices[i] : 0;
     }
+
+    /// <summary>[2026-12-19 lag separation] "on" = 1, "always" = 2; omitted / "off" / anything else = 0.</summary>
+    public static int ParseAvoidLag(string? s) => (s ?? "").Trim().ToLowerInvariant() switch
+    {
+        "on" => 1,
+        "always" => 2,
+        _ => 0,
+    };
+
+    public static string AvoidLagName(int v) => v switch { 1 => "on", 2 => "always", _ => "off" };
 }

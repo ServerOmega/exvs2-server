@@ -58,6 +58,16 @@ public class PresenceController : ControllerBase
             peerRtt = _mm.PingAwarePeerTtlSeconds > 0,
             minSamples = Math.Max(1, _mm.PeerRttMinSamples),
             maxAgeSeconds = _mm.PeerRttMaxAgeSeconds,
+            // [2026-12-19 lag separation] "Avoid laggy players" choices and how the server applies them
+            avoidLag = new
+            {
+                choices = _mm.PairSeparateAllowAlways ? new[] { "off", "on", "always" } : new[] { "off", "on" },
+                enabled = _mm.PairSeparateRttMs > 0 && _mm.PairSeparateCooldownSeconds > 0,
+                thresholdMs = _mm.PairSeparateRttMs,
+                metric = string.Equals(_mm.PairSeparateMetric, "p95", StringComparison.OrdinalIgnoreCase) ? "p95" : "p50",
+                holdSeconds = Math.Max(_mm.PairSeparateHoldSeconds, _mm.QualityFallbackSeconds),
+                cooldownMinutes = Math.Round(_mm.PairSeparateCooldownSeconds / 60, 1),
+            },
             search = s is { } x ? new { chosenMs = x.Chosen, nowMs = x.Now } : null,
         };
     }

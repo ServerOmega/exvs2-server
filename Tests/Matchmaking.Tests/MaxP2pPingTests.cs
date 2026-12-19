@@ -36,7 +36,7 @@ public class MaxP2pPingTests
     }
 
     /// <summary>Players 100.. with their max P2P choice and RTT to the matchmaker (null = not measured).</summary>
-    private (List<Request.EntryMatching> Es, Matchmaker Mm) Queue(uint world, int[] maxP2p, double?[]? rtt = null, Action<Matchmaker>? tweak = null)
+    private (List<Request.EntryMatching> Es, Matchmaker Mm) Queue(uint world, int[] maxP2p, double?[]? rtt = null, Action<Matchmaker>? tweak = null, int[]? avoidLag = null)
     {
         var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1)
         {
@@ -47,7 +47,7 @@ public class MaxP2pPingTests
         {
             var i = (int)am - 100;
             return i < 0 || i >= maxP2p.Length ? PlayerConn.Default
-                : PlayerConn.Default with { MaxP2pMs = maxP2p[i], RttMs = rtt is null ? null : rtt[i] };
+                : PlayerConn.Default with { MaxP2pMs = maxP2p[i], RttMs = rtt is null ? null : rtt[i], AvoidLag = avoidLag is null ? 0 : avoidLag[i] };
         };
         tweak?.Invoke(mm);
         var es = new List<Request.EntryMatching>();
@@ -217,5 +217,104 @@ public class MaxP2pPingTests
         Assert.Equal(120, back.MaxP2pMs);
         var old = new JsonObject { ["k"] = "wired", ["p"] = "anyone" };
         Assert.Equal(0, FederationNode.ConnFrom(old).MaxP2pMs);
+        Assert.Equal(0, FederationNode.ConnFrom(old).AvoidLag);
+        Assert.Equal(2, FederationNode.ConnFrom(FederationNode.ConnTo(PlayerConn.Default with { AvoidLag = 2 })).AvoidLag);
+    }
+    // ---- [2026-12-19 lag separation] a pair whose battle p50 was over 290 ms is remembered for 60 min; kept apart while either chose "Avoid laggy players" ----
+
+    [Fact]
+    public void Separation_defaults_are_290_ms_p50_60_min_soft()
+    {
+        var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1);
+        var cfg = new ServerInfinite.Models.Config.ConnectionFilterConfigurations();
+        Assert.Equal(290, mm.PairSeparateRttMs); Assert.Equal(290, cfg.PairSeparateRttMs);
+        Assert.Equal("p50", cfg.PairSeparateMetric);
+        Assert.Equal(3600, cfg.PairSeparateCooldownSeconds);
+        Assert.Equal(30, cfg.PairSeparateHoldSeconds);
+        Assert.True(cfg.PairSeparateAllowAlways);
+        Assert.Equal(0, ConnectionFilter.ParseAvoidLag(null));
+        Assert.Equal(1, ConnectionFilter.ParseAvoidLag("on"));
+        Assert.Equal(2, ConnectionFilter.ParseAvoidLag("ALWAYS"));
+        Assert.Equal(0, ConnectionFilter.ParseAvoidLag("maybe"));
+    }
+
+    [Fact]
+    public void A_four_player_room_splits_a_separated_pair_when_an_alternative_exists()
+    {
+        var logs = new List<string>();
+        var (es, mm) = Queue(Mix, new[] { 0, 0, 0, 0, 0 }, tweak: m => { m.Log = logs.Add; m.NotePairSeparation(100, 101, 320, 0); },
+            avoidLag: new[] { 0, 1, 0, 0, 0 });   // only one of the two chose it: the stricter choice applies
+        var room = mm.Check(es[0].Myclient.NodeId, 1).Room;
+        Assert.NotNull(room);
+        var nodes = Nodes(room!);
+        Assert.Equal(4, nodes.Count);
+        Assert.False(nodes.Contains(es[0].Myclient.NodeId) && nodes.Contains(es[1].Myclient.NodeId));
+        Assert.True(mm.PairSeparationHolds > 0);
+        Assert.Equal(0, mm.PairSeparationFallbacks);
+        Assert.Contains(logs, l => l.StartsWith("pair-separate: pair=") && l.Contains("kept apart"));
+        foreach (var l in logs.Where(l => l.StartsWith("pair-separate"))) Assert.DoesNotContain("100", l.Replace("room=0", ""));
+    }
+
+    [Theory]
+    [InlineData(1, true, true)]     // on: only room after the 30 s hold
+    [InlineData(2, true, false)]    // always: never during the cooldown
+    [InlineData(2, false, true)]    // always not allowed by the server: acts as on
+    [InlineData(0, true, true)]     // nobody chose it: the pair meets at once
+    public void Only_room_after_the_hold_follows_the_choice(int choice, bool allowAlways, bool roomAfter30s)
+    {
+        var (es, mm) = Queue(Mix, new[] { 0, 0, 0, 0 }, tweak: m =>
+        {
+            m.QualityFallback = true; m.QualityFallbackSeconds = 30; m.PairSeparateAllowAlways = allowAlways;
+            m.NotePairSeparation(100, 101, 320, 0);
+        }, avoidLag: new[] { choice, 0, 0, 0 });
+        if (choice == 0) { Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room); return; }
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 29).Room);
+        Assert.Equal(roomAfter30s, mm.Check(es[0].Myclient.NodeId, 31).Room is not null);
+        Assert.Equal(roomAfter30s ? 1 : 0, mm.PairSeparationFallbacks);
+    }
+
+    [Fact]
+    public void A_separation_ends_after_its_cooldown()
+    {
+        var (es, mm) = Queue(Mix, new[] { 0, 0, 0, 0 }, tweak: m => { m.PairSeparateCooldownSeconds = 100; m.NotePairSeparation(100, 101, 320, -150); },
+            avoidLag: new[] { 2, 2, 0, 0 });
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
+    }
+
+    [Theory]
+    [InlineData(290, null, "p50", false)]
+    [InlineData(291, null, "p50", true)]
+    [InlineData(200, 400, "p50", false)]
+    [InlineData(200, 400, "p95", true)]
+    [InlineData(291, null, "p95", true)]   // no p95 from the Client: p50 is used
+    public void A_post_battle_report_over_the_threshold_records_a_separation(int p50, int? p95, string metric, bool separated)
+    {
+        var logs = new List<string>();
+        var (es, mm) = Queue(OneOnOne, new[] { 0, 0 }, tweak: m => { m.PingHardCapMs = 0; m.PairSeparateMetric = metric; m.Log = logs.Add; },
+            avoidLag: new[] { 1, 0 });
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        var view = mm.CurrentRoomOf(100, 1)!;
+        var pkA = Matchmaker.SeatPilotKey(view.RoomId, 100);
+        var skB = view.Seats.Single(s => s.PilotKey != pkA && s.SerialKey is not null).SerialKey!;
+        Assert.Equal(1, mm.NoteRoomPeerRtt(view.RoomId, pkA, new (string?, int?, int?, int?, double?)[] { (skB, p50, p95, 600, 5) }, 10));
+        Assert.Equal(separated ? 1 : 0, mm.PairSeparations);
+        var line = Assert.Single(logs, l => l.StartsWith("ROOM-PEERRTT"));
+        Assert.Contains($"p50={p50} p95={(p95?.ToString() ?? "-")} n=600 age=5s kept", line);
+        Assert.DoesNotContain("PPER", line);   // no serials
+
+        // both search again: kept apart only when separated (and no other room exists, so nothing forms)
+        var a2 = Solo(OneOnOne, 100); var b2 = Solo(OneOnOne, 101);
+        mm.Entry(a2, 40); mm.Entry(b2, 40);
+        Assert.Equal(!separated, mm.Check(a2.Myclient.NodeId, 41).Room is not null);
+    }
+
+    [Fact]
+    public void A_room_using_a_cached_measured_sample_logs_it()
+    {
+        var logs = new List<string>();
+        var (es, mm) = Queue(Mix, new[] { 0, 0, 0, 0 }, tweak: m => { m.Log = logs.Add; m.NotePeerRtt(100, 101, 90, 0); });
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        Assert.Contains(logs, l => l.StartsWith("peer-rtt: room [") && l.Contains("=90ms"));
     }
 }

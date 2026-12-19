@@ -825,6 +825,7 @@ public sealed class FederationNode
         ["rtt"] = c.RttMs, ["nw"] = c.NoWiden, ["sw"] = c.StrictWired, ["r"] = c.Region, ["sr"] = c.SameRegion,
         ["s"] = ConnectionFilter.Name(c.Shown),   // [2026-11-22] shown word (older peers ignore it)
         ["mp"] = c.MaxP2pMs,   // [2026-12-18 max P2P ping] raw choice (older peers ignore it; absent = Any)
+        ["al"] = c.AvoidLag,   // [2026-12-19 lag separation] 0 off / 1 on / 2 always (older peers ignore it; absent = off)
     };
 
     internal static PlayerConn ConnFrom(JsonNode? n)
@@ -843,6 +844,7 @@ public sealed class FederationNode
             SameRegion = (bool?)n["sr"] ?? false,
             ShownKind = n["s"] is null ? null : ConnectionFilter.ParseKind((string?)n["s"]),
             MaxP2pMs = ConnectionFilter.CleanMaxP2pMs((int?)n["mp"]),
+            AvoidLag = Math.Clamp((int?)n["al"] ?? 0, 0, 2),
         };
     }
 

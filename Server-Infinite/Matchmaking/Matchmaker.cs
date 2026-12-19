@@ -1995,6 +1995,7 @@ public sealed partial class Matchmaker
         if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) return false;
         if (a.BlLoc.Overlaps(b.Locs) || b.BlLoc.Overlaps(a.Locs)) return false;
         if (!FailedPairAllowed(a, b, now)) return false;
+        if (!PairSeparationAllowed(a, b, now)) return false;            // [2026-12-19] measured battle ping over the separation threshold
         if (NetcodeGateOf(a) != NetcodeRefusal.None || NetcodeGateOf(b) != NetcodeRefusal.None) return false;   // [2026-12-06 netcode active] exe / netcode check
         if (!NetcodeAllowed(a, b)) return false;                         // [2026-12-06] different delay settings
         if (a.Realms.Count > 0 && b.Realms.Count > 0 && !a.Realms.Overlaps(b.Realms) && !IgnoreQualityLimits(a, b, now)) return false;   // different network realm

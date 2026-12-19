@@ -567,6 +567,12 @@ try
             MaxP2pPastQualityFallback = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.MaxP2pPingPastQualityFallback,
             PeerRttMinSamples = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PeerRttMinSamples,
             PeerRttMaxAgeSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PeerRttMaxAgeSeconds,
+            // [2026-12-19 pair separation] measured battle ping over the threshold keeps a pair apart for a while
+            PairSeparateRttMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PairSeparateRttMs,
+            PairSeparateMetric = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PairSeparateMetric,
+            PairSeparateCooldownSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PairSeparateCooldownSeconds,
+            PairSeparateHoldSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PairSeparateHoldSeconds,
+            PairSeparateAllowAlways = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PairSeparateAllowAlways,
             QualityFallback = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.QualityFallback,
             QualityFallbackSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.QualityFallbackSeconds,
             ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),

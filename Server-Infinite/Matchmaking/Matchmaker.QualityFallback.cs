@@ -46,7 +46,7 @@ public sealed partial class Matchmaker
     }
 
     private bool FailedPairsPending() =>
-        _failedPairHistory.Count > 0 ||
+        _failedPairHistory.Count > 0 || _pairSeparations.Count > 0 ||
         _queue.Any(u => u.FailedPairAvoidances.Length > 0) ||
         _remote.Values.Any(u => u.FailedPairAvoidances.Length > 0);
 

@@ -89,7 +89,7 @@ public class CurrentRoomController : ControllerBase
     public IActionResult PeerRtt([FromBody] RoomPeerRttBody? body)
     {
         if (body is null || body.RoomId == 0 || body.Pk is not { Length: 16 } || body.Peers is not { Count: > 0 }) return BadRequest();
-        var peers = body.Peers.Take(8).Select(p => (p?.Sk, p?.P50Ms, p?.N, p?.AgeSeconds)).ToList();
+        var peers = body.Peers.Take(8).Select(p => (p?.Sk, p?.P50Ms, p?.P95Ms, p?.N, p?.AgeSeconds)).ToList();
         var n = _mm.NoteRoomPeerRtt(body.RoomId, body.Pk, peers, Now());
         Response.Headers.CacheControl = "no-store";
         return Ok(new { ok = true, n });
@@ -187,6 +187,9 @@ public sealed class RoomPeerRttPeer
     public string? Sk { get; set; }
     /// <summary>Battle p50 RTT in ms (1..1000).</summary>
     public int? P50Ms { get; set; }
+    /// <summary>[2026-12-19] Optional battle p95 RTT in ms (logged; used for pair separation only with ConnectionFilter.PairSeparateMetric "p95").
+    /// v1 Clients may omit it.</summary>
+    public int? P95Ms { get; set; }
     /// <summary>RTT samples behind the p50 (at least ConnectionFilter.PeerRttMinSamples).</summary>
     public int? N { get; set; }
     /// <summary>Upper bound on seconds since the last sample (0..ConnectionFilter.PeerRttMaxAgeSeconds). Omit the peer when unknown.</summary>

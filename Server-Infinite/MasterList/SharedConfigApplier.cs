@@ -103,6 +103,11 @@ public static class SharedConfigApplier
             m.MaxP2pPastQualityFallback = cf.MaxP2pPingPastQualityFallback;
             m.PeerRttMinSamples = cf.PeerRttMinSamples;
             m.PeerRttMaxAgeSeconds = cf.PeerRttMaxAgeSeconds;
+            m.PairSeparateRttMs = cf.PairSeparateRttMs;
+            m.PairSeparateMetric = cf.PairSeparateMetric;
+            m.PairSeparateCooldownSeconds = cf.PairSeparateCooldownSeconds;
+            m.PairSeparateHoldSeconds = cf.PairSeparateHoldSeconds;
+            m.PairSeparateAllowAlways = cf.PairSeparateAllowAlways;
             m.QualityFallback = cf.QualityFallback;
             m.QualityFallbackSeconds = cf.QualityFallbackSeconds;
 
@@ -208,6 +213,11 @@ public static class SharedConfigApplier
         tc.MaxP2pPingPastQualityFallback = sc.MaxP2pPingPastQualityFallback;
         tc.PeerRttMinSamples = sc.PeerRttMinSamples;
         tc.PeerRttMaxAgeSeconds = sc.PeerRttMaxAgeSeconds;
+        tc.PairSeparateRttMs = sc.PairSeparateRttMs;
+        tc.PairSeparateMetric = sc.PairSeparateMetric;
+        tc.PairSeparateCooldownSeconds = sc.PairSeparateCooldownSeconds;
+        tc.PairSeparateHoldSeconds = sc.PairSeparateHoldSeconds;
+        tc.PairSeparateAllowAlways = sc.PairSeparateAllowAlways;
         tc.QualityFallback = sc.QualityFallback;
         tc.QualityFallbackSeconds = sc.QualityFallbackSeconds;
 
@@ -354,6 +364,11 @@ public static class SharedConfigApplier
             case "ConnectionFilter.MaxP2pPingPastQualityFallback": cf.MaxP2pPingPastQualityFallback = val.GetBoolean(); return true;
             case "ConnectionFilter.PeerRttMinSamples": cf.PeerRttMinSamples = val.GetInt32(); return true;
             case "ConnectionFilter.PeerRttMaxAgeSeconds": cf.PeerRttMaxAgeSeconds = val.GetDouble(); return true;
+            case "ConnectionFilter.PairSeparateRttMs": cf.PairSeparateRttMs = val.GetDouble(); return true;
+            case "ConnectionFilter.PairSeparateMetric": cf.PairSeparateMetric = val.GetString() ?? "p50"; return true;
+            case "ConnectionFilter.PairSeparateCooldownSeconds": cf.PairSeparateCooldownSeconds = val.GetDouble(); return true;
+            case "ConnectionFilter.PairSeparateHoldSeconds": cf.PairSeparateHoldSeconds = val.GetDouble(); return true;
+            case "ConnectionFilter.PairSeparateAllowAlways": cf.PairSeparateAllowAlways = val.GetBoolean(); return true;
             case "ConnectionFilter.QualityFallback": cf.QualityFallback = val.GetBoolean(); return true;
             case "ConnectionFilter.QualityFallbackSeconds": cf.QualityFallbackSeconds = val.GetDouble(); return true;
 

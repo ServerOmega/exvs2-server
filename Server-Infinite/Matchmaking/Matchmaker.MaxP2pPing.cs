@@ -135,6 +135,7 @@ public sealed partial class Matchmaker
     private void NoteMaxP2pRoom(IReadOnlyList<Unit> units, double now)
     {
         if (units.Count == 0 || units.All(u => u.CustomRoomId > 0)) return;
+        NotePeerRttUse(units, now);
         var parts = new List<string>();
         foreach (var u in units)
         {
@@ -172,7 +173,13 @@ public sealed partial class Matchmaker
     /// in the shared pair-RTT cache (hashed card keys, bounded, <see cref="PingAwarePeerTtlSeconds"/>). Unknown rooms / seats, too few
     /// samples, too old or out-of-range values are ignored. Returns how many samples were kept.
     /// </summary>
-    public int NoteRoomPeerRtt(uint roomId, string? reporterPk, IReadOnlyList<(string? Sk, int? P50Ms, int? Samples, double? AgeSeconds)> peers, double now)
+    public int NoteRoomPeerRtt(uint roomId, string? reporterPk, IReadOnlyList<(string? Sk, int? P50Ms, int? Samples, double? AgeSeconds)> peers, double now) =>
+        NoteRoomPeerRtt(roomId, reporterPk, peers.Select(p => (p.Sk, p.P50Ms, (int?)null, p.Samples, p.AgeSeconds)).ToList(), now);
+
+    /// <summary>Same, with the optional battle p95 (used only by <see cref="PairSeparateMetric"/> "p95" and the log). Every peer row logs one
+    /// sanitized <c>ROOM-PEERRTT</c> line (room, host, pair tag, p50 / p95 / samples / age, kept or why not); a kept row over
+    /// <see cref="PairSeparateRttMs"/> records a pair separation.</summary>
+    public int NoteRoomPeerRtt(uint roomId, string? reporterPk, IReadOnlyList<(string? Sk, int? P50Ms, int? P95Ms, int? Samples, double? AgeSeconds)> peers, double now)
     {
         if (roomId == 0 || reporterPk is not { Length: 16 } || peers.Count == 0) return 0;
         lock (_gate)
@@ -181,23 +188,30 @@ public sealed partial class Matchmaker
             var reporter = cr.Seats.FirstOrDefault(s => s.PilotKey == reporterPk);
             if (reporter is not { AmId: not 0, Foreign: false }) return 0;
             var ra = PeerRttKey(reporter.AmId);
-            var kept = 0; var worst = 0;
-            foreach (var (sk, p50, n, age) in peers.Take(8))
+            var host = cr.Host is null || cr.Host == SelfHome ? "self" : Short(cr.Host);
+            var kept = 0;
+            foreach (var (sk, p50, p95, n, age) in peers.Take(8))
             {
-                if (sk is not { Length: 16 } || p50 is not (>= 1 and <= 1000) || n is not int samples || samples < Math.Max(1, PeerRttMinSamples)) continue;
-                if (age is not double ag || double.IsNaN(ag) || ag < 0 || ag > PeerRttMaxAgeSeconds) continue;
+                if (sk is not { Length: 16 }) continue;
                 var target = cr.Seats.FirstOrDefault(s => s.Human && s.Serial.Length > 0 && SeatSerialKey(cr.RoomId, s.Serial) == sk);
                 // a peer's seat seen from home has no card id of its own; the profile its home shared carries the pilot id
                 var am = target is null ? 0 : target.AmId != 0 ? target.AmId : target.Pub?.PilotId ?? 0;
-                if (am == 0 || am == reporter.AmId) continue;
-                RememberPeerRtt(ra, PeerRttKey(am), p50.Value, now - ag);
-                kept++; worst = Math.Max(worst, p50.Value);
+                if (am == 0 || am == reporter.AmId) continue;   // not a seat of this room: nothing to name
+                int? p95c = p95 is >= 1 and <= 5000 ? p95 : null;
+                string? why = p50 is not (>= 1 and <= 1000) ? "p50 out of range"
+                    : n is not int samples || samples < Math.Max(1, PeerRttMinSamples) ? "too few samples"
+                    : age is not double ag0 || double.IsNaN(ag0) || ag0 < 0 || ag0 > PeerRttMaxAgeSeconds ? "too old or no age"
+                    : null;
+                var line = $"ROOM-PEERRTT room={roomId} host={host} pair={PairTag(reporter.AmId, am)} p50={(p50?.ToString() ?? "-")} " +
+                           $"p95={(p95c?.ToString() ?? "-")} n={(n?.ToString() ?? "-")} age={(age is double a1 && double.IsFinite(a1) ? $"{a1:0.#}s" : "-")}";
+                if (why is not null) { Log?.Invoke(line + $" dropped ({why})"); continue; }
+                var ag = age!.Value;
+                RememberPeerRtt(ra, PeerRttKey(am), p50!.Value, now - ag);
+                kept++;
+                Log?.Invoke(line + " kept");
+                NotePairSeparation(reporter.AmId, am, p50.Value, p95c, roomId, now - ag, now);
             }
-            if (kept > 0)
-            {
-                PeerRttReports += kept;
-                Log?.Invoke($"ROOM-PEERRTT room={roomId} samples={kept} worst p50={worst} ms");
-            }
+            PeerRttReports += kept;
             return kept;
         }
     }

@@ -44,6 +44,10 @@ public class MaxP2pPingServerTests
         Assert.True(cap.GetProperty("peerRtt").GetBoolean());
         Assert.Equal(new[] { 80, 120, 160, 200 }, cap.GetProperty("choicesMs").EnumerateArray().Select(x => x.GetInt32()));
         Assert.Equal(120, svc.Lookup(4).MaxP2pMs);
+        Assert.Equal(new[] { "off", "on", "always" }, cap.GetProperty("avoidLag").GetProperty("choices").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(290, cap.GetProperty("avoidLag").GetProperty("thresholdMs").GetDouble());
+        c.Post(new PresenceReport { PilotId = 4, MaxP2pPingMs = 120, AvoidLagPairs = "on" });
+        Assert.Equal(1, svc.Lookup(4).AvoidLag);
 
         c.Post(new PresenceReport { PilotId = 4, MaxP2pPingMs = 100 });   // not a choice = Any
         Assert.Equal(0, svc.Lookup(4).MaxP2pMs);
@@ -77,7 +81,8 @@ public class MaxP2pPingServerTests
         }));
         Assert.True(j.GetProperty("ok").GetBoolean());
         Assert.Equal(1, j.GetProperty("n").GetInt32());
-        Assert.Contains(logs, l => l.StartsWith("ROOM-PEERRTT", StringComparison.Ordinal) && l.Contains("worst p50=142 ms"));
+        Assert.Contains(logs, l => l.StartsWith("ROOM-PEERRTT", StringComparison.Ordinal) && l.Contains("host=self") && l.Contains("p50=142") && l.Contains("p95=-") && l.EndsWith(" kept"));
+        Assert.Contains(logs, l => l.StartsWith("ROOM-PEERRTT", StringComparison.Ordinal) && l.EndsWith("dropped (too few samples)"));
         foreach (var l in logs.Where(l => l.StartsWith("ROOM-PEERRTT", StringComparison.Ordinal)))
         {
             Assert.DoesNotContain("198.51.100", l);

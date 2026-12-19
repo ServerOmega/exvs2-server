@@ -56,6 +56,9 @@ public sealed class PresenceReport
     /// <summary>[2026-12-18 max P2P ping] Optional "max P2P ping" in ms: 80 / 120 / 160 / 200; 0, omitted or any other value = Any.
     /// Every report restates it (omitted = Any), so older Clients always mean Any. See ONLINE_MATCHMAKING.md "Max P2P ping".</summary>
     public int? MaxP2pPingMs { get; set; }
+    /// <summary>[2026-12-19 lag separation] Optional "Avoid laggy players": "off" / "on" / "always" (omitted or anything else = off).
+    /// Every report restates it. See ONLINE_MATCHMAKING.md "Avoid laggy players".</summary>
+    public string? AvoidLagPairs { get; set; }
     /// <summary>[2026-11-21 player region] Optional: the player's own region tag (docs/REGIONS.md list), "none" = hide,
     /// "auto" / omitted / "" / unknown = detect from the connection's source IP (never the server's region). The IP
     /// is never stored or served.</summary>
@@ -364,6 +367,7 @@ public sealed class PlayerPresenceStore
         public bool NoWiden;
         public bool StrictWired;
         public int MaxP2pMs;
+        public int AvoidLag;
         /// <summary>[2026-11-21 player region] "" / Auto = detect, <see cref="Exvs2.Master.Protocol.RegionCodes.None"/>, or a code.</summary>
         public string PlayerRegion = "";
         /// <summary>Last Auto-detected region (never an IP). Empty when unknown or the player picked a code / None.</summary>
@@ -436,6 +440,7 @@ public sealed class PlayerPresenceStore
             h.NoWiden = report.NoWiden == true;
             h.StrictWired = report.StrictWired == true;
             h.MaxP2pMs = ConnectionFilter.CleanMaxP2pMs(report.MaxP2pPingMs);
+            h.AvoidLag = ConnectionFilter.ParseAvoidLag(report.AvoidLagPairs);
             h.PlayerRegion = Exvs2.Master.Protocol.RegionCodes.CleanPlayer(report.Region);
             if (Exvs2.Master.Protocol.RegionCodes.IsAuto(h.PlayerRegion))
             {
@@ -553,14 +558,14 @@ public sealed class PlayerPresenceStore
         PrefsOf(pilotId, now, ttl) is { } p ? (p.Reported, p.Pref, p.ProbeSession) : null;
 
     /// <summary>[2026-11-20 quality] <see cref="ConnOf"/> plus the minimum-bars filter and the never-widen choice.</summary>
-    public (LinkKind Reported, ConnPref Pref, string? ProbeSession, int MinBars, bool NoWiden, bool StrictWired, int MaxP2pMs)? PrefsOf(uint pilotId, double now, double ttl)
+    public (LinkKind Reported, ConnPref Pref, string? ProbeSession, int MinBars, bool NoWiden, bool StrictWired, int MaxP2pMs, int AvoidLag)? PrefsOf(uint pilotId, double now, double ttl)
     {
         if (pilotId == 0) return null;
         if (ttl <= 0) ttl = DefaultTtl;
         lock (_gate)
         {
             if (!_byPilot.TryGetValue(pilotId, out var h) || now - h.At > ttl) return null;
-            return (ConnectionFilter.ParseKind(h.Connection), h.Pref, h.ProbeSession, h.MinBars, h.NoWiden, h.StrictWired, h.MaxP2pMs);
+            return (ConnectionFilter.ParseKind(h.Connection), h.Pref, h.ProbeSession, h.MinBars, h.NoWiden, h.StrictWired, h.MaxP2pMs, h.AvoidLag);
         }
     }
 
