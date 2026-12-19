@@ -2633,6 +2633,7 @@ public sealed partial class Matchmaker
                         $"ends: {string.Join(" ", ends)}");
         RememberEndedRoom(roomId);
         ForgetLastRoomAnnotations(roomId);
+        if (_retrySnapshots.ContainsKey(roomId)) _retryEndedRooms[roomId] = tr;
         _rooms.Remove(roomId);
     }
 

@@ -313,7 +313,11 @@ public sealed partial class Matchmaker
             if (_curByAm.TryGetValue(am, out var was)) _lastRoomByAm[am] = was;   // [2026-12-10 room outcome] its reason may come later
         foreach (var am in t.AmIds)
             if (_curByAm.Remove(am, out var room) && _curRooms.TryGetValue(room, out var cr) &&
-                !_curByAm.Values.Contains(room)) _curRooms.Remove(cr.RoomId);
+                !_curByAm.Values.Contains(room))
+            {
+                if (_retrySnapshots.ContainsKey(room)) _retryEndedViews[room] = cr;
+                _curRooms.Remove(cr.RoomId);
+            }
     }
 
     /// <summary>Call under _gate.</summary>
