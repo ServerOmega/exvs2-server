@@ -4,9 +4,10 @@ using Xunit;
 
 namespace Matchmaking.Tests;
 
-// Wait fallback: after 30 s, connection-quality limits no longer keep a full room from forming.
-// Player-created rooms ignore those limits immediately. The live case is Wired only (including no Wi-Fi ever
-// and never-widen) against unknown, which counted one compatible human and sat until the 150 s timeout.
+// Wait fallback: after 30 s, connection-quality limits no longer keep a full room from forming, except the
+// preferences a player asked never to loosen (Wired only with no Wi-Fi ever; never-widen bars and region).
+// Player-created rooms ignore all of those limits immediately. The original live case was Wired only against
+// unknown, which counted one compatible human and sat until the 150 s timeout.
 public class QualityFallbackTests
 {
     private uint _node = 4000;
@@ -47,8 +48,9 @@ public class QualityFallbackTests
         return e;
     }
 
-    private static PlayerConn WiredOnly(int bars = 2, bool strict = true) =>
-        new(LinkKind.Wired, ConnPref.WiredOnly) { Bars = bars, MinBars = 0, RttMs = 40, NoWiden = true, StrictWired = strict };
+    // strict: "Wired only, no Wi-Fi ever" + never widen, which the fallback never overrides.
+    private static PlayerConn WiredOnly(int bars = 2, bool strict = false) =>
+        new(LinkKind.Wired, ConnPref.WiredOnly) { Bars = bars, MinBars = 0, RttMs = 40, NoWiden = strict, StrictWired = strict };
 
     private static PlayerConn Unknown(int bars = 3) =>
         new(LinkKind.Unknown, ConnPref.Anyone) { Bars = bars, MinBars = 0, RttMs = 50 };
@@ -68,8 +70,7 @@ public class QualityFallbackTests
     [Fact]
     public void WiredOnly_VersusUnknown_MatchesAfterTheWait_OnBothSides()
     {
-        // Live shape: wired 1-2 bars, wired-only, min 0, never widens, against unknown / anyone / min 0.
-        // Strict so the 60/120 s steps would still leave him unmatched at the 150 s timeout.
+        // Live shape: wired 1-2 bars, wired-only, min 0, against unknown / anyone / min 0.
         var conns = new Dictionary<uint, PlayerConn>
         {
             [WiredPilot] = WiredOnly(1),
@@ -119,7 +120,7 @@ public class QualityFallbackTests
     {
         var conns = new Dictionary<uint, PlayerConn>
         {
-            [WiredPilot] = WiredOnly(2),
+            [WiredPilot] = WiredOnly(2, strict: true),
             [2] = Unknown(), [3] = Unknown(), [4] = Unknown(),
         };
         var mm = New(conns, fallback: false);
@@ -205,7 +206,7 @@ public class QualityFallbackTests
     {
         var conns = new Dictionary<uint, PlayerConn>
         {
-            [1] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, MinBars = 5, NoWiden = true, RttMs = 20, Region = "NA", SameRegion = true },
+            [1] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, MinBars = 5, RttMs = 20, Region = "NA", SameRegion = true },
             [2] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 1, MinBars = 0, RttMs = 20, Region = "JP" },
             [3] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 1, MinBars = 0, RttMs = 20, Region = "JP" },
             [4] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 2, MinBars = 0, RttMs = 20, Region = "JP" },
@@ -240,9 +241,9 @@ public class QualityFallbackTests
     {
         var conns = new Dictionary<uint, PlayerConn>
         {
-            [11] = WiredOnly(1),
+            [11] = WiredOnly(1, strict: true),
             [12] = Unknown(1),
-            [13] = WiredOnly(5),
+            [13] = WiredOnly(5, strict: true),
             [14] = Unknown(4),
         };
         var mm = New(conns, fallback: false);   // custom rooms do not depend on the wait fallback
@@ -258,8 +259,8 @@ public class QualityFallbackTests
         {
             [21] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5 },
             [22] = Unknown(),
-            [23] = WiredOnly(),
-            [24] = WiredOnly(4),
+            [23] = WiredOnly(strict: true),
+            [24] = WiredOnly(4, strict: true),
         };
         var mmT = New(connsT, fallback: false);
         var team = Team(Custom, 21, 22, 7);
@@ -280,6 +281,76 @@ public class QualityFallbackTests
         var ids = kept!.Clients.Select(c => c.Client.NodeId).ToHashSet();
         Assert.Contains(rest[0].Myclient.NodeId, ids);
         Assert.False(ids.Contains(banned.Myclient.NodeId) && ids.Contains(partner.Myclient.NodeId));
+    }
+
+    [Fact]
+    public void NeverLoosenedPreferences_SurviveTheWaitFallback()
+    {
+        // "Wired only, no Wi-Fi ever" against unknown: still apart after 30 s and past every widening step.
+        var conns = new Dictionary<uint, PlayerConn>
+        {
+            [WiredPilot] = WiredOnly(2, strict: true),
+            [2] = Unknown(), [3] = Unknown(), [4] = Unknown(),
+        };
+        var log = new List<string>();
+        var mm = New(conns, log: log);
+        var a = Solo(Mix, WiredPilot);
+        mm.Entry(a, 0);
+        foreach (var am in new uint[] { 2, 3, 4 }) mm.Entry(Solo(Mix, am), 0);
+        Assert.Null(mm.Check(a.Myclient.NodeId, 31).Room);
+        Assert.Null(mm.Check(a.Myclient.NodeId, 140).Room);
+        Assert.Equal(0, mm.QualityFallbackRooms);
+        Assert.Contains(log, l => l.Contains("conn-filter (never-widen)") && l.Contains("in quality-fallback"));
+
+        // Never widen keeps minimum bars and same region past the fallback as well.
+        var conns2 = new Dictionary<uint, PlayerConn>
+        {
+            [1] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, MinBars = 3, NoWiden = true, RttMs = 20, Region = "NA", SameRegion = true },
+            [2] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, RttMs = 20, Region = "NA" },
+            [3] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, RttMs = 20, Region = "NA" },
+            [4] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, RttMs = 20, Region = "JP" },
+        };
+        var mm2 = New(conns2);
+        var es = new[] { Solo(Mix, 1), Solo(Mix, 2), Solo(Mix, 3), Solo(Mix, 4) };
+        foreach (var e in es) mm2.Entry(e, 0);
+        Assert.Null(mm2.Check(es[0].Myclient.NodeId, 31).Room);
+        Assert.Null(mm2.Check(es[0].Myclient.NodeId, 140).Room);
+        conns2[4] = conns2[4] with { Region = "NA", Bars = 2 };
+        var mm3 = New(conns2);
+        es = new[] { Solo(Mix, 1), Solo(Mix, 2), Solo(Mix, 3), Solo(Mix, 4) };
+        foreach (var e in es) mm3.Entry(e, 0);
+        Assert.Null(mm3.Check(es[0].Myclient.NodeId, 140).Room);
+        conns2[4] = conns2[4] with { Bars = 3 };
+        var mm4 = New(conns2);
+        es = new[] { Solo(Mix, 1), Solo(Mix, 2), Solo(Mix, 3), Solo(Mix, 4) };
+        foreach (var e in es) mm4.Entry(e, 0);
+        Assert.NotNull(mm4.Check(es[0].Myclient.NodeId, 0).Room);
+    }
+
+    [Fact]
+    public async Task CrossServer_NoWifiEver_StaysApartFromUnknownAfterTheWait()
+    {
+        var w = new FedWorld();
+        void On(Matchmaker m)
+        {
+            m.QualityFallback = true;
+            m.QualityFallbackSeconds = 30;
+            m.ConnFilterWidenSteps = new double[] { 60, 120 };
+        }
+        var la = w.Add("la", 101, crossAfter: 0, mmTweak: On);
+        var fr = w.Add("fr", 202, crossAfter: 0, mmTweak: On);
+        w.Start();
+        var a = w.Enter(la, 20, WiredOnly(2, strict: true), waited: 0);
+        var b = w.Enter(fr, 20, Unknown(), waited: 0);
+        w.Offset += 31;
+        await w.Pump(6);
+        Assert.Null(w.Room(la, a.Node));
+        Assert.Null(w.Room(fr, b.Node));
+        w.Offset += 100;
+        await w.Pump(6);
+        Assert.Null(w.Room(la, a.Node));
+        Assert.Null(w.Room(fr, b.Node));
+        Assert.Equal(0, la.Mm.QualityFallbackRooms + fr.Mm.QualityFallbackRooms);
     }
 
     [Fact]
