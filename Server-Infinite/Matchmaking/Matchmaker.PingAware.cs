@@ -74,6 +74,8 @@ public sealed partial class Matchmaker
     {
         if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b) || a == b) return;
         var key = string.CompareOrdinal(a, b) < 0 ? (a, b) : (b, a);
+        // [2026-12-18 max P2P ping] a sample measured earlier (a post-battle report with its age) never replaces a newer one
+        if (_peerRtt.TryGetValue(key, out var old) && old.At > now) return;
         _peerRtt[key] = (Math.Clamp(rttMs, 0, 5000), now);
         if (_peerRtt.Count <= PeerRttMax) return;
         foreach (var k in _peerRtt.OrderBy(kv => kv.Value.At).Take(_peerRtt.Count - PeerRttMax).Select(kv => kv.Key).ToList())

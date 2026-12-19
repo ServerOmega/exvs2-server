@@ -98,6 +98,11 @@ public static class SharedConfigApplier
             m.PingAwareMaxWaitSeconds = cf.PingAwareMaxWaitSeconds;
             m.PingAwarePeerTtlSeconds = cf.PingAwarePeerTtlSeconds;
             m.PingHardCapMs = cf.PingHardCapMs;
+            m.MaxP2pPing = cf.MaxP2pPing;
+            m.MaxP2pWidenSteps = cf.MaxP2pSteps();
+            m.MaxP2pPastQualityFallback = cf.MaxP2pPingPastQualityFallback;
+            m.PeerRttMinSamples = cf.PeerRttMinSamples;
+            m.PeerRttMaxAgeSeconds = cf.PeerRttMaxAgeSeconds;
             m.QualityFallback = cf.QualityFallback;
             m.QualityFallbackSeconds = cf.QualityFallbackSeconds;
 
@@ -198,6 +203,11 @@ public static class SharedConfigApplier
         tc.PingAwareMaxWaitSeconds = sc.PingAwareMaxWaitSeconds;
         tc.PingAwarePeerTtlSeconds = sc.PingAwarePeerTtlSeconds;
         tc.PingHardCapMs = sc.PingHardCapMs;
+        tc.MaxP2pPing = sc.MaxP2pPing;
+        tc.MaxP2pPingWidenSteps = sc.MaxP2pPingWidenSteps?.ToArray();
+        tc.MaxP2pPingPastQualityFallback = sc.MaxP2pPingPastQualityFallback;
+        tc.PeerRttMinSamples = sc.PeerRttMinSamples;
+        tc.PeerRttMaxAgeSeconds = sc.PeerRttMaxAgeSeconds;
         tc.QualityFallback = sc.QualityFallback;
         tc.QualityFallbackSeconds = sc.QualityFallbackSeconds;
 
@@ -339,6 +349,11 @@ public static class SharedConfigApplier
             case "ConnectionFilter.PingAwareMaxWaitSeconds": cf.PingAwareMaxWaitSeconds = val.GetDouble(); return true;
             case "ConnectionFilter.PingAwarePeerTtlSeconds": cf.PingAwarePeerTtlSeconds = val.GetDouble(); return true;
             case "ConnectionFilter.PingHardCapMs": cf.PingHardCapMs = val.GetDouble(); return true;
+            case "ConnectionFilter.MaxP2pPing": cf.MaxP2pPing = val.GetBoolean(); return true;
+            case "ConnectionFilter.MaxP2pPingWidenSteps": cf.MaxP2pPingWidenSteps = val.EnumerateArray().Select(e => e.GetDouble()).ToArray(); return true;
+            case "ConnectionFilter.MaxP2pPingPastQualityFallback": cf.MaxP2pPingPastQualityFallback = val.GetBoolean(); return true;
+            case "ConnectionFilter.PeerRttMinSamples": cf.PeerRttMinSamples = val.GetInt32(); return true;
+            case "ConnectionFilter.PeerRttMaxAgeSeconds": cf.PeerRttMaxAgeSeconds = val.GetDouble(); return true;
             case "ConnectionFilter.QualityFallback": cf.QualityFallback = val.GetBoolean(); return true;
             case "ConnectionFilter.QualityFallbackSeconds": cf.QualityFallbackSeconds = val.GetDouble(); return true;
 

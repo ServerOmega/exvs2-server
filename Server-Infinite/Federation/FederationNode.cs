@@ -824,6 +824,7 @@ public sealed class FederationNode
         ["k"] = ConnectionFilter.Name(c.Kind), ["p"] = ConnectionFilter.Name(c.Pref), ["b"] = c.Bars, ["mb"] = c.MinBars,
         ["rtt"] = c.RttMs, ["nw"] = c.NoWiden, ["sw"] = c.StrictWired, ["r"] = c.Region, ["sr"] = c.SameRegion,
         ["s"] = ConnectionFilter.Name(c.Shown),   // [2026-11-22] shown word (older peers ignore it)
+        ["mp"] = c.MaxP2pMs,   // [2026-12-18 max P2P ping] raw choice (older peers ignore it; absent = Any)
     };
 
     internal static PlayerConn ConnFrom(JsonNode? n)
@@ -841,6 +842,7 @@ public sealed class FederationNode
             Region = Exvs2.Master.Protocol.RegionCodes.Clean(region) is { Length: > 0 } rc ? rc : null,
             SameRegion = (bool?)n["sr"] ?? false,
             ShownKind = n["s"] is null ? null : ConnectionFilter.ParseKind((string?)n["s"]),
+            MaxP2pMs = ConnectionFilter.CleanMaxP2pMs((int?)n["mp"]),
         };
     }
 

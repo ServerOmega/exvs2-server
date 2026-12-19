@@ -73,6 +73,7 @@ public sealed class ConnectionFilterService
             MinBars = Options.Bars.FilterEnabled ? c.Value.MinBars : 0,
             NoWiden = Options.AllowNeverWiden && c.Value.NoWiden,
             StrictWired = Options.AllowNeverWiden && c.Value.StrictWired,
+            MaxP2pMs = c.Value.MaxP2pMs,   // [2026-12-18 max P2P ping] independent of Enabled; the matchmaker's MaxP2pPing decides
             // [2026-11-20 player region]
             Region = _presence.RegionOf(pilotId, now, PresenceTtl)?.Region,
             SameRegion = Options.RegionFilter && _presence.RegionOf(pilotId, now, PresenceTtl)?.SameRegion == true,

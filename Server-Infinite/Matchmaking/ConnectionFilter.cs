@@ -37,6 +37,9 @@ public readonly record struct PlayerConn(LinkKind Kind, ConnPref Pref)
     public LinkKind? ShownKind { get; init; }
     /// <summary>[2026-11-22] The word shown on the player list / room view (not what the filter matches on).</summary>
     public LinkKind Shown => ShownKind ?? Kind;
+    /// <summary>[2026-12-18 max P2P ping] The player's "max P2P ping" in ms (80 / 120 / 160 / 200; 0 = Any, also for old
+    /// Clients that never send it). Raw choice; the matchmaker widens it with the search's own wait.</summary>
+    public int MaxP2pMs { get; init; }
 }
 
 /// <summary>
@@ -195,4 +198,21 @@ public static class ConnectionFilter
     }
 
     public static int CleanMinBars(int? v) => v is >= 2 and <= 5 ? v.Value : 0;
+
+    /// <summary>[2026-12-18 max P2P ping] The choices a player may pick, strictest first (0 = Any).</summary>
+    public static readonly int[] MaxP2pChoices = { 80, 120, 160, 200 };
+
+    /// <summary>[2026-12-18 max P2P ping] One of <see cref="MaxP2pChoices"/>; anything else (omitted, 0, odd values) = 0 (Any).</summary>
+    public static int CleanMaxP2pMs(int? v) => v is int x && Array.IndexOf(MaxP2pChoices, x) >= 0 ? x : 0;
+
+    /// <summary>[2026-12-18 max P2P ping] The limit after <paramref name="level"/> widening steps out of <paramref name="steps"/>:
+    /// one choice looser per step (80 → 120 → 160 → 200 → Any), dropped entirely at the last step.</summary>
+    public static int WidenMaxP2p(int ms, int level, int steps)
+    {
+        ms = CleanMaxP2pMs(ms);
+        if (ms <= 0 || level <= 0) return ms;
+        if (steps > 0 && level >= steps) return 0;
+        var i = Array.IndexOf(MaxP2pChoices, ms) + level;
+        return i < MaxP2pChoices.Length ? MaxP2pChoices[i] : 0;
+    }
 }

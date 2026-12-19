@@ -561,6 +561,12 @@ try
             PingAwarePeerTtlSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingAwarePeerTtlSeconds,
             // [2026-12-13 ping limit] hard cap on a measured cab-to-cab ping (0 = off)
             PingHardCapMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PingHardCapMs,
+            // [2026-12-18 max P2P ping] the player's own cab-to-cab ping limit
+            MaxP2pPing = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.MaxP2pPing,
+            MaxP2pWidenSteps = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.MaxP2pSteps(),
+            MaxP2pPastQualityFallback = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.MaxP2pPingPastQualityFallback,
+            PeerRttMinSamples = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PeerRttMinSamples,
+            PeerRttMaxAgeSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PeerRttMaxAgeSeconds,
             QualityFallback = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.QualityFallback,
             QualityFallbackSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.QualityFallbackSeconds,
             ConnectionOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.ConnectionFilterService>().Lookup(pilot),

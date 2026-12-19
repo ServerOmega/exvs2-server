@@ -128,6 +128,11 @@ public static class SharedConfigCatalog
         Double("ConnectionFilter.PingAwareMaxWaitSeconds", "ConnectionFilter", 0, 600),
         Double("ConnectionFilter.PingAwarePeerTtlSeconds", "ConnectionFilter", 0, 86400),
         Double("ConnectionFilter.PingHardCapMs", "ConnectionFilter", 0, 2000),
+        Bool("ConnectionFilter.MaxP2pPing", "ConnectionFilter"),
+        DoubleArray("ConnectionFilter.MaxP2pPingWidenSteps", "ConnectionFilter", 0, 600, 4),
+        Bool("ConnectionFilter.MaxP2pPingPastQualityFallback", "ConnectionFilter"),
+        Int("ConnectionFilter.PeerRttMinSamples", "ConnectionFilter", 1, 100000),
+        Double("ConnectionFilter.PeerRttMaxAgeSeconds", "ConnectionFilter", 0, 3600),
         Bool("ConnectionFilter.QualityFallback", "ConnectionFilter"),
         Double("ConnectionFilter.QualityFallbackSeconds", "ConnectionFilter", 0, 600),
 

@@ -2098,6 +2098,7 @@ public sealed partial class Matchmaker
                     continue;
                 }
                 if (!PingHardCapAllows(units, now)) continue;   // [2026-12-13 ping limit] a room the game would refuse to start
+                if (!MaxP2pAllows(units, now)) continue;        // [2026-12-18 max P2P ping] a player's own limit
                 if (!PingAwareAllows(units, now, rttCache)) continue;
 
                 var ping = PingTerm(units, now, rttCache);

@@ -89,6 +89,35 @@ public class ConnectionFilterConfigurations
     public double PingHardCapMs { get; set; } = 260;
 
     /// <summary>
+    /// [2026-12-18 max P2P ping] Honor each player's "max P2P ping" choice (Any / 80 / 120 / 160 / 200 ms, sent with presence as
+    /// maxP2pPingMs). A room forms only when every human pair's cab-to-cab ping is at or under the stricter of the two players' current
+    /// limits. The pair ping is a fresh measured sample (POST /tag/room/peer-rtt, live / pre-battle pings) when one is on file, else the
+    /// server estimate (A's RTT + B's RTT + server hop). Unknown pings never block. Independent of <see cref="Enabled"/>. Old Clients
+    /// never send it (= Any), so turning this on changes nothing for them.
+    /// </summary>
+    public bool MaxP2pPing { get; set; } = true;
+
+    /// <summary>[2026-12-18 max P2P ping] Seconds of a search's own wait at which its limit loosens one choice (80 → 120 → 160 → 200),
+    /// dropped entirely at the last step. Null (omitted) = the default 30 / 45 / 60; [0] = never widen (not recommended: waits are then unbounded).</summary>
+    public double[]? MaxP2pPingWidenSteps { get; set; }
+
+    public static readonly double[] DefaultMaxP2pPingWidenSteps = { 30, 45, 60 };
+
+    /// <summary>The max P2P ping steps in use: positive values, ascending; the default when omitted.</summary>
+    public double[] MaxP2pSteps() => (MaxP2pPingWidenSteps ?? DefaultMaxP2pPingWidenSteps).Where(x => x > 0).OrderBy(x => x).ToArray();
+
+    /// <summary>[2026-12-18 max P2P ping] POLICY (ServerOmega to decide): true = the 30 s <see cref="QualityFallback"/> does NOT drop
+    /// the max P2P ping choice; it is honored until the player's own <see cref="MaxP2pPingWidenSteps"/> drop it (default 60 s).
+    /// false = the quality fallback drops it like every other quality limit. Custom / private / friend rooms ignore it either way.</summary>
+    public bool MaxP2pPingPastQualityFallback { get; set; } = true;
+
+    /// <summary>[2026-12-18 max P2P ping] A post-battle peer report (POST /tag/room/peer-rtt) needs at least this many RTT samples behind its p50.</summary>
+    public int PeerRttMinSamples { get; set; } = 10;
+
+    /// <summary>[2026-12-18 max P2P ping] A post-battle peer report older than this (its ageSeconds) is dropped.</summary>
+    public double PeerRttMaxAgeSeconds { get; set; } = 600;
+
+    /// <summary>
     /// Once a player has been searching longer than <see cref="QualityFallbackSeconds"/>, and enough hard-compatible
     /// players are searching to fill a room, ignore connection-quality limits for that player: link type (Anyone,
     /// Wired first, Wired only with no Wi-Fi ever, never-widen), minimum bars, a team's weakest link and strictest

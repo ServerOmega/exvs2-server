@@ -1185,6 +1185,7 @@ already waited):
 * a team's weakest link and its strictest member's filter
 * region ("same region only")
 * estimated pair RTT, the measured cab-to-cab ping cap, and ping-aware caps
+* a player's own max P2P ping **only when** `MaxP2pPingPastQualityFallback` is false (default true: see "Max P2P ping" below)
 * network realm, and a NAT class that would otherwise keep a cabinet out of a room
 * the same gates on a cross-server pair (pair bars, cross-server RTT cap)
 
@@ -1203,6 +1204,76 @@ Log, once per fallback room, pilot ids only: `quality-fallback: pilots=… waite
 |---|---|---|
 | `QualityFallback` | `true` | 0–120 s in the operator panel for the wait |
 | `QualityFallbackSeconds` | `30` | strictly longer than this; 0 = the next poll |
+
+### Max P2P ping (2026-12-18, branch `ahhlun-max-p2p-ping-preference`): unit tests; not deployed
+
+"Minimum connection" (minimum bars) judges each player's link **to this matchmaker**. Max P2P ping lets a player limit the
+**cab-to-cab** ping of the room instead: Any / 80 / 120 / 160 / 200 ms.
+
+**Wire (contract v1, agreed with the Client).**
+
+- `POST /tag/presence` flat field `maxP2pPingMs` (int): 80 / 120 / 160 / 200; 0, omitted or any other value = Any. Every
+  report restates it, so an old Client always means Any. Carried to peers in the federation conn object as `mp` (older
+  peers ignore it; absent = Any).
+- Every presence reply (also with `connFilter.enabled = false`) carries `p2pPing: { v: 1, enabled, choicesMs, widenSteps,
+  pastQualityFallback, peerRtt, minSamples, maxAgeSeconds, search: { chosenMs, nowMs } | null }`. Absent = old server: the
+  Client greys out the setting and sends no reports.
+- `POST /tag/room/peer-rtt` (same `X-Tag-Secret`), sent once per battle after it ends, to the card's **own** home server:
+  `{ v: 1, roomId, pk, peers: [ { sk, p50Ms, n, ageSeconds } ] }`. `pk` / `sk` are the per-room keys from `GET /tag/room`
+  (never serials, ids or addresses). Kept only when `pk` is this server's card seated in the room, `sk` is another human seat,
+  `p50Ms` is 1–1000, `n` ≥ `PeerRttMinSamples` and `ageSeconds` is 0–`PeerRttMaxAgeSeconds` (a conservative upper bound on
+  the age of the last sample; the Client omits a peer when it cannot prove one). At most 8 peers. Reply `{ ok, n }`; 400 only
+  for a malformed body. The sample is stored as measured `ageSeconds` ago in the same pair-RTT cache ping-aware pairing and
+  the hard cap use (salted hash of the two card ids, unordered, at most 4096 pairs, oldest dropped, `PingAwarePeerTtlSeconds`
+  default 30 min, memory only); an older sample never replaces a newer one. It is never served back to anyone.
+
+**Matching.**
+
+- A room forms only if **every human pair** is at or under the **stricter** of the two sides' current limits (a team uses
+  its strictest member). 4-player rooms check all 6 pairs.
+- Pair ping, in order: the worst fresh **measured** sample between the two sides' players (post-battle p50, live
+  `/tag/room/ping`, pre-battle `preRttMs`); else the server **estimate** (A's RTT to its matchmaker + B's RTT + the server
+  hop, the same number the cross-server conn-filter logs as `pair~195ms`). **Unknown never blocks** (no probes, no sample, an
+  unknown hop).
+- **Widening.** Each side's limit loosens one choice at every `MaxP2pPingWidenSteps` second of its **own** wait
+  (default 30 / 45 / 60: 80 → 120 → 160, dropped at 60 s). A long-waiting player cannot pull a fresh strict player into a far
+  room, and a strict player's wait is bounded.
+- **A strict player never blocks others.** Only groupings that include the strict player are skipped; every other legal room
+  is still tried in the same pass.
+- **Player-created rooms** (custom, private, password, friend) ignore it at once, like every quality limit. Online tag
+  partners who chose each other, and one shop's in-store cabinets, are not checked.
+- **`MinimizeHumanWait`** (human-first): the relaxed pass still honors it, like the measured hard cap. It is a player's own
+  choice, not a soft server preference.
+- **30 s `QualityFallback` — POLICY NEEDS A DECISION.** ServerOmega's stated policy is that normal searches past 30 s match
+  regardless of quality. Default here (`MaxP2pPingPastQualityFallback = true`): the fallback does **not** drop this choice; it
+  is honored until the player's own widen steps drop it (60 s by default). `false` = the 30 s fallback drops it like every
+  other quality limit (the choice then only matters for the first 30 s).
+- Works in both `BestRoom` (local and federated proposals), the two-cabinet pick (1on1 / pair), fixed partner regroup and the
+  human-first federated look-ahead.
+
+**Telemetry.** `max-p2p: node=A (limit X) and node=B (limit Y) kept apart: measured|estimated R ms > L ms (waited …)` once
+per pair; `max-p2p: room [node:chosen→now/waited …] worst pair R ms; avg search on Xs (n) off Ys (n)` for each room where
+someone chose a limit; `ROOM-PEERRTT room=N samples=K worst p50=X ms` per report. `Matchmaker.MaxP2pStats` keeps search time
+of searches that ended in a room with the preference on vs off (count, total, max). No ids or addresses in these lines.
+
+**Limits.**
+
+- Measured samples live on the server the Client reports to. A cross-server room hosted by another server uses that server's
+  samples, else the estimate. Samples are not shared between servers in Phase 1.
+- Estimates can be wrong both ways: the server-RTT sum is an upper bound of the direct path, so it may keep apart a pair that
+  would have been fine; a P2P path through a bad route may be worse than it.
+- Waits rise: 4-player rooms need all 6 pairs under the limit, so a strict player in a thin queue usually waits until the
+  widen steps loosen the choice.
+- Without the server's link probes (`ConnectionFilter.Enabled` + `Probe.Enabled`) local RTTs are unknown, so only measured
+  samples can hold a pair.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `MaxP2pPing` | `true` | honor the player's choice (old Clients never send one) |
+| `MaxP2pPingWidenSteps` | `[30, 45, 60]` | own-wait seconds; one choice looser per step, dropped at the last; `[0]` = never widen |
+| `MaxP2pPingPastQualityFallback` | `true` | **policy**: false = the 30 s quality fallback drops the choice |
+| `PeerRttMinSamples` | `10` | samples behind a reported p50 |
+| `PeerRttMaxAgeSeconds` | `600` | oldest report accepted |
 
 
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
