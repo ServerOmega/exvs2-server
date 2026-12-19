@@ -78,7 +78,7 @@ public sealed partial class Matchmaker
     private Unit? PingPick(Unit a, IEnumerable<Unit> candidates, double now, Func<Unit, bool> ok)
     {
         var list = candidates as IReadOnlyList<Unit> ?? candidates.ToList();
-        var pick = PingOrder(a, list, now).FirstOrDefault(u => ok(u) && PingHardCapAllows(new[] { a, u }, now) && PingAwareAllows(new[] { a, u }, now));
+        var pick = PingOrder(a, list, now).FirstOrDefault(u => ok(u) && PingHardCapAllows(new[] { a, u }, now) && MaxP2pAllows(new[] { a, u }, now) && PingAwareAllows(new[] { a, u }, now));
         if (pick == null || !PingOn || PingOverdue(a, now)) return pick;
         var at = -1;
         for (var i = 0; i < list.Count; i++) if (ReferenceEquals(list[i], pick)) { at = i; break; }

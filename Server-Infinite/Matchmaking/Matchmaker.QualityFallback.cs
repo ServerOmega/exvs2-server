@@ -46,7 +46,7 @@ public sealed partial class Matchmaker
     }
 
     private bool FailedPairsPending() =>
-        _failedPairHistory.Count > 0 ||
+        _failedPairHistory.Count > 0 || _pairSeparations.Count > 0 ||
         _queue.Any(u => u.FailedPairAvoidances.Length > 0) ||
         _remote.Values.Any(u => u.FailedPairAvoidances.Length > 0);
 
@@ -56,6 +56,7 @@ public sealed partial class Matchmaker
     /// <summary>One line per fallback room: pilot ids only.</summary>
     private void NoteQualityFallback(IReadOnlyList<Unit> units, double now)
     {
+        NoteMaxP2pRoom(units, now);   // [2026-12-18 max P2P ping] telemetry; called for every room this server forms or proposes
         if (!_qualityFallbackPass || units.Count == 0 || units.All(u => u.CustomRoomId > 0)) return;
         QualityFallbackRooms++;
         var pilots = new List<uint>();
