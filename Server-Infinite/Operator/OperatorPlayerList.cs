@@ -20,7 +20,8 @@ public sealed class OperatorPlayerList
     private double _cachedAt = double.NegativeInfinity;
 
     public sealed record Row(uint PilotId, string Name, string State, string? Mode, string Region, uint Level, uint ClassId, uint Grade,
-        string ClientVersion, string GameVersion, string HookKey, string Connection, string? Activity, double OnlineSeconds, string Ip, bool InRoom);
+        string ClientVersion, string GameVersion, string HookKey, string Connection, string? Activity, double OnlineSeconds, string Ip, bool InRoom,
+        string ServerId = "", string ServerName = "", bool Remote = false);
 
     public sealed record Snapshot(int Online, int Searching, int InMatch, int Idle, IReadOnlyList<Row> Rows, DateTime BuiltUtc);
 
@@ -76,7 +77,8 @@ public sealed class OperatorPlayerList
         {
             var t = search.Trim();
             q = q.Where(r => r.Name.Contains(t, StringComparison.OrdinalIgnoreCase) || r.PilotId.ToString() == t
-                             || r.Region.Contains(t, StringComparison.OrdinalIgnoreCase) || r.ClientVersion.Contains(t, StringComparison.OrdinalIgnoreCase));
+                             || r.Region.Contains(t, StringComparison.OrdinalIgnoreCase) || r.ClientVersion.Contains(t, StringComparison.OrdinalIgnoreCase)
+                             || r.ServerName.Contains(t, StringComparison.OrdinalIgnoreCase));
         }
         var all = q.ToList();
         pageSize = Math.Clamp(pageSize, 10, 200);

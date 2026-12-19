@@ -120,6 +120,9 @@ public sealed class FederationNode
 
     /// <summary>Master-scope bans to send a peer (null = nothing to say). Set by the moderation sync.</summary>
     public Func<string, JsonObject>? BanOffer;
+    /// <summary>[master host player list] Inbound signed /operator-players: this server's online players for a peer's operator page.</summary>
+    public Func<JsonObject>? OperatorPlayersAnswer { get; set; }
+
     /// <summary>Inbound signed /bans. Returns the rows to send back.</summary>
     public Func<string, JsonObject, JsonObject>? BanAnswer;
     private double _nextBanAt;
@@ -633,6 +636,7 @@ public sealed class FederationNode
                 "/log/head" => OnLogHead(),
                 "/log/entries" => OnLogEntries(o),
                 "/bans" => BanAnswer?.Invoke(p.ServerId, o) ?? new JsonObject { ["records"] = new JsonArray(), ["relayed"] = new JsonArray() },
+                "/operator-players" => OperatorPlayersAnswer?.Invoke() ?? new JsonObject { ["error"] = "not found" },   // [master host player list] older servers answer "not found"
                 _ => new JsonObject { ["error"] = "not found" },
             };
         }
