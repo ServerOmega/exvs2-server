@@ -55,6 +55,9 @@ Measured P2P `PingHardCapMs` applies to the human-first passes before 30 s, but
 keeps the exemptions from #31: player-created rooms skip it at once, and the
 wait fallback skips it after 30 s. A server-RTT estimate and
 wait-relaxed ping-aware cap remain soft; they are not a measured P2P failure.
+A player's own max P2P ping (`maxP2pPingMs`, ONLINE_MATCHMAKING.md "Max P2P
+ping") also applies to the human-first passes; it loosens on its own widen
+steps (30 / 45 / 60 s) and player-created rooms skip it.
 The existing remembered “no relay support for this NAT” check is retained in
 human-first passes.
 

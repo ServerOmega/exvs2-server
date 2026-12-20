@@ -153,7 +153,7 @@ public sealed partial class Matchmaker
             var ca = Unit.From(SingleEntry(a), a.Created); var cb = Unit.From(SingleEntry(b), b.Created);
             ca.Realms.UnionWith(a.Realms); cb.Realms.UnionWith(b.Realms);
             ca.Key = a.Key; cb.Key = b.Key;
-            if (!Compatible(ca, cb, now, ignoreSoft: true) || !PingHardCapAllows(new[] { ca, cb }, now))
+            if (!Compatible(ca, cb, now, ignoreSoft: true) || !PingHardCapAllows(new[] { ca, cb }, now) || !MaxP2pAllows(new[] { ca, cb }, now))
             { pair.Used = true; continue; }
             var entry = SingleEntry(a);
             entry.Groups.Add(new Request.EntryMatching.Group
