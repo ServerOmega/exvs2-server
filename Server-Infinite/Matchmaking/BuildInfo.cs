@@ -11,7 +11,7 @@ namespace ServerInfinite.Matchmaking;
 public static class BuildInfo
 {
     /// <summary>The matchmaker / Server-Infinite release line. Bump on each tagged release.</summary>
-    public const string SemVer = "0.7.5";
+    public const string SemVer = "0.7.6";
 
     /// <summary>Product tag this program puts in front of its version in presence reports.</summary>
     public const string Product = "server-infinite";
