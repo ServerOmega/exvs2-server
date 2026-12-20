@@ -29,6 +29,10 @@ namespace WebUIInfinite.Shared.Dto.Response
         public bool Remote { get; set; }
         /// <summary>[2026-12-20 VPN tag] The player's Client said their game traffic goes through a VPN.</summary>
         public bool Vpn { get; set; }
+        /// <summary>[2026-12-20 standing player list tags] false = the player's PC has no working IPv6; null = has it or not known.</summary>
+        public bool? Ipv6 { get; set; }
+        /// <summary>[2026-12-20 standing player list tags] "closed" or "changed" router port; null = open or not known.</summary>
+        public string? PortStatus { get; set; }
     }
 
     /// <summary>[master host player list] One server in the all-servers Players page.</summary>

@@ -23,7 +23,9 @@ public sealed class OperatorPlayerList
         string ClientVersion, string GameVersion, string HookKey, string Connection, string? Activity, double OnlineSeconds, string Ip, bool InRoom,
         string ServerId = "", string ServerName = "", bool Remote = false,
         // [2026-12-20 VPN tag] the player's Client said their game traffic goes through a VPN
-        bool Vpn = false);
+        bool Vpn = false,
+        // [2026-12-20 standing player list tags] false = the player's PC has no working IPv6; "closed" / "changed" router port. Null = no tag.
+        bool? Ipv6 = null, string? PortStatus = null);
 
     public sealed record Snapshot(int Online, int Searching, int InMatch, int Idle, IReadOnlyList<Row> Rows, DateTime BuiltUtc);
 
@@ -58,7 +60,8 @@ public sealed class OperatorPlayerList
                     _ => "idle",
                 };
                 rows.Add(new Row(p.PilotId, p.Name, state, st?.Mode, p.Region, p.Level, p.ClassId, p.Grade, p.ClientVersion, p.GameVersion,
-                    p.HookKey, p.Connection, p.Activity, Math.Max(0, now - p.Since), p.Ip, st?.Room is not null || st?.PrivateRoom is not null, Vpn: p.Vpn));
+                    p.HookKey, p.Connection, p.Activity, Math.Max(0, now - p.Since), p.Ip, st?.Room is not null || st?.PrivateRoom is not null, Vpn: p.Vpn,
+                    Ipv6: p.Ipv6, PortStatus: p.PortStatus));
             }
             rows.Sort((a, b) => Order(a.State).CompareTo(Order(b.State)) is var c && c != 0 ? c : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
             _cached = new Snapshot(Math.Max(pub.Online, rows.Count), rows.Count(r => r.State is "searching" or "room"), rows.Count(r => r.State == "battle"),
