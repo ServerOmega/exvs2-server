@@ -1185,6 +1185,8 @@ already waited):
 * a team's weakest link and its strictest member's filter (except the never-loosened preferences below)
 * region ("same region only", unless that player chose never widen)
 * estimated pair RTT, the measured cab-to-cab ping cap, and ping-aware caps
+* the cab-to-cab limit that follows a player's minimum bars, unless that player chose never widen (see "Max P2P ping follows minimum bars" below)
+* a remembered laggy pair (Avoid laggy players "on") only as the last resort, like a recently failed pair; "always" never
 * network realm, and a NAT class that would otherwise keep a cabinet out of a room
 * the same gates on a cross-server pair (pair bars, cross-server RTT cap)
 
@@ -1210,6 +1212,125 @@ Log, once per fallback room, pilot ids only: `quality-fallback: pilots=… waite
 |---|---|---|
 | `QualityFallback` | `true` | 0–120 s in the operator panel for the wait |
 | `QualityFallbackSeconds` | `30` | strictly longer than this; 0 = the next poll |
+
+### Max P2P ping follows minimum bars (2026-12-20, branch `feat/bar-integrated-p2p-ping`): unit tests; not deployed
+
+"Minimum connection" (minimum bars) judges each player's link **to this matchmaker**. The cab-to-cab ping limit now follows
+the same choice, so there is no separate "Max P2P ping" setting:
+
+| Minimum connection | Cab-to-cab limit (pair-bar thresholds, `PairBarsRttMs` = 2 x the bar RTT thresholds) |
+|---|---|
+| 5 only | 80 ms |
+| 4+ | 160 ms |
+| 3+ | 260 ms |
+| Any | no limit |
+
+The choice counts even when `Bars.FilterEnabled` is off (the limit is the player's own choice, like the old preference). The
+separate presence field `maxP2pPingMs` from the earlier proposal is still accepted and carried to peers, but ignored for matching.
+
+**Wire (contract v1, agreed with the Client).**
+
+- `POST /tag/presence` flat field `maxP2pPingMs` (int): 80 / 120 / 160 / 200; 0, omitted or any other value = Any. Every
+  report restates it, so an old Client always means Any. Carried to peers in the federation conn object as `mp` (older
+  peers ignore it; absent = Any).
+- Every presence reply (also with `connFilter.enabled = false`) carries `p2pPing: { v: 1, enabled, choicesMs, widenSteps,
+  pastQualityFallback, peerRtt, minSamples, maxAgeSeconds, search: { chosenMs, nowMs } | null }`. Absent = old server: the
+  Client greys out the setting and sends no reports.
+- `POST /tag/room/peer-rtt` (same `X-Tag-Secret`), sent once per battle after it ends, to the card's **own** home server:
+  `{ v: 1, roomId, pk, peers: [ { sk, p50Ms, n, ageSeconds } ] }`. `pk` / `sk` are the per-room keys from `GET /tag/room`
+  (never serials, ids or addresses). Kept only when `pk` is this server's card seated in the room, `sk` is another human seat,
+  `p50Ms` is 1–1000, `n` ≥ `PeerRttMinSamples` and `ageSeconds` is 0–`PeerRttMaxAgeSeconds` (a conservative upper bound on
+  the age of the last sample; the Client omits a peer when it cannot prove one). At most 8 peers. Reply `{ ok, n }`; 400 only
+  for a malformed body. The sample is stored as measured `ageSeconds` ago in the same pair-RTT cache ping-aware pairing and
+  the hard cap use (salted hash of the two card ids, unordered, at most 4096 pairs, oldest dropped, `PingAwarePeerTtlSeconds`
+  default 30 min, memory only); an older sample never replaces a newer one. It is never served back to anyone.
+
+**Matching.**
+
+- A room forms only if **every human pair** is at or under the **stricter** of the two sides' current limits (a team uses
+  its strictest member). 4-player rooms check all 6 pairs.
+- Pair ping, in order: the worst fresh **measured** sample between the two sides' players (post-battle p50, live
+  `/tag/room/ping`, pre-battle `preRttMs`); else the server **estimate** (A's RTT to its matchmaker + B's RTT + the server
+  hop, the same number the cross-server conn-filter logs as `pair~195ms`). **Unknown never blocks** (no probes, no sample, an
+  unknown hop).
+- **Widening follows the bars.** Each side's minimum bars loosens one bar at every bars widening step (`WidenSteps`, default
+  60 / 120 s) of its **own** wait, and the cab-to-cab limit follows: 5 only -> 4+ (160 ms) -> dropped at 120 s. "Never widen my
+  search" keeps the chosen bars and so the chosen cab-to-cab limit. A long-waiting player cannot pull a fresh strict player into
+  a far room. `MaxP2pPingWidenSteps` is no longer used.
+- **A strict player never blocks others.** Only groupings that include the strict player are skipped; every other legal room
+  is still tried in the same pass.
+- **Player-created rooms** (custom, private, password, friend) ignore it at once, like every quality limit. Online tag
+  partners who chose each other, and one shop's in-store cabinets, are not checked.
+- **Relaxed passes** (human-first relaxed pass, the 30 s `QualityFallback`, legacy `WidenAfterSeconds`): judged like the bars,
+  as if every widening step had passed. A player who allows widening loses the cab-to-cab limit there, like their minimum bars;
+  a player with "Never widen my search" keeps it, like their minimum bars (#44). `MaxP2pPingPastQualityFallback` is no longer used.
+- Works in both `BestRoom` (local and federated proposals), the two-cabinet pick (1on1 / pair), fixed partner regroup and the
+  human-first federated look-ahead.
+
+**Telemetry.** `max-p2p: node=A (limit X) and node=B (limit Y) kept apart: measured|estimated R ms > L ms (waited …)` once
+per pair; `max-p2p: room [node:chosen→now/waited …] worst pair R ms; avg search on Xs (n) off Ys (n)` for each room where
+someone chose a limit; `ROOM-PEERRTT room=N host=H pair=TAG p50=X p95=Y n=K age=Zs kept|dropped (why)` per reported pair
+(TAG is a salted 8-hex pair tag, never a card id); `peer-rtt: room [nodes] measured pairs TAG=Xms …` when a room forms and the
+pair-RTT cache had a measured sample for any of its pairs. `Matchmaker.MaxP2pStats` keeps search time
+of searches that ended in a room with the preference on vs off (count, total, max). No ids or addresses in these lines.
+
+**Limits.**
+
+- Measured samples live on the server the Client reports to. A cross-server room hosted by another server uses that server's
+  samples, else the estimate. Samples are not shared between servers in Phase 1.
+- Estimates can be wrong both ways: the server-RTT sum is an upper bound of the direct path, so it may keep apart a pair that
+  would have been fine; a P2P path through a bad route may be worse than it.
+- Waits rise: 4-player rooms need all 6 pairs under the limit, so a strict player in a thin queue usually waits until the
+  widen steps loosen the choice.
+- Without the server's link probes (`ConnectionFilter.Enabled` + `Probe.Enabled`) local RTTs are unknown, so only measured
+  samples can hold a pair.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `MaxP2pPing` | `true` | honor the cab-to-cab limit that follows minimum bars |
+| `MaxP2pPingWidenSteps` | `[30, 45, 60]` | unused since 2026-12-20: widening follows the bars steps |
+| `MaxP2pPingPastQualityFallback` | `true` | unused since 2026-12-20: the fallback follows the bars / never-widen rule |
+| `PeerRttMinSamples` | `10` | samples behind a reported p50 |
+| `PeerRttMaxAgeSeconds` | `600` | oldest report accepted |
+
+### Avoid laggy players (2026-12-19, same branch): unit tests; not deployed
+
+A player option next to Connection type / Max P2P ping. When a post-battle report (`POST /tag/room/peer-rtt`, above) says two
+players' cab-to-cab ping was over `PairSeparateRttMs` (default **290 ms**, battle **p50**), the server remembers that pair for
+`PairSeparateCooldownSeconds` (default **60 min**). While **either** player of the pair chose Avoid laggy players, they are kept
+out of the same room, so one bad link does not lag all four players.
+
+- Presence field `avoidLagPairs`: `"off"` (omitted / old Clients), `"on"`, `"always"`. Federation conn object `al` (0 / 1 / 2).
+  The stricter of the two players' choices applies. Capability: `p2pPing.avoidLag { choices, enabled, thresholdMs, metric,
+  holdSeconds, cooldownMinutes }`.
+- **on** (recommended): every other room is tried first. Once either side has searched `PairSeparateHoldSeconds` (default 30 s,
+  applied in the final quality-fallback pass, so never earlier than `QualityFallbackSeconds`) and that pair is the only way to fill
+  a room, they may meet. **always**: never in the same room during the cooldown (the search may time out).
+  `PairSeparateAllowAlways = false` (policy) turns "always" into "on".
+- The pair record is kept whatever the players chose; only the hold depends on the choice. The human-first relaxed pass keeps the
+  hold (it is a lag problem, not a soft preference). Player-created rooms ignore it.
+- Optional report field `p95Ms` is logged; `PairSeparateMetric = "p95"` compares it instead (falls back to p50 when absent).
+- Federated rooms: the check runs wherever the room is decided and sees remote tickets' card ids and choices (`al`), but the pair
+  record lives on the server the reporting Client talks to (its home). Both players' Clients report, so a room hosted by either
+  player's home is covered; a room hosted by a third server is not (records are not shared between servers yet).
+- Logs: `pair-separate: pair=TAG recorded from room=N (p50 X ms > 290 ms), remembered for 60 min`;
+  `pair-separate: pair=TAG node=A and node=B kept apart (…, choice on|always)` once per pair; `… allowed: only room after the 30 s hold`
+  when the fallback lets them meet. No card ids or addresses.
+- Measured samples over 260 ms also feed the existing `PingHardCapMs` (until the 30 s fallback), as before.
+
+Defaults come from the Dec 18 20:00 – Dec 19 04:00 PT logs (Virginia / Tokyo / Singapore matchmakers + one player's hook
+`REPORT-PEER`): the laggy peer sat at p50 = 300 ms in six battles (p95 301–317); the next-highest peer was p50 233–234 ms
+(p95 up to 251). p50 > 290 catches all six and none of the 234 ms battles; p50 > 300 catches none; p95 > 250 also separates
+the 234 ms player. A replacement searcher arrived within 30 s for 6 of 10 server-side rooms whose pre-battle worst was over
+290 ms; longer holds added 1–2 rooms but up to 150 s more waiting. See PR #43 for the table.
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `PairSeparateRttMs` | `290` | strictly over this; 0 = off |
+| `PairSeparateMetric` | `p50` | or `p95` |
+| `PairSeparateCooldownSeconds` | `3600` | how long a pair is remembered |
+| `PairSeparateHoldSeconds` | `30` | "on": search time before the only-room fallback may put them together |
+| `PairSeparateAllowAlways` | `true` | **policy**: false = "always" acts as "on" |
 
 
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed

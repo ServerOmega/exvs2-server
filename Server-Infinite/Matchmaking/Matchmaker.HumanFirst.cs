@@ -77,7 +77,7 @@ public sealed partial class Matchmaker
                 {
                     var all = new List<Unit> { anchor }; all.AddRange(rest);
                     if (all.Sum(u => u.Slots) != needed || !all.Any(u => u.Remote != null)) continue;
-                    if (!PingHardCapAllows(all, now)) continue;
+                    if (!PingHardCapAllows(all, now) || !MaxP2pAllows(all, now)) continue;
                     var compatible = true;
                     for (var i = 0; i < all.Count && compatible; i++)
                         for (var j = i + 1; j < all.Count && compatible; j++)

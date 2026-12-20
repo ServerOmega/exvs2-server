@@ -42,6 +42,39 @@ public class PresenceController : ControllerBase
 
     private double? Next(double waited) => Steps().Where(x => x > waited).Select(x => (double?)x).FirstOrDefault();
 
+    /// <summary>[2026-12-18 max P2P ping] Capability block for the Client (absent on older servers): whether the choice is honored, the
+    /// widen steps, whether post-battle peer RTT reports are accepted and their bounds, and this card's limit while it searches.</summary>
+    private object? P2pPing(uint pilotId, double now)
+    {
+        if (_mm is null) return null;
+        var s = _mm.SearchMaxP2p(pilotId, now);
+        return new
+        {
+            v = 1,
+            enabled = _mm.MaxP2pPing,
+            choicesMs = ConnectionFilter.MaxP2pChoices,   // kept for older test Clients; the limit now follows minimum bars
+            widenSteps = _mm.ConnFilterWidenSteps.Where(x => x > 0).ToArray(),   // [2026-12-20] the bars widening steps
+            pastQualityFallback = true,   // [2026-12-20] the fallback follows the bars rule: never-widen players keep their limit
+            fromBars = true,              // [2026-12-20] the cab-to-cab limit follows the player's minimum bars
+            barsMs = new { b5 = ConnectionFilter.BarsP2pLimitMs(5, _mm.PairBarsRttMs), b4 = ConnectionFilter.BarsP2pLimitMs(4, _mm.PairBarsRttMs),
+                           b3 = ConnectionFilter.BarsP2pLimitMs(3, _mm.PairBarsRttMs), b2 = ConnectionFilter.BarsP2pLimitMs(2, _mm.PairBarsRttMs) },
+            peerRtt = _mm.PingAwarePeerTtlSeconds > 0,
+            minSamples = Math.Max(1, _mm.PeerRttMinSamples),
+            maxAgeSeconds = _mm.PeerRttMaxAgeSeconds,
+            // [2026-12-19 lag separation] "Avoid laggy players" choices and how the server applies them
+            avoidLag = new
+            {
+                choices = _mm.PairSeparateAllowAlways ? new[] { "off", "on", "always" } : new[] { "off", "on" },
+                enabled = _mm.PairSeparateRttMs > 0 && _mm.PairSeparateCooldownSeconds > 0,
+                thresholdMs = _mm.PairSeparateRttMs,
+                metric = string.Equals(_mm.PairSeparateMetric, "p95", StringComparison.OrdinalIgnoreCase) ? "p95" : "p50",
+                holdSeconds = Math.Max(_mm.PairSeparateHoldSeconds, _mm.QualityFallbackSeconds),
+                cooldownMinutes = Math.Round(_mm.PairSeparateCooldownSeconds / 60, 1),
+            },
+            search = s is { } x ? new { chosenMs = x.Chosen, nowMs = x.Now } : null,
+        };
+    }
+
     [HttpPost("presence")]
     [RequestSizeLimit(MaxBodyBytes)]
     public IActionResult Post([FromBody] PresenceReport? report)
@@ -105,13 +138,13 @@ public class PresenceController : ControllerBase
                 var b = _conn.BarsStatus(report.PilotId, now);
                 return Reply(new
                 {
-                    ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false },
+                    ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false }, p2pPing = P2pPing(report.PilotId, now),
                     probe = new { port = po.Port, session = barsSession, intervalMs = po.IntervalMs },
                     barsMeasured = true,
                     connection = new { shown = b.Shown, bars = b.Bars, rttMs = b.Bars > 0 ? Math.Round(b.RttMs, 1) : 0 },
                 }, report.PilotId, now, outdated);
             }
-            return Reply(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false } }, report.PilotId, now, outdated);
+            return Reply(new { ok = true, playerRegion, netcodeCheck, connFilter = new { enabled = false }, p2pPing = P2pPing(report.PilotId, now) }, report.PilotId, now, outdated);
         }
         var session = _conn.BindSession(report.PilotId, report.ProbeSession, now, HttpContext?.Connection?.RemoteIpAddress);
         var o = _conn.Options.Probe;
@@ -120,6 +153,7 @@ public class PresenceController : ControllerBase
             ok = true,
             playerRegion,
             netcodeCheck,
+            p2pPing = P2pPing(report.PilotId, now),
             connFilter = new
             {
                 enabled = true,

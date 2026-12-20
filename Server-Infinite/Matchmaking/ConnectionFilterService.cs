@@ -71,8 +71,11 @@ public sealed class ConnectionFilterService
             Bars = bars,
             RttMs = bars > 0 ? st.RttMs : null,
             MinBars = Options.Bars.FilterEnabled ? c.Value.MinBars : 0,
+            ChosenMinBars = c.Value.MinBars,   // [2026-12-20 bars + P2P] the raw choice, for the cab-to-cab limit
             NoWiden = Options.AllowNeverWiden && c.Value.NoWiden,
             StrictWired = Options.AllowNeverWiden && c.Value.StrictWired,
+            MaxP2pMs = c.Value.MaxP2pMs,   // [2026-12-18 max P2P ping] independent of Enabled; the matchmaker's MaxP2pPing decides
+            AvoidLag = c.Value.AvoidLag,   // [2026-12-19 lag separation] independent of Enabled
             // [2026-11-20 player region]
             Region = _presence.RegionOf(pilotId, now, PresenceTtl)?.Region,
             SameRegion = Options.RegionFilter && _presence.RegionOf(pilotId, now, PresenceTtl)?.SameRegion == true,

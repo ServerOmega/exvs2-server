@@ -79,6 +79,23 @@ public class CurrentRoomController : ControllerBase
     }
 
     /// <summary>
+    /// [2026-12-18 max P2P ping] POST /tag/room/peer-rtt: once per battle, after it ends, a Client reports the battle's p50 cab-to-cab RTT
+    /// from its card (<c>pk</c>, a seat of this server's own card) to other seats (<c>sk</c>, per-room serial keys), with the number of
+    /// samples behind it and a conservative upper bound on the age of the last sample. Only to the card's own home server. Kept in memory
+    /// only (hashed card keys, bounded, PingAwarePeerTtlSeconds) for max P2P ping, ping-aware pairing and the measured ping cap.
+    /// Same X-Tag-Secret as GET. 400 = malformed; unknown rooms / seats are ignored (n = 0).
+    /// </summary>
+    [HttpPost("peer-rtt")]
+    public IActionResult PeerRtt([FromBody] RoomPeerRttBody? body)
+    {
+        if (body is null || body.RoomId == 0 || body.Pk is not { Length: 16 } || body.Peers is not { Count: > 0 }) return BadRequest();
+        var peers = body.Peers.Take(8).Select(p => (p?.Sk, p?.P50Ms, p?.P95Ms, p?.N, p?.AgeSeconds)).ToList();
+        var n = _mm.NoteRoomPeerRtt(body.RoomId, body.Pk, peers, Now());
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new { ok = true, n });
+    }
+
+    /// <summary>
     /// [2026-11-22 batch] POST /tag/room/drop: a Client's cab saved a failed battle for this room (the game's
     /// SaveFailedBattleLogOn). <c>pk</c> = the reporting card's per-room pilot key (must be a seat of the room),
     /// <c>dropped</c> = the per-room pilot keys the game marked at fault (may be empty: someone dropped, unknown who).
@@ -152,6 +169,31 @@ public sealed class RoomReportBody
     public uint RoomId { get; set; }
     public string? Pk { get; set; }
     public JsonObject? Report { get; set; }
+}
+
+public sealed class RoomPeerRttBody
+{
+    /// <summary>Report version (1). Reserved for later changes; v1 servers accept any value.</summary>
+    public int V { get; set; }
+    public uint RoomId { get; set; }
+    /// <summary>The reporting card's per-room pilot key (room view seat <c>pk</c>).</summary>
+    public string? Pk { get; set; }
+    public List<RoomPeerRttPeer>? Peers { get; set; }
+}
+
+public sealed class RoomPeerRttPeer
+{
+    /// <summary>The other seat's per-room serial key (room view seat <c>sk</c>).</summary>
+    public string? Sk { get; set; }
+    /// <summary>Battle p50 RTT in ms (1..1000).</summary>
+    public int? P50Ms { get; set; }
+    /// <summary>[2026-12-19] Optional battle p95 RTT in ms (logged; used for pair separation only with ConnectionFilter.PairSeparateMetric "p95").
+    /// v1 Clients may omit it.</summary>
+    public int? P95Ms { get; set; }
+    /// <summary>RTT samples behind the p50 (at least ConnectionFilter.PeerRttMinSamples).</summary>
+    public int? N { get; set; }
+    /// <summary>Upper bound on seconds since the last sample (0..ConnectionFilter.PeerRttMaxAgeSeconds). Omit the peer when unknown.</summary>
+    public double? AgeSeconds { get; set; }
 }
 
 public sealed class RoomDropBody
