@@ -1185,7 +1185,7 @@ already waited):
 * a team's weakest link and its strictest member's filter (except the never-loosened preferences below)
 * region ("same region only", unless that player chose never widen)
 * estimated pair RTT, the measured cab-to-cab ping cap, and ping-aware caps
-* a player's own max P2P ping **only when** `MaxP2pPingPastQualityFallback` is false (default true: see "Max P2P ping" below)
+* the cab-to-cab limit that follows a player's minimum bars, unless that player chose never widen (see "Max P2P ping follows minimum bars" below)
 * a remembered laggy pair (Avoid laggy players "on") only as the last resort, like a recently failed pair; "always" never
 * network realm, and a NAT class that would otherwise keep a cabinet out of a room
 * the same gates on a cross-server pair (pair bars, cross-server RTT cap)
@@ -1213,10 +1213,20 @@ Log, once per fallback room, pilot ids only: `quality-fallback: pilots=… waite
 | `QualityFallback` | `true` | 0–120 s in the operator panel for the wait |
 | `QualityFallbackSeconds` | `30` | strictly longer than this; 0 = the next poll |
 
-### Max P2P ping (2026-12-18, branch `ahhlun-max-p2p-ping-preference`): unit tests; not deployed
+### Max P2P ping follows minimum bars (2026-12-20, branch `feat/bar-integrated-p2p-ping`): unit tests; not deployed
 
-"Minimum connection" (minimum bars) judges each player's link **to this matchmaker**. Max P2P ping lets a player limit the
-**cab-to-cab** ping of the room instead: Any / 80 / 120 / 160 / 200 ms.
+"Minimum connection" (minimum bars) judges each player's link **to this matchmaker**. The cab-to-cab ping limit now follows
+the same choice, so there is no separate "Max P2P ping" setting:
+
+| Minimum connection | Cab-to-cab limit (pair-bar thresholds, `PairBarsRttMs` = 2 x the bar RTT thresholds) |
+|---|---|
+| 5 only | 80 ms |
+| 4+ | 160 ms |
+| 3+ | 260 ms |
+| Any | no limit |
+
+The choice counts even when `Bars.FilterEnabled` is off (the limit is the player's own choice, like the old preference). The
+separate presence field `maxP2pPingMs` from the earlier proposal is still accepted and carried to peers, but ignored for matching.
 
 **Wire (contract v1, agreed with the Client).**
 
@@ -1243,19 +1253,17 @@ Log, once per fallback room, pilot ids only: `quality-fallback: pilots=… waite
   `/tag/room/ping`, pre-battle `preRttMs`); else the server **estimate** (A's RTT to its matchmaker + B's RTT + the server
   hop, the same number the cross-server conn-filter logs as `pair~195ms`). **Unknown never blocks** (no probes, no sample, an
   unknown hop).
-- **Widening.** Each side's limit loosens one choice at every `MaxP2pPingWidenSteps` second of its **own** wait
-  (default 30 / 45 / 60: 80 → 120 → 160, dropped at 60 s). A long-waiting player cannot pull a fresh strict player into a far
-  room, and a strict player's wait is bounded.
+- **Widening follows the bars.** Each side's minimum bars loosens one bar at every bars widening step (`WidenSteps`, default
+  60 / 120 s) of its **own** wait, and the cab-to-cab limit follows: 5 only -> 4+ (160 ms) -> dropped at 120 s. "Never widen my
+  search" keeps the chosen bars and so the chosen cab-to-cab limit. A long-waiting player cannot pull a fresh strict player into
+  a far room. `MaxP2pPingWidenSteps` is no longer used.
 - **A strict player never blocks others.** Only groupings that include the strict player are skipped; every other legal room
   is still tried in the same pass.
 - **Player-created rooms** (custom, private, password, friend) ignore it at once, like every quality limit. Online tag
   partners who chose each other, and one shop's in-store cabinets, are not checked.
-- **`MinimizeHumanWait`** (human-first): the relaxed pass still honors it, like the measured hard cap. It is a player's own
-  choice, not a soft server preference.
-- **30 s `QualityFallback` — POLICY NEEDS A DECISION.** ServerOmega's stated policy is that normal searches past 30 s match
-  regardless of quality. Default here (`MaxP2pPingPastQualityFallback = true`): the fallback does **not** drop this choice; it
-  is honored until the player's own widen steps drop it (60 s by default). `false` = the 30 s fallback drops it like every
-  other quality limit (the choice then only matters for the first 30 s).
+- **Relaxed passes** (human-first relaxed pass, the 30 s `QualityFallback`, legacy `WidenAfterSeconds`): judged like the bars,
+  as if every widening step had passed. A player who allows widening loses the cab-to-cab limit there, like their minimum bars;
+  a player with "Never widen my search" keeps it, like their minimum bars (#44). `MaxP2pPingPastQualityFallback` is no longer used.
 - Works in both `BestRoom` (local and federated proposals), the two-cabinet pick (1on1 / pair), fixed partner regroup and the
   human-first federated look-ahead.
 
@@ -1279,9 +1287,9 @@ of searches that ended in a room with the preference on vs off (count, total, ma
 
 | Key (`ConnectionFilter.`) | Default | |
 |---|---|---|
-| `MaxP2pPing` | `true` | honor the player's choice (old Clients never send one) |
-| `MaxP2pPingWidenSteps` | `[30, 45, 60]` | own-wait seconds; one choice looser per step, dropped at the last; `[0]` = never widen |
-| `MaxP2pPingPastQualityFallback` | `true` | **policy**: false = the 30 s quality fallback drops the choice |
+| `MaxP2pPing` | `true` | honor the cab-to-cab limit that follows minimum bars |
+| `MaxP2pPingWidenSteps` | `[30, 45, 60]` | unused since 2026-12-20: widening follows the bars steps |
+| `MaxP2pPingPastQualityFallback` | `true` | unused since 2026-12-20: the fallback follows the bars / never-widen rule |
 | `PeerRttMinSamples` | `10` | samples behind a reported p50 |
 | `PeerRttMaxAgeSeconds` | `600` | oldest report accepted |
 

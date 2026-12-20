@@ -35,23 +35,25 @@ public class MaxP2pPingTests
         return e;
     }
 
-    /// <summary>Players 100.. with their max P2P choice and RTT to the matchmaker (null = not measured).</summary>
-    private (List<Request.EntryMatching> Es, Matchmaker Mm) Queue(uint world, int[] maxP2p, double?[]? rtt = null, Action<Matchmaker>? tweak = null, int[]? avoidLag = null)
+    /// <summary>Players 100.. with their minimum-bars choice (the cab-to-cab limit follows it: 5 = 80, 4 = 160, 3 = 260 ms) and RTT to the
+    /// matchmaker (null = not measured). Bars widen at 60 s / 120 s like the server default.</summary>
+    private (List<Request.EntryMatching> Es, Matchmaker Mm) Queue(uint world, int[] minBars, double?[]? rtt = null, Action<Matchmaker>? tweak = null, int[]? avoidLag = null, bool[]? noWiden = null)
     {
         var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1)
         {
             StaleAfter = 1e7, NoCpuPartner = true, CrossWorldTeamRooms = false, PingTiebreak = false, QualityFallback = false,
             PingAwarePeerTtlSeconds = 1e7,
+            ConnFilterWidenSteps = new[] { 60.0, 120.0 },
         };
         mm.ConnectionOf = am =>
         {
             var i = (int)am - 100;
-            return i < 0 || i >= maxP2p.Length ? PlayerConn.Default
-                : PlayerConn.Default with { MaxP2pMs = maxP2p[i], RttMs = rtt is null ? null : rtt[i], AvoidLag = avoidLag is null ? 0 : avoidLag[i] };
+            return i < 0 || i >= minBars.Length ? PlayerConn.Default
+                : PlayerConn.Default with { ChosenMinBars = minBars[i], NoWiden = noWiden is not null && noWiden[i], RttMs = rtt is null ? null : rtt[i], AvoidLag = avoidLag is null ? 0 : avoidLag[i] };
         };
         tweak?.Invoke(mm);
         var es = new List<Request.EntryMatching>();
-        for (var i = 0; i < maxP2p.Length; i++)
+        for (var i = 0; i < minBars.Length; i++)
         {
             var e = Solo(world, (uint)(100 + i));
             Assert.Equal(ErrorCode.Success, mm.Entry(e, 0));
@@ -64,23 +66,27 @@ public class MaxP2pPingTests
     private static HashSet<uint> Pick(List<Request.EntryMatching> es, params int[] i) => i.Select(x => es[x].Myclient.NodeId).ToHashSet();
 
     [Fact]
-    public void Choices_are_cleaned_and_widen_one_step_at_a_time()
+    public void Bars_map_to_the_pair_bar_ping_thresholds()
     {
-        Assert.Equal(0, ConnectionFilter.CleanMaxP2pMs(null));
-        Assert.Equal(0, ConnectionFilter.CleanMaxP2pMs(100));
+        var t = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1).PairBarsRttMs;
+        Assert.Equal(new double[] { 80, 160, 260, 400 }, t);
+        Assert.Equal(80, ConnectionFilter.BarsP2pLimitMs(5, t));
+        Assert.Equal(160, ConnectionFilter.BarsP2pLimitMs(4, t));
+        Assert.Equal(260, ConnectionFilter.BarsP2pLimitMs(3, t));
+        Assert.Equal(400, ConnectionFilter.BarsP2pLimitMs(2, t));
+        Assert.Equal(0, ConnectionFilter.BarsP2pLimitMs(0, t));
+        Assert.Equal(0, ConnectionFilter.BarsP2pLimitMs(1, t));
+        // widening one bar at a time, dropped at the last step (same as the bars filter)
+        Assert.Equal(4, ConnectionFilter.Widen(ConnPref.Anyone, 5, 1, 2).MinBars);
+        Assert.Equal(0, ConnectionFilter.Widen(ConnPref.Anyone, 5, 2, 2).MinBars);
+        // the separate maxP2pPingMs field is still parsed (older test Clients) but no longer drives matching
         Assert.Equal(120, ConnectionFilter.CleanMaxP2pMs(120));
-        Assert.Equal(80, ConnectionFilter.WidenMaxP2p(80, 0, 3));
-        Assert.Equal(120, ConnectionFilter.WidenMaxP2p(80, 1, 3));
-        Assert.Equal(160, ConnectionFilter.WidenMaxP2p(80, 2, 3));
-        Assert.Equal(0, ConnectionFilter.WidenMaxP2p(80, 3, 3));     // dropped at the last step
-        Assert.Equal(0, ConnectionFilter.WidenMaxP2p(200, 1, 3));    // past 200 = Any
-        Assert.Equal(0, ConnectionFilter.WidenMaxP2p(0, 1, 3));
     }
 
     [Fact]
     public void A_strict_player_does_not_block_the_others()
     {
-        var (es, mm) = Queue(Mix, new[] { 80, 0, 0, 0, 0 }, tweak: m => { for (uint x = 101; x <= 104; x++) m.NotePeerRtt(100, x, 150, 0); });
+        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0, 0 }, tweak: m => { for (uint x = 101; x <= 104; x++) m.NotePeerRtt(100, x, 150, 0); });
         var room = mm.Check(es[1].Myclient.NodeId, 1).Room;
         Assert.NotNull(room);
         Assert.Equal(Pick(es, 1, 2, 3, 4), Nodes(room!));
@@ -91,28 +97,37 @@ public class MaxP2pPingTests
     [Fact]
     public void The_stricter_of_the_two_limits_applies()
     {
-        var (es, mm) = Queue(Mix, new[] { 200, 80, 0, 0 }, tweak: m => m.NotePeerRtt(100, 101, 150, 0));
+        var (es, mm) = Queue(Mix, new[] { 3, 5, 0, 0 }, tweak: m => m.NotePeerRtt(100, 101, 150, 0));
         Assert.Null(mm.Check(es[0].Myclient.NodeId, 1).Room);
-        var (es2, mm2) = Queue(Mix, new[] { 200, 160, 0, 0 }, tweak: m => m.NotePeerRtt(100, 101, 150, 0));
+        var (es2, mm2) = Queue(Mix, new[] { 3, 4, 0, 0 }, tweak: m => m.NotePeerRtt(100, 101, 150, 0));
         Assert.NotNull(mm2.Check(es2[0].Myclient.NodeId, 1).Room);
     }
 
     [Fact]
-    public void Without_a_measured_sample_the_server_estimate_is_used_and_the_limit_widens_with_wait()
+    public void Without_a_measured_sample_the_server_estimate_is_used_and_the_limit_widens_with_the_bars()
     {
         // 60 + 60 ms to this matchmaker = ~120 ms pair estimate
         var rtt = new double?[] { 60, 60, 60, 60 };
-        var (es, mm) = Queue(Mix, new[] { 80, 0, 0, 0 }, rtt);
+        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0 }, rtt);
         Assert.Null(mm.Check(es[0].Myclient.NodeId, 1).Room);
-        Assert.Null(mm.Check(es[0].Myclient.NodeId, 29).Room);
-        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 31).Room);   // first step (30 s): 80 → 120
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 59).Room);     // 5 only = 80 ms until the first bars step
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 61).Room);   // first bars step (60 s): 5 only → 4+ = 160 ms
+    }
+
+    [Fact]
+    public void Never_widen_keeps_the_bars_limit_on_the_cab_to_cab_ping()
+    {
+        var rtt = new double?[] { 60, 60, 60, 60 };
+        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0 }, rtt, noWiden: new[] { true, false, false, false });
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 61).Room);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 140).Room);    // still 80 ms after every widening step
     }
 
     [Fact]
     public void A_measured_sample_beats_the_estimate()
     {
         var rtt = new double?[] { 100, 100, 10, 10 };   // estimate 200 ms for 100–101
-        var (es, mm) = Queue(Mix, new[] { 80, 80, 0, 0 }, rtt, m =>
+        var (es, mm) = Queue(Mix, new[] { 5, 5, 0, 0 }, rtt, m =>
         {
             m.NotePeerRtt(100, 101, 70, 0);
             foreach (var a in new uint[] { 100, 101 }) foreach (var b in new uint[] { 102, 103 }) m.NotePeerRtt(a, b, 60, 0);
@@ -123,7 +138,7 @@ public class MaxP2pPingTests
     [Fact]
     public void Unknown_ping_never_blocks_and_old_clients_mean_any()
     {
-        var (es, mm) = Queue(Mix, new[] { 80, 80, 80, 80 });
+        var (es, mm) = Queue(Mix, new[] { 5, 5, 5, 5 });
         Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
         var (es2, mm2) = Queue(Mix, new[] { 0, 0, 0, 0 }, new double?[] { 150, 150, 150, 150 });
         Assert.NotNull(mm2.Check(es2[0].Myclient.NodeId, 1).Room);
@@ -133,44 +148,47 @@ public class MaxP2pPingTests
     [Fact]
     public void Off_ignores_the_choice()
     {
-        var (es, mm) = Queue(Mix, new[] { 80, 0, 0, 0 }, tweak: m => { m.MaxP2pPing = false; m.NotePeerRtt(100, 101, 150, 0); });
+        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0 }, tweak: m => { m.MaxP2pPing = false; m.NotePeerRtt(100, 101, 150, 0); });
         Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
     }
 
     [Fact]
-    public void The_limit_is_dropped_at_the_last_widen_step()
+    public void The_limit_is_dropped_at_the_last_bars_widen_step()
     {
-        var (es, mm) = Queue(Mix, new[] { 80, 0, 0, 0 }, tweak: m => { m.PingHardCapMs = 0; m.NotePeerRtt(100, 101, 240, 0); });
-        Assert.Null(mm.Check(es[0].Myclient.NodeId, 46).Room);    // 80 → 160 after two steps; 240 still over
-        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 61).Room); // dropped at 60 s
+        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0 }, tweak: m => { m.PingHardCapMs = 0; m.NotePeerRtt(100, 101, 240, 0); });
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 61).Room);     // 5 only → 4+ = 160 ms at 60 s; 240 still over
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 119).Room);    // → 3+ = 260 ms would pass, but not yet
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 121).Room); // dropped at the last step (120 s)
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void Quality_fallback_policy_is_configurable(bool pastFallback, bool roomAt35s)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_wait_fallback_drops_the_bars_limit_unless_never_widen(bool neverWiden)
     {
-        var (es, mm) = Queue(Mix, new[] { 80, 0, 0, 0 }, tweak: m =>
+        var (es, mm) = Queue(Mix, new[] { 4, 0, 0, 0 }, tweak: m =>
         {
-            m.QualityFallback = true; m.QualityFallbackSeconds = 30; m.MaxP2pPastQualityFallback = pastFallback;
-            m.NotePeerRtt(100, 101, 150, 0);
-        });
+            m.QualityFallback = true; m.QualityFallbackSeconds = 30;
+            m.NotePeerRtt(100, 101, 200, 0);   // over 4+ = 160 ms, under 3+ = 260 ms
+        }, noWiden: new[] { neverWiden, false, false, false });
         Assert.Null(mm.Check(es[0].Myclient.NodeId, 1).Room);
-        Assert.Equal(roomAt35s, mm.Check(es[0].Myclient.NodeId, 35).Room is not null);   // 120 ms limit at 35 s; 150 measured
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 29).Room);
+        Assert.Equal(!neverWiden, mm.Check(es[0].Myclient.NodeId, 35).Room is not null);   // fallback judges as fully widened
     }
 
     [Fact]
     public void Telemetry_counts_search_time_with_the_preference_on_and_off()
     {
         var logs = new List<string>();
-        var (es, mm) = Queue(Mix, new[] { 80, 0, 0, 0 }, tweak: m => { m.Log = logs.Add; m.NotePeerRtt(100, 101, 150, 0); });
+        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0 }, tweak: m => { m.Log = logs.Add; m.NotePeerRtt(100, 101, 150, 0); });
         Assert.Null(mm.Check(es[0].Myclient.NodeId, 44).Room);
-        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 46).Room);   // 80 → 120 at 30 s, → 160 at 45 s
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 59).Room);
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 61).Room);   // 5 only → 4+ = 160 ms at the first bars step
         var st = mm.MaxP2pStats;
         Assert.Equal(1, st.SearchesOn);
         Assert.Equal(3, st.SearchesOff);
-        Assert.Equal(46, st.WaitOnAvg, 3);
-        Assert.Equal(46, st.WaitOffAvg, 3);
+        Assert.Equal(61, st.WaitOnAvg, 3);
+        Assert.Equal(61, st.WaitOffAvg, 3);
         Assert.Contains(logs, l => l.StartsWith("max-p2p: node="));
         Assert.Contains(logs, l => l.StartsWith("max-p2p: room"));
     }
@@ -178,7 +196,7 @@ public class MaxP2pPingTests
     [Fact]
     public void A_post_battle_peer_report_is_validated_and_feeds_the_limit()
     {
-        var (es, mm) = Queue(OneOnOne, new[] { 80, 0 }, tweak: m => m.PingHardCapMs = 0);
+        var (es, mm) = Queue(OneOnOne, new[] { 5, 0 }, tweak: m => m.PingHardCapMs = 0);
         Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);   // unknown ping: matched
         var view = mm.CurrentRoomOf(100, 1);
         Assert.NotNull(view);
@@ -192,7 +210,7 @@ public class MaxP2pPingTests
         Assert.Equal(0, mm.NoteRoomPeerRtt(view.RoomId, pkA, new[] { P(0, 50, 5) }, 10));                   // out of range
         Assert.Equal(1, mm.NoteRoomPeerRtt(view.RoomId, pkA, new[] { P(150, 50, 5) }, 10));
 
-        // both search again: the measured 150 ms is over player 100's 80 ms limit
+        // both search again: the measured 150 ms is over player 100's 5 only limit (80 ms)
         var a2 = Solo(OneOnOne, 100); var b2 = Solo(OneOnOne, 101);
         mm.Entry(a2, 40); mm.Entry(b2, 40);
         Assert.Null(mm.Check(a2.Myclient.NodeId, 41).Room);
@@ -202,7 +220,7 @@ public class MaxP2pPingTests
     [Fact]
     public void An_older_sample_never_replaces_a_newer_one()
     {
-        var (es, mm) = Queue(Mix, new[] { 80, 0, 0, 0 }, tweak: m =>
+        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0 }, tweak: m =>
         {
             m.NotePeerRtt(100, 101, 150, 10);   // newer, over the limit
             m.NotePeerRtt(100, 101, 70, 5);     // measured earlier (e.g. a post-battle report with its age): ignored
@@ -219,6 +237,9 @@ public class MaxP2pPingTests
         Assert.Equal(0, FederationNode.ConnFrom(old).MaxP2pMs);
         Assert.Equal(0, FederationNode.ConnFrom(old).AvoidLag);
         Assert.Equal(2, FederationNode.ConnFrom(FederationNode.ConnTo(PlayerConn.Default with { AvoidLag = 2 })).AvoidLag);
+        Assert.Equal(4, FederationNode.ConnFrom(FederationNode.ConnTo(PlayerConn.Default with { ChosenMinBars = 4 })).ChosenMinBars);
+        // a peer from before the bars field: its bars-filter minimum is used
+        Assert.Equal(3, FederationNode.ConnFrom(new JsonObject { ["k"] = "wired", ["p"] = "anyone", ["mb"] = 3 }).ChosenMinBars);
     }
     // ---- [2026-12-19 lag separation] a pair whose battle p50 was over 290 ms is remembered for 60 min; kept apart while either chose "Avoid laggy players" ----
 

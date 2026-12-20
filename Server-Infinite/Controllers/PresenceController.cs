@@ -52,9 +52,12 @@ public class PresenceController : ControllerBase
         {
             v = 1,
             enabled = _mm.MaxP2pPing,
-            choicesMs = ConnectionFilter.MaxP2pChoices,
-            widenSteps = _mm.MaxP2pWidenSteps.Where(x => x > 0).ToArray(),
-            pastQualityFallback = _mm.MaxP2pPastQualityFallback,
+            choicesMs = ConnectionFilter.MaxP2pChoices,   // kept for older test Clients; the limit now follows minimum bars
+            widenSteps = _mm.ConnFilterWidenSteps.Where(x => x > 0).ToArray(),   // [2026-12-20] the bars widening steps
+            pastQualityFallback = true,   // [2026-12-20] the fallback follows the bars rule: never-widen players keep their limit
+            fromBars = true,              // [2026-12-20] the cab-to-cab limit follows the player's minimum bars
+            barsMs = new { b5 = ConnectionFilter.BarsP2pLimitMs(5, _mm.PairBarsRttMs), b4 = ConnectionFilter.BarsP2pLimitMs(4, _mm.PairBarsRttMs),
+                           b3 = ConnectionFilter.BarsP2pLimitMs(3, _mm.PairBarsRttMs), b2 = ConnectionFilter.BarsP2pLimitMs(2, _mm.PairBarsRttMs) },
             peerRtt = _mm.PingAwarePeerTtlSeconds > 0,
             minSamples = Math.Max(1, _mm.PeerRttMinSamples),
             maxAgeSeconds = _mm.PeerRttMaxAgeSeconds,

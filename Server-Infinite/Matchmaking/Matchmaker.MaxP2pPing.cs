@@ -59,30 +59,67 @@ public sealed partial class Matchmaker
 
     private int MaxP2pStepCount => MaxP2pWidenSteps?.Count(s => s > 0) ?? 0;
 
-    /// <summary>The strictest chosen limit of a unit's humans (0 = Any), before widening.</summary>
+    /// <summary>Call under <c>_gate</c>. The strictest limit (ms) a unit's humans chose through their minimum bars (0 = none), before widening.</summary>
     private int UnitMaxP2pChosen(Unit u)
     {
         var best = 0;
-        for (var i = 0; i < u.Clients.Count && i < u.Players.Count; i++)
+        foreach (var pc in UnitP2pMembers(u))
         {
-            if (!Unit.IsHuman(u.Clients[i])) continue;
-            PlayerConn pc;
-            if (u.Remote != null) pc = i < u.Remote.Conns.Length ? u.Remote.Conns[i] : PlayerConn.Default;
-            else
-            {
-                var am = u.Players[i].BanapassportAmId;
-                if (ConnectionOf is null || am == 0) continue;
-                try { pc = ConnectionOf(am); } catch (Exception) { pc = PlayerConn.Default; }
-            }
-            var m = ConnectionFilter.CleanMaxP2pMs(pc.MaxP2pMs);
+            var m = ConnectionFilter.BarsP2pLimitMs(ConnectionFilter.CleanMinBars(pc.ChosenMinBars), PairBarsRttMs);
             if (m > 0 && (best == 0 || m < best)) best = m;
         }
         return best;
     }
 
-    /// <summary>The unit's limit now (0 = none): its chosen limit widened by its own wait.</summary>
-    private int UnitMaxP2p(Unit u, double now) =>
-        ConnectionFilter.WidenMaxP2p(UnitMaxP2pChosen(u), ConnectionFilter.WidenLevel(now - u.Created, MaxP2pWidenSteps), MaxP2pStepCount);
+    private IEnumerable<PlayerConn> UnitP2pMembers(Unit u)
+    {
+        var i = -1;
+        foreach (var (c, p) in u.Clients.Zip(u.Players))
+        {
+            i++;
+            if (!Unit.IsHuman(c)) continue;
+            if (u.Remote != null) { yield return i < u.Remote.Conns.Length ? u.Remote.Conns[i] : PlayerConn.Default; continue; }
+            var am = p.BanapassportAmId;
+            if (ConnectionOf is null || am == 0) continue;
+            PlayerConn pc;
+            try { pc = ConnectionOf(am); } catch (Exception) { pc = PlayerConn.Default; }
+            yield return pc;
+        }
+    }
+
+    /// <summary>The bars widening steps that apply to a pair: the cross-server steps when either side is on another server.</summary>
+    private IReadOnlyList<double> P2pWidenSteps(Unit a, Unit b) => IsCrossPair(a, b) ? CrossWidenSteps : ConnFilterWidenSteps;
+
+    /// <summary>
+    /// Call under <c>_gate</c>. The unit's cab-to-cab limit now (0 = none) against side <paramref name="other"/>: each member's chosen
+    /// minimum bars, loosened exactly as the bars filter loosens it (one bar per widening step of the unit's OWN wait, dropped at the
+    /// last step; frozen by "Never widen my search"), then turned into ms with the pair-bar thresholds. When <paramref name="relaxed"/>
+    /// (the human-first relaxed pass, the wait fallback or the legacy WidenAfterSeconds skipped the connection filter for this pair),
+    /// every member is judged as if every widening step had passed, so only a never-widen member keeps its limit.
+    /// </summary>
+    private int UnitMaxP2p(Unit u, Unit other, double now, bool relaxed)
+    {
+        var steps = P2pWidenSteps(u, other);
+        var nSteps = steps.Count(s => s > 0);
+        var own = ConnectionFilter.WidenLevel(now - u.Created, steps);
+        var best = 0;
+        foreach (var pc in UnitP2pMembers(u))
+        {
+            var level = pc.NoWiden ? 0 : relaxed ? FullyWidenedLevel : own;
+            var bars = ConnectionFilter.Widen(ConnPref.Anyone, ConnectionFilter.CleanMinBars(pc.ChosenMinBars), level, nSteps).MinBars;
+            var m = ConnectionFilter.BarsP2pLimitMs(bars, PairBarsRttMs);
+            if (m > 0 && (best == 0 || m < best)) best = m;
+        }
+        return best;
+    }
+
+    /// <summary>True when this pair's connection filter was skipped by a relaxing pass, so only never-widen limits remain.</summary>
+    private bool P2pRelaxed(Unit a, Unit b, double now)
+    {
+        if (IgnoreQualityLimits(a, b, now)) return true;
+        var waited = now - Math.Min(a.Created, b.Created);
+        return ConnFilterEnabled && ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter;
+    }
 
     /// <summary>Call under <c>_gate</c>. Pair ping for the preference: the worst fresh measured sample between the two sides' humans,
     /// else the server estimate. Null = unknown.</summary>
@@ -99,20 +136,18 @@ public sealed partial class Matchmaker
     private bool MaxP2pAllows(IReadOnlyList<Unit> units, double now)
     {
         if (!MaxP2pPing || units.Count < 2) return true;
-        var lim = new int[units.Count];
-        var any = false;
-        for (var i = 0; i < units.Count; i++) { lim[i] = UnitMaxP2p(units[i], now); any |= lim[i] > 0; }
-        if (!any) return true;
         for (var i = 0; i < units.Count; i++)
             for (var j = i + 1; j < units.Count; j++)
             {
-                var limit = lim[i] <= 0 ? lim[j] : lim[j] <= 0 ? lim[i] : Math.Min(lim[i], lim[j]);
-                if (limit <= 0) continue;
                 Unit a = units[i], b = units[j];
+                var relaxed = P2pRelaxed(a, b, now);
+                var li = UnitMaxP2p(a, b, now, relaxed);
+                var lj = UnitMaxP2p(b, a, now, relaxed);
+                var limit = li <= 0 ? lj : lj <= 0 ? li : Math.Min(li, lj);
+                if (limit <= 0) continue;
                 if (a.CustomRoomId > 0 && b.CustomRoomId > 0) continue;                              // player-created room
                 if (a.Pair && b.Pair && a.World == OnlineTagWorld && b.World == OnlineTagWorld) continue;   // chosen partners
                 if (a.ShopTag != null && a.ShopTag == b.ShopTag && InStoreWorlds.Contains(a.World)) continue;   // one shop LAN
-                if (!MaxP2pPastQualityFallback && _qualityFallbackPass && (QualityOverdue(a, now) || QualityOverdue(b, now))) continue;
                 var (rtt, measured) = P2pPairRtt(a, b, now);
                 if (rtt is null || rtt <= limit) continue;
                 var key = (Math.Min(a.LeaderNode, b.LeaderNode), Math.Max(a.LeaderNode, b.LeaderNode));
@@ -120,7 +155,7 @@ public sealed partial class Matchmaker
                 if (_maxP2pLogged.Add(key))
                 {
                     MaxP2pDefers++;
-                    Log?.Invoke($"max-p2p: node={a.LeaderNode} (limit {Lim(lim[i])}) and node={b.LeaderNode} (limit {Lim(lim[j])}) kept apart: " +
+                    Log?.Invoke($"max-p2p: node={a.LeaderNode} (limit {Lim(li)}) and node={b.LeaderNode} (limit {Lim(lj)}) kept apart: " +
                                 $"{(measured ? "measured" : "estimated")} {rtt:0} ms > {limit} ms " +
                                 $"(waited {now - a.Created:0.#}s / {now - b.Created:0.#}s)");
                 }
@@ -144,7 +179,7 @@ public sealed partial class Matchmaker
             var waited = Math.Max(0, now - u.Created);
             if (chosen > 0) { _p2pOnN++; _p2pOnSum += waited; _p2pOnMax = Math.Max(_p2pOnMax, waited); }
             else { _p2pOffN++; _p2pOffSum += waited; _p2pOffMax = Math.Max(_p2pOffMax, waited); }
-            parts.Add($"{u.LeaderNode}:{Lim(chosen)}→{Lim(UnitMaxP2p(u, now))}/{waited:0.#}s");
+            parts.Add($"{u.LeaderNode}:{Lim(chosen)}→{Lim(UnitMaxP2p(u, u, now, false))}/{waited:0.#}s");
         }
         if (!units.Any(u => UnitMaxP2pChosen(u) > 0)) return;
         double? worst = null; var measured = false;
@@ -163,7 +198,7 @@ public sealed partial class Matchmaker
         lock (_gate)
         {
             var u = _queue.FirstOrDefault(x => x.Room == null && x.AmIds.Contains(pilotId));
-            return u is null ? null : (UnitMaxP2pChosen(u), MaxP2pPing ? UnitMaxP2p(u, now) : 0);
+            return u is null ? null : (UnitMaxP2pChosen(u), MaxP2pPing ? UnitMaxP2p(u, u, now, false) : 0);
         }
     }
 
