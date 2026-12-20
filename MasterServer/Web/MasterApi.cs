@@ -204,7 +204,8 @@ public static class MasterApi
             if (!lim.List.TryTake(ClientAddress(h, opt.CurrentValue))) { h.Response.Headers.RetryAfter = "10"; return Results.StatusCode(429); }
             h.Response.Headers.CacheControl = "no-store";
             var records = bans.Snapshot().Where(r => r.Scope == BanLog.ScopeMaster).Select(Wire).ToList();
-            return Results.Json(new { records }, Json);
+            // issuer + key let a server that pulls this master verify this master's rows when a peer relays them
+            return Results.Json(new { issuer = bans.Issuer, key = bans.SigningKey, records }, Json);
         });
 
         app.MapPost(MasterSigning.BansPath, async (HttpContext h, BanLog bans, ServerRegistry reg, SignatureVerifier sig, MasterLimiters lim, IOptionsMonitor<MasterOptions> opt) =>
@@ -216,12 +217,8 @@ public static class MasterApi
             catch (JsonException) { posted = null; }
             if (posted?.Records is null) return Error(400, "bad ban list");
             var fed = reg.All().FirstOrDefault(e => e.Id == check!.ServerId)?.FedId;
-            var n = 0;
-            foreach (var row in posted.Records.Take(BanLog.MaxRecords))
-            {
-                if (row.Issuer != check!.ServerId && (fed is null || row.Issuer != fed)) continue;
-                if (bans.Merge(row)) n++;
-            }
+            var n = bans.MergeAll(posted.Records.Take(BanLog.MaxRecords)
+                .Where(row => row is not null && (row.Issuer == check!.ServerId || (fed is not null && row.Issuer == fed))));
             return Results.Json(new { ok = true, stored = n }, Json);
         });
 
@@ -232,7 +229,7 @@ public static class MasterApi
     {
         Id = r.Id, Issuer = r.Issuer, Seq = r.Seq, Scope = BanLog.ScopeMaster, Kind = r.Kind,
         Hashes = r.Hashes, Reason = r.Reason, Until = r.Until, Revoked = r.Revoked,
-        TargetIssuer = r.TargetIssuer, TargetId = r.TargetId, TargetSeq = r.TargetSeq, Updated = r.Updated,
+        TargetIssuer = r.TargetIssuer, TargetId = r.TargetId, TargetSeq = r.TargetSeq, Updated = r.Updated, Sig = r.Sig,
     };
 
     private sealed class BanPost

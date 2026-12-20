@@ -1,6 +1,7 @@
 // Publishes this server's master-scope bans to trusted masters and to federation peers, and merges what they return.
-// A peer speaks only for its own rows. Master-issued rows are relayed so a server that does not pull that master
-// still hears them. No single server is the authority: each issuer's higher sequence wins, and an unban is a higher sequence.
+// A peer speaks only for its own rows. Master-issued rows are relayed so a server that cannot reach that master right
+// now still hears them; a relayed row is kept only when it carries that master's signature and this server pinned the
+// master's key from the master's own GET /bans. Each issuer's higher sequence wins, and an unban is a higher sequence.
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -59,8 +60,8 @@ public sealed class ModerationSync : BackgroundService
     private void Take(string peerId, JsonObject body)
     {
         var n = 0;
-        n += _log.MergeAll(Parse(body["records"]).Where(r => BanLog.AcceptFromPeer(peerId, r, relayed: false)));
-        n += _log.MergeAll(Parse(body["relayed"]).Where(r => BanLog.AcceptFromPeer(peerId, r, relayed: true)));
+        n += _log.MergeAll(Parse(body["records"]).Where(r => _log.AcceptFromPeer(peerId, r, relayed: false)));
+        n += _log.MergeAll(Parse(body["relayed"]).Where(r => _log.AcceptFromPeer(peerId, r, relayed: true)));
         if (n > 0) _logger.LogInformation("moderation: learned {Count} ban update(s) from a peer", n);
     }
 
@@ -98,6 +99,10 @@ public sealed class ModerationSync : BackgroundService
                     var text = await got.Content.ReadAsStringAsync(ct);
                     if (text.Length <= 512_000 && JsonNode.Parse(text) is JsonObject o)
                     {
+                        // pin this master's signing key so its rows can be verified when a peer relays them
+                        if (o["issuer"] is JsonValue iv && iv.TryGetValue<string>(out var issuer)
+                            && o["key"] is JsonValue kv && kv.TryGetValue<string>(out var key))
+                            _log.TrustMaster(issuer, key);
                         var n = _log.MergeAll(Parse(o["records"]));
                         if (n > 0) _logger.LogInformation("moderation: learned {Count} ban update(s) from a master", n);
                     }

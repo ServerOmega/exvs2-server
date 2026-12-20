@@ -36,9 +36,14 @@ builder.Services.AddSingleton(sp => new SharedConfigStore(sp.GetRequiredService<
 builder.Services.AddSingleton<MaintenanceService>();
 builder.Services.AddSingleton(sp => new DescriptorStore(sp.GetRequiredService<IClock>(),
     () => sp.GetRequiredService<IOptionsMonitor<MasterOptions>>().CurrentValue.MaxServers * 2));
-builder.Services.AddSingleton(sp => Exvs2.Master.Protocol.BanLog.Load(
-    Path.Combine(Path.GetFullPath(sp.GetRequiredService<IOptions<MasterOptions>>().Value.DataDir), "bans.json"),
-    Exvs2.Master.Protocol.BanLog.NewIssuer("mst-")));
+builder.Services.AddSingleton(sp =>
+{
+    var bans = Exvs2.Master.Protocol.BanLog.Load(
+        Path.Combine(Path.GetFullPath(sp.GetRequiredService<IOptions<MasterOptions>>().Value.DataDir), "bans.json"),
+        Exvs2.Master.Protocol.BanLog.NewIssuer("mst-"));
+    bans.EnableSigning();   // servers that pull this master verify its rows when a federation peer relays them
+    return bans;
+});
 builder.Services.AddSingleton(sp =>
 {
     var g = new GossipService(sp.GetRequiredService<DescriptorStore>(), sp.GetRequiredService<IOptionsMonitor<MasterOptions>>(),

@@ -15,11 +15,17 @@ A row keeps the card or address only for the operator who added it. What other s
 No single server is the authority.
 
 1. The server that adds the ban is the issuer. A newer sequence from that same issuer replaces the row. Unban and removing a timeout are a newer sequence with the row revoked, or a lift when a different trusted server removes it.
-2. Federation peers exchange the list on the signed `POST /fed/v1/bans` call (the same signatures as the other peer calls). A peer's own rows are accepted. A peer may also relay a row whose issuer is a master (`mst-…`). It cannot publish a ban as some other matchmaker.
-3. A matchmaker that publishes to a master also sends its own rows with the heartbeat signature (`POST /api/v1/bans`) and reads `GET /api/v1/bans` from each master it is configured to use.
+2. Federation peers exchange the list on the signed `POST /fed/v1/bans` call (the same signatures as the other peer calls). A peer's own rows are accepted. A peer may also relay a row whose issuer is a master (`mst-…`), but only when that master signed the row and this server already pinned the master's signing key. It cannot publish a ban as some other matchmaker or master.
+3. A matchmaker that publishes to a master also sends its own rows with the heartbeat signature (`POST /api/v1/bans`) and reads `GET /api/v1/bans` from each master it is configured to use. That reply also carries the master's issuer and public signing key (`issuer`, `key`); the matchmaker pins them in `moderation.json`. The master keeps its private signing key in `bans.json` and signs each row it issues (`sig`, ECDSA P-256).
 4. Masters in `Master:GossipPeers` pull each other's `GET /api/v1/bans` on the gossip round and merge them. A higher sequence wins. A master ignores a row that claims to be its own.
 
 A server that is not federated and does not publish to a master still enforces bans added on that server.
+
+## How the list stays small
+
+- A timeout that has ended is dropped. One that has already ended when it arrives is not stored.
+- A removed row, and a lift that no longer applies, is kept for 30 days so an older copy can't bring it back, then dropped.
+- Rows learned from other servers and masters have their own cap of 2000, and one issuer can hold at most 1000 of them. This server's own and local rows have a separate cap of 2000, so other servers can never fill the space an operator needs.
 
 ## What the player is told
 
