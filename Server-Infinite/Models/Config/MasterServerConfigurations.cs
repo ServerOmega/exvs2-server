@@ -47,4 +47,8 @@ public class MasterServerConfigurations
     public bool SyncConfig { get; set; } = true;
     /// <summary>How often to poll the master server for shared-config updates (seconds, 10..3600).</summary>
     public int ConfigSyncSeconds { get; set; } = 60;
+
+    /// <summary>[master host player list] Show every federated server's online players on this server's operator Players page.
+    /// Null (default) = on only when this server runs on the same host as the master server it publishes to. True or false forces it.</summary>
+    public bool? ShowAllPlayers { get; set; }
 }

@@ -23,10 +23,16 @@ public class OperatorPlayersController : ControllerBase
     private readonly OperatorAuditLog? _audit;
     private readonly BanLog? _bans;
     private readonly Func<double> _clock;
+    private readonly FederatedOperatorPlayers? _federated;
+    private readonly string _selfName;
 
     public OperatorPlayersController(OperatorAccess access, OperatorPlayerList list, Matchmaker? mm = null, OperatorAuditLog? audit = null,
-        BanLog? bans = null, Func<double>? clock = null)
+        BanLog? bans = null, Func<double>? clock = null, FederatedOperatorPlayers? federated = null,
+        Microsoft.Extensions.Options.IOptions<ServerInfinite.Models.Config.CardServerConfig>? cfg = null)
     {
+        _federated = federated;
+        var c = cfg?.Value;
+        _selfName = new[] { c?.Federation.Name, c?.ServerName, c?.MasterServer.PublicName }.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n))?.Trim() ?? "This server";
         _access = access;
         _list = list;
         _mm = mm;
@@ -37,13 +43,45 @@ public class OperatorPlayersController : ControllerBase
 
     private ObjectResult Denied(OperatorPrincipal? p) => StatusCode(403, new OperatorPlayersResponse { Message = _access.DeniedMessage(p) });
 
+    /// <summary>[master host player list] Local rows, plus every federated server's rows when this server hosts the master.</summary>
+    private async Task<(OperatorPlayerList.Snapshot Snap, bool AllServers, List<OperatorServerStatus> Servers)> SnapshotAsync()
+    {
+        var local = _list.Get();
+        if (_federated is null || !_federated.Enabled) return (local, false, new());
+        var peers = await _federated.GetAsync(HttpContext.RequestAborted);
+        var selfName = _selfName;
+        var rows = local.Rows.Select(r => r with { ServerName = selfName, Remote = false }).ToList();
+        var servers = new List<OperatorServerStatus> { new() { Name = selfName, Ok = true, Players = local.Rows.Count, Local = true } };
+        foreach (var p in peers)
+        {
+            servers.Add(new OperatorServerStatus { Name = p.ServerName, Ok = p.Ok, Players = p.Rows.Count, Error = p.Ok ? null : p.Error });
+            rows.AddRange(p.Rows);
+        }
+        rows = rows.OrderBy(r => Order(r.State)).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var snap = new OperatorPlayerList.Snapshot(rows.Count, rows.Count(r => r.State is "searching" or "room"), rows.Count(r => r.State == "battle"),
+            rows.Count(r => r.State == "idle"), rows, DateTime.UtcNow);
+        return (snap, true, servers);
+    }
+
+    private static int Order(string s) => s switch { "battle" => 0, "room" => 1, "searching" => 2, _ => 3 };
+
     [HttpGet]
-    public ActionResult<OperatorPlayersResponse> List([FromQuery] string? search, [FromQuery] string? state, [FromQuery] int page = 0, [FromQuery] int pageSize = 50)
+    public async Task<ActionResult<OperatorPlayersResponse>> List([FromQuery] string? search, [FromQuery] string? state, [FromQuery] int page = 0, [FromQuery] int pageSize = 50,
+        [FromQuery] string? server = null)
     {
         var me = _access.Resolve(HttpContext);
         if (me?.Can(OperatorPermissions.Players) != true) return Denied(me);
         Response.Headers.CacheControl = "no-store";
-        var snap = _list.Get();
+        var (snap, allServers, servers) = await SnapshotAsync();
+        if (allServers && !string.IsNullOrWhiteSpace(server) && server != "all")
+        {
+            var only = snap.Rows.Where(r => server == "local" ? !r.Remote : r.ServerName == server).ToList();
+            snap = snap with
+            {
+                Rows = only, Online = only.Count, Searching = only.Count(r => r.State is "searching" or "room"),
+                InMatch = only.Count(r => r.State == "battle"), Idle = only.Count(r => r.State == "idle"),
+            };
+        }
         var seesIps = me.Can(OperatorPermissions.PlayerIps);
         var (rows, total) = OperatorPlayerList.Query(snap, search, state, page, pageSize);
         return new OperatorPlayersResponse
@@ -55,17 +93,22 @@ public class OperatorPlayersController : ControllerBase
             CanManage = me.Can(OperatorPermissions.PlayersManage) && _mm is not null,
             CanModerate = me.Can(OperatorPermissions.Moderation),
             SeesIps = seesIps,
+            AllServers = allServers,
+            Servers = servers,
             Players = rows.Select(r => Dto(r, seesIps)).ToList(),
         };
     }
 
     [HttpGet("{pilotId}")]
-    public ActionResult<OperatorPlayerDetail> Detail(uint pilotId)
+    public async Task<ActionResult<OperatorPlayerDetail>> Detail(uint pilotId, [FromQuery] string? server = null)
     {
         var me = _access.Resolve(HttpContext);
         if (me?.Can(OperatorPermissions.Players) != true) return StatusCode(403, new OperatorPlayerDetail { Message = _access.DeniedMessage(me) });
         Response.Headers.CacheControl = "no-store";
-        var row = _list.Get().Rows.FirstOrDefault(r => r.PilotId == pilotId);
+        var (all, allServers, _) = await SnapshotAsync();
+        var matches = all.Rows.Where(r => r.PilotId == pilotId).ToList();
+        var row = server is null ? matches.FirstOrDefault(r => !r.Remote) ?? matches.FirstOrDefault()
+            : matches.FirstOrDefault(r => r.ServerId == server || (server.Length == 0 && !r.Remote)) ?? (allServers ? null : matches.FirstOrDefault());
         var id = pilotId.ToString(CultureInfo.InvariantCulture);
         var now = DateTimeOffset.UtcNow;
         var bans = _bans is null || !me.Can(OperatorPermissions.Moderation) ? new List<ModerationRowDto>() : _bans.Snapshot()
@@ -112,6 +155,7 @@ public class OperatorPlayersController : ControllerBase
         Grade = r.Grade, ClientVersion = r.ClientVersion, GameVersion = r.GameVersion,
         Hook = r.HookKey.Length > 8 ? r.HookKey[..8] : r.HookKey, Connection = r.Connection, Activity = r.Activity ?? "",
         OnlineMinutes = (int)(r.OnlineSeconds / 60), Ip = seesIps ? r.Ip : "",
+        ServerId = r.ServerId, ServerName = r.ServerName, Remote = r.Remote,
     };
 }
 

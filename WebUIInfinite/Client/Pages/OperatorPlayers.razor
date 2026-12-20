@@ -15,6 +15,10 @@
 <PageTitle>Players online</PageTitle>
 <h1>Players online</h1>
 <p class="hint mb-4">@localizer["pl_help"]</p>
+@if (_data?.AllServers == true)
+{
+    <p class="hint mb-2">@localizer["pl_all_servers_help"]</p>
+}
 
 <OperatorGate OnOperator="Start" Permission="players">
     @if (_data is not null)
@@ -34,12 +38,34 @@
                 <MudSelectItem T="string" Value="@("searching")">@localizer["pl_state_searching"]</MudSelectItem>
                 <MudSelectItem T="string" Value="@("idle")">@localizer["pl_state_idle"]</MudSelectItem>
             </MudSelect>
+            @if (_data.AllServers)
+            {
+                <MudSelect T="string" Value="_server" ValueChanged="@(v => { _server = v; return Reload(0); })" Label="@localizer["pl_server"]" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:260px">
+                    <MudSelectItem T="string" Value="@("all")">@localizer["pl_all_servers"]</MudSelectItem>
+                    @foreach (var sv in _data.Servers)
+                    {
+                        <MudSelectItem T="string" Value="@(sv.Local ? "local" : sv.Name)">@sv.Name (@sv.Players)</MudSelectItem>
+                    }
+                </MudSelect>
+            }
             <MudText Typo="Typo.caption">@string.Format(localizer["pl_updated"], _data.Updated)</MudText>
         </MudStack>
+        @if (_data.AllServers && _data.Servers.Any(sv => !sv.Ok))
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">
+                @localizer["pl_servers_missing"]
+                @foreach (var sv in _data.Servers.Where(sv => !sv.Ok))
+                {
+                    <div>@sv.Name: @sv.Error</div>
+                }
+            </MudAlert>
+        }
         <div class="scroll"><table class="tbl">
             <thead>
                 <tr>
-                    <th>@localizer["pl_name"]</th><th>@localizer["pl_state"]</th><th>@localizer["pl_mode"]</th><th>@localizer["pl_region"]</th>
+                    <th>@localizer["pl_name"]</th>
+                    @if (_data.AllServers) { <th>@localizer["pl_server"]</th> }
+                    <th>@localizer["pl_state"]</th><th>@localizer["pl_mode"]</th><th>@localizer["pl_region"]</th>
                     <th>@localizer["pl_level"]</th><th>@localizer["pl_version"]</th><th>@localizer["pl_since"]</th>
                     @if (_data.SeesIps) { <th>@localizer["pl_ip"]</th> }
                     <th></th>
@@ -51,6 +77,10 @@
                     var row = p;
                     <tr>
                         <td><a href="javascript:void(0)" @onclick="() => Open(row)" @onclick:preventDefault>@(string.IsNullOrEmpty(row.Name) ? "—" : row.Name)</a></td>
+                        @if (_data.AllServers)
+                        {
+                            <td>@row.ServerName @if (row.Remote) { <span class="pill">@localizer["pl_other_server"]</span> } else { <span class="pill ok">@localizer["pl_this_server"]</span> }</td>
+                        }
                         <td><span class="pill @StatePill(row.State)">@localizer["pl_state_" + row.State]</span></td>
                         <td>@row.Mode</td>
                         <td>@row.Region</td>
@@ -59,7 +89,7 @@
                         <td>@string.Format(localizer["pl_minutes"], row.OnlineMinutes)</td>
                         @if (_data.SeesIps) { <td>@row.Ip</td> }
                         <td style="white-space:nowrap">
-                            @if (_data.CanManage && row.State == "searching")
+                            @if (_data.CanManage && row.State == "searching" && !row.Remote)
                             {
                                 <button type="button" class="ghost small" @onclick="() => StopSearch(row)">@localizer["pl_stop_search"]</button>
                             }
@@ -90,6 +120,7 @@
                     <MudSimpleTable Dense="true" Elevation="0">
                         <tbody>
                             <tr><td>@localizer["pl_pilot"]</td><td>@d.PilotId</td></tr>
+                            @if (_data?.AllServers == true) { <tr><td>@localizer["pl_server"]</td><td>@d.ServerName</td></tr> }
                             <tr><td>@localizer["pl_state"]</td><td>@localizer["pl_state_" + d.State] @d.Mode</td></tr>
                             <tr><td>@localizer["pl_level"]</td><td>@(d.Level > 0 ? d.Level.ToString() : "—")</td></tr>
                             <tr><td>@localizer["pl_region"]</td><td>@d.Region</td></tr>
@@ -122,7 +153,8 @@
     private OperatorPlayersResponse? _data;
     private OperatorPlayerDetail? _detail;
     private uint _detailId;
-    private string _search = "", _state = "all";
+    private string _search = "", _state = "all", _server = "all";
+    private string? _detailServer;
     private int _page;
     private System.Threading.Timer? _timer;
 
@@ -136,17 +168,22 @@
     {
         _page = Math.Max(0, page);
         var r = await Api.Send<OperatorPlayersResponse>(HttpMethod.Get,
-            $"ui/operator/players?page={_page}&pageSize=50&state={_state}&search={Uri.EscapeDataString(_search)}", null);
+            $"ui/operator/players?page={_page}&pageSize=50&state={_state}&search={Uri.EscapeDataString(_search)}&server={Uri.EscapeDataString(_server)}", null);
         if (r is { Success: true }) _data = r;
         StateHasChanged();
     }
+
+    private string DetailUrl(uint pilotId) => _data?.AllServers == true
+        ? $"ui/operator/players/{pilotId}?server={Uri.EscapeDataString(_detailServer ?? "")}"
+        : $"ui/operator/players/{pilotId}";
 
     private static string StatePill(string s) => s switch { "battle" => "ok", "room" => "warn", "searching" => "", _ => "" };
 
     private async Task Open(OperatorPlayerRow row)
     {
         _detailId = row.PilotId;
-        _detail = await Api.Send<OperatorPlayerDetail>(HttpMethod.Get, $"ui/operator/players/{row.PilotId}", null);
+        _detailServer = row.Remote ? row.ServerId : "";
+        _detail = await Api.Send<OperatorPlayerDetail>(HttpMethod.Get, DetailUrl(row.PilotId), null);
     }
 
     private async Task StopSearch(OperatorPlayerRow row)
@@ -159,24 +196,26 @@
 
     private async Task Timeout(OperatorPlayerRow row)
     {
-        var p = new DialogParameters<ModerateDialog> { { x => x.Timed, true }, { x => x.Name, row.Name } };
+        var p = new DialogParameters<ModerateDialog> { { x => x.Timed, true }, { x => x.Name, row.Name }, { x => x.AskScope, _data?.AllServers == true }, { x => x.Remote, row.Remote }, { x => x.ServerName, row.ServerName } };
         var res = await (await DialogService.ShowAsync<ModerateDialog>(localizer["pl_timeout"], p)).Result;
         if (res is null || res.Canceled || res.Data is not ModerateDialog.Choice c) return;
-        await Moderate(row, "card-timeout", c.Minutes, c.Reason);
+        await Moderate(row, "card-timeout", c.Minutes, c.Reason, c.Scope);
     }
 
     private async Task Ban(OperatorPlayerRow row)
     {
-        var p = new DialogParameters<ModerateDialog> { { x => x.Timed, false }, { x => x.Name, row.Name } };
+        var p = new DialogParameters<ModerateDialog> { { x => x.Timed, false }, { x => x.Name, row.Name }, { x => x.AskScope, _data?.AllServers == true }, { x => x.Remote, row.Remote }, { x => x.ServerName, row.ServerName } };
         var res = await (await DialogService.ShowAsync<ModerateDialog>(localizer["pl_ban"], p)).Result;
         if (res is null || res.Canceled || res.Data is not ModerateDialog.Choice c) return;
-        await Moderate(row, c.Minutes > 0 ? "card-timeout" : "card-ban", c.Minutes, c.Reason);
+        await Moderate(row, c.Minutes > 0 ? "card-timeout" : "card-ban", c.Minutes, c.Reason, c.Scope);
     }
 
-    private async Task Moderate(OperatorPlayerRow row, string kind, int minutes, string reason)
+    private async Task Moderate(OperatorPlayerRow row, string kind, int minutes, string reason, string scope = "local")
     {
+        // Players on other servers can only be reached by a master-list ban or timeout, which the other servers pick up.
+        if (row.Remote) scope = "master";
         var r = await Api.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/moderation",
-            new ModerationAddRequest { Scope = "local", Kind = kind, Subject = row.PilotId.ToString(), Reason = reason, Minutes = minutes });
+            new ModerationAddRequest { Scope = scope == "master" ? "master" : "local", Kind = kind, Subject = row.PilotId.ToString(), Reason = reason, Minutes = minutes });
         Snackbar.Add(r is null ? localizer["op_error"] : string.Join(" ", r.Messages), r?.Status == "Ok" ? Severity.Success : Severity.Warning);
         if (_detail is not null && _detailId == row.PilotId) await Open(row);
     }
@@ -185,7 +224,7 @@
     {
         var r = await Api.Send<OperatorSaveResponse>(HttpMethod.Post, "ui/operator/moderation/remove", new ModerationRemoveRequest { Issuer = b.Issuer, Id = b.Id });
         Snackbar.Add(r is null ? localizer["op_error"] : string.Join(" ", r.Messages), r?.Status == "Ok" ? Severity.Success : Severity.Warning);
-        if (_detail?.Player is { } d) _detail = await Api.Send<OperatorPlayerDetail>(HttpMethod.Get, $"ui/operator/players/{d.PilotId}", null);
+        if (_detail?.Player is { } d) _detail = await Api.Send<OperatorPlayerDetail>(HttpMethod.Get, DetailUrl(d.PilotId), null);
     }
 
     public void Dispose() => _timer?.Dispose();
