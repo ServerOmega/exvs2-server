@@ -21,6 +21,22 @@ namespace WebUIInfinite.Shared.Dto.Response
         public int OnlineMinutes { get; set; }
         /// <summary>Only for operators allowed to see player IPs; otherwise empty.</summary>
         public string Ip { get; set; } = "";
+        /// <summary>[master host player list] Federation id of the server the player is on ("" for this server).</summary>
+        public string ServerId { get; set; } = "";
+        /// <summary>[master host player list] Name of the server the player is on.</summary>
+        public string ServerName { get; set; } = "";
+        /// <summary>[master host player list] True when the player is on another federated server.</summary>
+        public bool Remote { get; set; }
+    }
+
+    /// <summary>[master host player list] One server in the all-servers Players page.</summary>
+    public class OperatorServerStatus
+    {
+        public string Name { get; set; } = "";
+        public bool Ok { get; set; }
+        public bool Local { get; set; }
+        public int Players { get; set; }
+        public string? Error { get; set; }
     }
 
     public class OperatorPlayersResponse
@@ -38,6 +54,9 @@ namespace WebUIInfinite.Shared.Dto.Response
         public bool CanManage { get; set; }
         public bool CanModerate { get; set; }
         public bool SeesIps { get; set; }
+        /// <summary>[master host player list] True when this page lists the players of every federated server.</summary>
+        public bool AllServers { get; set; }
+        public List<OperatorServerStatus> Servers { get; set; } = new();
         public List<OperatorPlayerRow> Players { get; set; } = new();
     }
 

@@ -2879,4 +2879,11 @@ Write it down now. It won't be shown again, and their open sign-ins will end.</v
   </data>
   <data name="perm_cards" xml:space="preserve"><value>Find and see cards</value></data>
   <data name="perm_cards_manage" xml:space="preserve"><value>Edit, lock, delete or import cards</value></data>
+  <data name="pl_all_servers_help" xml:space="preserve"><value>This server is on the master server host, so this page lists every online player on this server and on each federated server.</value></data>
+  <data name="pl_server" xml:space="preserve"><value>Server</value></data>
+  <data name="pl_all_servers" xml:space="preserve"><value>All servers</value></data>
+  <data name="pl_servers_missing" xml:space="preserve"><value>Some servers did not share their player list:</value></data>
+  <data name="pl_other_server" xml:space="preserve"><value>other server</value></data>
+  <data name="pl_this_server" xml:space="preserve"><value>this server</value></data>
+  <data name="pl_scope_remote" xml:space="preserve"><value>This player is on another server, so this goes on the master server list and is shared with the other servers.</value></data>
 </root>

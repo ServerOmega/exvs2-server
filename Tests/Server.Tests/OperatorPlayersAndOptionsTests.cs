@@ -83,16 +83,16 @@ public sealed class OperatorPlayerListTests
         OperatorPlayersController Ctl(string s) => new(access, list, null, audit) { ControllerContext = OperatorFirstAdminTests.Ctx(Lan, s) };
 
         var none = Sign("nobody1");
-        Assert.Equal(403, (Ctl(none).List(null, null).Result as ObjectResult)?.StatusCode);
+        Assert.Equal(403, (Ctl(none).List(null, null).GetAwaiter().GetResult().Result as ObjectResult)?.StatusCode);
         var viewer = Sign("viewer1", "players");
-        var v = Ctl(viewer).List(null, null).Value!;
+        var v = Ctl(viewer).List(null, null).GetAwaiter().GetResult().Value!;
         Assert.Equal("", v.Players.Single().Ip);
         Assert.False(v.SeesIps);
         Assert.False(v.CanManage);
         Assert.Equal(403, (Ctl(viewer).CancelSearch(11).Result as ObjectResult)?.StatusCode);
         var ipper = Sign("ipper1", "players", "player_ips");
-        Assert.Equal("203.0.113.5", Ctl(ipper).List(null, null).Value!.Players.Single().Ip);
-        Ctl(ipper).Detail(11);
+        Assert.Equal("203.0.113.5", Ctl(ipper).List(null, null).GetAwaiter().GetResult().Value!.Players.Single().Ip);
+        Ctl(ipper).Detail(11).GetAwaiter().GetResult();
         Assert.Contains(audit.Recent(), e => e.Who == "ipper1" && e.Action == "viewed player" && e.Target.Contains("Alpha"));
     }
 }

@@ -327,6 +327,11 @@ try
         sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerListStatus>(),
         sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds,
         () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency));
+    // [master host player list] federated servers' online players for the operator Players page on the master host
+    builder.Services.AddSingleton(sp => new ServerInfinite.Operator.FederatedOperatorPlayers(
+        sp.GetRequiredService<ServerInfinite.Federation.FederationNode>(),
+        sp.GetRequiredService<ServerInfinite.Operator.OperatorPlayerList>(),
+        () => sp.GetRequiredService<IOptions<CardServerConfig>>().Value));
     // [#30] operator Update page service and Cards page service
     builder.Services.AddSingleton(sp => new ServerInfinite.Operator.OperatorUpdateService(
         sp.GetRequiredService<IOptions<CardServerConfig>>(),
