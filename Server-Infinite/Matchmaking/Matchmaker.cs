@@ -1768,7 +1768,9 @@ public sealed partial class Matchmaker
 
     /// <summary>A unit's connection: its worst human and its strictest human's filter (CPU stand-ins don't count).
     /// [2026-11-20 quality] Filters are loosened by the unit's widening level (members widen together).</summary>
-    private PlayerConn UnitConn(Unit u, double now, IReadOnlyList<double>? stepsOverride = null)
+    /// <param name="fullyWidened">Every widening step already passed: only the preferences that never widen are left
+    /// (Wired only with no Wi-Fi ever, and a never-widen player's minimum bars and same region).</param>
+    private PlayerConn UnitConn(Unit u, double now, IReadOnlyList<double>? stepsOverride = null, bool fullyWidened = false)
     {
         var widen = stepsOverride ?? ConnFilterWidenSteps;
         if (ConnectionOf is null && u.Remote is null) return PlayerConn.Default;
@@ -1785,7 +1787,8 @@ public sealed partial class Matchmaker
             members.Add(pc);
         }
         var steps = widen?.Count(s => s > 0) ?? 0;
-        return ConnectionFilter.Combine(members, ConnectionFilter.WidenLevel(now - u.Created, widen), steps);
+        var level = fullyWidened ? FullyWidenedLevel : ConnectionFilter.WidenLevel(now - u.Created, widen);
+        return ConnectionFilter.Combine(members, level, steps);
     }
 
     /// <summary>
@@ -1942,10 +1945,13 @@ public sealed partial class Matchmaker
         // then searches as one team, which the filter judges by its worst member and strictest filter.
         if (a.Pair && b.Pair && a.World == OnlineTagWorld && b.World == OnlineTagWorld) return true;
         // Wired only (including no Wi-Fi ever and never-widen), minimum bars, region, pair RTT, and a team's
-        // weakest link / strictest filter are all decided below. The fallback and player-created rooms skip them.
-        if (IgnoreQualityLimits(a, b, now)) return true;
+        // weakest link / strictest filter are all decided below. Player-created rooms skip them all. The human-first
+        // relaxed pass, the wait fallback and the legacy WidenAfterSeconds skip everything except the preferences a
+        // player asked never to loosen (see ExplicitPrefsAllowed).
+        if (PlayerCreatedRoom(a, b)) return true;
+        if (IgnoreQualityLimits(a, b, now)) return ExplicitPrefsAllowed(a, b, now, cross: false);
         var waited = now - Math.Min(a.Created, b.Created);
-        if (ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return true;
+        if (ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return ExplicitPrefsAllowed(a, b, now, cross: false);
         var ca = UnitConn(a, now);
         var cb = UnitConn(b, now);
         var steps = ConnFilterWidenSteps?.Count(s => s > 0) ?? 0;
@@ -2732,6 +2738,12 @@ public sealed partial class Matchmaker
             var anyRemote = all.Any(u => u.Remote != null);
             if (anyRemote && (!FedEnabled || all.All(u => u.Remote != null))) continue;
             if (!AllHookLockAllowed(all)) continue;                    // [2026-12-05] same hook build only
+            // Connection filter on every pair, local-only rooms included (they used to skip it entirely).
+            var connOk = true;
+            for (var i = 0; i < all.Count && connOk; i++)
+                for (var j = i + 1; j < all.Count && connOk; j++)
+                    connOk = IsCrossPair(all[i], all[j]) ? CrossConnAllowed(all[i], all[j], now) : ConnAllowed(all[i], all[j], now);
+            if (!connOk) continue;
             if (anyRemote)
             {
                 var ok = true;
@@ -2741,7 +2753,6 @@ public sealed partial class Matchmaker
                         var a = all[i]; var b = all[j];
                         if (a.AmIds.Overlaps(b.AmIds) || a.NodeIds.Overlaps(b.NodeIds)) { ok = false; break; }
                         if (a.BlAm.Overlaps(b.AmIds) || b.BlAm.Overlaps(a.AmIds)) { ok = false; break; }
-                        if (IsCrossPair(a, b) ? !CrossConnAllowed(a, b, now) : !ConnAllowed(a, b, now)) ok = false;
                     }
                 if (!ok || CooldownBlocks(all, now, out _)) continue;
             }

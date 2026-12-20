@@ -317,9 +317,10 @@ public sealed partial class Matchmaker
         // [in-store federation] one shop's cabinets share one LAN: the server hop says nothing about their link
         if (a.ShopTag != null && a.ShopTag == b.ShopTag && InStoreWorlds.Contains(a.World)) return true;
         if (a.Pair && b.Pair && a.World == OnlineTagWorld && b.World == OnlineTagWorld) return true;
-        if (IgnoreQualityLimits(a, b, now)) return true;
+        if (PlayerCreatedRoom(a, b)) return true;
+        if (IgnoreQualityLimits(a, b, now)) return ExplicitPrefsAllowed(a, b, now, cross: true);
         var waited = now - Math.Min(a.Created, b.Created);
-        if (ConnFilterEnabled && ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return true;
+        if (ConnFilterEnabled && ConnFilterWidenAfter > 0 && waited >= ConnFilterWidenAfter) return ExplicitPrefsAllowed(a, b, now, cross: true);
         var steps = CrossWidenSteps;
         var ca = UnitConn(a, now, steps);
         var cb = UnitConn(b, now, steps);

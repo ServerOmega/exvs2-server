@@ -32,9 +32,11 @@ public sealed class HumanFirstTests
         ClassMergeWidenSeconds = 300,
     };
 
+    // Strict filters that still widen on the normal schedule: the human-first pass may skip them.
+    // "No Wi-Fi ever" and never-widen are not in here; see NeverWidenPreferencesStayInForceInTheHumanFirstPass.
     private static PlayerConn Strict(uint am) => new(LinkKind.Wifi, ConnPref.WiredOnly)
     {
-        StrictWired = true, NoWiden = true, MinBars = 5, Bars = 1, SameRegion = true,
+        MinBars = 5, Bars = 1, SameRegion = true,
         Region = am % 20 == 10 ? "NA" : "ME", RttMs = 180,
     };
 
@@ -183,6 +185,114 @@ public sealed class HumanFirstTests
         foreach (var e in es) { e.ApplyId++; mm.Entry(e, 111); }
         var next = Assert.IsType<Matchmaker.Room>(mm.Check(10, 111).Room);
         Assert.NotEqual(first.RoomId, next.RoomId);
+    }
+
+    private static PlayerConn WifiAnyone() => new(LinkKind.Wifi, ConnPref.Anyone) { Bars = 3, RttMs = 60 };
+    private static PlayerConn WiredAnyone(string? region = null) => new(LinkKind.Wired, ConnPref.Anyone) { Bars = 4, RttMs = 30, Region = region };
+    private static PlayerConn NoWifiEver() => new(LinkKind.Wired, ConnPref.WiredOnly) { StrictWired = true, Bars = 2, RttMs = 40 };
+
+    private static Matchmaker WithConns(Dictionary<uint, PlayerConn> conns, List<string>? log = null)
+    {
+        var mm = New();
+        mm.ConnFilterEnabled = true;
+        mm.ConnFilterWidenSteps = new double[] { 60, 120 };
+        mm.ConnectionOf = am => conns.TryGetValue(am, out var c) ? c : PlayerConn.Default;
+        if (log != null) mm.Log = log.Add;
+        return mm;
+    }
+
+    private static HashSet<uint> NodesOf(Matchmaker.Room r) => r.Clients.Select(c => c.Client.NodeId).ToHashSet();
+
+    [Fact]
+    public void NoWifiEver_IsNotRoomedWithWifi_InTheHumanFirstPass_OrAfterTheWaitFallback()
+    {
+        // Virginia 2026-12-19 03:40:12 UTC: conn-filter kept node A (wifi 3b, anyone) and node B (wired 2b, wired-only,
+        // no Wi-Fi ever) apart, then the human-first relaxed pass put both in the same 4-human room in the same ms.
+        var conns = new Dictionary<uint, PlayerConn>
+        {
+            [100010] = WifiAnyone(), [100020] = NoWifiEver(), [100030] = WiredAnyone(), [100040] = WiredAnyone(),
+        };
+        var log = new List<string>();
+        var mm = WithConns(conns, log);
+        foreach (var n in new uint[] { 10, 20, 30, 40 }) Assert.Equal(ErrorCode.Success, mm.Entry(Entry(n), 100));
+        Assert.Null(mm.Check(10, 100).Room);
+        Assert.Contains(log, l => l.Contains("conn-filter (never-widen)") && l.Contains("in human-first"));
+        Assert.DoesNotContain(log, l => l.StartsWith("human-first:"));
+
+        // After the 30 s wait fallback, and past every widening step, they still never share a room.
+        foreach (var t in new double[] { 131, 200, 249 })
+        {
+            Assert.Null(mm.Check(10, t).Room);
+            Assert.Null(mm.Check(20, t).Room);
+        }
+
+        // A fourth compatible player completes a room, but never one with both A and B.
+        conns[100050] = WiredAnyone();
+        mm.Entry(Entry(50), 249);
+        var room = Assert.IsType<Matchmaker.Room>(mm.Check(50, 249).Room);
+        Assert.Equal(4, room.Humans);
+        Assert.False(NodesOf(room).Contains(10u) && NodesOf(room).Contains(20u));
+    }
+
+    [Fact]
+    public void NeverWiden_KeepsMinimumBarsAndSameRegion_InTheHumanFirstPass_AndAfterTheWait()
+    {
+        var conns = new Dictionary<uint, PlayerConn>
+        {
+            [100010] = new(LinkKind.Wired, ConnPref.Anyone) { NoWiden = true, SameRegion = true, Region = "NA", MinBars = 4, Bars = 5, RttMs = 20 },
+            [100020] = WiredAnyone("NA"), [100030] = WiredAnyone("NA"),
+            [100040] = WiredAnyone("JP"),                                                        // other region
+        };
+        var mm = WithConns(conns);
+        foreach (var n in new uint[] { 10, 20, 30, 40 }) mm.Entry(Entry(n), 100);
+        Assert.Null(mm.Check(10, 100).Room);
+        Assert.Null(mm.Check(10, 140).Room);
+
+        conns[100040] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 2, RttMs = 20, Region = "NA" };   // same region, too few bars
+        var mm2 = WithConns(conns);
+        foreach (var n in new uint[] { 10, 20, 30, 40 }) mm2.Entry(Entry(n), 100);
+        Assert.Null(mm2.Check(10, 100).Room);
+        Assert.Null(mm2.Check(10, 140).Room);
+
+        // Without never-widen the same filters are only a preference: the full human room starts at once.
+        conns[100010] = conns[100010] with { NoWiden = false };
+        var mm3 = WithConns(conns);
+        foreach (var n in new uint[] { 10, 20, 30, 40 }) mm3.Entry(Entry(n), 100);
+        Assert.NotNull(mm3.Check(10, 100).Room);
+    }
+
+    [Fact]
+    public void NoWifiEver_StillYieldsToTagPartners()
+    {
+        var conns = new Dictionary<uint, PlayerConn> { [100010] = WifiAnyone(), [100020] = NoWifiEver() };
+        var mm = WithConns(conns);
+        mm.Entry(Entry(10, 5), 100);
+        mm.Entry(Entry(20, 5), 100);
+        Assert.NotNull(mm.Check(10, 101).Room);   // online tag partners chose each other
+    }
+
+    [Fact]
+    public async Task NoWifiEver_IsNotProposedWithWifi_AcrossServers_InTheHumanFirstPass_OrAfterTheWait()
+    {
+        var w = new FedWorld();
+        void Tweak(Matchmaker mm)
+        {
+            mm.MinimizeHumanWait = true; mm.QualityFallback = true; mm.QualityFallbackSeconds = 30;
+            mm.ConnFilterEnabled = true; mm.ConnFilterWidenSteps = new double[] { 60, 120 };
+        }
+        var paris = w.Add("paris", 101, crossAfter: 600, mmTweak: Tweak);
+        var va = w.Add("va", 202, crossAfter: 600, mmTweak: Tweak);
+        w.Start();
+        var a = w.Enter(paris, 20, WifiAnyone(), waited: 0);
+        var b = w.Enter(va, 20, NoWifiEver(), waited: 0);
+        await w.Pump(4);
+        Assert.Null(w.Room(va, b.Node));
+        Assert.Null(w.Room(paris, a.Node));
+        w.Offset += 31;
+        await w.Pump(6);
+        Assert.Null(w.Room(va, b.Node));
+        Assert.Null(w.Room(paris, a.Node));
+        Assert.True(paris.Mm.ConnFilterBlocks + va.Mm.ConnFilterBlocks > 0);
     }
 
     [Fact]
