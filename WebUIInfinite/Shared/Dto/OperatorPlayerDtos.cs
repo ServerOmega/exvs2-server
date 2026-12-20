@@ -27,6 +27,10 @@ namespace WebUIInfinite.Shared.Dto.Response
         public string ServerName { get; set; } = "";
         /// <summary>[master host player list] True when the player is on another federated server.</summary>
         public bool Remote { get; set; }
+        /// <summary>[2026-12-20 standing player list tags] false = the player's PC has no working IPv6; null = has it or not known.</summary>
+        public bool? Ipv6 { get; set; }
+        /// <summary>[2026-12-20 standing player list tags] "closed" or "changed" router port; null = open or not known.</summary>
+        public string? PortStatus { get; set; }
     }
 
     /// <summary>[master host player list] One server in the all-servers Players page.</summary>

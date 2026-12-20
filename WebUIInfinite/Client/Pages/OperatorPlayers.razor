@@ -76,7 +76,7 @@
                 {
                     var row = p;
                     <tr>
-                        <td><a href="javascript:void(0)" @onclick="() => Open(row)" @onclick:preventDefault>@(string.IsNullOrEmpty(row.Name) ? "—" : row.Name)</a></td>
+                        <td><a href="javascript:void(0)" @onclick="() => Open(row)" @onclick:preventDefault>@(string.IsNullOrEmpty(row.Name) ? "—" : row.Name)</a>@if (row.PortStatus == "closed") { <span class="pill" title="This player's router didn't open their game port automatically.">Port not opened</span> } else if (row.PortStatus == "changed") { <span class="pill" title="This player's router opened their game port on a different port number.">Port changed</span> } @if (row.Ipv6 == false) { <span class="pill" title="This player's PC has no IPv6">No IPv6</span> }</td>
                         @if (_data.AllServers)
                         {
                             <td>@row.ServerName @if (row.Remote) { <span class="pill">@localizer["pl_other_server"]</span> } else { <span class="pill ok">@localizer["pl_this_server"]</span> }</td>

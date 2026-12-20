@@ -156,6 +156,7 @@ public class OperatorPlayersController : ControllerBase
         Hook = r.HookKey.Length > 8 ? r.HookKey[..8] : r.HookKey, Connection = r.Connection, Activity = r.Activity ?? "",
         OnlineMinutes = (int)(r.OnlineSeconds / 60), Ip = seesIps ? r.Ip : "",
         ServerId = r.ServerId, ServerName = r.ServerName, Remote = r.Remote,
+        Ipv6 = r.Ipv6, PortStatus = r.PortStatus,
     };
 }
 

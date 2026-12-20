@@ -108,6 +108,22 @@ public sealed class PresenceReport
     public string? Activity { get; set; }
     /// <summary>[2026-12-08 presence] Optional: seconds since <see cref="Activity"/> started (0-3600).</summary>
     public int? ActivityAgeSeconds { get; set; }
+    /// <summary>[2026-12-20 standing player list tags] Optional: whether the player's PC has a working IPv6 address (true / false).
+    /// Omitted or null = not known (an older Client, or still checking): no "No IPv6" tag. Every report restates it. Display only.</summary>
+    public bool? Ipv6 { get; set; }
+    /// <summary>[2026-12-20 standing player list tags] Optional: the player's router port result, "open", "closed" (the router didn't
+    /// open the game port) or "changed" (opened on another port number). Anything else or omitted = not known. Display only.</summary>
+    public string? PortStatus { get; set; }
+}
+
+/// <summary>[2026-12-20 standing player list tags] Port status words a Client may report (see <see cref="PresenceReport.PortStatus"/>).</summary>
+public static class PresencePortStatus
+{
+    public const string Open = "open", Closed = "closed", Changed = "changed";
+    public static string? Clean(string? v) => (v ?? "").Trim().ToLowerInvariant() switch
+    {
+        Open => Open, Closed => Closed, Changed => Changed, _ => null,
+    };
 }
 
 /// <summary>[2026-12-08 presence] Activity words a Client may report (see <see cref="PresenceReport.Activity"/>).</summary>
@@ -268,6 +284,16 @@ public sealed record PlayerListRow(
     /// <see cref="PlayerFilterNote"/> reads it, to answer a viewer's POST /tag/players/filtered. A test keeps it out of the JSON.</summary>
     [JsonIgnore]
     public uint PilotId { get; init; }
+
+    /// <summary>[2026-12-20 standing player list tags] false = this player's Client says its PC has no working IPv6. Sent only when
+    /// false; left out when it has IPv6 or didn't say (older Client). Older Clients ignore it.</summary>
+    [JsonPropertyName("ipv6"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Ipv6 { get; init; }
+
+    /// <summary>[2026-12-20 standing player list tags] "closed" or "changed": this player's Client says its router didn't open the game
+    /// port, or opened it on another port number. Left out when open or not known. Older Clients ignore it.</summary>
+    [JsonPropertyName("portStatus"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PortStatus { get; init; }
 }
 
 /// <summary>Public GET /players reply. Totals plus a privacy-safe player list.</summary>
@@ -389,6 +415,9 @@ public sealed class PlayerPresenceStore
         /// <summary>[2026-12-08 presence] Last activity word (null = not known) and when it started (this server's clock).</summary>
         public string? Activity;
         public double ActivityAt;
+        /// <summary>[2026-12-20 standing player list tags] Last reported IPv6 (null = not known) and port status (null = not known).</summary>
+        public bool? Ipv6;
+        public string? PortStatus;
         public double At;
         /// <summary>[2026-12-17 operator player list] When this presence started, and the address its reports come from
         /// (memory only; shown only to operators with the player IP permission).</summary>
@@ -472,6 +501,9 @@ public sealed class PlayerPresenceStore
             // [2026-12-08 presence] every report restates it, so an omitted value clears it
             h.Activity = PresenceActivity.Clean(report.Activity);
             h.ActivityAt = h.Activity is null ? 0 : now - Math.Clamp(report.ActivityAgeSeconds ?? 0, 0, 3600);
+            // [2026-12-20 standing player list tags] every report restates them, so an omitted value goes back to not known
+            h.Ipv6 = report.Ipv6;
+            h.PortStatus = PresencePortStatus.Clean(report.PortStatus);
             h.At = now;
         }
     }
@@ -682,7 +714,8 @@ public sealed class PlayerPresenceStore
                 if (now - h.At > ttl) continue;
                 var region = !string.IsNullOrEmpty(h.DetectedRegion) ? h.DetectedRegion : h.PlayerRegion;
                 list.Add(new OperatorPresence(id, h.Name, h.Level, h.ClassId, h.Grade, h.ClientVersion, h.GameVersion,
-                    string.IsNullOrEmpty(h.HookKey) ? "" : h.HookKey, h.Connection, region ?? "", h.Activity, h.Since, h.At, h.Ip));
+                    string.IsNullOrEmpty(h.HookKey) ? "" : h.HookKey, h.Connection, region ?? "", h.Activity, h.Since, h.At, h.Ip,
+                    h.Ipv6 == false ? false : null, h.PortStatus is PresencePortStatus.Closed or PresencePortStatus.Changed ? h.PortStatus : null));
             }
             return list;
         }
@@ -829,11 +862,18 @@ public sealed class PlayerPresenceStore
         return new PlayerListRow(name, state, mode, connection, quality, classId,
             h?.ClientVersion ?? Unknown, h?.GameVersion ?? Unknown, grade, h?.FavMsId ?? 0, h?.BadgeId ?? 0, measured?.Bars, region,
             measured?.RttMs is double r && r is >= 0 and <= 5000 && measured?.Bars > 0 ? (int)Math.Round(r) : null,
-            level);
+            level) with
+        {
+            // [2026-12-20 standing player list tags] only the tag-worthy values leave the server
+            Ipv6 = h?.Ipv6 == false ? false : null,
+            PortStatus = h?.PortStatus is PresencePortStatus.Closed or PresencePortStatus.Changed ? h.PortStatus : null,
+        };
     }
 }
 
 /// <summary>[2026-12-17 operator player list] One presence as the operator page sees it. <see cref="Ip"/> is only sent
 /// to operators allowed to see player IPs.</summary>
 public sealed record OperatorPresence(uint PilotId, string Name, uint Level, uint ClassId, uint Grade, string ClientVersion,
-    string GameVersion, string HookKey, string Connection, string Region, string? Activity, double Since, double LastReport, string Ip);
+    string GameVersion, string HookKey, string Connection, string Region, string? Activity, double Since, double LastReport, string Ip,
+    // [2026-12-20 standing player list tags] false = no working IPv6 (null = has it or not known); "closed" / "changed" (null = open or not known)
+    bool? Ipv6 = null, string? PortStatus = null);
