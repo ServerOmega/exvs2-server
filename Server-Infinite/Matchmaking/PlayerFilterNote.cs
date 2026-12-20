@@ -43,6 +43,7 @@ public static class PlayerFilterNote
         if (!viewerWiredPending && !ConnectionFilter.Allows(other.Pref, viewer.Kind)) return true;
         if (other.MinBars > 0 && viewer.Bars > 0 && viewer.Bars < other.MinBars) return true;
         if (other.SameRegion && viewer.Region is not null && other.Region is not null && viewer.Region != other.Region) return true;
+        if (other.ExcludeVpn && viewer.Vpn) return true;   // [2026-12-20 VPN filter] they exclude VPN users and the viewer is on a VPN
         return false;
     }
 }

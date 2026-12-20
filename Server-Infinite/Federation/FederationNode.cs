@@ -831,6 +831,7 @@ public sealed class FederationNode
         ["bb"] = c.ChosenMinBars,   // [2026-12-20 bars + P2P] minimum bars as chosen (older peers ignore it; absent = mb)
         ["mp"] = c.MaxP2pMs,   // [2026-12-18 max P2P ping] raw choice (older peers ignore it; absent = Any)
         ["al"] = c.AvoidLag,   // [2026-12-19 lag separation] 0 off / 1 on / 2 always (older peers ignore it; absent = off)
+        ["vpn"] = c.Vpn, ["xv"] = c.ExcludeVpn,   // [2026-12-20 VPN tag / filter] older peers ignore both
     };
 
     internal static PlayerConn ConnFrom(JsonNode? n)
@@ -851,6 +852,8 @@ public sealed class FederationNode
             MaxP2pMs = ConnectionFilter.CleanMaxP2pMs((int?)n["mp"]),
             ChosenMinBars = n["bb"] is null ? ConnectionFilter.CleanMinBars((int?)n["mb"]) : ConnectionFilter.CleanMinBars((int?)n["bb"]),
             AvoidLag = Math.Clamp((int?)n["al"] ?? 0, 0, 2),
+            Vpn = (bool?)n["vpn"] ?? false,               // [2026-12-20] an older peer sends neither: not a VPN, doesn't exclude
+            ExcludeVpn = (bool?)n["xv"] ?? false,
         };
     }
 

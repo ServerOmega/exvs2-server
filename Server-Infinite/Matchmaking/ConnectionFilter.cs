@@ -46,6 +46,12 @@ public readonly record struct PlayerConn(LinkKind Kind, ConnPref Pref)
     /// <summary>[2026-12-19 lag separation] The player's "Avoid laggy players" choice: 0 = off (old Clients), 1 = on (kept apart from a
     /// player they lagged with for the hold, then allowed if that is the only room), 2 = always (kept apart for the whole search).</summary>
     public int AvoidLag { get; init; }
+    /// <summary>[2026-12-20 VPN tag] This side's game traffic goes through a VPN, as its Client said. A team counts as a VPN when any
+    /// member is on one.</summary>
+    public bool Vpn { get; init; }
+    /// <summary>[2026-12-20 VPN filter] "Exclude VPN users": never matched with a side on a VPN. Strict, like <see cref="StrictWired"/>:
+    /// widening, the relaxed pass and the wait fallback never loosen it. A team excludes VPNs when any member does.</summary>
+    public bool ExcludeVpn { get; init; }
 }
 
 /// <summary>
@@ -93,7 +99,10 @@ public static class ConnectionFilter
         _ => true,
     };
 
-    public static bool PairAllowed(PlayerConn a, PlayerConn b) => Allows(a.Pref, b.Kind) && Allows(b.Pref, a.Kind);
+    public static bool PairAllowed(PlayerConn a, PlayerConn b) => Allows(a.Pref, b.Kind) && Allows(b.Pref, a.Kind) && VpnAllowed(a, b);
+
+    /// <summary>[2026-12-20 VPN filter] Neither side excludes VPN users while the other side is on a VPN.</summary>
+    public static bool VpnAllowed(PlayerConn a, PlayerConn b) => !(a.ExcludeVpn && b.Vpn) && !(b.ExcludeVpn && a.Vpn);
 
     /// <summary>
     /// What the matchmaker filters on. Only "wired" can be changed by the probes (a client can claim to be wired; it
@@ -134,13 +143,15 @@ public static class ConnectionFilter
         int bars = 5, minBars = 0;
         double? rtt = 0;
         string? region = null;
-        bool mixed = false, same = false;
+        bool mixed = false, same = false, vpn = false, excludeVpn = false;
         foreach (var m in members)
         {
             // [2026-11-20 player region] a team has a region only when every member has the same one; "same region
             // only" holds if any member keeps it (it widens away at the first step unless that member never widens)
             if (!any) region = m.Region; else if (region != m.Region) mixed = true;
             if (m.SameRegion && (m.NoWiden || widenLevel <= 0)) same = true;
+            if (m.Vpn) vpn = true;
+            if (m.ExcludeVpn) excludeVpn = true;
             any = true;
             if (m.Kind < kind) kind = m.Kind;
             var p = WidenPref(m.Pref, widenLevel, steps);                                      // [2026-11-22 batch] type: always on schedule
@@ -151,7 +162,7 @@ public static class ConnectionFilter
             if (m.Bars < bars) bars = m.Bars;
             rtt = rtt is null || m.RttMs is null ? null : Math.Max(rtt.Value, m.RttMs.Value);
         }
-        return any ? new PlayerConn(kind, pref) { Bars = bars, MinBars = minBars, RttMs = rtt, Region = mixed ? null : region, SameRegion = same } : PlayerConn.Default;
+        return any ? new PlayerConn(kind, pref) { Bars = bars, MinBars = minBars, RttMs = rtt, Region = mixed ? null : region, SameRegion = same, Vpn = vpn, ExcludeVpn = excludeVpn } : PlayerConn.Default;
     }
 
     /// <summary>[2026-11-20 quality] The filter after <paramref name="level"/> widening steps out of <paramref name="steps"/>:

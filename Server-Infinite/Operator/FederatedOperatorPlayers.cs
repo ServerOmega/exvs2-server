@@ -106,8 +106,11 @@ public sealed class FederatedOperatorPlayers
                 ["pilotId"] = r.PilotId, ["name"] = r.Name, ["state"] = r.State, ["mode"] = r.Mode, ["region"] = r.Region,
                 ["level"] = r.Level, ["classId"] = r.ClassId, ["grade"] = r.Grade, ["clientVersion"] = r.ClientVersion,
                 ["gameVersion"] = r.GameVersion, ["hookKey"] = r.HookKey, ["connection"] = r.Connection, ["activity"] = r.Activity,
-                ["onlineSeconds"] = Math.Round(r.OnlineSeconds), ["inRoom"] = r.InRoom,
+                ["onlineSeconds"] = Math.Round(r.OnlineSeconds), ["inRoom"] = r.InRoom, ["vpn"] = r.Vpn,
             });
+            // [2026-12-20 standing player list tags] only sent when there is a tag
+            if (r.Ipv6 == false) a[^1]!["ipv6"] = false;
+            if (r.PortStatus is "closed" or "changed") a[^1]!["portStatus"] = r.PortStatus;
         }
         return new JsonObject { ["serverId"] = node.SelfId, ["name"] = node.SelfName, ["players"] = a };
     }
@@ -165,7 +168,10 @@ public sealed class FederatedOperatorPlayers
                 Clean(S(p["region"]), 16), U(p["level"]), U(p["classId"]), U(p["grade"]), Clean(S(p["clientVersion"]), 40),
                 Clean(S(p["gameVersion"]), 40), Clean(S(p["hookKey"]), 64), Clean(S(p["connection"]), 16),
                 Clean(S(p["activity"]), 32) is { Length: > 0 } act ? act : null, Math.Max(0, D(p["onlineSeconds"])), "",
-                p["inRoom"] is JsonValue v && v.TryGetValue<bool>(out var ir) && ir, serverId, serverName, true));
+                p["inRoom"] is JsonValue v && v.TryGetValue<bool>(out var ir) && ir, serverId, serverName, true,
+                p["vpn"] is JsonValue vp && vp.TryGetValue<bool>(out var vpn) && vpn,
+                Ipv6: p["ipv6"] is JsonValue v6 && v6.TryGetValue<bool>(out var v6b) && !v6b ? false : null,
+                PortStatus: S(p["portStatus"]) is "closed" or "changed" ? S(p["portStatus"]) : null));
         }
         return rows;
     }
