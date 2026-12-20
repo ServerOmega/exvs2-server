@@ -224,7 +224,7 @@ public sealed partial class Matchmaker
         var pks = droppedPks.Where(Hex16).Distinct().Take(8).ToList();
         lock (_gate)
         {
-            if (_curRooms.TryGetValue(roomId, out var cr))
+            if (RetryRoomView(roomId, now) is { } cr)
             {
                 if (!cr.Seats.Any(s => s.PilotKey == reporterPk)) return false;
                 if (MarkDrop(cr, cr.Seats.Where(s => s.PilotKey is not null && pks.Contains(s.PilotKey)), now, "report"))
@@ -261,7 +261,7 @@ public sealed partial class Matchmaker
         lock (_gate)
         {
             // the host, a home with a seat, or the home of a partner card in a team here
-            if (_curRooms.TryGetValue(roomId, out var cr) && (cr.Host == from || cr.Seats.Any(s => s.Home == from) ||
+            if (RetryRoomView(roomId, now) is { } cr && (cr.Host == from || cr.Seats.Any(s => s.Home == from) ||
                 fromBlock > 0 && cr.Seats.Any(s => !s.Foreign && s.AmId / (uint)PilotId.Block == (uint)fromBlock && IsPeerCard(s.AmId))))
             {
                 if (MarkDrop(cr, cr.Seats.Where(s => s.PilotKey is not null && keys.Contains(s.PilotKey)), now, $"peer {Short(from)}", hint))
@@ -306,7 +306,7 @@ public sealed partial class Matchmaker
         }
         if (changed)
         {
-            if (_rooms.TryGetValue(cr.RoomId, out var failedRoom))
+            if (RetryRoomTrack(cr.RoomId, now) is { } failedRoom)
             {
                 var excluded = failedRoom.Room.Clients.Select((rc, i) => (rc, i))
                     .Where(x => list.Any(s => s.NodeId == x.rc.Client.NodeId)).Select(x => x.i).ToArray();

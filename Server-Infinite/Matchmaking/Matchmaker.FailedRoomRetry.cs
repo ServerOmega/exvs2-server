@@ -29,6 +29,8 @@ public sealed partial class Matchmaker
 
     private readonly Dictionary<uint, RetryCredit> _retryCredits = new();
     private readonly Dictionary<uint, List<RetrySnapshot>> _retrySnapshots = new();
+    private readonly Dictionary<uint, RoomTrack> _retryEndedRooms = new();
+    private readonly Dictionary<uint, CurRoom> _retryEndedViews = new();
     private readonly Dictionary<string, Dictionary<uint, double>> _retryAwards = new();
     private readonly Dictionary<string, FailedPairHistory> _failedPairHistory = new();
     private readonly Dictionary<string, (string A, string B)> _failedPairMembers = new();
@@ -46,6 +48,28 @@ public sealed partial class Matchmaker
     private static string RetryIdentity(Unit u) => RetryHash(u.Key + "|" + string.Join("|",
         u.Clients.Select((c, i) => $"{c.NodeId}:{u.Players[i].BanapassportAmId}:{c.PcbSerial}:{NetDiag.Norm(c.GlobalIpaddress)}")
             .OrderBy(x => x, StringComparer.Ordinal)));
+
+    private RoomTrack? RetryRoomTrack(uint room, double now)
+    {
+        RetryPrune(now);
+        return _rooms.GetValueOrDefault(room) ?? _retryEndedRooms.GetValueOrDefault(room);
+    }
+
+    private CurRoom? RetryRoomView(uint room, double now)
+    {
+        RetryPrune(now);
+        return _curRooms.GetValueOrDefault(room) ?? _retryEndedViews.GetValueOrDefault(room);
+    }
+
+    private void DeadPairFailure(RoomTrack tr, RelayDeadReport rep, double now)
+    {
+        var room = tr.Room;
+        if (!IsFirstHandDeadReason(rep.Reason) || rep.ReporterSlot < 0 || rep.ReporterSlot >= room.Clients.Count) return;
+        var targets = rep.Dead.Where(x => x.Slot >= 0 && x.Slot < room.Clients.Count && x.Slot != rep.ReporterSlot)
+            .Select(x => x.Slot).Distinct().ToArray();
+        if (targets.Length > 0)
+            FailedRoomRetry(tr, targets, targets.Select(s => (rep.ReporterSlot, s)).ToArray(), now, allowLatePairEvidence: true);
+    }
 
     private void RememberRetrySnapshot(Unit u, Room room)
     {
@@ -103,6 +127,10 @@ public sealed partial class Matchmaker
         foreach (var room in _retrySnapshots.Where(x => x.Value.Count == 0 ||
                      now - x.Value[0].At > Math.Clamp(CurrentRoomMaxAge, EarlyFailureSeconds, 1800)).Select(x => x.Key).ToArray())
             _retrySnapshots.Remove(room);
+        foreach (var room in _retryEndedRooms.Keys.Where(r => !_retrySnapshots.ContainsKey(r)).ToArray())
+            _retryEndedRooms.Remove(room);
+        foreach (var room in _retryEndedViews.Keys.Where(r => !_retrySnapshots.ContainsKey(r)).ToArray())
+            _retryEndedViews.Remove(room);
         foreach (var (key, awards) in _retryAwards.ToArray())
         {
             foreach (var room in awards.Where(x => now - x.Value > 300).Select(x => x.Key).ToArray()) awards.Remove(room);
@@ -226,7 +254,8 @@ public sealed partial class Matchmaker
                 RecordFailedPair(ka, kb, $"{FedSelfId}/{room.RoomId}", now);
                 notices.Add(new FailedPairNotice(a, b, ka, kb));
             }
-        foreach (var snapshot in snapshots)
+        // Late evidence is only a relationship hint: never restart a newer search or recover old battle wait.
+        foreach (var snapshot in snapshots.Where(_ => now - room.At <= EarlyFailureSeconds))
         {
             var u = snapshot.Unit;
             if (excludedSlots.Any(s => s >= 0 && s < room.Clients.Count && u.NodeIds.Contains(room.Clients[s].Client.NodeId)))

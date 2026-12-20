@@ -82,6 +82,13 @@ an available alternative still wins even after that wait. Fixed human partners
 who deliberately queue together are not split or banned from teaming up. The
 policy controls pairings **between queue units**, not a team's chosen composition.
 
+With the 0.7.5 defaults, `MinimizeHumanWait=true` can yield immediately when the
+avoided pair is the only full-human room. Independently, `QualityFallback=true`
+yields after strictly more than 30 seconds if no alternative full room exists.
+`FailedPairFallbackSeconds` is not a guaranteed minimum separation with these
+policies enabled. Custom rooms bypass avoidance immediately. This is a preference
+for an available different roster, not a hard guarantee that two people never meet.
+
 Known played rooms are excluded. Explicit failed-battle drop reports can add pair
 evidence later in a tracked room's lifetime, but never mint old-battle queue credit.
 If an apparently failed room recovers and later supplies a valid local or
@@ -91,6 +98,46 @@ as a failed encounter.
 There is no authoritative game-process or battle-start telemetry in the matchmaker:
 silent mid-battle disconnects, unreported crashes and completed-room exits are not
 guessed from timing or used as evidence.
+
+### Mid-battle aborts and re-entry
+
+The reported December 17 Pacific / December 18 UTC session included five aborts
+45-70 seconds into battle. Client-side analysis reported a direct link with
+persistently late inputs; this is not proof of high measured RTT, a player at
+fault, or an identity mapping for the unnamed cabinet.
+
+The earlier safeguards could miss this pattern:
+
+- `RoomFailSeconds=60` is measured from **room creation**, including loading,
+  not from the game's battle start. The repeat-failure bench counts early
+  re-entries and judges a common cabinet; it is not pair-specific late-battle
+  evidence. Two independent DEAD reporters can also trigger its separate bench.
+- First-hand relay DEAD relationships previously used that same fixed 60-second
+  retry-credit limit. They now count through the bounded retained-room lifetime,
+  just like explicit named failed-battle drops. Only the reporter/target edges
+  are recorded, not every pair in the room. Second-hand DEAD gossip does not count.
+- Once every local human re-entered, the active room and its seat view were
+  removed. A bounded evidence-only copy now survives that removal, using the
+  original roster and seat keys for late DEAD, local drop and authorized peer
+  drop/result reports. It neither appears as an active room nor releases or
+  benches a new search. Its lifetime follows `CurrentRoomMaxAge` (default 1200
+  seconds), clamped to 60-1800 seconds, and at most `CurrentRoomMax` (2048)
+  retry-snapshotted public rooms are retained.
+- Late pair evidence never recovers old battle wait or resets an already active
+  search's age, timeout or queue position. Distinct-room deduplication, the
+  two-failure/600-second threshold and 1800-second soft avoidance are unchanged.
+  A later valid result retracts the provisional failure, even after re-entry.
+
+All humans re-entering, or a failed-battle report with no named dropped seat,
+still does **not** identify a bad pair. No all-to-all avoidance is fabricated
+from missing results or timing alone; a short successful battle can also end
+with all humans searching again. An observed first-hand edge or explicit named
+drop is needed. The feature cannot retrospectively recover evidence never sent.
+
+The measured `PingHardCapMs=260` policy is unchanged: only fresh measured peer
+RTT samples can defer a normal room, not estimated RTT or frame-lateness/jitter
+counts. Custom rooms bypass it, and the 30-second quality fallback bypasses it.
+No new RTT/jitter threshold, region ban or permanent pair ban is added.
 
 All state is in-memory and bounded. Pair identities are pseudonymous hashes of
 the serving home plus wire pilot claim, independent of node re-registration.
