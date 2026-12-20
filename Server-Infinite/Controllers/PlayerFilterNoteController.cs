@@ -29,16 +29,34 @@ public class PlayerFilterNoteController : ControllerBase
 
     private static double Now() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
 
+    /// <summary>[2026-12-20 players list P2P ping] Also carries <c>p2p</c>: the viewer's cab-to-cab ping to each listed player
+    /// (<see cref="PlayerListP2pPing"/>), whether or not the filter note is available. Older Clients ignore the new field.</summary>
     [HttpPost("filtered")]
     [RequestSizeLimit(1024)]
     public IActionResult Post([FromBody] Ask? ask)
     {
         if (ask is null || ask.PilotId == 0) return BadRequest();
         Response.Headers.CacheControl = "no-store";
-        if (_conn is null) return Ok(new { ok = true, enabled = false });
         var now = Now();
-        var blocked = PlayerFilterNote.Blocked(ask.PilotId, _list.Get().Players, _conn, (p, t) => _mm?.SearchState(p, t), now);
-        if (blocked is null) return Ok(new { ok = true, enabled = false });
-        return Ok(new { ok = true, enabled = true, blocked = blocked.Select(b => new { name = b.Name, profileKey = b.ProfileKey }) });
+        var rows = _list.Get().Players;
+        var p2p = P2p(ask.PilotId, rows, now);
+        var blocked = _conn is null ? null : PlayerFilterNote.Blocked(ask.PilotId, rows, _conn, (p, t) => _mm?.SearchState(p, t), now);
+        if (blocked is null)
+            return p2p is null ? Ok(new { ok = true, enabled = false }) : Ok(new { ok = true, enabled = false, p2p });
+        return p2p is null
+            ? Ok(new { ok = true, enabled = true, blocked = blocked.Select(b => new { name = b.Name, profileKey = b.ProfileKey }) })
+            : Ok(new { ok = true, enabled = true, blocked = blocked.Select(b => new { name = b.Name, profileKey = b.ProfileKey }), p2p });
+    }
+
+    /// <summary>The p2p list, or null when this server keeps no pair samples (no matchmaker).</summary>
+    private List<object>? P2p(uint viewer, IReadOnlyList<PlayerListRow> rows, double now)
+    {
+        if (_mm is null) return null;
+        var mm = _mm;
+        return PlayerListP2pPing.Build(viewer, rows, (a, b) => mm.PeerRttSample(a, b, now), PlayerListP2pPing.ServerRttOf(viewer, _conn, now))
+            .Select(e => e.Measured
+                ? (object)new { name = e.Name, profileKey = e.ProfileKey, ms = e.Ms, measured = true, ageSeconds = e.AgeSeconds ?? 0 }
+                : new { name = e.Name, profileKey = e.ProfileKey, ms = e.Ms, measured = false })
+            .ToList();
     }
 }
