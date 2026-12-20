@@ -197,6 +197,7 @@ public sealed partial class Matchmaker
                 // [2026-12-06 room data] what the players' own Clients shared (reports outlive the partner room)
                 Shared = SharedReportOf(r.RoomId, s.PilotKey), Live = SharedLiveOf(r.RoomId, s.SerialKey, now),
                 Ipv6 = Ipv6Of(r.RoomId, s.SerialKey, now),
+                Vpn = !hidden && conn.Vpn,
                 LoadExit = LoadExitOf(r.RoomId, s.PilotKey, now),
                 LoadExitCount = LoadExitCountOf(r.RoomId, s.PilotKey, you ? pilotId : 0,
                     hidden ? null : PlayerProfileStore.CleanKey(pub?.ProfileKey), now),

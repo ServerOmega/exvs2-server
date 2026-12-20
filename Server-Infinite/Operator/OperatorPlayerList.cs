@@ -21,7 +21,9 @@ public sealed class OperatorPlayerList
 
     public sealed record Row(uint PilotId, string Name, string State, string? Mode, string Region, uint Level, uint ClassId, uint Grade,
         string ClientVersion, string GameVersion, string HookKey, string Connection, string? Activity, double OnlineSeconds, string Ip, bool InRoom,
-        string ServerId = "", string ServerName = "", bool Remote = false);
+        string ServerId = "", string ServerName = "", bool Remote = false,
+        // [2026-12-20 VPN tag] the player's Client said their game traffic goes through a VPN
+        bool Vpn = false);
 
     public sealed record Snapshot(int Online, int Searching, int InMatch, int Idle, IReadOnlyList<Row> Rows, DateTime BuiltUtc);
 
@@ -56,7 +58,7 @@ public sealed class OperatorPlayerList
                     _ => "idle",
                 };
                 rows.Add(new Row(p.PilotId, p.Name, state, st?.Mode, p.Region, p.Level, p.ClassId, p.Grade, p.ClientVersion, p.GameVersion,
-                    p.HookKey, p.Connection, p.Activity, Math.Max(0, now - p.Since), p.Ip, st?.Room is not null || st?.PrivateRoom is not null));
+                    p.HookKey, p.Connection, p.Activity, Math.Max(0, now - p.Since), p.Ip, st?.Room is not null || st?.PrivateRoom is not null, Vpn: p.Vpn));
             }
             rows.Sort((a, b) => Order(a.State).CompareTo(Order(b.State)) is var c && c != 0 ? c : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
             _cached = new Snapshot(Math.Max(pub.Online, rows.Count), rows.Count(r => r.State is "searching" or "room"), rows.Count(r => r.State == "battle"),

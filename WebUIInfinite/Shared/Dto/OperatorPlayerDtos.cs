@@ -27,6 +27,8 @@ namespace WebUIInfinite.Shared.Dto.Response
         public string ServerName { get; set; } = "";
         /// <summary>[master host player list] True when the player is on another federated server.</summary>
         public bool Remote { get; set; }
+        /// <summary>[2026-12-20 VPN tag] The player's Client said their game traffic goes through a VPN.</summary>
+        public bool Vpn { get; set; }
     }
 
     /// <summary>[master host player list] One server in the all-servers Players page.</summary>

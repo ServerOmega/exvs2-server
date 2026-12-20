@@ -79,6 +79,9 @@ public sealed class ConnectionFilterService
             // [2026-11-20 player region]
             Region = _presence.RegionOf(pilotId, now, PresenceTtl)?.Region,
             SameRegion = Options.RegionFilter && _presence.RegionOf(pilotId, now, PresenceTtl)?.SameRegion == true,
+            // [2026-12-20 VPN tag / filter] from the Client's presence report
+            Vpn = _presence.VpnOf(pilotId, now, PresenceTtl).Vpn,
+            ExcludeVpn = _presence.VpnOf(pilotId, now, PresenceTtl).ExcludeVpn,
         };
     }
 

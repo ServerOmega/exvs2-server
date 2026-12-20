@@ -76,7 +76,7 @@
                 {
                     var row = p;
                     <tr>
-                        <td><a href="javascript:void(0)" @onclick="() => Open(row)" @onclick:preventDefault>@(string.IsNullOrEmpty(row.Name) ? "—" : row.Name)</a></td>
+                        <td><a href="javascript:void(0)" @onclick="() => Open(row)" @onclick:preventDefault>@(string.IsNullOrEmpty(row.Name) ? "—" : row.Name)</a>@if (row.Vpn) { <span class="pill warn" title="This player is using a VPN">VPN</span> }</td>
                         @if (_data.AllServers)
                         {
                             <td>@row.ServerName @if (row.Remote) { <span class="pill">@localizer["pl_other_server"]</span> } else { <span class="pill ok">@localizer["pl_this_server"]</span> }</td>
