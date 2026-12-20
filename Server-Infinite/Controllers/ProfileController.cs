@@ -10,7 +10,8 @@ namespace ServerInfinite.Controllers;
 /// secret, rate limit). Read-only; numbers, master ids and one title text, never card / pilot ids, serials or addresses.
 /// Not found here = asked federation peers (briefly cached). 404 = not shared (opted out, hidden, gone or unknown).
 /// [2026-12-17 friend id] A profile stored here also carries <c>pilotId</c>, the player's Friend ID (players already share it
-/// to add each other), so the Client's profile viewer can show it and offer Add friend. Left out for a peer's profile.
+/// to add each other), so the Client's profile viewer can show it and offer Add friend.
+/// [2026-12-18 cross-server friend id] A peer's profile carries <c>pilotId</c> too when that peer sends it over federation.
 /// The stored profile itself still never holds ids.
 /// </summary>
 [ApiController]
@@ -43,7 +44,13 @@ public class ProfileController : ControllerBase
         {
             try
             {
-                if (await _fed.FetchProfileAsync(k, ct) is { } remote) return Ok(new { ok = true, home = "peer", profile = remote });
+                var (remote, remotePilot) = await _fed.FetchProfileWithPilotAsync(k, ct);
+                // [2026-12-18 cross-server friend id] a peer's profile carries its owner's Friend ID when the peer sends it
+                // (older peers send none: left out, as before)
+                if (remote is not null)
+                    return remotePilot != 0
+                        ? Ok(new { ok = true, home = "peer", profile = remote, pilotId = remotePilot })
+                        : Ok(new { ok = true, home = "peer", profile = remote });
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
         }
