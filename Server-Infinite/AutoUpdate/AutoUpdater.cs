@@ -357,6 +357,9 @@ public sealed class AutoUpdater
     /// replaced is kept in previous-next/ first; if the old build doesn't come back healthy, it is put back again.
     /// After a good rollback the two copies swap, so pressing rollback again goes forward to the newer build.
     /// Configuration and data are never touched.
+    /// [2026-12-20 rollback restart] Like apply, the file swap runs from a copy (previous-next/Server-Infinite
+    /// auto-update rollback-apply), never from the install folder: the web-request helper is the install's own
+    /// Server-Infinite, and copying over a running executable fails (Linux ETXTBSY), which used to leave exvs2-mm stopped.
     /// </summary>
     public async Task<(bool Ok, string Message)> RollbackToPreviousAsync(CancellationToken ct = default)
     {
@@ -364,70 +367,166 @@ public sealed class AutoUpdater
         if (st.Swap is not null) return (false, "An earlier update didn't finish. Run the updater once to repair it.");
         if (!File.Exists(Path.Combine(PreviousDir, "Server-Infinite"))) return (false, "There is no previous build to go back to.");
         if (!IsValidServiceName(Service)) return (false, "AutoUpdate.ServiceName is invalid.");
-        var vf = Path.Combine(PreviousDir, "BUILD_VERSION");
-        var prevText = File.Exists(vf) ? File.ReadLines(vf).FirstOrDefault()?.Trim() ?? "" : "";
-        if (!ReleaseVersion.TryParse(prevText, out var prevVersion)) return (false, "The previous build's version couldn't be read, so nothing was changed.");
+        if (ReadPreviousVersion() is not { } prevVersion) return (false, "The previous build's version couldn't be read, so nothing was changed.");
 
         var s = await ReadStatusAsync(ct);
         if (s is null || !IsIdle(s, false)) return (false, "A battle is still running. Drain first, then try again.");
 
-        var nextDir = Path.Combine(StateDir, "previous-next");
-        DeleteQuietly(nextDir);
-        Directory.CreateDirectory(nextDir);
-        var stateRel = Path.GetRelativePath(InstallDir, StateDir).Replace('\\', '/');
-        var stateInside = !stateRel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(stateRel);
-        bool Skip(string rel) => ReleasePackage.IsProtected(rel) || (stateInside && (rel == stateRel || rel.StartsWith(stateRel + "/", StringComparison.Ordinal)));
-        foreach (var rel in ReleasePackage.ListFiles(InstallDir).Where(f => !Skip(f)))
+        try
         {
-            var dst = Path.Combine(nextDir, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
-            File.Copy(Path.Combine(InstallDir, rel), dst, overwrite: true);
-        }
-        var prevFiles = ReleasePackage.ListFiles(PreviousDir).Where(f => !ReleasePackage.IsProtected(f)).ToList();
-        var currentFiles = ReleasePackage.ListFiles(InstallDir).Where(f => !Skip(f)).ToList();
-
-        void RestoreFrom(string dir, List<string> files, List<string> removeExtra)
-        {
-            var keep = new HashSet<string>(files, StringComparer.Ordinal);
-            foreach (var rel in removeExtra.Where(f => !keep.Contains(f) && !Skip(f)))
-                try { File.Delete(Path.Combine(InstallDir, rel)); } catch (IOException) { }
-            foreach (var rel in files)
+            DeleteQuietly(NextDir);
+            Directory.CreateDirectory(NextDir);
+            foreach (var rel in CurrentProgramFiles())
             {
-                var dst = Path.Combine(InstallDir, rel);
+                var dst = Path.Combine(NextDir, rel);
                 Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
-                File.Copy(Path.Combine(dir, rel), dst, overwrite: true);
+                File.Copy(Path.Combine(InstallDir, rel), dst, overwrite: true);
             }
         }
-
-        Log("ROLLBACK requested from the web UI: " + _current + " -> " + prevVersion);
-        await RunServiceAsync("stop", ct);
-        try { RestoreFrom(PreviousDir, prevFiles, currentFiles); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Log("rollback copy failed: " + e.Message + "; putting the current build back");
-            RestoreFrom(nextDir, currentFiles, prevFiles);
-            await RunServiceAsync("start", ct);
-            return (false, "Couldn't copy the previous build, so the current build was put back.");
+            Log("rollback: couldn't keep a copy of the current build: " + e.Message);
+            return (false, "Couldn't keep a copy of the current build, so nothing was changed.");
         }
-        await RunServiceAsync("start", ct);
-        if (!await HealthyAsync(prevVersion, ct))
+        var runner = Path.Combine(NextDir, "Server-Infinite");
+        if (!File.Exists(runner)) return (false, "No Server-Infinite program in the install folder, so nothing was changed.");
+
+        Log("ROLLBACK requested from the web UI: " + _current + " -> " + prevVersion + "; the swap runs from " + runner);
+        int code = ExitError;
+        try
         {
-            Log("rollback: " + prevVersion + " didn't come back healthy; putting " + _current + " back");
-            await RunServiceAsync("stop", ct);
-            RestoreFrom(nextDir, currentFiles, prevFiles);
-            await RunServiceAsync("start", ct);
-            st.History.Add(_host.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + " rollback " + _current + " -> " + prevVersion + " FAILED, kept " + _current);
-            SaveState(st);
-            return (false, "The previous build (" + prevVersion + ") didn't start correctly, so " + _current + " was put back.");
+            code = await _host.RunApplyAsync(runner, new[] { "auto-update", "rollback-apply", "--install-dir", InstallDir, "--state-dir", StateDir }, ct);
         }
+        finally
+        {
+            // whatever happened to the swap process, never leave the matchmaker stopped
+            if (code != ExitOk && !await RunServiceAsync("is-active", CancellationToken.None))
+            {
+                Log("rollback: " + Service + " isn't running after the swap (exit " + code + "); starting it");
+                await RunServiceAsync("start", CancellationToken.None);
+            }
+        }
+        if (code == ExitReverted)
+            return (false, "The previous build (" + prevVersion + ") didn't start correctly, so " + _current + " was put back.");
+        if (code != ExitOk)
+            return (false, "Couldn't put the previous build back, so " + _current + " was kept and restarted. See update.log.");
         DeleteQuietly(PreviousDir);
-        Directory.Move(nextDir, PreviousDir);
-        st.History.Add(_host.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + " rollback " + _current + " -> " + prevVersion + " (from the web UI)");
-        SaveState(st);
-        Log("ROLLED BACK " + _current + " -> " + prevVersion);
+        Directory.Move(NextDir, PreviousDir);
         return (true, "Went back to " + prevVersion + ". Press rollback again to return to " + _current + ".");
     }
 
+    /// <summary>
+    /// [2026-12-20 rollback restart] The rollback swap, started by <see cref="RollbackToPreviousAsync"/> from
+    /// previous-next/ (a copy of the running build). Stops the service, puts previous/ in place (temp file + rename),
+    /// starts it and checks its health; on any failure the build in previous-next/ is put back. The service is always
+    /// started again. Exit: <see cref="ExitOk"/>, <see cref="ExitReverted"/> (previous build unhealthy, current put
+    /// back) or <see cref="ExitError"/> (the files couldn't be swapped, current put back).
+    /// </summary>
+    public async Task<int> RollbackApplyAsync(CancellationToken ct = default)
+    {
+        if (!IsValidServiceName(Service)) { Log("rollback: AutoUpdate.ServiceName is invalid: " + Service); return ExitError; }
+        if (ReadPreviousVersion() is not { } prevVersion) { Log("rollback: previous/ has no readable BUILD_VERSION; nothing changed"); return ExitError; }
+        if (!File.Exists(Path.Combine(NextDir, "Server-Infinite"))) { Log("rollback: previous-next/ is missing; nothing changed"); return ExitError; }
+        var st = LoadState();
+        var prevFiles = ReleasePackage.ListFiles(PreviousDir).Where(f => !ReleasePackage.IsProtected(f)).ToList();
+        var currentFiles = CurrentProgramFiles();
+
+        await RunServiceAsync("stop", ct);
+        var started = false;
+        try
+        {
+            try { RestoreFrom(PreviousDir, prevFiles, currentFiles); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Log("rollback copy failed: " + e.Message + "; putting " + _current + " back");
+                PutBack(currentFiles, prevFiles);
+                await RunServiceAsync("start", ct);
+                started = true;
+                AddHistory(st, " rollback " + _current + " -> " + prevVersion + " FAILED (copy), kept " + _current);
+                return ExitError;
+            }
+            await RunServiceAsync("start", ct);
+            started = true;
+            if (!await HealthyAsync(prevVersion, ct))
+            {
+                Log("rollback: " + prevVersion + " didn't come back healthy; putting " + _current + " back");
+                await RunServiceAsync("stop", ct);
+                started = false;
+                PutBack(currentFiles, prevFiles);
+                await RunServiceAsync("start", ct);
+                started = true;
+                AddHistory(st, " rollback " + _current + " -> " + prevVersion + " FAILED, kept " + _current);
+                return ExitReverted;
+            }
+            AddHistory(st, " rollback " + _current + " -> " + prevVersion + " (from the web UI)");
+            Log("ROLLED BACK " + _current + " -> " + prevVersion);
+            return ExitOk;
+        }
+        finally
+        {
+            if (!started) await RunServiceAsync("start", CancellationToken.None);
+        }
+
+        void PutBack(List<string> files, List<string> removeExtra)
+        {
+            try { RestoreFrom(NextDir, files, removeExtra); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log("rollback: couldn't put every file of " + _current + " back: " + e.Message); }
+        }
+    }
+
+    private string NextDir => Path.Combine(StateDir, "previous-next");
+
+    private ReleaseVersion? ReadPreviousVersion()
+    {
+        var vf = Path.Combine(PreviousDir, "BUILD_VERSION");
+        var text = File.Exists(vf) ? File.ReadLines(vf).FirstOrDefault()?.Trim() ?? "" : "";
+        return ReleaseVersion.TryParse(text, out var v) ? v : null;
+    }
+
+    /// <summary>Program files of the install: no configuration/data and nothing under the state folder.</summary>
+    private bool IsSkipped(string rel)
+    {
+        if (ReleasePackage.IsProtected(rel)) return true;
+        var stateRel = Path.GetRelativePath(InstallDir, StateDir).Replace('\\', '/');
+        var stateInside = !stateRel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(stateRel);
+        return stateInside && (rel == stateRel || rel.StartsWith(stateRel + "/", StringComparison.Ordinal));
+    }
+
+    private List<string> CurrentProgramFiles() => ReleasePackage.ListFiles(InstallDir).Where(f => !IsSkipped(f)).ToList();
+
+    /// <summary>Makes the install's program files those of <paramref name="dir"/>. Throws on the first file that can't be replaced.</summary>
+    private void RestoreFrom(string dir, List<string> files, List<string> removeExtra)
+    {
+        var keep = new HashSet<string>(files, StringComparer.Ordinal);
+        foreach (var rel in removeExtra.Where(f => !keep.Contains(f) && !IsSkipped(f)))
+            try { File.Delete(Path.Combine(InstallDir, rel)); } catch (IOException) { }
+        foreach (var rel in files)
+            ReplaceFile(Path.Combine(dir, rel), Path.Combine(InstallDir, rel));
+    }
+
+    /// <summary>Copies to a temp file next to <paramref name="dst"/> and renames it over: a file that is running or mapped
+    /// keeps its old contents (and is never truncated) and the folder never holds a half-written file.</summary>
+    private static void ReplaceFile(string src, string dst)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+        var tmp = dst + ".exvs2-update.tmp";
+        try
+        {
+            File.Copy(src, tmp, overwrite: true);
+            File.Move(tmp, dst, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+    }
+
+    private void AddHistory(AutoUpdateState st, string what)
+    {
+        st.History.Add(_host.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + what);
+        SaveState(st);
+    }
     // ------------------------------------------------------------------ apply (runs from previous/)
 
     public async Task<int> ApplyAsync(CancellationToken ct = default)
@@ -530,7 +629,7 @@ public sealed class AutoUpdater
                 else
                 {
                     var src = Path.Combine(PreviousDir, rel);
-                    if (File.Exists(src)) { File.Copy(src, dst, overwrite: true); restored++; }
+                    if (File.Exists(src)) { ReplaceFile(src, dst); restored++; }
                     else { problems++; Log("  previous copy missing for " + rel); }
                 }
             }

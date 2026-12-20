@@ -13,6 +13,7 @@ namespace ServerInfinite.AutoUpdate;
 ///   auto-update status [--install-dir DIR] [--state-dir DIR]                 settings, built-in keys, staged / failed versions
 ///   auto-update verify DIR [--rid linux-x64] [--public-key MFkw...]          check a release folder before uploading it
 ///   auto-update apply  --install-dir DIR --state-dir DIR                     internal: the swap, started from previous/
+///   auto-update rollback-apply --install-dir DIR --state-dir DIR             internal: the web-UI rollback, started from previous-next/
 /// </code>
 /// </summary>
 public static class AutoUpdateCli
@@ -29,11 +30,13 @@ public static class AutoUpdateCli
             {
                 case "run":
                 case "apply":
+                case "rollback-apply":
                 {
                     var cfg = LoadConfig(install);
                     using var host = new SystemUpdateHost(Path.Combine(state, "update.log"));
                     var u = new AutoUpdater(cfg, install, state, host);
                     if (verb == "apply") return await u.ApplyAsync();
+                    if (verb == "rollback-apply") return await u.RollbackApplyAsync();
                     if (!cfg.Enabled) return await u.RunAsync();
                     using var lk = TryLock(state);
                     if (lk is null) { host.Log("another updater run is in progress; exiting"); return AutoUpdater.ExitOk; }
