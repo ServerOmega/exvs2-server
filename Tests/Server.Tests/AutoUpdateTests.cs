@@ -95,6 +95,7 @@ public sealed class AutoUpdateTests : IDisposable
         public bool Running = true;
         public Func<FakeHost, StatusSnapshot?> Status = _ => null;
         public Func<Task<int>>? Apply;
+        public Func<Task<int>>? RollbackApply;
 
         public DateTime UtcNow => Now;
         public Task DelayAsync(TimeSpan d, CancellationToken ct) { Now += d; return Task.CompletedTask; }
@@ -116,6 +117,11 @@ public sealed class AutoUpdateTests : IDisposable
         }
         public Task<int> RunApplyAsync(string runner, IReadOnlyList<string> args, CancellationToken ct)
         {
+            if (args[1] == "rollback-apply")
+            {
+                Assert.EndsWith(Path.Combine("previous-next", "Server-Infinite"), runner);
+                return RollbackApply!();
+            }
             Assert.EndsWith(Path.Combine("previous", "Server-Infinite"), runner);
             Assert.Equal("apply", args[1]);
             return Apply!();
@@ -160,6 +166,7 @@ public sealed class AutoUpdateTests : IDisposable
         var u = new AutoUpdater(cfg, Install, State, h, keys, ReleaseVersion.Parse(current), Rid);
         // the swap runs from previous/ in real life: the same code, the same (old) version
         h.Apply = () => new AutoUpdater(cfg, Install, State, h, keys, ReleaseVersion.Parse(current), Rid).ApplyAsync();
+        h.RollbackApply = () => new AutoUpdater(cfg, Install, State, h, keys, ReleaseVersion.Parse(current), Rid) { StableFor = TimeSpan.Zero }.RollbackApplyAsync();
         return u;
     }
 
@@ -517,4 +524,74 @@ public sealed class AutoUpdateTests : IDisposable
         foreach (var n in new[] { "Server-Infinite", "Server-Infinite.dll", "wwwroot/index.html", "BUILD_COMMIT", "BUILD_VERSION", "libe_sqlite3mc.so", "createdump" })
             Assert.False(ReleasePackage.IsProtected(n), n);
     }
-}
+
+    // ------------------------------------------------------------------ web-UI rollback
+
+    private void WriteBuild(string dir, string version)
+    {
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "Server-Infinite"), "exe-" + version);
+        File.WriteAllText(Path.Combine(dir, "BUILD_VERSION"), version + "\n");
+    }
+
+    [Fact]
+    public async Task Rollback_RunsFromACopy_RestartsAndSwapsTheKeptBuilds()
+    {
+        WriteBuild(Install, "0.7.1");
+        WriteBuild(Path.Combine(State, "previous"), "0.7.0");
+        var h = Host();
+        var (ok, msg) = await Updater(h, current: "0.7.1").RollbackToPreviousAsync();
+        Assert.True(ok, msg + "\n" + h.AllLogs);
+        Assert.Equal("0.7.0", InstalledVersion());
+        Assert.Equal("exe-0.7.0", Read("Server-Infinite"));
+        Assert.Equal("0.7.1", File.ReadAllText(Path.Combine(State, "previous", "BUILD_VERSION")).Trim());
+        Assert.False(Directory.Exists(Path.Combine(State, "previous-next")));
+        Assert.Equal(new[] { "stop", "start" }, h.Service.Where(v => v != "is-active"));
+        Assert.True(h.Running);
+        Assert.Empty(Directory.GetFiles(Install, "*.tmp", SearchOption.AllDirectories));
+        AssertOperatorFilesUntouched();
+    }
+
+    /// <summary>
+    /// Review P1 #8: the web-request helper is the install's own Server-Infinite, so copying over it fails (Linux: ETXTBSY
+    /// "Text file busy"; simulated by keeping the file open). That used to throw out of the rollback's own recovery and
+    /// leave exvs2-mm stopped. Now the swap runs from a copy, and when a file can't be replaced the current build is kept
+    /// and the service is always started again.
+    /// </summary>
+    [Fact]
+    public async Task ReviewInfra_Rollback_CopyFailureLeavesServiceStopped()
+    {
+        WriteBuild(Install, "0.7.1");
+        WriteBuild(Path.Combine(State, "previous"), "0.7.0");
+        var h = Host();
+        var u = Updater(h, current: "0.7.1");
+
+        using (new FileStream(Path.Combine(Install, "Server-Infinite"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Exception? thrown = null;
+            (bool Ok, string Message) res = default;
+            try { res = await u.RollbackToPreviousAsync(); } catch (Exception e) { thrown = e; }
+            Assert.True(thrown is null && h.Service.LastOrDefault(v => v != "is-active") == "start",
+                $"service verbs: [{string.Join(", ", h.Service)}], exception: {thrown?.GetType().Name}: {thrown?.Message}");
+            Assert.False(res.Ok);
+            Assert.True(h.Running);
+        }
+        Assert.Equal("0.7.1", InstalledVersion());
+        Assert.Equal("exe-0.7.1", Read("Server-Infinite"));
+        Assert.Equal("0.7.0", File.ReadAllText(Path.Combine(State, "previous", "BUILD_VERSION")).Trim());
+        Assert.Empty(Directory.GetFiles(Install, "*.tmp", SearchOption.AllDirectories));
+        AssertOperatorFilesUntouched();
+    }
+
+    [Fact]
+    public async Task Rollback_SwapProcessThatDiesWithTheServiceStopped_StillStartsIt()
+    {
+        WriteBuild(Install, "0.7.1");
+        WriteBuild(Path.Combine(State, "previous"), "0.7.0");
+        var h = Host();
+        var u = Updater(h, current: "0.7.1");
+        h.RollbackApply = async () => { await h.ServiceAsync("stop", "exvs2-mm", default); throw new IOException("killed"); };
+        await Assert.ThrowsAsync<IOException>(() => u.RollbackToPreviousAsync());
+        Assert.Equal("start", h.Service.Last());
+        Assert.True(h.Running);
+    }}

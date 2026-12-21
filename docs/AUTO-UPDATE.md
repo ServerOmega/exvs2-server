@@ -137,3 +137,7 @@ state.json (last check, staged version, failed versions, history), staging/, pre
 ## One-click install and rollback from the web UI (2026-12-17)
 
 See docs/SERVER-ACCOUNTS.md, "Managing the server from the web UI". The root helper is exvs2-mm-update-request.path/.service.
+Like an install, a rollback never replaces the files of the program doing it: the helper copies the running build to
+/opt/exvs2-mm-update/previous-next/ and runs the swap from that copy (`auto-update rollback-apply`). Files are replaced by
+writing a temp file and renaming it over, and exvs2-mm is always started again, even when the swap fails (then the
+current build is put back).
