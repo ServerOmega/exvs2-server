@@ -569,7 +569,9 @@ public sealed class FederationNode
             lock (p.RttSamples) { p.RttSamples.Enqueue(rtt); while (p.RttSamples.Count > 10) p.RttSamples.Dequeue(); }
         JsonNode? node;
         try { node = JsonNode.Parse(r.Body); } catch (JsonException) { return (false, null, "bad json"); }
-        if (r.Status != 200) { p.LastError = $"{path}: HTTP {r.Status} {(string?)node?["error"]}"; return (false, node, p.LastError); }
+        // every reply is a JSON object: anything else is treated like a failed call, so callers can index it safely
+        if (node is not JsonObject) { p.LastError = $"{path}: HTTP {r.Status}, reply is not a JSON object"; return (false, null, p.LastError); }
+        if (r.Status != 200) { p.LastError = $"{path}: HTTP {r.Status} {Str(node["error"])}"; return (false, node, p.LastError); }
         p.LastError = null;
         return (true, node, null);
     }
@@ -640,12 +642,19 @@ public sealed class FederationNode
                 _ => new JsonObject { ["error"] = "not found" },
             };
         }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException or JsonException or ProtoBuf.ProtoException or KeyNotFoundException or ArgumentException)
+        catch (Exception ex) when (IsMalformed(ex))
         {
             return Signed(p, nonce, 400, new JsonObject { ["error"] = "malformed: " + ex.GetType().Name });
         }
         return Signed(p, nonce, reply.ContainsKey("error") ? 400 : 200, reply);
     }
+
+    /// <summary>What reading a peer's JSON (wrong types, bad base64 / protobuf, missing keys) can throw.</summary>
+    internal static bool IsMalformed(Exception ex) =>
+        ex is InvalidOperationException or FormatException or JsonException or ProtoBuf.ProtoException or KeyNotFoundException or ArgumentException or OverflowException;
+
+    /// <summary>A string field of a peer's reply; null when absent or not a string.</summary>
+    private static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private FedHttpResult Fail(FedPeer p, int status, string error)
     {
@@ -947,7 +956,8 @@ public sealed class FederationNode
         // [2026-11-23 fed-lab] a commit with no tickets took no seat here: a peer could otherwise write any record it
         // signs (a match that never happened) into this home's log.
         if (verified != null && took && seats > 0) _watch?.RecordNow(verified);   // [fed-release] on disk before the host hears "taken"
-        _mm.CurSetSeats(roomId, p.ServerId, SeatsFrom(o["seats"] as JsonArray));   // [2026-11-20 current room]
+        // [2026-11-20 current room] only a commit that seated our tickets makes the sender this room's host here
+        if (took && seats > 0) _mm.CurSetSeats(roomId, p.ServerId, SeatsFrom(o["seats"] as JsonArray));
         if (took && seats > 0 && o["relay"] is JsonObject relayPart) _mm.RelayAdopt(roomId, relayPart, _clock());   // [2026-12-09 relay fallback]
         _resolveTries.TryRemove(offer, out _);
         p.Commits++;
@@ -1229,7 +1239,7 @@ public sealed class FederationNode
             var (ok, body, _) = f.IsVerdict
                 ? await CallAsync(p, "/verdict", new JsonObject { ["verdict"] = f.Claim.DeepClone() }, _cfg.RequestTimeoutMs, ct)
                 : await CallAsync(p, "/claim", new JsonObject { ["claim"] = f.Claim.DeepClone() }, _cfg.RequestTimeoutMs, ct);
-            var err = (string?)body?["error"] ?? "";
+            var err = Str(body?["error"]) ?? "";
             w.ForwardDone(f, ok, unsupported: !ok && (err == "not found" || err == "match log off"
                 || err.StartsWith("claim refused", StringComparison.Ordinal) || err.StartsWith("verdict refused", StringComparison.Ordinal)));
         }
@@ -1252,14 +1262,15 @@ public sealed class FederationNode
             var (ok, reply, _) = await CallAsync(p, "/bans", body, _cfg.RequestTimeoutMs, ct);
             if (!ok)
             {
-                if ((string?)reply?["error"] == "not found") p.BanOffUntil = _clock() + 600;
+                if (Str(reply?["error"]) == "not found") p.BanOffUntil = _clock() + 600;
                 return;
             }
             if (reply is JsonObject o && BanAnswer is not null) BanAnswer(p.ServerId, o);
         }));
     }
 
-    /// <summary>One round: descriptors, ticket exchange with every peer, new proposals, stuck reservations.</summary>
+    /// <summary>One round: descriptors, ticket exchange with every peer, new proposals, stuck reservations.
+    /// Each step (and each peer's ticket exchange) runs on its own, so one peer's bad reply can't stop the round for everyone.</summary>
     public async Task TickAsync(CancellationToken ct)
     {
         if (!_cfg.Enabled) return;
@@ -1267,22 +1278,33 @@ public sealed class FederationNode
         if (_watch != null)
         {
             _watch.Pump();
-            await ForwardClaimsAsync(ct);
+            await Isolated("claims", () => ForwardClaimsAsync(ct), ct);
         }
-        await BansAsync(ct);
+        await Isolated("bans", () => BansAsync(ct), ct);
         if (!SharedQueues) return;
         var now = _clock();
         // [2026-12-08 refusing peer] a peer in push backoff is skipped, so one that refuses us (403) or hangs until the
         // request timeout no longer holds up every round for the peers that answer
-        var pushes = Peers.Where(p => p.Enabled && p.Compatible && now >= p.NextPushAt).Select(p => PushAsync(p, ct)).ToList();
+        var pushes = Peers.Where(p => p.Enabled && p.Compatible && now >= p.NextPushAt)
+            .Select(p => Isolated($"tickets {NameOf(p.ServerId)}", () => PushAsync(p, ct), ct)).ToList();
         await Task.WhenAll(pushes);
         StartProposals(ct);
-        await ResolveReservationsAsync(ct);
-        await PartnersAsync(ct);
-        await DropsAsync(ct);
-        await RoomDataAsync(ct);
+        await Isolated("reservations", () => ResolveReservationsAsync(ct), ct);
+        await Isolated("partners", () => PartnersAsync(ct), ct);
+        await Isolated("drops", () => DropsAsync(ct), ct);
+        await Isolated("room data", () => RoomDataAsync(ct), ct);
         LogRoomDataRate();
-        await IssuesAsync(ct);
+        await Isolated("issues", () => IssuesAsync(ct), ct);
+    }
+
+    /// <summary>Run one step of the round; a fault is logged and the round goes on (cancellation still ends it).</summary>
+    private async Task Isolated(string what, Func<Task> step, CancellationToken ct)
+    {
+        try { await step(); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log?.Invoke($"federation: {what} failed: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     // ===================== [2026-11-22 batch] team partners from another server, and drops =====================
@@ -1301,7 +1323,7 @@ public sealed class FederationNode
             foreach (var q in g.Take(16))
                 items.Add(new JsonObject { ["pilot"] = q.Pilot, ["room"] = q.Room is null ? null : PartnerRoomTo(q.Room) });
             var (ok, reply, _) = await CallAsync(p, "/partners", new JsonObject { ["items"] = items }, _cfg.RequestTimeoutMs, ct);
-            if (!ok) { if ((string?)reply?["error"] == "not found") p.PartnersOffUntil = _clock() + 600; return; }
+            if (!ok) { if (Str(reply?["error"]) == "not found") p.PartnersOffUntil = _clock() + 600; return; }
             foreach (var x in (reply?["cards"] as JsonArray ?? new JsonArray()).Take(16))
             {
                 if (x is not JsonObject o) continue;
@@ -1342,7 +1364,7 @@ public sealed class FederationNode
             {
                 var (ok, reply, _) = await CallAsync(p, "/drop", body, _cfg.RequestTimeoutMs, ct);
                 if (ok) return;
-                if ((string?)reply?["error"] == "not found") return;   // an older peer: its room view just won't say
+                if (Str(reply?["error"]) == "not found") return;   // an older peer: its room view just won't say
                 try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
             }
         }));
@@ -1373,7 +1395,7 @@ public sealed class FederationNode
             {
                 var (ok, reply, _) = await CallAsync(p, "/issues", body, _cfg.RequestTimeoutMs, ct);
                 if (ok) return;
-                if ((string?)reply?["error"] == "not found") { p.IssuesOffUntil = _clock() + 600; return; }   // an older peer: its room view just won't say
+                if (Str(reply?["error"]) == "not found") { p.IssuesOffUntil = _clock() + 600; return; }   // an older peer: its room view just won't say
                 try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
             }
         }));
@@ -1441,7 +1463,7 @@ public sealed class FederationNode
                     Interlocked.Increment(ref p.RoomDataOut); Interlocked.Increment(ref _rdOut);
                     var (ok, reply, _) = await CallAsync(p, "/roomdata", body, Math.Min(_cfg.RequestTimeoutMs, 2500), ct);
                     if (ok) return;
-                    if ((string?)reply?["error"] == "not found") { p.RoomDataOffUntil = _clock() + 600; return; }   // an older peer
+                    if (Str(reply?["error"]) == "not found") { p.RoomDataOffUntil = _clock() + 600; return; }   // an older peer
                     Interlocked.Increment(ref p.RoomDataFailed);
                     try { await Task.Delay(300, ct); } catch (OperationCanceledException) { return; }
                 }
@@ -1584,9 +1606,16 @@ public sealed class FederationNode
         if (p.PushFails >= 3) _log?.Invoke($"federation: {NameOf(p.ServerId)} answers again after {p.PushFails} failed rounds");
         p.PushFails = 0;
         p.NextPushAt = 0;
-        IngestBatch(p, body);
-        if (body?["roomGone"] is JsonArray gone && gone.Count > 0)
-            _mm.FedRoomsGone(p.ServerId, gone.Select(x => (string?)x ?? "").Where(x => x.Length is > 0 and <= 64).Take(400));
+        try
+        {
+            IngestBatch(p, body);
+            if (body?["roomGone"] is JsonArray gone && gone.Count > 0)
+                _mm.FedRoomsGone(p.ServerId, gone.Select(x => Str(x) ?? "").Where(x => x.Length is > 0 and <= 64).Take(400));
+        }
+        catch (Exception ex) when (IsMalformed(ex))
+        {
+            p.LastError = $"/tickets: malformed reply ({ex.GetType().Name})";
+        }
     }
 
     /// <summary>[2026-12-08 refusing peer] Misses while the peer answered in the last PeerDownAfterSeconds don't count. Two
@@ -1607,6 +1636,16 @@ public sealed class FederationNode
     }
 
     private async Task RunProposalAsync(CrossProposal pr, CancellationToken ct)
+    {
+        try { await RunProposalCoreAsync(pr, ct); }
+        catch (Exception ex) when (IsMalformed(ex))
+        {
+            // a home's signed but malformed offer / commit answer: abort like a refusal, never leave the proposal hanging
+            await AbortAsync(pr, $"malformed reply ({ex.GetType().Name})", ct);
+        }
+    }
+
+    private async Task RunProposalCoreAsync(CrossProposal pr, CancellationToken ct)
     {
         var homes = pr.Homes.Keys.Select(Peer).ToList();
         if (homes.Any(h => h is null)) { _mm.HostAbort(pr.OfferId, _clock(), "unknown home"); return; }
@@ -1744,11 +1783,25 @@ public sealed class FederationNode
             var tries = _resolveTries.AddOrUpdate(offer, 1, (_, n) => n + 1);
             if (p is null) { _mm.AbortTicket(ticket, offer, host, _clock()); continue; }
             var (ok, reply, _) = await CallAsync(p, "/status", new JsonObject { ["offerId"] = offer }, _cfg.RequestTimeoutMs, ct);
-            var state = ok ? (string?)reply?["state"] : null;
-            if (state == "committed" && ParseRoster(reply?["clients"] as JsonArray) is { } roster)
+            var state = ok ? Str(reply?["state"]) : null;
+            List<Matchmaker.RoomClient>? roster = null;
+            uint roomId = 0;
+            List<SeatExport>? seats = null;
+            if (state == "committed")
             {
-                _mm.CommitTicket(ticket, offer, host, (uint?)reply?["roomId"] ?? 0, roster, _clock());
-                _mm.CurSetSeats((uint?)reply?["roomId"] ?? 0, host, SeatsFrom(reply?["seats"] as JsonArray));
+                // a signed but malformed "committed" answer is as good as "unknown": release the reservation below
+                try
+                {
+                    roster = ParseRoster(reply?["clients"] as JsonArray);
+                    roomId = (uint?)reply?["roomId"] ?? 0;
+                    seats = SeatsFrom(reply?["seats"] as JsonArray);
+                }
+                catch (Exception ex) when (IsMalformed(ex)) { roster = null; state = "malformed"; }
+            }
+            if (state == "committed" && roster is not null)
+            {
+                _mm.CommitTicket(ticket, offer, host, roomId, roster, _clock());
+                _mm.CurSetSeats(roomId, host, seats);
                 _resolveTries.TryRemove(offer, out _);
             }
             else if ((state is "offering" or "committing" || !ok) && tries < 3) _mm.ExtendReservation(ticket, offer, _clock() + 2);

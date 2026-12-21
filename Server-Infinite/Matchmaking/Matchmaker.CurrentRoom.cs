@@ -251,6 +251,8 @@ public sealed partial class Matchmaker
         lock (_gate)
         {
             if (!_curRooms.TryGetValue(roomId, out var cr)) return;
+            // a room's host never changes: a peer can't take over a room we (or another peer) host by naming itself
+            if (cr.Host is { } known && known != hostId) return;
             cr.Host = hostId;
             foreach (var s in cr.Seats.Where(s => s.Foreign)) s.Home ??= hostId;   // no seat list: at least the host is known
             if (seats is null) return;
