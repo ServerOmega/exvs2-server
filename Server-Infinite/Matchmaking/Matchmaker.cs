@@ -1634,7 +1634,17 @@ public sealed partial class Matchmaker
         if (ForeignSource(nodeId, sourceIp, "cancel", now)) return;
         lock (_gate)
         {
-            if (!_byNode.TryGetValue(nodeId, out var t) || t.Room != null)
+            // disconnect test 2026-11-13: a late / reordered CancelMatching of an OLDER attempt (the leader already
+            // re-entered with a new apply_id) cancelled the current entry. The partner's cancel carries its own
+            // counter, so only the leader's apply_id (or a reconstructed fixed seat's) is checked. This runs before
+            // any side effect, so a stale cancel can't dissolve or end the newer attempt's room either.
+            if (_byNode.TryGetValue(nodeId, out var t) && applyId != 0 &&
+                (nodeId == t.LeaderNode || _fixedPollApplies.TryGetValue(t, out _)) && applyId != FixedApplyFor(t, nodeId))
+            {
+                DiagUnit("cancel", "CancelMatching", "ignored-old-apply", t, now, nodeId);
+                return;
+            }
+            if (t == null || t.Room != null)
             {
                 InvalidateFixedPair(nodeId);
                 if (t != null)
@@ -1667,14 +1677,6 @@ public sealed partial class Matchmaker
                 // [2026-11-22 batch] the room view marks that seat as dropped (normal ends re-enter or card out, never cancel)
                 if (t?.Room != null) CurNoteNodeDrop(t.Room.RoomId, nodeId, now);
                 else if (_lastSideByNode.TryGetValue(nodeId, out var last)) RoomEnd(last.Room, nodeId, now, $"cancel apply={applyId}");
-                return;
-            }
-            // disconnect test 2026-11-13: a late / reordered CancelMatching of an OLDER attempt (the leader already
-            // re-entered with a new apply_id) cancelled the current entry. The partner's cancel carries its own
-            // counter, so only the leader's apply_id is checked.
-            if (applyId != 0 && (nodeId == t.LeaderNode || _fixedPollApplies.TryGetValue(t, out _)) && applyId != FixedApplyFor(t, nodeId))
-            {
-                DiagUnit("cancel", "CancelMatching", "ignored-old-apply", t, now, nodeId);
                 return;
             }
             if (!_fixedPollApplies.TryGetValue(t, out _) && ShouldSwallowTeamUpCancel(t, now))

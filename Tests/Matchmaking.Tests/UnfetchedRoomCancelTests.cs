@@ -160,6 +160,80 @@ public class UnfetchedRoomCancelTests
         Assert.Equal(4, ids.Count);
     }
 
+    private (Matchmaker mm, List<string> log, Request.EntryMatching a, List<Request.EntryMatching> others) RetriedSoloMatched()
+    {
+        var log = new List<string>();
+        var mm = New();
+        mm.Log = s => log.Add(s);
+        var a = Entry(23);
+        Assert.Equal(ErrorCode.Success, mm.Entry(a, 0));
+        var retry = ProtoBuf.Serializer.DeepClone(a);
+        retry.ApplyId = 2;
+        Assert.Equal(ErrorCode.Success, mm.Entry(retry, 1));
+        var others = Enumerable.Range(0, 3).Select(_ => Entry(23)).ToList();
+        foreach (var e in others) Assert.Equal(ErrorCode.Success, mm.Entry(e, 1));
+        Assert.Equal(0, mm.QueueLength);
+        return (mm, log, a, others);
+    }
+
+    [Fact]
+    public void PreviousApplyCancelCannotDissolveTheNewUnfetchedRoom()
+    {
+        var (mm, log, a, others) = RetriedSoloMatched();
+
+        mm.Cancel(a.Myclient.NodeId, 1.1, applyId: 1);
+        Assert.DoesNotContain(log, s => s.Contains("UNFETCHED-CANCEL"));
+
+        var mine = mm.Check(a.Myclient.NodeId, 2);
+        Assert.Equal(ErrorCode.Success, mine.Code);
+        Assert.NotNull(mine.Room);
+        Assert.Equal(4, mine.Room!.Clients.Count);
+        foreach (var e in others)
+        {
+            var r = mm.Check(e.Myclient.NodeId, 2);
+            Assert.NotNull(r.Room);
+            Assert.Equal(mine.Room.RoomId, r.Room!.RoomId);
+        }
+    }
+
+    [Fact]
+    public void PreviousApplyCancelCannotEndTheNewFetchedRoom()
+    {
+        var (mm, log, a, others) = RetriedSoloMatched();
+        Assert.NotNull(mm.Check(others[0].Myclient.NodeId, 1.05).Room);
+
+        mm.Cancel(a.Myclient.NodeId, 1.1, applyId: 1);
+        Assert.DoesNotContain(log, s => s.Contains("cancel-after-match"));
+        Assert.NotNull(mm.Check(a.Myclient.NodeId, 2).Room);
+    }
+
+    [Fact]
+    public void CurrentApplyCancelStillDissolvesTheUnfetchedRoom()
+    {
+        var (mm, log, a, others) = RetriedSoloMatched();
+
+        mm.Cancel(a.Myclient.NodeId, 1.1, applyId: 2);
+        Assert.Contains(log, s => s.Contains("UNFETCHED-CANCEL") && s.Contains($"node={a.Myclient.NodeId}"));
+        foreach (var e in others) Assert.Null(mm.Check(e.Myclient.NodeId, 2).Room);
+    }
+
+    [Fact]
+    public void Team2v2_PartnerCancelWithItsOwnCounterStillDissolvesTheUnfetchedRoom()
+    {
+        var mm = New();
+        var a = Entry(19, "T");
+        var b = Entry(19, "T");
+        Assert.Equal(ErrorCode.Success, mm.Entry(a, 0));
+        Assert.Equal(ErrorCode.Success, mm.Entry(b, 0));
+
+        mm.Cancel(a.Groups[0].Client.NodeId, 0.2, applyId: 7);
+
+        Assert.Equal(ErrorCode.MatchCanceled, mm.Check(a.Myclient.NodeId, 1).Code);
+        var waiting = mm.Check(b.Myclient.NodeId, 1);
+        Assert.Equal(ErrorCode.Success, waiting.Code);
+        Assert.Null(waiting.Room);
+    }
+
     [Fact]
     public void Team2v2_UnfetchedCancelDropsTheCancellingTeamAndReturnsTheOther()
     {
