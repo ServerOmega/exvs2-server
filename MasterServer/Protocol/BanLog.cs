@@ -32,6 +32,10 @@ public sealed class BanRecord
     public string TargetId { get; set; } = "";
     public long TargetSeq { get; set; }
     public DateTimeOffset Updated { get; set; }
+    /// <summary>A master's ECDSA P-256 signature over the wire fields (<see cref="BanLog.SignedPayload"/>). Lets a
+    /// server that pinned that master's key accept the row when a peer relays it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Sig { get; set; }
 }
 
 /// <summary>What a banned or timed-out player is told. Serialized as JSON for the Client and copied onto response headers.</summary>
@@ -81,7 +85,13 @@ public sealed class BanLog
     public const string KindLift = "lift";
     public const string LocalIssuer = "local";
     public const int MaxReason = 200;
+    /// <summary>Cap for rows learned from other issuers, and separately for this server's own and local rows,
+    /// so peers can never fill the space an operator needs.</summary>
     public const int MaxRecords = 2000;
+    /// <summary>Cap for rows learned from any single other issuer.</summary>
+    public const int MaxPerIssuer = MaxRecords / 2;
+    /// <summary>How long a revoked row, or a lift that no longer applies, is kept so an older copy can't revive it.</summary>
+    public static readonly TimeSpan EndedRetention = TimeSpan.FromDays(30);
 
     private static readonly JsonSerializerOptions FileJson = new()
     {
@@ -94,6 +104,10 @@ public sealed class BanLog
     private readonly string _path;
     private readonly List<BanRecord> _rows = new();
     private long _nextSeq = 1;
+    private string? _signingKey;
+    private ECDsa? _signer;
+    private readonly Dictionary<string, string> _masters = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ECDsa> _verifiers = new(StringComparer.Ordinal);
 
     public string Issuer { get; private set; }
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
@@ -118,6 +132,10 @@ public sealed class BanLog
                 if (log.ValidStored(r)) log._rows.Add(r);
             var max = log._rows.Where(r => r.Issuer == log.Issuer).Select(r => r.Seq).DefaultIfEmpty(0).Max();
             if (log._nextSeq <= max) log._nextSeq = max + 1;
+            log._signingKey = file.SigningKey;
+            foreach (var (issuer, key) in file.Masters ?? new Dictionary<string, string>())
+                if (IsMasterIssuer(issuer) && TryVerifier(key) is { } v) { log._masters[issuer] = key; log._verifiers[issuer] = v; }
+            if (log.Prune(log.Clock()) > 0) log.Save();
         }
         catch (Exception ex) when (ex is JsonException or IOException)
         {
@@ -217,7 +235,7 @@ public sealed class BanLog
         var hashes = subjects.Distinct(StringComparer.Ordinal).Select(s => Hash(family, s)).Distinct(StringComparer.Ordinal).Take(8).ToList();
         lock (_gate)
         {
-            if (_rows.Count >= MaxRecords) return (false, "The ban list is full. Remove one, then try again.", null);
+            if (!OwnRoom(now)) return (false, "The ban list is full. Remove one, then try again.", null);
             var row = new BanRecord
             {
                 Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant(),
@@ -231,6 +249,7 @@ public sealed class BanLog
                 Until = until,
                 Updated = now,
             };
+            SignOwn(row);
             _rows.Add(row);
             Save();
             return (true, "", row);
@@ -253,11 +272,12 @@ public sealed class BanLog
                 row.Revoked = true;
                 row.Seq = row.Issuer == LocalIssuer ? row.Seq + 1 : _nextSeq++;
                 row.Updated = now;
+                SignOwn(row);
                 Save();
                 return (true, "", row);
             }
             if (row.Scope != ScopeMaster) return (false, "That ban is not on the list.", null);
-            if (_rows.Count >= MaxRecords) return (false, "The ban list is full. Remove one, then try again.", null);
+            if (!OwnRoom(now)) return (false, "The ban list is full. Remove one, then try again.", null);
             var lift = new BanRecord
             {
                 Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant(),
@@ -271,6 +291,7 @@ public sealed class BanLog
                 Reason = "",
                 Updated = now,
             };
+            SignOwn(lift);
             _rows.Add(lift);
             Save();
             return (true, "", lift);
@@ -280,34 +301,79 @@ public sealed class BanLog
     /// <summary>Keep a newer seq from an accepted issuer. A row we already have keeps its subject when the update has none.</summary>
     public bool Merge(BanRecord incoming)
     {
-        if (!ValidWire(incoming) || incoming.Issuer == Issuer || incoming.Issuer == LocalIssuer) return false;
         lock (_gate)
         {
-            var have = _rows.FirstOrDefault(r => r.Issuer == incoming.Issuer && r.Id == incoming.Id);
-            if (have is not null && have.Seq >= incoming.Seq) return false;
-            // A peer never gets to plant a card code or address. Keep one we already stored for this row.
-            var kept = have?.Subject ?? "";
-            incoming.Subject = kept;
-            if (have is not null)
-            {
-                var i = _rows.IndexOf(have);
-                _rows[i] = incoming;
-            }
-            else
-            {
-                if (_rows.Count >= MaxRecords) return false;
-                _rows.Add(incoming);
-            }
+            if (!MergeLocked(incoming, Clock())) return false;
             Save();
             return true;
         }
     }
 
+    /// <summary>Merge a batch and write the file once.</summary>
     public int MergeAll(IEnumerable<BanRecord> rows)
     {
-        var n = 0;
-        foreach (var r in rows) if (Merge(r)) n++;
-        return n;
+        lock (_gate)
+        {
+            var now = Clock();
+            var pruned = Prune(now);
+            var n = 0;
+            foreach (var r in rows) if (MergeLocked(r, now)) n++;
+            if (n > 0 || pruned > 0) Save();
+            return n;
+        }
+    }
+
+    private bool MergeLocked(BanRecord incoming, DateTimeOffset now)
+    {
+        if (!ValidWire(incoming) || incoming.Issuer == Issuer || incoming.Issuer == LocalIssuer) return false;
+        var have = _rows.FirstOrDefault(r => r.Issuer == incoming.Issuer && r.Id == incoming.Id);
+        if (have is not null && have.Seq >= incoming.Seq) return false;
+        // A peer never gets to plant a card code or address. Keep one we already stored for this row.
+        incoming.Subject = have?.Subject ?? "";
+        if (have is not null)
+        {
+            _rows[_rows.IndexOf(have)] = incoming;
+            return true;
+        }
+        // A timeout that already ended has nothing to enforce, and no copy of it (any seq) can be in effect again.
+        if (incoming.Until is { } end && end <= now) return false;
+        if (!ForeignRoom(incoming.Issuer, now)) return false;
+        _rows.Add(incoming);
+        return true;
+    }
+
+    private bool IsOwn(BanRecord r) => r.Issuer == Issuer || r.Issuer == LocalIssuer;
+
+    private bool OwnRoom(DateTimeOffset now)
+    {
+        if (_rows.Count(IsOwn) < MaxRecords) return true;
+        if (Prune(now) > 0) Save();
+        return _rows.Count(IsOwn) < MaxRecords;
+    }
+
+    private bool ForeignRoom(string issuer, DateTimeOffset now)
+    {
+        bool Room() => _rows.Count(r => !IsOwn(r)) < MaxRecords && _rows.Count(r => r.Issuer == issuer) < MaxPerIssuer;
+        if (Room()) return true;
+        Prune(now);
+        return Room();
+    }
+
+    /// <summary>Drop rows that can no longer block anyone: ended timeouts at once, and revoked rows and lifts that no
+    /// longer apply once <see cref="EndedRetention"/> has passed (kept until then so an older copy can't revive them).</summary>
+    private int Prune(DateTimeOffset now)
+    {
+        var cutoff = now - EndedRetention;
+        var rows = new Dictionary<(string, string), BanRecord>();
+        foreach (var r in _rows) if (r.Kind != KindLift) rows[(r.Issuer, r.Id)] = r;
+        return _rows.RemoveAll(r =>
+        {
+            if (r.Kind == KindLift)
+                return r.Updated <= cutoff
+                    && (r.Revoked || !rows.TryGetValue((r.TargetIssuer, r.TargetId), out var target) || target.Seq != r.TargetSeq);
+            if (r.Until is { } end && end <= now) return true;
+            return r.Revoked && r.Updated <= cutoff;
+        });
     }
 
     public List<BanRecord> Snapshot()
@@ -391,11 +457,99 @@ public sealed class BanLog
         };
     }
 
-    /// <summary>A peer may publish its own rows, and may relay a master-issued row. It may not speak for another matchmaker.</summary>
-    public static bool AcceptFromPeer(string peerId, BanRecord row, bool relayed) =>
-        ValidWire(row) && (relayed
-            ? row.Issuer.StartsWith("mst-", StringComparison.Ordinal)
-            : row.Issuer == peerId);
+    /// <summary>A peer may publish its own rows, and may relay a master-issued row that the master signed with a key this
+    /// server pinned from that master's own <c>GET /bans</c>. It may not speak for another matchmaker or master.</summary>
+    public bool AcceptFromPeer(string peerId, BanRecord row, bool relayed)
+    {
+        if (!ValidWire(row)) return false;
+        if (!relayed) return row.Issuer == peerId;
+        if (!IsMasterIssuer(row.Issuer) || string.IsNullOrEmpty(row.Sig)) return false;
+        lock (_gate)
+        {
+            if (!_verifiers.TryGetValue(row.Issuer, out var key)) return false;
+            try { return key.VerifyData(SignedPayload(row), Convert.FromBase64String(row.Sig), HashAlgorithmName.SHA256); }
+            catch (FormatException) { return false; }
+        }
+    }
+
+    public static bool IsMasterIssuer(string? issuer) =>
+        CleanIssuer(issuer) is not null && issuer!.StartsWith("mst-", StringComparison.Ordinal);
+
+    /// <summary>Master only: sign this log's own rows from now on, and re-sign the ones it already has. The private key is
+    /// created on first use and kept in the ban file. Returns the public key (base64 SubjectPublicKeyInfo).</summary>
+    public string EnableSigning()
+    {
+        lock (_gate)
+        {
+            if (_signer is null)
+            {
+                var ec = ECDsa.Create();
+                try
+                {
+                    if (_signingKey is null) throw new CryptographicException("no key yet");
+                    ec.ImportPkcs8PrivateKey(Convert.FromBase64String(_signingKey), out _);
+                    if (ec.KeySize != 256) throw new CryptographicException("wrong key size");
+                }
+                catch (Exception ex) when (ex is CryptographicException or FormatException)
+                {
+                    ec.Dispose();
+                    ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                    _signingKey = Convert.ToBase64String(ec.ExportPkcs8PrivateKey());
+                }
+                _signer = ec;
+                foreach (var r in _rows.Where(r => r.Issuer == Issuer)) SignOwn(r);
+                Save();
+            }
+            return Convert.ToBase64String(_signer.ExportSubjectPublicKeyInfo());
+        }
+    }
+
+    /// <summary>This log's public signing key (base64 SubjectPublicKeyInfo), or null when it does not sign.</summary>
+    public string? SigningKey
+    {
+        get { lock (_gate) return _signer is null ? null : Convert.ToBase64String(_signer.ExportSubjectPublicKeyInfo()); }
+    }
+
+    /// <summary>Pin a master's signing key, learned from that master's own <c>GET /bans</c> at a configured URL.</summary>
+    public bool TrustMaster(string? issuer, string? publicKey)
+    {
+        if (!IsMasterIssuer(issuer) || publicKey is null || issuer == Issuer || TryVerifier(publicKey) is not { } v) return false;
+        lock (_gate)
+        {
+            if (_masters.TryGetValue(issuer!, out var had) && had == publicKey) { v.Dispose(); return true; }
+            if (_verifiers.Remove(issuer!, out var old)) old.Dispose();
+            _masters[issuer!] = publicKey;
+            _verifiers[issuer!] = v;
+            Save();
+            return true;
+        }
+    }
+
+    private static ECDsa? TryVerifier(string publicKey)
+    {
+        var ec = ECDsa.Create();
+        try
+        {
+            ec.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKey), out _);
+            if (ec.KeySize == 256) return ec;
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException) { }
+        ec.Dispose();
+        return null;
+    }
+
+    private void SignOwn(BanRecord r)
+    {
+        if (_signer is null || r.Issuer != Issuer) return;
+        r.Sig = Convert.ToBase64String(_signer.SignData(SignedPayload(r), HashAlgorithmName.SHA256));
+    }
+
+    /// <summary>Every wire field except the subject (never shared) and the signature itself.</summary>
+    public static byte[] SignedPayload(BanRecord r) => Encoding.UTF8.GetBytes(string.Join('\n',
+        "exvs2-ban-v1", r.Id, r.Issuer, r.Seq.ToString(CultureInfo.InvariantCulture), r.Scope, r.Kind,
+        string.Join(',', r.Hashes), r.Reason, r.Until?.UtcTicks.ToString(CultureInfo.InvariantCulture) ?? "",
+        r.Revoked ? "1" : "0", r.TargetIssuer, r.TargetId, r.TargetSeq.ToString(CultureInfo.InvariantCulture),
+        r.Updated.UtcTicks.ToString(CultureInfo.InvariantCulture)));
 
     public static bool ValidWire(BanRecord? r)
     {
@@ -430,12 +584,16 @@ public sealed class BanLog
     {
         Id = r.Id, Issuer = r.Issuer, Seq = r.Seq, Scope = r.Scope, Kind = r.Kind, Subject = subject,
         Hashes = r.Hashes.ToList(), Reason = r.Reason, Until = r.Until, Revoked = r.Revoked,
-        TargetIssuer = r.TargetIssuer, TargetId = r.TargetId, TargetSeq = r.TargetSeq, Updated = r.Updated,
+        TargetIssuer = r.TargetIssuer, TargetId = r.TargetId, TargetSeq = r.TargetSeq, Updated = r.Updated, Sig = r.Sig,
     };
 
     private void Save()
     {
-        var dto = new FileDto { Issuer = Issuer, NextSeq = _nextSeq, Records = _rows };
+        var dto = new FileDto
+        {
+            Issuer = Issuer, NextSeq = _nextSeq, Records = _rows, SigningKey = _signingKey,
+            Masters = _masters.Count == 0 ? null : new Dictionary<string, string>(_masters, StringComparer.Ordinal),
+        };
         var json = JsonSerializer.Serialize(dto, FileJson);
         try
         {
@@ -461,5 +619,9 @@ public sealed class BanLog
         public string Issuer { get; set; } = "";
         public long NextSeq { get; set; } = 1;
         public List<BanRecord>? Records { get; set; }
+        /// <summary>Master only: PKCS#8 private key that signs its rows.</summary>
+        public string? SigningKey { get; set; }
+        /// <summary>Pinned master signing keys: issuer to base64 SubjectPublicKeyInfo.</summary>
+        public Dictionary<string, string>? Masters { get; set; }
     }
 }
