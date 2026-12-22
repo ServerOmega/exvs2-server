@@ -1770,8 +1770,8 @@ public sealed partial class Matchmaker
 
     /// <summary>A unit's connection: its worst human and its strictest human's filter (CPU stand-ins don't count).
     /// [2026-11-20 quality] Filters are loosened by the unit's widening level (members widen together).</summary>
-    /// <param name="fullyWidened">Every widening step already passed: only the preferences that never widen are left
-    /// (Wired only with no Wi-Fi ever, and a never-widen player's minimum bars and same region).</param>
+    /// <param name="fullyWidened">Every widening step already passed: only the preferences that never loosen are left
+    /// (Wired only with no Wi-Fi ever, "Same region only", and a never-widen player's minimum bars).</param>
     private PlayerConn UnitConn(Unit u, double now, IReadOnlyList<double>? stepsOverride = null, bool fullyWidened = false)
     {
         var widen = stepsOverride ?? ConnFilterWidenSteps;
@@ -1948,8 +1948,9 @@ public sealed partial class Matchmaker
         if (a.Pair && b.Pair && a.World == OnlineTagWorld && b.World == OnlineTagWorld) return true;
         // Wired only (including no Wi-Fi ever and never-widen), minimum bars, region, pair RTT, and a team's
         // weakest link / strictest filter are all decided below. Player-created rooms skip them all. The human-first
-        // relaxed pass, the wait fallback and the legacy WidenAfterSeconds skip everything except the preferences a
-        // player asked never to loosen (see ExplicitPrefsAllowed).
+        // relaxed pass, the wait fallback and the legacy WidenAfterSeconds skip everything except the preferences
+        // that never loosen (see ExplicitPrefsAllowed): Wired only with no Wi-Fi ever, "Same region only", and a
+        // never-widen player's minimum bars.
         if (PlayerCreatedRoom(a, b)) return true;
         if (IgnoreQualityLimits(a, b, now)) return ExplicitPrefsAllowed(a, b, now, cross: false);
         var waited = now - Math.Min(a.Created, b.Created);

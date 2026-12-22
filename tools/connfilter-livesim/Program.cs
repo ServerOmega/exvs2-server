@@ -276,7 +276,7 @@ async Task<bool> BarsScenario()
     return ok && ok2 && a.Bars == 5 && b.Bars == 4;
 }
 
-// [2026-11-20 player region] players' own region (or None) on /players, and "same region only" until the first step
+// [2026-11-20 player region] players' own region (or None) on /players, and "same region only" for the whole search
 async Task<bool> RegionScenario()
 {
     var ok = true;
@@ -304,15 +304,15 @@ async Task<bool> RegionScenario()
     }
     StopAll(four);
 
-    var first = widenSteps.FirstOrDefault(60);
-    // NA same-only vs JP: apart until the first widening step
+    var last = widenSteps.LastOrDefault(120);
+    // NA same-only vs JP: stay apart through every widening step
     var a = NewP("rsame", "wired", "anyone", Link.Stable); a.Region = "NA"; a.SameRegion = true;
     var b = NewP("rjp2", "wired", "anyone", Link.Stable); b.Region = "JP";
     var us = new List<U> { new(a), new(b) };
-    ok &= await Run(us, world1, (int)first + 20, stopEarly: true);
+    ok &= await Run(us, world1, (int)last + 20, stopEarly: true);
     var t = us[0].HumanPeers > 0 ? us[0].MatchedAt - us[0].EnteredAt : -1;
-    Console.WriteLine($"  same-region NA x JP matched after {t:0.0}s (first step {first}s)");
-    if (t < 0 || t < first - 1) { bugs.Add($"region: NA same-only vs JP matched at {t:0.0}s"); ok = false; }
+    Console.WriteLine($"  same-region NA x JP matched after {t:0.0}s (should stay apart past {last}s)");
+    if (t >= 0) { bugs.Add($"region: NA same-only vs JP matched at {t:0.0}s"); ok = false; }
     // NA same-only vs NA and vs None: at once
     foreach (var other in new[] { "NA", "none" })
     {
@@ -678,7 +678,7 @@ static class Rules
     public static bool Widened(U a, U b, double[] steps)
     {
         if (steps.Length == 0) return false;
-        // [2026-11-22 batch] never widen keeps bars / region only; the type widens for everyone (no strictWired here)
+        // [2026-11-22 batch] never widen keeps bars only; the type widens for everyone (no strictWired here). Same region only never widens.
         bool Dropped(U u) => Level(u, steps) >= steps.Length;
         int WPref(U u) => u.Members.Max(m => Math.Max(0, Pref(m.Pref) - Level(u, steps)));
         static bool Allows(int pref, int kind) => pref switch { 1 => kind != 0, 2 => kind == 2, _ => true };

@@ -145,18 +145,19 @@ public class PlayerRegionTests
     }
 
     [Fact]
-    public void Team_region_is_common_or_unknown_and_same_region_widens_at_the_first_step()
+    public void Team_region_is_common_or_unknown_and_same_region_stays_on_through_widening()
     {
         Assert.Equal("JP", ConnectionFilter.Combine(new[] { R("JP"), R("JP") }).Region);
         Assert.Null(ConnectionFilter.Combine(new[] { R("JP"), R("KR") }).Region);
         Assert.Null(ConnectionFilter.Combine(new[] { R("JP"), R(null) }).Region);
         Assert.True(ConnectionFilter.Combine(new[] { R("JP", true), R("JP") }).SameRegion);
-        Assert.False(ConnectionFilter.Combine(new[] { R("JP", true) }, 1, 2).SameRegion);
+        Assert.True(ConnectionFilter.Combine(new[] { R("JP", true) }, 1, 2).SameRegion);   // stays on after the first step
+        Assert.True(ConnectionFilter.Combine(new[] { R("JP", true) }, 2, 2).SameRegion);   // and at the last step
         Assert.True(ConnectionFilter.Combine(new[] { R("JP", true, noWiden: true) }, 2, 2).SameRegion);
     }
 
     [Fact]
-    public void Same_region_only_keeps_other_regions_apart_until_widening()
+    public void Same_region_only_keeps_other_regions_apart_through_every_widening_step()
     {
         var conns = new Dictionary<uint, PlayerConn> { [1] = R("NA", true), [2] = R("JP"), [3] = R("NA"), [4] = R(null) };
         PlayerConn Of(uint am) => conns.TryGetValue(am, out var c) ? c : PlayerConn.Default;
@@ -166,7 +167,8 @@ public class PlayerRegionTests
         mm.Entry(a, 0); mm.Entry(b, 0);
         Assert.Null(mm.Check(a.Myclient.NodeId, 30).Room);
         Assert.True(mm.ConnFilterBlocks > 0);
-        Assert.NotNull(mm.Check(a.Myclient.NodeId, 61).Room);               // first widening step: any region
+        Assert.Null(mm.Check(a.Myclient.NodeId, 61).Room);                // first widening step: still same region only
+        Assert.Null(mm.Check(a.Myclient.NodeId, 121).Room);               // last widening step: still apart
 
         var mm2 = New(Of);
         var c = Entry(1); var d = Entry(3);
@@ -177,6 +179,48 @@ public class PlayerRegionTests
         var e = Entry(1); var f = Entry(4);
         mm3.Entry(e, 0); mm3.Entry(f, 0);
         Assert.NotNull(mm3.Check(e.Myclient.NodeId, 1).Room);               // None counts as any
+    }
+
+    [Fact]
+    public void Same_region_only_holds_in_the_human_first_pass_and_the_quality_fallback_without_never_widen()
+    {
+        var conns = new Dictionary<uint, PlayerConn> { [1] = R("NA", true), [2] = R("EU") };
+        PlayerConn Of(uint am) => conns.TryGetValue(am, out var c) ? c : PlayerConn.Default;
+
+        var mm = New(Of);
+        mm.MinimizeHumanWait = true;
+        mm.QualityFallback = true;
+        mm.QualityFallbackSeconds = 30;
+        var a = Entry(1); var b = Entry(2);
+        mm.Entry(a, 0); mm.Entry(b, 0);
+        Assert.Null(mm.Check(a.Myclient.NodeId, 0).Room);                 // human-first relaxed pass
+        Assert.Null(mm.Check(a.Myclient.NodeId, 31).Room);                // quality fallback
+        Assert.Null(mm.Check(a.Myclient.NodeId, 124).Room);               // past every widening step
+        Assert.Equal(0, mm.QualityFallbackRooms);
+
+        conns[2] = R(null);                                               // None / not set still counts as any
+        var mm2 = New(Of);
+        mm2.MinimizeHumanWait = true;
+        var c = Entry(1); var d = Entry(2);
+        mm2.Entry(c, 0); mm2.Entry(d, 0);
+        Assert.NotNull(mm2.Check(c.Myclient.NodeId, 0).Room);
+    }
+
+    [Fact]
+    public void Online_tag_partners_still_meet_across_regions()
+    {
+        var conns = new Dictionary<uint, PlayerConn> { [1] = R("NA", true), [2] = R("EU", true) };
+        var mm = New(am => conns.TryGetValue(am, out var c) ? c : PlayerConn.Default);
+        Request.EntryMatching Tag(uint am)
+        {
+            var e = Entry(am);
+            e.World.WorldId = 5;
+            e.Myplayer.Parameters[1].parameter = 100010;                  // same pair key
+            return e;
+        }
+        var a = Tag(1); var b = Tag(2);
+        mm.Entry(a, 0); mm.Entry(b, 0);
+        Assert.NotNull(mm.Check(a.Myclient.NodeId, 1).Room);               // chose each other: region is not applied
     }
 
     [Fact]

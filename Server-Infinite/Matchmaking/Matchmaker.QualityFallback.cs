@@ -5,8 +5,8 @@ namespace ServerInfinite.Matchmaking;
 /// Connection-quality limits (link type, minimum bars, the team's weakest link and strictest filter, region, pair RTT,
 /// measured ping cap, ping-aware cap, network realm, and a cross-server quality gate) are skipped once a player has been
 /// searching longer than <see cref="QualityFallbackSeconds"/> and a full room of hard-compatible players is waiting.
-/// The preferences a player asked never to loosen stay in force (Wired only with no Wi-Fi ever, and with never-widen
-/// the minimum bars and same region): see <see cref="ExplicitPrefsAllowed"/>. The first pass still prefers a legal
+/// The preferences that never loosen stay in force (Wired only with no Wi-Fi ever, "Same region only", and with
+/// never-widen the minimum bars): see <see cref="ExplicitPrefsAllowed"/>. The first pass still prefers a legal
 /// higher-quality room, so players who already fit are not held for this. Player-created rooms (custom, private,
 /// password, friend) skip all of these limits at once. Game and Client version, mode, card bans and blocked players
 /// stay in force. A pair that just failed to connect is still avoided while another full room exists.
@@ -41,11 +41,12 @@ public sealed partial class Matchmaker
     private const int FullyWidenedLevel = 1 << 20;
 
     /// <summary>
-    /// The preferences a player asked never to loosen, checked even when the human-first relaxed pass, the wait
+    /// The preferences that never loosen, checked even when the human-first relaxed pass, the wait
     /// fallback or WidenAfterSeconds skip the rest of the connection filter: "Wired only, no Wi-Fi ever"
-    /// (StrictWired), and with "Never widen my search" (NoWiden) the minimum bars and "Same region only". Each side is
-    /// judged as if every widening step had passed, so only those preferences remain. Player-created rooms and chosen
-    /// partners (online tag pair, same-shop in-store) are exempted by the callers before this.
+    /// (StrictWired), "Same region only" (whether or not the player chose never-widen), and with "Never widen my
+    /// search" (NoWiden) the minimum bars. Each side is judged as if every widening step had passed, so only those
+    /// preferences remain. Player-created rooms and chosen partners (online tag pair, same-shop in-store) are
+    /// exempted by the callers before this.
     /// </summary>
     private bool ExplicitPrefsAllowed(Unit a, Unit b, double now, bool cross)
     {

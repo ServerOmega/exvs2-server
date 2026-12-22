@@ -23,7 +23,7 @@ You supply your own legally obtained copy of the game. This project is not affil
 
 ### Connection filter
 
-Players can ask to match Anyone, Wired or unknown, or Wired only, and can set a minimum bar rating or "same region only". The matchmaker honours this both ways.
+Players can ask to match Anyone, Wired or unknown, or Wired only, and can set a minimum bar rating or "same region only". The matchmaker honours this both ways. "Same region only" stays on for the whole search; it does not widen and does not need "Never widen my search".
 
 The server measures UDP jitter, spike and loss itself on port 28091. It does not trust a cabinet that reports wired but behaves like Wi-Fi; that counts as unknown. The 5-bar rating is computed from those probes, and Wi-Fi is capped.
 
