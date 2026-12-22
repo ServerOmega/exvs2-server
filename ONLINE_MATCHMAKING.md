@@ -1041,9 +1041,11 @@ that are surely far; it can't refuse a good pair because of a detour. Unknown RT
 
 **Widening (`WidenSteps`, default `[60, 120]`):** measured on each unit's own search time, so a team widens together. At
 each step every member's filter loosens one level: Wired only → Wired or unknown → Anyone, and 5 only → 4+ → 3+ … (2+
-becomes Any); at the last step all filters drop. `[0]` = never widen (omitting the key means the default, because the
-config binder appends to non-empty array defaults). A player may tick **never widen** (`AllowNeverWiden`, default true);
-the other side still widens. The legacy `WidenAfterSeconds` (drop everything for a pair) still works and wins.
+becomes Any); at the last step those filters drop. "Same region only" does not widen. `[0]` = never widen (omitting the
+key means the default, because the config binder appends to non-empty array defaults). A player may tick **never widen**
+(`AllowNeverWiden`, default true); the other side still widens. The legacy `WidenAfterSeconds` (drop the widenable
+filters for a pair) still works and wins, except "Wired only, no Wi-Fi ever", "Same region only", and a never-widen
+player's minimum bars.
 The presence reply has `connFilter.widenSteps / allowNeverWiden / bars` and, while searching,
 `search { waitedSeconds, level, steps, nextStepSeconds }`.
 
@@ -1051,9 +1053,14 @@ The presence reply has `connFilter.widenSteps / allowNeverWiden / bars` and, whi
 while probes run), `MaxPairRttMs` 0. With `ConnectionFilter.Enabled` false the presence reply says
 `connFilter: { enabled: false }`, so Clients can tell "this server doesn't use filters" from "not checked yet".
 
-**Region / rank:** not added. A single matchmaker has no per-player region (everyone's region is the server's), so a
-region preference needs federation (home-server region). Rank: presence has the card's class, but no skill rating
-the server could honestly filter on; not invented.
+**Same region only (`regionFilter: "same"`):** the player is matched only with a side whose region tag is the same.
+The tag is the player's own: Auto from the Client's public IP, None, or a manual region chosen in the Client. A side
+with no region (None, not set, Auto with no lookup, or a mixed-region team) counts as any, both ways. The preference
+stays on in the normal pass, at every widening step, in the human-first relaxed pass, in the quality fallback, and in
+cross-server matching. It does not need "Never widen my search". Online tag partners and same-shop in-store cabinets
+that chose each other stay exempt. Player-created rooms still skip connection filters. Details: `docs/REGIONS.md`.
+
+**Rank:** presence has the card's class, but no skill rating the server could honestly filter on; not invented.
 
 ### Ping tiebreak (2026-11-23, branch `feature/ping-tiebreak`)
 
@@ -1169,7 +1176,7 @@ A player with a poor link, a strict filter, or a team whose weakest member fails
 Searching until the 150 s match timeout even when enough people are already searching. Mix Match on a live server
 showed this: a Wired only player (including "no Wi-Fi ever" and "never widen") against cabinets reported as unknown,
 with minimum bars at Any, counted one compatible human and timed out at about 153 s. Widening steps (default 60 s /
-120 s) do not loosen Wired only with no Wi-Fi ever, and never-widen keeps minimum bars and region.
+120 s) do not loosen Wired only with no Wi-Fi ever, or "Same region only". Never-widen keeps minimum bars.
 
 **Automatic matchmaking.** `ConnectionFilter.QualityFallback` (default **true**) and `QualityFallbackSeconds`
 (default **30**). Once a player has been searching **longer than** that, and enough hard-compatible players are
@@ -1183,19 +1190,20 @@ already waited):
 * link type: Anyone, Wired first, and plain Wired only (not "no Wi-Fi ever")
 * minimum bars (unless that player chose never widen)
 * a team's weakest link and its strictest member's filter (except the never-loosened preferences below)
-* region ("same region only", unless that player chose never widen)
+* region is **not** in this list: "Same region only" stays on after the wait
 * estimated pair RTT, the measured cab-to-cab ping cap, and ping-aware caps
 * the cab-to-cab limit that follows a player's minimum bars, unless that player chose never widen (see "Max P2P ping follows minimum bars" below)
 * a remembered laggy pair (Avoid laggy players "on") only as the last resort, like a recently failed pair; "always" never
 * network realm, and a NAT class that would otherwise keep a cabinet out of a room
 * the same gates on a cross-server pair (pair bars, cross-server RTT cap)
 
-Never loosened by the wait, by the human-first relaxed pass (`MinimizeHumanWait`), or by `WidenAfterSeconds`:
-"Wired only, no Wi-Fi ever", and for a never-widen player their minimum bars (on a cross-server pair, against the pair
-estimate) and "same region only". Each side is judged as if every widening step had passed, so only those
-preferences remain. Log: `conn-filter (never-widen[, cross]): ... kept apart [in human-first | in quality-fallback]`.
-A side with no region (None, not set, a team of mixed regions) still counts as any region. Online tag partners and
-same-shop in-store cabinets chose each other and stay exempt.
+Never loosened by the wait, by the human-first relaxed pass (`MinimizeHumanWait`), by widening steps, or by
+`WidenAfterSeconds`: "Wired only, no Wi-Fi ever", "Same region only" (the player does not also need never-widen),
+and for a never-widen player their minimum bars (on a cross-server pair, against the pair estimate). Each side is
+judged as if every widening step had passed, so only those preferences remain. Log:
+`conn-filter (never-widen[, cross]): ... kept apart [in human-first | in quality-fallback]`.
+A side with no region (None, not set, a team of mixed regions) still counts as any region, both ways. Online tag
+partners and same-shop in-store cabinets chose each other and stay exempt.
 
 Still required: game and Client version, mode, card bans, and blocked players. Mix Match still needs 4 humans. A pair
 that just failed to connect is not put together again while another full room exists; if that pair is the only way to
@@ -1419,7 +1427,7 @@ only), so the Client can say "You can't connect to this player because of a filt
 * **Rules** (`PlayerFilterNote`): the pair rules of `ConnectionFilter`, looking only at the other player's side: their connection filter
   against the viewer's effective connection word, their minimum bars against the viewer's bars, their same-region filter against both
   regions. A player who is searching is judged with their search widening applied, like the matchmaker does, so a search that has widened
-  stops blocking. Anything not measured yet never counts: bars 0, a region of None, a wired claim still being probed.
+  stops blocking on connection type and bars. "Same region only" still blocks after widening. Anything not measured yet never counts: bars 0, a region of None, a wired claim still being probed.
 * The viewer's own filter is not looked at.
 
 ## Public status endpoint (2026-11-16, branch `status-endpoint`) — unit + local e2e tests, not yet on a VPS
