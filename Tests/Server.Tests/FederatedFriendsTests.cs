@@ -370,6 +370,165 @@ public sealed class FederatedFriendsTests
     }
 
     [Fact]
+    public async Task HomeMoveSucceedsWhenOldHomeIsUnreachable()
+    {
+        var (net, la, eu, ls, es) = Two();
+        using var a = new Card(A);
+        using var b = new Card(B);
+        await List(net, "eu", a);
+        await List(net, "la", b);
+        await Friends(net, a, "eu", b, "la");
+        Assert.Equal("eu", await la.ResolveAsync(A));
+
+        net.Down.Add("eu");
+        var listed = await List(net, "la", a);
+        Assert.Equal(503, listed.Status);
+        Assert.Equal("friends-home-unreachable", (string?)listed.Body!["error"]);
+
+        var moved = await SetHome(net, "la", a);
+        Assert.Equal(200, moved.Status);
+        Assert.True(la.HomedHere(A));
+        Assert.True(eu.HomedHere(A));   // old home hasn't stepped aside yet
+        var after = await List(net, "la", a);
+        Assert.Equal(200, after.Status);
+        Assert.Equal(FriendLinkState.Friends, ls.StateOf(A, B));
+    }
+
+    [Fact]
+    public async Task HomeMoveStillRefusedWhenOldHomeAnswersWithRefusal()
+    {
+        var (net, la, eu, ls, es) = Two();
+        using var a = new Card(A);
+        await List(net, "eu", a);
+        Assert.Equal(200, (await SetHome(net, "eu", a)).Status);   // explicit home on eu
+        await la.ResolveAsync(A, fresh: true);
+
+        // eu is reachable and refuses a stale signed move
+        var stale = a.Sign("POST", "/tag/friends/home", new { pilotId = A, serverId = "la" }, net.Now - 30);
+        var moved = await la.SetHomeAsync(A, stale);
+        Assert.Equal(409, moved.Status);
+        Assert.False(la.HomedHere(A));
+        Assert.True(eu.HomedHere(A));
+    }
+
+    [Fact]
+    public async Task UnsignedOrOtherCardHomeMoveIsRejected()
+    {
+        var (net, la, eu, ls, es) = Two();
+        using var a = new Card(A);
+        using var mallory = new Card(A);
+        await List(net, "eu", a);
+        await List(net, "la", a);   // la learns A's card from the home record
+        net.Down.Add("eu");
+
+        var unsigned = await la.SetHomeAsync(A, ProofBundle.Of("POST", "/tag/friends/home",
+            JsonSerializer.SerializeToUtf8Bytes(new { pilotId = A, serverId = "la" }, Web), "not-a-card-proof"));
+        Assert.Equal(403, unsigned.Status);
+        Assert.False(la.HomedHere(A));
+
+        var other = await SetHome(net, "la", mallory);
+        Assert.Equal(403, other.Status);
+        Assert.False(la.HomedHere(A));
+        Assert.True(eu.HomedHere(A));
+    }
+
+    [Fact]
+    public async Task UnreachableHomeMoveRebuildsFromLocalCopyAndReachablePeers()
+    {
+        var net = new Net();
+        var ls = new FriendStore() { AutoTagTeam = false };
+        var es = new FriendStore() { AutoTagTeam = false };
+        var ts = new FriendStore() { AutoTagTeam = false };
+        var la = net.Add("la", null, ls);
+        var eu = net.Add("eu", null, es);
+        var tw = net.Add("tw", null, ts);
+        using var a = new Card(A);
+        using var b = new Card(B);
+        using var c = new Card(C);
+        using var g = new Card(G);
+        await List(net, "eu", a);
+        await List(net, "eu", c);
+        await List(net, "la", b);
+        await List(net, "tw", g);
+        await Friends(net, a, "eu", b, "la");     // kept on la's own store
+        await Friends(net, a, "eu", g, "tw");     // kept on tw
+        es.Request(A, "a", C); es.Accept(C, "c", A);   // only on eu
+        Assert.Equal(FriendLinkState.Friends, es.StateOf(A, C));
+
+        net.Down.Add("eu");
+        Assert.Equal(200, (await SetHome(net, "la", a)).Status);
+        Assert.True(la.HomedHere(A));
+        Assert.Equal(FriendLinkState.Friends, ls.StateOf(A, B));     // local copy
+        Assert.Null(ls.StateOf(A, C));                               // eu-only, not yet
+        await net.Settle();
+        Assert.Equal(FriendLinkState.Friends, ls.StateOf(A, G));     // merged from tw
+        Assert.Null(ls.StateOf(A, C));
+        var listed = await List(net, "la", a);
+        Assert.Equal(200, listed.Status);
+    }
+
+    [Fact]
+    public async Task AcceptCompletesLocallyAfterMoveOffUnreachableHome()
+    {
+        var (net, la, eu, ls, es) = Two();
+        using var a = new Card(A);
+        using var b = new Card(B);
+        await List(net, "eu", a);
+        await List(net, "la", b);
+        Assert.Equal("Sent", Result((await Request(net, "la", b, A)).Body));
+        await net.Settle();
+        Assert.Equal(FriendLinkState.Pending, es.StateOf(A, B));
+        Assert.Equal(FriendLinkState.Pending, ls.StateOf(A, B));
+
+        net.Down.Add("eu");
+        Assert.Equal(503, (await List(net, "la", a)).Status);
+        Assert.Equal(200, (await SetHome(net, "la", a)).Status);
+        Assert.True(la.HomedHere(A));
+        Assert.True(la.HomedHere(B));
+
+        var incoming = await List(net, "la", a, "incoming");
+        Assert.Equal(200, incoming.Status);
+        Assert.Equal("Accepted", Result((await Bulk(net, "la", a, "accept", B)).Body));
+        Assert.Equal(FriendLinkState.Friends, ls.StateOf(A, B));
+        Assert.Null(la.LinkOf(A, B));   // both homed here: a plain local pair
+        Assert.Empty(la.Outbox());
+    }
+
+    [Fact]
+    public async Task OldHomeReturningMergesWithRemovalWins()
+    {
+        var net = new Net();
+        var ls = new FriendStore() { AutoTagTeam = false };
+        var es = new FriendStore() { AutoTagTeam = false };
+        var la = net.Add("la", null, ls);
+        var eu = net.Add("eu", null, es);
+        using var a = new Card(A);
+        using var b = new Card(B);
+        using var c = new Card(C);
+        await List(net, "eu", a);
+        await List(net, "eu", c);
+        await List(net, "la", b);
+        await Friends(net, a, "eu", b, "la");
+        es.Request(A, "a", C); es.Accept(C, "c", A);
+        Assert.Equal(FriendLinkState.Friends, es.StateOf(A, B));
+        Assert.Equal(FriendLinkState.Friends, es.StateOf(A, C));
+
+        net.Down.Add("eu");
+        Assert.Equal(200, (await SetHome(net, "la", a)).Status);
+        Assert.Equal("Removed", Result((await Bulk(net, "la", a, "remove", B)).Body));
+        Assert.Null(ls.StateOf(A, B));
+        Assert.Null(ls.StateOf(A, C));
+
+        net.Down.Clear();
+        await net.Settle(10, 30);
+        Assert.True(la.HomedHere(A));
+        Assert.False(eu.HomedHere(A));                  // newer signed home won; eu stepped aside
+        Assert.Null(ls.StateOf(A, B));                  // removal wins: not resurrected
+        Assert.Equal(FriendLinkState.Friends, ls.StateOf(A, C));   // eu-only friend merged in
+        Assert.Equal("la", await eu.ResolveAsync(A, fresh: true));
+    }
+
+    [Fact]
     public async Task OlderPerServerListsAreMergedIntoTheHome()
     {
         var net = new Net();

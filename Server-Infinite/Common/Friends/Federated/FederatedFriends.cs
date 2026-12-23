@@ -169,6 +169,10 @@ public sealed class FederatedFriendsState
     public Dictionary<string, string> UsedProofs { get; set; } = new();
     public List<uint> LegacyPending { get; set; } = new();
     public Dictionary<string, long> LastSync { get; set; } = new();
+    /// <summary>Players who moved here while their old home didn't answer: pilot -> old home, retried until it hands over.</summary>
+    public Dictionary<uint, string> PendingHandover { get; set; } = new();
+    /// <summary>Friends this player dropped after a move without handover, so a later merge can't resurrect them.</summary>
+    public Dictionary<uint, HashSet<uint>> RemovedWhileAway { get; set; } = new();
 }
 
 /// <summary>
@@ -423,14 +427,17 @@ public sealed class FederatedFriends
                 foreach (var o in FriendLimits.CleanIds(Ids(args["others"])))
                 {
                     var remote = kind != "unblock" && await IsRemoteAsync(o, ct);
-                    results.Add(kind switch
+                    var outcome = kind switch
                     {
                         "accept" => remote ? AcceptRemote(pilot, name, o, proof) : _store.Accept(pilot, name, o),
                         "decline" => remote ? Withdraw(pilot, o, proof, () => _store.Decline(pilot, o)) : _store.Decline(pilot, o),
                         "remove" => remote ? Withdraw(pilot, o, proof, () => _store.Remove(pilot, o, del)) : _store.Remove(pilot, o, del),
                         "block" => remote ? Withdraw(pilot, o, proof, () => _store.Block(pilot, o, src, del)) : _store.Block(pilot, o, src, del),
                         _ => _store.Unblock(pilot, o),
-                    });
+                    };
+                    if (kind is "decline" or "remove" or "block" && outcome.Ok) NoteRemovedWhileAway(pilot, o);
+                    if (kind == "accept" && outcome.Ok) ClearRemovedWhileAway(pilot, o);
+                    results.Add(outcome);
                 }
                 return (200, new { ok = true, results });
             }
@@ -524,13 +531,19 @@ public sealed class FederatedFriends
         }
         var old = await ResolveAsync(pilot, ct, fresh: true);
         var merged = 0;
+        var deferred = false;
         if (old is not null && old != SelfId)
         {
             var reply = await CallAsync(old, "handover", new JsonObject { ["record"] = rec.ToJson() }, ct);
-            if (reply is null) return (503, new { ok = false, error = "friends-home-unreachable", message = "Your current friends server didn't answer. Try again later." });
-            var err = (string?)reply["error"];
-            if (err is not null && err != "not-home") return (409, new { ok = false, error = "friends-home-refused", reason = err });
-            if (err is null) merged = MergeList(pilot, reply, old);
+            // No answer: the old home is unreachable. A card-signed move still takes over here; handover is retried later.
+            // An answer that refuses keeps the current behavior.
+            if (reply is null) deferred = true;
+            else
+            {
+                var err = (string?)reply["error"];
+                if (err is not null && err != "not-home") return (409, new { ok = false, error = "friends-home-refused", reason = err });
+                if (err is null) merged = MergeList(pilot, reply, old);
+            }
         }
         lock (_gate)
         {
@@ -540,10 +553,40 @@ public sealed class FederatedFriends
             foreach (var l in _st.Links.Values.Where(l => l.Remote == pilot && HomedHereLocked(l.Local)).ToList()) _st.Links.Remove(Key(l.Local, l.Remote));
             AdoptLocalLinksLocked(pilot);
             if (!_st.LegacyPending.Contains(pilot)) _st.LegacyPending.Add(pilot);
+            if (deferred && old is not null)
+            {
+                _st.PendingHandover[pilot] = old;
+                if (!_st.RemovedWhileAway.ContainsKey(pilot)) _st.RemovedWhileAway[pilot] = new();
+            }
+            else _st.PendingHandover.Remove(pilot);
             Persist();
         }
-        Log?.Invoke($"federated friends: pilot {pilot} moved friends home here ({merged} merged)");
+        Log?.Invoke(deferred
+            ? $"federated friends: pilot {pilot} moved friends home here while {_peers.NameOf(old!)} didn't answer; handover will retry"
+            : $"federated friends: pilot {pilot} moved friends home here ({merged} merged)");
         return (200, new { ok = true, home = SelfId, name = _peers.NameOf(SelfId), moved = old is not null && old != SelfId, merged });
+    }
+
+    private void NoteRemovedWhileAway(uint pilot, uint other)
+    {
+        lock (_gate)
+        {
+            if (!_st.RemovedWhileAway.TryGetValue(pilot, out var set)) return;
+            if (set.Add(other)) Persist();
+        }
+    }
+
+    private void ClearRemovedWhileAway(uint pilot, uint other)
+    {
+        lock (_gate)
+        {
+            if (_st.RemovedWhileAway.TryGetValue(pilot, out var set) && set.Remove(other)) Persist();
+        }
+    }
+
+    private bool DroppedWhileAway(uint pilot, uint other)
+    {
+        lock (_gate) return _st.RemovedWhileAway.TryGetValue(pilot, out var set) && set.Contains(other);
     }
 
     /// <summary>Merge accepted friendships and blocks from another server's copy of a player's list.</summary>
@@ -559,6 +602,7 @@ public sealed class FederatedFriends
                 if (f is not JsonObject fo) continue;
                 var other = HomeRecord.U(fo["pilot"]);
                 if (other == 0 || other == pilot) continue;
+                if (DroppedWhileAway(pilot, other)) continue;
                 DateTime? since = null;
                 if ((long?)fo["since"] is long s && s > 0) since = DateTimeOffset.FromUnixTimeSeconds(s).UtcDateTime;
                 if (!_store.MergeFriendship(pilot, other, (string?)fo["name"], since) && _store.StateOf(pilot, other) != FriendLinkState.Friends) continue;
@@ -1066,6 +1110,7 @@ public sealed class FederatedFriends
         if (!_cfg.Enabled) return;
         Expire();
         await DeliverAsync(ct);
+        await FinishHandoversAsync(ct);
         await SyncPeersAsync(ct);
         await PresenceAsync(ct);
         await SeenAsync(ct);
@@ -1264,6 +1309,41 @@ public sealed class FederatedFriends
             await CallAsync(g.Key!, "seen", new JsonObject { ["pilots"] = new JsonArray(g.Take(500).Select(p => (JsonNode)p).ToArray()) }, ct);
     }
 
+    /// <summary>Retry handover for players who moved here while the old home didn't answer. When it returns, the newer
+    /// card-signed record wins, the old home steps aside, and its list merges in (a friend dropped here stays dropped).</summary>
+    private async Task FinishHandoversAsync(CancellationToken ct)
+    {
+        List<(uint Pilot, string Old)> pending;
+        lock (_gate) pending = _st.PendingHandover.Select(kv => (kv.Key, kv.Value)).ToList();
+        foreach (var (pilot, old) in pending)
+        {
+            if (ct.IsCancellationRequested) return;
+            HomeRecord? rec;
+            lock (_gate) rec = HomedHereLocked(pilot) ? _st.Homes[pilot] : null;
+            if (rec is null || !rec.Explicit)
+            {
+                lock (_gate) { _st.PendingHandover.Remove(pilot); Persist(); }
+                continue;
+            }
+            var reply = await CallAsync(old, "handover", new JsonObject { ["record"] = rec.ToJson() }, ct);
+            if (reply is null) continue;
+            var err = (string?)reply["error"];
+            if (err is not null && err != "not-home")
+            {
+                Log?.Invoke($"federated friends: handover of pilot {pilot} from {_peers.NameOf(old)} refused: {err}");
+                continue;
+            }
+            var merged = err is null ? MergeList(pilot, reply, old) : 0;
+            lock (_gate)
+            {
+                _st.PendingHandover.Remove(pilot);
+                if (!_st.LegacyPending.Contains(pilot)) _st.LegacyPending.Add(pilot);
+                Persist();
+            }
+            Log?.Invoke($"federated friends: pilot {pilot} handover from {_peers.NameOf(old)} finished ({merged} merged)");
+        }
+    }
+
     private async Task LegacyAsync(CancellationToken ct)
     {
         List<uint> pilots;
@@ -1347,6 +1427,15 @@ public sealed class FederatedFriends
             Log?.Invoke("federated friends: state file unreadable, starting empty (" + ex.GetType().Name + ")");
             _st = new();
         }
+        _st.PendingHandover ??= new();
+        _st.RemovedWhileAway ??= new();
+        _st.LegacyPending ??= new();
+        _st.Homes ??= new();
+        _st.Known ??= new();
+        _st.Links ??= new();
+        _st.Outbox ??= new();
+        _st.UsedProofs ??= new();
+        _st.LastSync ??= new();
     }
 
     private void Persist()

@@ -54,6 +54,12 @@ Everyone else (older Clients without proofs, cabinet calls, excluded ids) keeps 
 4. The new home merges the list. Others learn the new home the next time they look (locate, a "moved" answer, or
    presence).
 
+If the old home does not answer, the signed move still succeeds. The new home keeps its own saved copy of that
+player's list and merges accepted friendships and blocks from peers that do answer (the same older-list import).
+Friends that lived only on the unreachable server come in when it returns: the new home retries handover, the newer
+card-signed record wins, and the old home steps aside. A friend removed on the new home while the old one was away
+stays removed. If the old home answers and refuses, the move is still refused.
+
 ### Older per-server lists
 
 Before this, every server kept its own list. When a server becomes a player's home it asks its friends peers for what
