@@ -271,7 +271,7 @@ public sealed class FederationNode
     private JsonObject BuildDescriptor()
     {
         var caps = new List<string> { FedCaps2.Sign };
-        if (SharedQueues) { caps.Add(FedCaps2.Queues); caps.Add("fed-failed-room-retry-v1"); }
+        if (SharedQueues) { caps.Add(FedCaps2.Queues); caps.Add("fed-failed-room-retry-v1"); caps.Add(Matchmaker.PairEvidenceCap); }
         if (SharedQueues && _cfg.SharedInStore) caps.Add(FedCaps2.InStore);
         if (SharedQueues && _mm.Relay != null) caps.Add(FedCaps2.Relay);   // [2026-12-09 relay fallback]
         if (_cfg.Enabled && _friendsCap) caps.Add(FedCaps2.Friends);   // [2026-12-14 federated friends]
@@ -743,7 +743,8 @@ public sealed class FederationNode
             { ShopTag = shop, HookKeys = Keys(t["hooks"]), CardDllKeys = Keys(t["cardDlls"]), LmDllKeys = Keys(t["lmDlls"]),
               NetcodeProfiles = Strings(t["nets"], s => NetcodeFingerprint.Clean(s)), ClientVersions = Strings(t["cvs"], s => BuildInfo.CleanVersion(s)),
               SearchAge = t["searchAge"] is JsonValue age && age.TryGetValue<double>(out var seconds) && double.IsFinite(seconds) ? seconds : null,
-              FailedPairs = ReadFailedPairAvoidances(t["failedPairs"] as JsonArray) });
+              FailedPairs = ReadFailedPairAvoidances(t["failedPairs"] as JsonArray),
+              PairEvidence = ReadPairEvidence(t["pairEvidence"] as JsonArray) });   // [2026-12-21 ping filters] optional
         }
         p.TicketsIn += list.Count;
         _mm.IngestTickets(p.ServerId, list, _clock(), p.Descriptor?.WireBlock ?? 0, gone);
@@ -776,6 +777,9 @@ public sealed class FederationNode
             if (t.SearchAge != null) o["searchAge"] = t.SearchAge;
             if (t.FailedPairs.Length > 0) o["failedPairs"] = new JsonArray(t.FailedPairs.Select(x => (JsonNode)new JsonObject
                 { ["seat"] = x.Seat, ["peer"] = x.Peer, ["seconds"] = x.Seconds }).ToArray());
+            // [2026-12-21 ping filters] only to peers that read it (older peers and third-party servers never see it)
+            if (t.PairEvidence.Length > 0 && p.Descriptor?.Caps.Contains(Matchmaker.PairEvidenceCap) == true)
+                o["pairEvidence"] = PairEvidenceTo(t.PairEvidence);
             arr.Add(o);
         }
         p.TicketsOut += arr.Count;
@@ -918,18 +922,25 @@ public sealed class FederationNode
         if (offer.Length is < 16 or > 64 || (string?)o["host"] != p.ServerId) return new JsonObject { ["error"] = "bad offer" };
         var answers = new JsonObject();
         var lan = new JsonObject();
+        var roster = ReadOfferRoster(o["roster"] as JsonObject);   // [2026-12-21 ping filters] null from older hosts
+        var veto = new JsonArray();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").Take(4))
         {
             // [2026-12-13 auto-pause] a paused peer's offer is not taken: "gone" makes the host forget these tickets of ours
             if (!SharedQueues || !p.Compatible) { answers[t] = "gone"; continue; }
-            var a = _mm.ReserveTicket(t, offer, p.ServerId, _clock());
+            var a = _mm.ReserveTicket(t, offer, p.ServerId, _clock(), roster, out var bad);
             answers[t] = a.ToString().ToLowerInvariant();
+            // [2026-12-21 ping filters] the links this home ruled out, so the host keeps them apart too
+            if (a == ReserveAnswer.Refused && bad.Count > 0 && veto.Count == 0)
+                foreach (var x in bad.Take(Matchmaker.PairEvidenceMaxWire))
+                    veto.Add(new JsonObject { ["a"] = x.A, ["b"] = x.B, ["ms"] = Math.Round(x.Ms), ["k"] = x.Kind, ["t"] = Math.Round(x.Seconds, 1) });
             // [2026-11-27 security] LAN addresses travel only with a real room (older hosts ignore "lan")
             if (a == ReserveAnswer.Ack && _mm.LanOfExported(t) is { Count: > 0 } l)
                 lan[t] = new JsonArray(l.Select(x => (JsonNode)new JsonObject { ["n"] = x.Node, ["ip"] = x.Ip, ["p"] = x.Port }).ToArray());
         }
         var r = new JsonObject { ["answers"] = answers };
         if (lan.Count > 0) r["lan"] = lan;
+        if (veto.Count > 0) r["veto"] = veto;
         return r;
     }
 
@@ -970,6 +981,72 @@ public sealed class FederationNode
                 x["peer"] is JsonValue p && p.TryGetValue<string>(out _) &&
                 x["seconds"] is JsonValue t && t.TryGetValue<double>(out var d) && double.IsFinite(d))
             .Select(x => new FailedPairAvoidance((int)x["seat"]!, (string)x["peer"]!, (double)x["seconds"]!)).ToArray();
+
+    // ---- [2026-12-21 ping filters] pair evidence, offer rosters and vetoes (fed-pair-evidence-v1; every field optional) ----
+
+    private static bool Num(JsonNode? n, out double d)
+    {
+        d = 0;
+        if (n is not JsonValue v) return false;
+        if (v.TryGetValue<double>(out d)) return double.IsFinite(d);
+        if (v.GetValueKind() != System.Text.Json.JsonValueKind.Number) return false;
+        return double.TryParse(v.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d) && double.IsFinite(d);
+    }
+
+    private static bool EvidenceKind(JsonNode? n, out string k)
+    {
+        k = n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+        return k is "m" or "r" or "s";
+    }
+
+    internal static JsonArray PairEvidenceTo(IEnumerable<PairEvidence> ev) =>
+        new(ev.Take(Matchmaker.PairEvidenceMaxWire).Select(e => (JsonNode)new JsonObject
+            { ["s"] = e.Seat, ["p"] = e.Peer, ["ms"] = e.Ms, ["k"] = e.Kind, ["t"] = e.Seconds }).ToArray());
+
+    internal static PairEvidence[] ReadPairEvidence(JsonArray? array)
+    {
+        if (array is null) return Array.Empty<PairEvidence>();
+        var list = new List<PairEvidence>();
+        foreach (var x in array.OfType<JsonObject>().Take(Matchmaker.PairEvidenceMaxWire))
+        {
+            if (x["s"] is not JsonValue sv || !sv.TryGetValue<int>(out var seat) || seat is < 0 or > 3) continue;
+            if (x["p"] is not JsonValue pv || !pv.TryGetValue<string>(out var peer) || !Matchmaker.IsPairKey(peer)) continue;
+            if (!Num(x["ms"], out var ms) || ms is < 0 or > 5000 || !Num(x["t"], out var t) || t <= 0 || !EvidenceKind(x["k"], out var k)) continue;
+            list.Add(new PairEvidence(seat, peer, ms, k, t));
+        }
+        return list.ToArray();
+    }
+
+    internal static JsonObject OfferRosterTo(OfferRoster r) => new()
+    {
+        ["seats"] = new JsonArray(r.Seats.Take(8).Select(s => (JsonNode)new JsonObject { ["k"] = s.Key, ["u"] = s.Unit }).ToArray()),
+        ["lim"] = r.LimitMs, ["al"] = r.AvoidLag, ["fb"] = r.SeparationFallback,
+    };
+
+    internal static OfferRoster? ReadOfferRoster(JsonObject? o)
+    {
+        if (o?["seats"] is not JsonArray arr) return null;
+        var seats = new List<(string, int)>();
+        foreach (var x in arr.OfType<JsonObject>().Take(8))
+            if (x["k"] is JsonValue kv && kv.TryGetValue<string>(out var k) && Matchmaker.IsPairKey(k) &&
+                x["u"] is JsonValue uv && uv.TryGetValue<int>(out var u) && u is >= 0 and < 8)
+                seats.Add((k, u));
+        var lim = o["lim"] is JsonValue lv && lv.TryGetValue<int>(out var l) && l is > 0 and <= 5000 ? l : 0;
+        var al = o["al"] is JsonValue av && av.TryGetValue<int>(out var a) && a is >= 0 and <= 2 ? a : 0;
+        var fb = o["fb"] is JsonValue fv && fv.TryGetValue<bool>(out var f) && f;
+        return new OfferRoster(seats, lim, al, fb);
+    }
+
+    internal static List<(string A, string B, double Ms, string Kind, double Seconds)> ReadVeto(JsonArray array)
+    {
+        var list = new List<(string, string, double, string, double)>();
+        foreach (var x in array.OfType<JsonObject>().Take(Matchmaker.PairEvidenceMaxWire))
+            if (x["a"] is JsonValue av && av.TryGetValue<string>(out var a) && Matchmaker.IsPairKey(a) &&
+                x["b"] is JsonValue bv && bv.TryGetValue<string>(out var b) && Matchmaker.IsPairKey(b) &&
+                Num(x["ms"], out var ms) && ms is >= 0 and <= 5000 && Num(x["t"], out var t) && t > 0 && EvidenceKind(x["k"], out var k))
+                list.Add((a, b, ms, k, t));
+        return list;
+    }
 
     private JsonObject OnAbort(FedPeer p, JsonObject o)
     {
@@ -1658,17 +1735,24 @@ public sealed class FederationNode
                 ["offerId"] = pr.OfferId, ["roomId"] = pr.RoomId, ["host"] = SelfId, ["world"] = pr.World,
                 ["tickets"] = new JsonArray(pr.Homes[h.ServerId].Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()),
             };
+            // [2026-12-21 ping filters] the final roster, for homes that check it (older homes never see it)
+            if (h.Descriptor?.Caps.Contains(Matchmaker.PairEvidenceCap) == true && _mm.ProposalRoster(pr.OfferId) is { } roster)
+                body["roster"] = OfferRosterTo(roster);
             var (ok, reply, err) = await CallAsync(h, "/offer", body, _cfg.OfferTimeoutMs, ct);
             var all = ok && pr.Homes[h.ServerId].All(t => (string?)reply?["answers"]?[t] == "ack");
             if (all) h.OffersAcked++;
             var stale = ok ? pr.Homes[h.ServerId].Where(t => (string?)reply?["answers"]?[t] is "gone" or "matched").ToList() : new List<string>();
-            return (h, all, why: ok ? string.Join(",", pr.Homes[h.ServerId].Select(t => (string?)reply?["answers"]?[t] ?? "?")) : err, stale, lan: ok ? reply?["lan"] as JsonObject : null);
+            return (h, all, why: ok ? string.Join(",", pr.Homes[h.ServerId].Select(t => (string?)reply?["answers"]?[t] ?? "?")) : err, stale, lan: ok ? reply?["lan"] as JsonObject : null,
+                    veto: ok ? reply?["veto"] as JsonArray : null);
         }).ToList();
         var res = await Task.WhenAll(offers);
         if (res.Any(r => !r.all))
         {
             // forget tickets the home says are gone / matched first, so the abort's re-match doesn't offer them again
             foreach (var r in res) foreach (var t in r.stale) _mm.ForgetRemote(r.h!.ServerId, t, pr.OfferId);
+            // [2026-12-21 ping filters] links a home ruled out: kept apart here too before the abort's re-match
+            foreach (var r in res)
+                if (r.veto is { Count: > 0 } v) _mm.HostNoteVeto(pr.OfferId, r.h!.ServerId, ReadVeto(v), _clock());
             await AbortAsync(pr, "offer refused: " + string.Join("; ", res.Where(r => !r.all).Select(r => $"{Short(r.h!.ServerId)} {r.why}")), ct);
             return;
         }

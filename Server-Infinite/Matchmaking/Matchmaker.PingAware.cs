@@ -70,12 +70,16 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>Call under <c>_gate</c>.</summary>
-    private void RememberPeerRtt(string a, string b, double rttMs, double now)
+    /// <param name="worstWithin">[2026-12-21 ping filters] Pre-battle samples: a lower sample within this many seconds of the kept one
+    /// does not replace it (the other direction of the same check, or a second report of a refused room).</param>
+    private void RememberPeerRtt(string a, string b, double rttMs, double now, double worstWithin = 0)
     {
         if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b) || a == b) return;
         var key = string.CompareOrdinal(a, b) < 0 ? (a, b) : (b, a);
         // [2026-12-18 max P2P ping] a sample measured earlier (a post-battle report with its age) never replaces a newer one
-        if (_peerRtt.TryGetValue(key, out var old) && old.At > now) return;
+        var had = _peerRtt.TryGetValue(key, out var old);
+        if (had && old.At > now) return;
+        if (had && worstWithin > 0 && now - old.At <= worstWithin && old.Rtt >= rttMs) return;
         _peerRtt[key] = (Math.Clamp(rttMs, 0, 5000), now);
         if (_peerRtt.Count <= PeerRttMax) return;
         foreach (var k in _peerRtt.OrderBy(kv => kv.Value.At).Take(_peerRtt.Count - PeerRttMax).Select(kv => kv.Key).ToList())

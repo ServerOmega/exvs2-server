@@ -42,6 +42,8 @@ public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, 
     public string[]? NetcodeProfiles { get; init; }
     /// <summary>[2026-12-13] Client version per client ("" = unknown), for the peer's NetcodeCheck.MinClientVersion.</summary>
     public string[]? ClientVersions { get; init; }
+    /// <summary>[2026-12-21 ping filters] This ticket's pair evidence (refused / separated / measured links), sent only to peers with <see cref="Matchmaker.PairEvidenceCap"/>.</summary>
+    public PairEvidence[] PairEvidence { get; init; } = Array.Empty<PairEvidence>();
 }
 
 /// <summary>[federation] A ticket as received from a peer (already parsed).</summary>
@@ -59,6 +61,8 @@ public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, d
     public string[]? NetcodeProfiles { get; init; }
     /// <summary>[2026-12-13] The home's Client version per client (null from older peers).</summary>
     public string[]? ClientVersions { get; init; }
+    /// <summary>[2026-12-21 ping filters] The home's pair evidence for this ticket (empty from older peers).</summary>
+    public PairEvidence[] PairEvidence { get; init; } = Array.Empty<PairEvidence>();
 }
 
 /// <summary>[federation] A cross-server room this server is hosting (two-phase: offer, commit / abort).</summary>
@@ -94,9 +98,12 @@ public sealed class CrossProposal
     public HashSet<string> NoRelaySeats = new();
     /// <summary>[2026-12-10 team partner] "ticket/seat": the no-show seats (index among that ticket's clients), so a team's leader is not struck for its partner.</summary>
     public HashSet<string> NoShowSeats = new();
+    /// <summary>[2026-12-21 ping filters] The roster the homes approve before they reserve (null = custom room, nothing to check).</summary>
+    public OfferRoster? Roster;
 }
 
-public enum ReserveAnswer { Ack, Gone, Matched, Reserved }
+/// <summary>[2026-12-21 ping filters] Refused: the home vetoed the roster (a pair it knows is refused / separated / over the limit).</summary>
+public enum ReserveAnswer { Ack, Gone, Matched, Reserved, Refused }
 
 public sealed partial class Matchmaker
 {
@@ -403,6 +410,7 @@ public sealed partial class Matchmaker
         {
             RetryPrune(now);
             if (!FedEnabled) return list;
+            Dictionary<string, List<(string Peer, double Ms, string Kind, double Seconds)>>? evIdx = null;   // [2026-12-21 ping filters]
             foreach (var u in _queue)
             {
                 if (!FedEligibleLocal(u, now)) continue;
@@ -430,7 +438,8 @@ public sealed partial class Matchmaker
                     HookKeys = HookLockEnabled ? ExportHookKeys(u) : null,
                     CardDllKeys = HookLockEnabled ? ExportCardDllKeys(u) : null,
                     LmDllKeys = HookLockEnabled ? ExportLmDllKeys(u) : null,
-                    NetcodeProfiles = ExportNetcodeProfiles(u), ClientVersions = ExportClientVersions(u) });
+                    NetcodeProfiles = ExportNetcodeProfiles(u), ClientVersions = ExportClientVersions(u),
+                    PairEvidence = ExportPairEvidence(u, evIdx ??= PairEvidenceIndex(now)) });
             }
             foreach (var k in _exported.Where(kv => !_queue.Contains(kv.Value) && kv.Value.Room == null).Select(kv => kv.Key).ToList())
                 _exported.Remove(k);
@@ -463,6 +472,7 @@ public sealed partial class Matchmaker
                     have.Remote.CardDllKeys = t.CardDllKeys;
                     have.Remote.LmDllKeys = t.LmDllKeys;
                     RefreshRemoteRetry(have, t, now);
+                    IngestPairEvidence(have, t.PairEvidence, now);   // [2026-12-21 ping filters]
                     have.LastSeen = now;
                     accepted++;
                     continue;
@@ -538,6 +548,7 @@ public sealed partial class Matchmaker
                 u.TagCodes = t.TagHashes.Where(h => h.Length == 64 && h.All(Uri.IsHexDigit)).Take(8).ToArray();
                 u.Remote = new RemoteTicket { Home = home, TicketId = t.TicketId, Conns = t.Conns, Pubs = t.Pubs ?? Array.Empty<SeatProfile?>(), HookKeys = t.HookKeys, CardDllKeys = t.CardDllKeys, LmDllKeys = t.LmDllKeys, NetcodeProfiles = t.NetcodeProfiles, ClientVersions = t.ClientVersions, ExpiresAt = now + FedTicketTtl };
                 _remote[(home, t.TicketId)] = u;
+                IngestPairEvidence(u, t.PairEvidence, now);   // [2026-12-21 ping filters]
                 accepted++;
             }
             foreach (var k in _remote.Where(kv => kv.Key.Home == home && !seen.Contains(kv.Key.Ticket) && kv.Value.Reserved == null)
@@ -738,6 +749,8 @@ public sealed partial class Matchmaker
             var am = i < owner.Players.Count ? owner.Players[i].BanapassportAmId : 0;
             if (Unit.IsHuman(rc.Client)) p.Sides.Add((rc.GroupId, $"{HomeOf(owner, FedSelfId)}/{am}"));
         }
+        // [2026-12-21 ping filters] the homes check every link of the final roster against their own evidence before they reserve
+        if (!units.All(u => u.CustomRoomId > 0)) p.Roster = BuildOfferRoster(units, now);
         _proposals[p.OfferId] = p;
         NoteQualityFallback(units, now);
         _newProposals.Enqueue(p);
@@ -851,8 +864,16 @@ public sealed partial class Matchmaker
 
     // ================= home side: offers from a host =================
 
-    public ReserveAnswer ReserveTicket(string ticketId, string offerId, string hostId, double now)
+    public ReserveAnswer ReserveTicket(string ticketId, string offerId, string hostId, double now) =>
+        ReserveTicket(ticketId, offerId, hostId, now, null, out _);
+
+    /// <summary>[2026-12-21 ping filters] With the host's <paramref name="roster"/> (hosts with <see cref="PairEvidenceCap"/>): a link this
+    /// home knows is refused, separated or measured over the room's limit refuses the offer (<see cref="ReserveAnswer.Refused"/>), and
+    /// <paramref name="conflicts"/> lists those links for the host.</summary>
+    public ReserveAnswer ReserveTicket(string ticketId, string offerId, string hostId, double now, OfferRoster? roster,
+        out List<(string A, string B, double Ms, string Kind, double Seconds)> conflicts)
     {
+        conflicts = new();
         lock (_gate)
         {
             if (!FedEnabled) return ReserveAnswer.Gone;
@@ -860,6 +881,15 @@ public sealed partial class Matchmaker
             if (!_exported.TryGetValue(ticketId, out var u) || !_queue.Contains(u)) return ReserveAnswer.Gone;
             if (u.Room != null) return ReserveAnswer.Matched;
             if (u.Reserved == offerId) return u.ReservedHost == hostId ? ReserveAnswer.Ack : ReserveAnswer.Reserved;
+            var bad = roster != null ? RosterConflicts(roster, now) : null;
+            if (bad is { Count: > 0 })
+            {
+                conflicts = bad;
+                RosterVetoes++;
+                Log?.Invoke($"XMATCH-VETO offer={offerId[..Math.Min(8, offerId.Length)]} host={Short(hostId)} nodes=[{string.Join(",", u.NodeIds)}]: " +
+                            string.Join(", ", bad.Select(c => $"{c.A[..6]}-{c.B[..6]} {(c.Kind == "r" ? "refused" : c.Kind == "s" ? "separated" : "measured")} {c.Ms:0} ms")));
+                return ReserveAnswer.Refused;
+            }
             if (u.Reserved != null)
             {
                 // duplicate-match race: two hosts want the same search. The lower server id wins, so two peers that

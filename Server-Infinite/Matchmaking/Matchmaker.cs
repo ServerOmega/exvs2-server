@@ -2106,8 +2106,8 @@ public sealed partial class Matchmaker
                     _cooldownDefers.Add((units, why, now + cdLeft));
                     continue;
                 }
-                if (!PingHardCapAllows(units, now)) continue;   // [2026-12-13 ping limit] a room the game would refuse to start
-                if (!MaxP2pAllows(units, now)) continue;        // [2026-12-18 max P2P ping] a player's own limit
+                // [2026-12-13 ping limit] a room the game would refuse to start; [2026-12-21 ping filters] every player's limits on every link
+                if (!RoomLinksAllowed(units, now)) continue;
                 if (!PingAwareAllows(units, now, rttCache)) continue;
 
                 var ping = PingTerm(units, now, rttCache);
@@ -2316,7 +2316,7 @@ public sealed partial class Matchmaker
                             (sides == null || Humans(sides.Value) <= 2))
                         {
                             var together = HumansTogether(a, pool);
-                            if (together != null && MakeHumansVsCpuRoom(together, now))
+                            if (together != null && RoomLinksAllowed(together, now) && MakeHumansVsCpuRoom(together, now))   // [2026-12-21 ping filters]
                             {
                                 made = true;
                                 continue;
@@ -2703,6 +2703,7 @@ public sealed partial class Matchmaker
                 return false;
             }
         }
+        if (!RoomLinksAllowed(new List<Unit> { first, second }, now)) return false;   // [2026-12-21 ping filters]
         if (CooldownDefer(new List<Unit> { first, second }, now)) return false;
         Log?.Invoke($"solo pair: nodes=[{first.Clients[0].NodeId},{second.Clients[0].NodeId}] the only 2 humans after " +
                     $"{now - second.Created:0}s/{now - first.Created:0}s, teammates vs 2 CPU stand-ins (no human gets a CPU partner)");
@@ -2748,6 +2749,7 @@ public sealed partial class Matchmaker
                 for (var j = i + 1; j < all.Count && connOk; j++)
                     connOk = IsCrossPair(all[i], all[j]) ? CrossConnAllowed(all[i], all[j], now) : ConnAllowed(all[i], all[j], now);
             if (!connOk) continue;
+            if (!RoomLinksAllowed(all, now)) continue;   // [2026-12-21 ping filters] every link, on this path too
             if (anyRemote)
             {
                 var ok = true;

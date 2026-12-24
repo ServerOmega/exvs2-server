@@ -1155,7 +1155,7 @@ of the same room.
 - `preRttMs` rows also carry `rttMs` with the same number, so older matchmakers keep them as ordinary samples. A newer
   matchmaker does not show them as a live ping.
 - Gap: the sample is kept by the matchmaker the Client reports to (its home server). A cross-server room hosted by another
-  server only uses samples that server has.
+  server only uses samples that server has, unless both speak `fed-pair-evidence-v1` (see "Ping filters: every link of the room").
 - Log: `ROOM-PREPING room=N samples=K worst=X ms` when a report arrives; `ping-cap: held room [...] (measured X ms > Y ms cap)`
   the first time a grouping is skipped.
 
@@ -1192,7 +1192,8 @@ already waited):
 
 Never loosened by the wait, by the human-first relaxed pass (`MinimizeHumanWait`), or by `WidenAfterSeconds`:
 "Wired only, no Wi-Fi ever", and for a never-widen player their minimum bars (on a cross-server pair, against the pair
-estimate) and "same region only". Each side is judged as if every widening step had passed, so only those
+estimate) and "same region only". Since 2026-12-21 also a pair whose pre-battle ping refused a start (for
+`PreBattleRefusalHoldSeconds`) and a player's `maxP2pPingMs`; the human-first relaxed pass keeps every ping limit. Each side is judged as if every widening step had passed, so only those
 preferences remain. Log: `conn-filter (never-widen[, cross]): ... kept apart [in human-first | in quality-fallback]`.
 A side with no region (None, not set, a team of mixed regions) still counts as any region. Online tag partners and
 same-shop in-store cabinets chose each other and stay exempt.
@@ -1226,7 +1227,8 @@ the same choice, so there is no separate "Max P2P ping" setting:
 | Any | no limit |
 
 The choice counts even when `Bars.FilterEnabled` is off (the limit is the player's own choice, like the old preference). The
-separate presence field `maxP2pPingMs` from the earlier proposal is still accepted and carried to peers, but ignored for matching.
+separate presence field `maxP2pPingMs` from the earlier proposal is accepted, carried to peers and, since 2026-12-21, honoured
+as a limit of its own (see "Ping filters: every link of the room").
 
 **Wire (contract v1, agreed with the Client).**
 
@@ -1247,12 +1249,12 @@ separate presence field `maxP2pPingMs` from the earlier proposal is still accept
 
 **Matching.**
 
-- A room forms only if **every human pair** is at or under the **stricter** of the two sides' current limits (a team uses
-  its strictest member). 4-player rooms check all 6 pairs.
+- A room forms only if **every human pair** is at or under the **strictest** limit of the room (since 2026-12-21; before, the
+  stricter of the two sides of that pair). 4-player rooms check all 6 pairs.
 - Pair ping, in order: the worst fresh **measured** sample between the two sides' players (post-battle p50, live
   `/tag/room/ping`, pre-battle `preRttMs`); else the server **estimate** (A's RTT to its matchmaker + B's RTT + the server
-  hop, the same number the cross-server conn-filter logs as `pair~195ms`). **Unknown never blocks** (no probes, no sample, an
-  unknown hop).
+  hop, the same number the cross-server conn-filter logs as `pair~195ms`). Since 2026-12-21 an **unknown** link (no probes, no
+  sample, an unknown hop) fails while a limit is in force, and each link is judged on its own sample or estimate.
 - **Widening follows the bars.** Each side's minimum bars loosens one bar at every bars widening step (`WidenSteps`, default
   60 / 120 s) of its **own** wait, and the cab-to-cab limit follows: 5 only -> 4+ (160 ms) -> dropped at 120 s. "Never widen my
   search" keeps the chosen bars and so the chosen cab-to-cab limit. A long-waiting player cannot pull a fresh strict player into
@@ -1261,9 +1263,10 @@ separate presence field `maxP2pPingMs` from the earlier proposal is still accept
   is still tried in the same pass.
 - **Player-created rooms** (custom, private, password, friend) ignore it at once, like every quality limit. Online tag
   partners who chose each other, and one shop's in-store cabinets, are not checked.
-- **Relaxed passes** (human-first relaxed pass, the 30 s `QualityFallback`, legacy `WidenAfterSeconds`): judged like the bars,
-  as if every widening step had passed. A player who allows widening loses the cab-to-cab limit there, like their minimum bars;
-  a player with "Never widen my search" keeps it, like their minimum bars (#44). `MaxP2pPingPastQualityFallback` is no longer used.
+- **Relaxed passes** (the 30 s `QualityFallback`, legacy `WidenAfterSeconds`): judged like the bars,
+  as if every widening step had passed. A player who allows widening loses the bars cab-to-cab limit there, like their minimum bars;
+  a player with "Never widen my search" keeps it, like their minimum bars (#44). Since 2026-12-21 the human-first relaxed pass keeps
+  every limit, and `MaxP2pPingPastQualityFallback` (default true) keeps `maxP2pPingMs` in the fallback.
 - Works in both `BestRoom` (local and federated proposals), the two-cabinet pick (1on1 / pair), fixed partner regroup and the
   human-first federated look-ahead.
 
@@ -1297,11 +1300,11 @@ of searches that ended in a room with the preference on vs off (count, total, ma
 
 A player option next to Connection type / Max P2P ping. When a post-battle report (`POST /tag/room/peer-rtt`, above) says two
 players' cab-to-cab ping was over `PairSeparateRttMs` (default **290 ms**, battle **p50**), the server remembers that pair for
-`PairSeparateCooldownSeconds` (default **60 min**). While **either** player of the pair chose Avoid laggy players, they are kept
-out of the same room, so one bad link does not lag all four players.
+`PairSeparateCooldownSeconds` (default **60 min**). While **any** player of the room chose Avoid laggy players (since 2026-12-21;
+before, either player of that pair), they are kept out of the same room, so one bad link does not lag all four players.
 
 - Presence field `avoidLagPairs`: `"off"` (omitted / old Clients), `"on"`, `"always"`. Federation conn object `al` (0 / 1 / 2).
-  The stricter of the two players' choices applies. Capability: `p2pPing.avoidLag { choices, enabled, thresholdMs, metric,
+  The strictest choice of the room applies (before 2026-12-21: of the two players). Capability: `p2pPing.avoidLag { choices, enabled, thresholdMs, metric,
   holdSeconds, cooldownMinutes }`.
 - **on** (recommended): every other room is tried first. Once either side has searched `PairSeparateHoldSeconds` (default 30 s,
   applied in the final quality-fallback pass, so never earlier than `QualityFallbackSeconds`) and that pair is the only way to fill
@@ -1331,6 +1334,45 @@ the 234 ms player. A replacement searcher arrived within 30 s for 6 of 10 server
 | `PairSeparateCooldownSeconds` | `3600` | how long a pair is remembered |
 | `PairSeparateHoldSeconds` | `30` | "on": search time before the only-room fallback may put them together |
 | `PairSeparateAllowAlways` | `true` | **policy**: false = "always" acts as "on" |
+
+### Ping filters: every link of the room (2026-12-21, branch `ahhlun-ping-filters`): unit tests; not deployed
+
+Player report: with "Never widen my search" and "Avoid laggy players" on, players still met 300+ ms players, and a room the game
+refused for ping kept everyone in it from matching for a while. In P2P one bad link lags the whole room, so a player's ping
+limit and Avoid laggy players now apply to **every player-to-player link of the room they would join**, not only to their own.
+
+- **All links.** In a 4-player room where only A chose a limit or Avoid laggy players, the C–D link (A's teammate and an
+  opponent, or both opponents) is held to A's choice too. Links between units use the strictest limit of the room; a team's own
+  link uses the strictest limit of the other units. Chosen online-tag partners, one shop's LAN cabinets and player-created rooms
+  are still exempt.
+- **A member's limit** = the stricter of their minimum bars (as cab-to-cab ms, table above) and their `maxP2pPingMs` (now honoured
+  again), each widened by their own wait. "Never widen my search" freezes both and, when neither was chosen, sets
+  `NoWidenP2pCeilingMs` (default 260 ms).
+- **Each link is judged on its own:** its fresh measured sample, else its estimate (A's RTT + B's RTT + server hop). A link with
+  neither **fails** while a limit is in force (it no longer passes as good), and a good measured link no longer hides an
+  unmeasured bad one. Pre-battle samples keep the worst of the last 120 s, so a later low sample does not erase a refusal.
+- **Relaxing.** The human-first relaxed pass keeps every ping limit. The 30 s quality fallback drops the widening bars limit as
+  before (never-widen keeps it) and keeps `maxP2pPingMs` (`MaxP2pPingPastQualityFallback`, default true, now means that).
+- **Refused starts.** A pre-battle sample over the hard cap (else the game's 300 ms) latches that pair for
+  `PreBattleRefusalHoldSeconds` (default 600 s). No pass, fallback or human-first, may put them in one room in that time, and the
+  refused room is released at once instead of holding its cabs in "loading". Pre-battle samples for seats hosted by another
+  server (AmId 0 on the home) are now kept by stable identity; the reply `n` counts only the samples kept.
+- **Cross-server rooms** (federation capability `fed-pair-evidence-v1`, sent only to peers advertising it): tickets carry their
+  players' pair evidence (`pairEvidence`: refusals, lag separations and the highest measured samples, each with seconds left,
+  at most 32), so the host sees what each home knows. Offers carry the final `roster` (pair keys, units, the room's strictest
+  limit and Avoid laggy players choice); each home checks every link of it against its own evidence and answers "refused" with
+  a `veto` list, which the host merges so it does not offer the same room again. A peer's evidence is tied to its own ticket's
+  seats and is bounded by its TTL and the local hold. Older peers (no capability) send and receive exactly what they did before.
+- Logs: `max-p2p: ... kept apart: ping unknown|measured|estimated X ms > L ms (room limit of node=N)`, `pair-separate: ... another
+  player of the room chose Avoid laggy players`, `ping-refusal: pair=TAG ... kept apart ... (every pass)`,
+  `PAIR-SEARCH release-refused-room room=N`, `ROOM-PREPING ... refused-pairs=N`, `XMATCH-VETO offer=... room=N home=H`.
+- Cost: a never-widen player, or anyone with a limit, cannot match a player whose link is still unknown (no probe RTT, no hop)
+  until an estimate or a sample exists. That is the intended reading of "never widen".
+
+| Key (`ConnectionFilter.`) | Default | |
+|---|---|---|
+| `NoWidenP2pCeilingMs` | `260` | never widen with no limit chosen; 0 = off |
+| `PreBattleRefusalHoldSeconds` | `600` | refused pre-battle pair kept apart in every pass; 0 = off |
 
 
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed
