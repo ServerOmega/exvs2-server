@@ -457,8 +457,10 @@ public sealed partial class Matchmaker
                 {
                     if (sk is not { Length: 16 }) continue;
                     var target = cr.Seats.FirstOrDefault(s => s.Serial.Length > 0 && SeatSerialKey(cr.RoomId, s.Serial) == sk);
-                    if (target is { AmId: not 0 } && target.AmId != reporter.AmId)
-                        RememberPeerRtt(ra, PeerRttKey(target.AmId), rtt, now);
+                    // [2026-12-21 ping filters] a peer's seat: the pilot id from its home's profile
+                    var am = target is null ? 0 : target.AmId != 0 ? target.AmId : target.Pub?.PilotId ?? 0;
+                    if (am != 0 && am != reporter.AmId)
+                        RememberPeerRtt(ra, PeerRttKey(am), rtt, now);
                 }
             }
         }
@@ -478,17 +480,28 @@ public sealed partial class Matchmaker
             var reporter = cr.Seats.FirstOrDefault(s => s.PilotKey == reporterPk);
             if (reporter is not { AmId: not 0 }) return 0;
             var ra = PeerRttKey(reporter.AmId);
-            var kept = 0; var worst = 0;
+            var kept = 0; var worst = 0; var refused = 0;
             foreach (var (sk, rtt) in seats.Take(8))
             {
                 if (sk is not { Length: 16 } || rtt is <= 0 or >= 5000) continue;
                 var target = cr.Seats.FirstOrDefault(s => s.Human && s.Serial.Length > 0 && SeatSerialKey(cr.RoomId, s.Serial) == sk);
-                if (target is not { AmId: not 0 } || target.AmId == reporter.AmId) continue;
-                RememberPeerRtt(ra, PeerRttKey(target.AmId), rtt, now);
+                // [2026-12-21 ping filters] a peer's seat seen from here has no card id of its own; its home's profile carries the pilot id
+                var am = target is null ? 0 : target.AmId != 0 ? target.AmId : target.Pub?.PilotId ?? 0;
+                if (am == 0 || am == reporter.AmId) continue;
+                var rb = PeerRttKey(am);
+                RememberPeerRtt(ra, rb, rtt, now, PreBattleWorstWindowSeconds);
                 kept++; worst = Math.Max(worst, rtt);
+                // [2026-12-21 ping filters] the game refuses this start: the pair stays apart in every pass for the hold
+                if (rtt > PreBattleRefusalMs && PreBattleRefusalHoldSeconds > 0)
+                {
+                    NoteRefusal(ra, rb, rtt, roomId, now + PreBattleRefusalHoldSeconds);
+                    refused++;
+                }
             }
             if (kept > 0)
-                Log?.Invoke($"ROOM-PREPING room={roomId} samples={kept} worst={worst} ms" + (PingHardCapMs > 0 && worst > PingHardCapMs ? $" (over the {PingHardCapMs:0} ms cap)" : ""));
+                Log?.Invoke($"ROOM-PREPING room={roomId} samples={kept} worst={worst} ms" + (PingHardCapMs > 0 && worst > PingHardCapMs ? $" (over the {PingHardCapMs:0} ms cap)" : "") +
+                            (refused > 0 ? $" refused-pairs={refused}" : ""));
+            if (refused > 0) ReleaseRefusedRoom(roomId, now);
             return kept;
         }
     }

@@ -7,7 +7,8 @@ using Xunit;
 namespace Matchmaking.Tests;
 
 // [2026-12-18 max P2P ping] A player's own cab-to-cab ping limit (Any / 80 / 120 / 160 / 200 ms): every human pair must be at or under the
-// stricter side's current limit; measured samples beat the server estimate; unknown never blocks; the limit widens with the player's own
+// strictest current limit in the room ([2026-12-21] every link, not only the strict player's own); measured samples beat the server estimate;
+// [2026-12-21] unknown fails while a limit is in force; the limit widens with the player's own
 // wait; a strict player never blocks others; post-battle peer reports feed the same pair-RTT cache.
 public class MaxP2pPingTests
 {
@@ -79,7 +80,7 @@ public class MaxP2pPingTests
         // widening one bar at a time, dropped at the last step (same as the bars filter)
         Assert.Equal(4, ConnectionFilter.Widen(ConnPref.Anyone, 5, 1, 2).MinBars);
         Assert.Equal(0, ConnectionFilter.Widen(ConnPref.Anyone, 5, 2, 2).MinBars);
-        // the separate maxP2pPingMs field is still parsed (older test Clients) but no longer drives matching
+        // the separate maxP2pPingMs field (older test Clients) is parsed and, when set, is a ping limit of its own (the lower of it and the bars limit)
         Assert.Equal(120, ConnectionFilter.CleanMaxP2pMs(120));
     }
 
@@ -97,9 +98,11 @@ public class MaxP2pPingTests
     [Fact]
     public void The_stricter_of_the_two_limits_applies()
     {
-        var (es, mm) = Queue(Mix, new[] { 3, 5, 0, 0 }, tweak: m => m.NotePeerRtt(100, 101, 150, 0));
+        // [2026-12-21] every other link needs a known ping too: 20 + 20 ms estimates
+        var rtt = new double?[] { 20, 20, 20, 20 };
+        var (es, mm) = Queue(Mix, new[] { 3, 5, 0, 0 }, rtt, m => m.NotePeerRtt(100, 101, 150, 0));
         Assert.Null(mm.Check(es[0].Myclient.NodeId, 1).Room);
-        var (es2, mm2) = Queue(Mix, new[] { 3, 4, 0, 0 }, tweak: m => m.NotePeerRtt(100, 101, 150, 0));
+        var (es2, mm2) = Queue(Mix, new[] { 3, 4, 0, 0 }, rtt, m => m.NotePeerRtt(100, 101, 150, 0));
         Assert.NotNull(mm2.Check(es2[0].Myclient.NodeId, 1).Room);
     }
 
@@ -136,10 +139,12 @@ public class MaxP2pPingTests
     }
 
     [Fact]
-    public void Unknown_ping_never_blocks_and_old_clients_mean_any()
+    public void Unknown_ping_fails_under_a_limit_and_old_clients_mean_any()
     {
+        // [2026-12-21 ping filters] was "unknown never blocks": a limit with no measured or estimated ping cannot be met
         var (es, mm) = Queue(Mix, new[] { 5, 5, 5, 5 });
-        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        Assert.True(mm.MaxP2pDefers > 0);
         var (es2, mm2) = Queue(Mix, new[] { 0, 0, 0, 0 }, new double?[] { 150, 150, 150, 150 });
         Assert.NotNull(mm2.Check(es2[0].Myclient.NodeId, 1).Room);
         Assert.Equal(0, mm2.MaxP2pDefers);
@@ -180,7 +185,7 @@ public class MaxP2pPingTests
     public void Telemetry_counts_search_time_with_the_preference_on_and_off()
     {
         var logs = new List<string>();
-        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0 }, tweak: m => { m.Log = logs.Add; m.NotePeerRtt(100, 101, 150, 0); });
+        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0 }, new double?[] { 20, 20, 20, 20 }, m => { m.Log = logs.Add; m.NotePeerRtt(100, 101, 150, 0); });
         Assert.Null(mm.Check(es[0].Myclient.NodeId, 44).Room);
         Assert.Null(mm.Check(es[0].Myclient.NodeId, 59).Room);
         Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 61).Room);   // 5 only → 4+ = 160 ms at the first bars step
@@ -196,8 +201,8 @@ public class MaxP2pPingTests
     [Fact]
     public void A_post_battle_peer_report_is_validated_and_feeds_the_limit()
     {
-        var (es, mm) = Queue(OneOnOne, new[] { 5, 0 }, tweak: m => m.PingHardCapMs = 0);
-        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);   // unknown ping: matched
+        var (es, mm) = Queue(OneOnOne, new[] { 5, 0 }, new double?[] { 20, 20 }, m => m.PingHardCapMs = 0);
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 1).Room);   // ~40 ms estimate: matched
         var view = mm.CurrentRoomOf(100, 1);
         Assert.NotNull(view);
         var pkA = Matchmaker.SeatPilotKey(view!.RoomId, 100);

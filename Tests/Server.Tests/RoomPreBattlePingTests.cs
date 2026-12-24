@@ -54,6 +54,26 @@ public class RoomPreBattlePingTests
     }
 
     [Fact]
+    public void The_ack_counts_only_the_samples_kept()
+    {
+        // [2026-12-21 ping filters] the ack used to echo the input count, so a dropped report looked delivered
+        var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        var mm = new Matchmaker(fillAfter: 1e6, allowPartial: false, softWait: 0, seed: 1) { StaleAfter = 1e6 };
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(911, 70011), now));
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(912, 70012), now));
+        var c = new CurrentRoomController(mm) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        var room = Json(c.Get("70011")).GetProperty("room");
+        var roomId = room.GetProperty("roomId").GetUInt32();
+        var me = room.GetProperty("seats").EnumerateArray().Single(s => s.GetProperty("you").GetBoolean());
+        var other = room.GetProperty("seats").EnumerateArray().Single(s => !s.GetProperty("you").GetBoolean());
+        var pk = me.GetProperty("pk").GetString();
+        int N(string sk) => Json(c.Ping(new RoomPingBody { RoomId = roomId, Pk = pk, Seats = new() { new RoomPingSeat { Sk = sk, RttMs = 90, PreRttMs = 90 } } }))
+            .GetProperty("n").GetInt32();
+        Assert.Equal(0, N("0123456789abcdef"));   // no such seat
+        Assert.Equal(1, N(other.GetProperty("sk").GetString()!));
+    }
+
+    [Fact]
     public void Config_default_is_260_and_binds()
     {
         Assert.Equal(260, new ServerInfinite.Models.Config.ConnectionFilterConfigurations().PingHardCapMs);
