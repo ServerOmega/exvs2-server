@@ -113,7 +113,7 @@ public class ConnectionFilterConfigurations
 
     /// <summary>[2026-12-21 ping filters] "Never widen my search" with no bars / max P2P ping chosen still keeps every player-to-player
     /// link of the room at or under this (ms; 0 = off).</summary>
-    public double NoWidenP2pCeilingMs { get; set; } = 260;
+    public double NoWidenP2pCeilingMs { get; set; } = 275;
 
     /// <summary>[2026-12-21 ping filters] A pair whose pre-battle ping was over the refusal threshold (PingHardCapMs, else 300 ms) is kept
     /// apart in every matching pass for this long, and the refused room is released at once (s; 0 = off).</summary>

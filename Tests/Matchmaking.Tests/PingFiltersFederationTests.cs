@@ -73,16 +73,19 @@ public class PingFiltersFederationTests
     [InlineData("separation")]
     public async Task Only_a_LA_player_has_the_filter_and_the_bad_link_is_between_two_France_players(string bad)
     {
-        // LA: A (5 bars + never widen = 80 ms, Avoid laggy players "always"), B. France: C, D. Every estimate is under 80 ms.
+        // LA: A (5 bars + never widen = 80 ms, Avoid laggy players "always"), B. France: C, D. Every estimate (5 + 5 + the measured
+        // server hop) is well under 80 ms, so a slow test machine's hop sample does not decide the "none" case.
         var (w, la, fr, _) = Two();
-        var a = w.Enter(la, Mix, Wired(minBars: 5, noWiden: true, avoidLag: 2));
-        var b = w.Enter(la, Mix, Wired());
-        var c = w.Enter(fr, Mix, Wired());
-        var d = w.Enter(fr, Mix, Wired());
+        var a = w.Enter(la, Mix, Wired(minBars: 5, noWiden: true, avoidLag: 2, rtt: 5));
+        var b = w.Enter(la, Mix, Wired(rtt: 5));
+        var c = w.Enter(fr, Mix, Wired(rtt: 5));
+        var d = w.Enter(fr, Mix, Wired(rtt: 5));
         if (bad == "ping") fr.Mm.NotePeerRtt(c.Am, d.Am, 150, w.Now());            // France measured C–D; LA never saw it
         if (bad == "separation") fr.Mm.NotePairSeparation(c.Am, d.Am, 320, w.Now());
         await w.Pump(6);
-        var rooms = new[] { w.Room(la, a.Node), w.Room(la, b.Node), w.Room(fr, c.Node), w.Room(fr, d.Node) };
+        Matchmaker.Room?[] Rooms() => new[] { w.Room(la, a.Node), w.Room(la, b.Node), w.Room(fr, c.Node), w.Room(fr, d.Node) };
+        for (var extra = 0; bad == "none" && extra < 6 && Rooms().Any(r => r is null); extra++) await w.Pump(1);
+        var rooms = Rooms();
         if (bad == "none") Assert.All(rooms, Assert.NotNull);
         else Assert.All(rooms, Assert.Null);
     }

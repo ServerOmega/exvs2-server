@@ -78,4 +78,13 @@ public class RoomPreBattlePingTests
     {
         Assert.Equal(260, new ServerInfinite.Models.Config.ConnectionFilterConfigurations().PingHardCapMs);
     }
+
+    [Fact]
+    public void Never_widen_ceiling_defaults_to_275_and_stays_apart_from_the_hard_cap()
+    {
+        var cfg = new ServerInfinite.Models.Config.ConnectionFilterConfigurations();
+        Assert.Equal(275, cfg.NoWidenP2pCeilingMs);
+        Assert.Equal(260, cfg.PingHardCapMs);
+        Assert.Equal(275, new ServerInfinite.Matchmaking.Matchmaker().NoWidenP2pCeilingMs);
+    }
 }
