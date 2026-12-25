@@ -30,7 +30,7 @@ public sealed partial class Matchmaker
 {
     /// <summary>"Never widen my search" with no bars / max P2P ping chosen still keeps every link of the room at or under this
     /// (ms; ConnectionFilter.NoWidenP2pCeilingMs; 0 = off).</summary>
-    public double NoWidenP2pCeilingMs { get; set; } = 260;
+    public double NoWidenP2pCeilingMs { get; set; } = 275;
 
     /// <summary>How long a pair whose pre-battle ping was over the refusal threshold is kept apart in every pass (s;
     /// ConnectionFilter.PreBattleRefusalHoldSeconds; 0 = off).</summary>

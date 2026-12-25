@@ -1347,7 +1347,7 @@ limit and Avoid laggy players now apply to **every player-to-player link of the 
   are still exempt.
 - **A member's limit** = the stricter of their minimum bars (as cab-to-cab ms, table above) and their `maxP2pPingMs` (now honoured
   again), each widened by their own wait. "Never widen my search" freezes both and, when neither was chosen, sets
-  `NoWidenP2pCeilingMs` (default 260 ms).
+  `NoWidenP2pCeilingMs` (default 275 ms). It is separate from the 260 ms measured hard cap (`PingHardCapMs`), which still stops a measured link over 260 ms until the 30 s fallback, so the 275 ms ceiling mainly decides estimated links and links past the fallback.
 - **Each link is judged on its own:** its fresh measured sample, else its estimate (A's RTT + B's RTT + server hop). A link with
   neither **fails** while a limit is in force (it no longer passes as good), and a good measured link no longer hides an
   unmeasured bad one. Pre-battle samples keep the worst of the last 120 s, so a later low sample does not erase a refusal.
@@ -1371,7 +1371,7 @@ limit and Avoid laggy players now apply to **every player-to-player link of the 
 
 | Key (`ConnectionFilter.`) | Default | |
 |---|---|---|
-| `NoWidenP2pCeilingMs` | `260` | never widen with no limit chosen; 0 = off |
+| `NoWidenP2pCeilingMs` | `275` | never widen with no limit chosen; 0 = off |
 | `PreBattleRefusalHoldSeconds` | `600` | refused pre-battle pair kept apart in every pass; 0 = off |
 
 

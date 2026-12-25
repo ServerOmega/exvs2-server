@@ -130,6 +130,16 @@ public class PingFiltersRegressionTests
         Assert.NotNull(RoomOf(okMm, ok[0], 1));
     }
 
+    [Theory]
+    [InlineData(134, true)]    // ~268 ms: under the 275 ms default ceiling (it was 260)
+    [InlineData(139, false)]   // ~278 ms: over it
+    public void The_never_widen_ceiling_defaults_to_275_ms(double rtt, bool matches)
+    {
+        var (es, mm, _) = Queue(OneOnOne, new[] { C(noWiden: true, rtt: rtt), C(rtt: rtt) });
+        Assert.Equal(matches, RoomOf(mm, es[0], 1) is not null);
+        if (!matches) Assert.Null(RoomOf(mm, es[0], 500));   // and never widened
+    }
+
     [Fact]
     public void The_max_P2P_ping_choice_is_honoured()
     {
