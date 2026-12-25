@@ -63,11 +63,12 @@ public class CurrentRoomController : ControllerBase
             if (s.PreRttMs is int pr) { if (pr > 0) pre.Add((s.Sk, pr)); continue; }
             seats.Add((s.Sk, s.RttMs, s.MaxRttMs));
         }
-        if (pre.Count > 0) _mm.NoteRoomPreBattle(body.RoomId, body.Pk, pre, Now());
+        // [2026-12-21 ping filters] the ack counts the samples actually kept, so a dropped report is visible to the Client
+        var preKept = pre.Count > 0 ? _mm.NoteRoomPreBattle(body.RoomId, body.Pk, pre, Now()) : 0;
         if (seats.Count == 0 && pre.Count > 0 && (body.Self is null || body.Self.Count == 0))
         {
             Response.Headers.CacheControl = "no-store";
-            return Ok(new { ok = true, n = pre.Count });
+            return Ok(new { ok = true, n = preKept });
         }
         // [2026-12-06 room data] "self": the reporting Client's own cabs' live delay / stalls (older Clients send none)
         var self = (body.Self ?? new List<JsonObject>()).Take(16).ToList();

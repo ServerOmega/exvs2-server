@@ -570,6 +570,9 @@ try
             MaxP2pPing = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.MaxP2pPing,
             MaxP2pWidenSteps = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.MaxP2pSteps(),
             MaxP2pPastQualityFallback = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.MaxP2pPingPastQualityFallback,
+            // [2026-12-21 ping filters] never widen's own ceiling and the refused-start hold
+            NoWidenP2pCeilingMs = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.NoWidenP2pCeilingMs,
+            PreBattleRefusalHoldSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PreBattleRefusalHoldSeconds,
             PeerRttMinSamples = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PeerRttMinSamples,
             PeerRttMaxAgeSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.PeerRttMaxAgeSeconds,
             // [2026-12-19 pair separation] measured battle ping over the threshold keeps a pair apart for a while
