@@ -531,6 +531,15 @@ When CheckMatching returns a room, that room is finished. The server cannot late
 that kind of mid-search merge either. Mix Match can put a pair and two solos in one room **at matching time**;
 that is not combining two rooms that already started. With `ShuffleNextSearchMerge` on, two later Mix solos
 are held while a fetched 2-human room is in session; the 2v2 starts after that pair re-enters matching.
+`ShuffleInSessionRecall` (default off, needs `ShuffleNextSearchMerge`) asks those in-session cabinets to
+leave the room and search again. The signal is `shuffleRecall` on `GET /tag/room/{pilotId}` and
+`POST /tag/presence`, and relay type 14 (also pushed without waiting for the next keepalive).
+The game's back-to-searching routine belongs to the matching entry node, which is gone about 3 seconds
+after the room is received and is absent during battle. In that short window the hook may use
+back-to-searching. After the entry node is gone, the hook must leave the load or battle and send a new
+`EntryMatching` with a new apply id. Relay keepalive continues during battle and can carry the signal,
+but the datagram itself does not return the cab to matching. The Client can also write
+`xinput-hook-shuffle-recall.txt` (`v=1`, `action=leave-room-and-search`, `room=<id>`, `world=23`).
 
 ### ContinuePair VsCpu at 18 s
 `ContinuePairMode=VsCpu` (default) sends a lone all-human pair a room against two CPU stand-ins after

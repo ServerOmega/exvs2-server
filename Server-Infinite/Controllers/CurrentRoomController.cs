@@ -33,16 +33,32 @@ public class CurrentRoomController : ControllerBase
         if (room is null)
         {
             var pairTransport = _mm.PairTransportFor(id, Now());
+            var pending = _mm.ShuffleRecallFor(id, Now());
+            object? pendingRecall = pending is null ? null
+                : new { v = 1, action = pending.Action, roomId = pending.RoomId, world = pending.World, reason = pending.Reason };
+            if (pairTransport != null && pendingRecall != null)
+                return _mm.LastRoomIssuesOf(id) is { } issuesBoth
+                    ? Ok(new { inRoom = false, lastRoom = issuesBoth, pairTransport, shuffleRecall = pendingRecall })
+                    : Ok(new { inRoom = false, pairTransport, shuffleRecall = pendingRecall });
             if (pairTransport != null)
                 return _mm.LastRoomIssuesOf(id) is { } issues
                     ? Ok(new { inRoom = false, lastRoom = issues, pairTransport })
                     : Ok(new { inRoom = false, pairTransport });
+            if (pendingRecall != null)
+                return _mm.LastRoomIssuesOf(id) is { } lastRecall
+                    ? Ok(new { inRoom = false, lastRoom = lastRecall, shuffleRecall = pendingRecall })
+                    : Ok(new { inRoom = false, shuffleRecall = pendingRecall });
             return _mm.LastRoomIssuesOf(id) is { } last ? Ok(new { inRoom = false, lastRoom = last }) : Ok(new { inRoom = false });
         }
         // [2026-12-09 relay fallback] the asking card's own relay grant rides along (no extra request); older Clients ignore it
         var relay = _mm.RelayGrantFor(id, Now());
-        return relay is null ? Ok(new { inRoom = true, room })
-            : Ok(new { inRoom = true, room, relay = new { roomId = relay.RoomId, sk = relay.Sk, grant = relay.Grant } });
+        var recall = _mm.ShuffleRecallFor(id, Now());
+        if (recall is null)
+            return relay is null ? Ok(new { inRoom = true, room })
+                : Ok(new { inRoom = true, room, relay = new { roomId = relay.RoomId, sk = relay.Sk, grant = relay.Grant } });
+        var shuffleRecall = new { v = 1, action = recall.Action, roomId = recall.RoomId, world = recall.World, reason = recall.Reason };
+        return relay is null ? Ok(new { inRoom = true, room, shuffleRecall })
+            : Ok(new { inRoom = true, room, relay = new { roomId = relay.RoomId, sk = relay.Sk, grant = relay.Grant }, shuffleRecall });
     }
 
     /// <summary>

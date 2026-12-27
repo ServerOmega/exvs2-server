@@ -1527,6 +1527,7 @@ public sealed partial class Matchmaker
                 Log?.Invoke($"NO-SHOW priority nodes=[{string.Join(",", t.NodeIds)}] apply={t.ApplyId}: searching again after a dropped room, waited {now - t.Created:0.#}s counts, front of the queue");
             }
             else _queue.Add(t);
+            NoteShuffleRecallReentry(t, now);
             ObserveFixedEntry(t, now);
             PairTransportKeep(t, pairTransport);
             EvQueueStart(t, sourceIp);
@@ -2237,6 +2238,7 @@ public sealed partial class Matchmaker
                 made = true;
                 continue;
             }
+            TryIssueShuffleRecall(now);
             // [room federation] a search in another server's room waits for that home (never a local room here)
             var orderedQueue = _queue.Any(u => u.RetrySince != null) ? _queue.OrderBy(QueueSince).ToList() : _queue;
             foreach (var bucket in orderedQueue.Where(u => HumanFirstEligible(u, now) && !PastFailureHeld(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&

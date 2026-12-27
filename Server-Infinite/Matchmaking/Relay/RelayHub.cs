@@ -65,6 +65,45 @@ public sealed class RelayHub
 
     public long Forwarded, Dropped, BadMac;
 
+    /// <summary>Optional: payload for a SHUFFLE_RECALL to this room seat, or null. Set by the matchmaker.</summary>
+    public Func<uint, uint, double, byte[]?>? ShuffleRecallSeat { get; set; }
+    private readonly HashSet<(uint Room, int Slot)> _shuffleRecallSent = new();
+
+    /// <summary>Unsolicited SHUFFLE_RECALL datagrams for registered seats that have not been sent this recall yet.</summary>
+    public List<(byte[] Data, IPEndPoint To)> DrainShuffleRecalls(double now)
+    {
+        var outQ = new List<(byte[], IPEndPoint)>();
+        if (ShuffleRecallSeat is null) return outQ;
+        var pending = new List<(uint RoomId, int Slot, uint NodeId, ulong Session, byte[] Key, IPEndPoint Ep)>();
+        lock (_gate)
+        {
+            foreach (var r in _rooms.Values)
+            {
+                if (!r.Hosted) continue;
+                foreach (var m in r.Members)
+                {
+                    if (m.Slot < 0 || m.Slot >= RelayWire.MaxSlots) continue;
+                    var leg = r.Legs[m.Slot];
+                    if (leg.Ep is null || r.Keys[m.Slot] is not { } key) continue;
+                    if (_shuffleRecallSent.Contains((r.RoomId, m.Slot))) continue;
+                    pending.Add((r.RoomId, m.Slot, m.NodeId, r.Session, key, leg.Ep));
+                }
+            }
+        }
+        foreach (var seat in pending)
+        {
+            if (ShuffleRecallSeat(seat.RoomId, seat.NodeId, now) is not { } recall) continue;
+            lock (_gate)
+            {
+                if (!_rooms.TryGetValue(seat.RoomId, out var r) || r.Legs[seat.Slot].Ep is not { } ep) continue;
+                if (!_shuffleRecallSent.Add((seat.RoomId, seat.Slot))) continue;
+                outQ.Add((RelayWire.Build(RelayWire.ShuffleRecall, RelayWire.CtrlSlot, seat.Slot,
+                    r.Session, ++r.Legs[seat.Slot].TxSeq, recall, seat.Key), ep));
+            }
+        }
+        return outQ;
+    }
+
     public RelayHub(byte[] secret, IPEndPoint? publicEndpoint, Func<long>? unixNow = null)
     {
         if (secret.Length < 16) throw new ArgumentException("relay secret too short", nameof(secret));
@@ -560,6 +599,10 @@ public sealed class RelayHub
                     outQ.Add((RelayWire.Build(h.Type == RelayWire.Hello ? RelayWire.HelloAck : RelayWire.KeepAlive, RelayWire.CtrlSlot, h.Src,
                         r.Session, ++leg.TxSeq, ans, kSrc), from));
                     if (Ipv6Signal) V6Exchange(r, h.Src, d.Slice(RelayWire.Header, h.PayloadLength), outQ);
+                    var seatNode = r.Members.FirstOrDefault(m => m.Slot == h.Src)?.NodeId ?? 0;
+                    if (seatNode != 0 && ShuffleRecallSeat?.Invoke(r.RoomId, seatNode, now) is { } recall)
+                        outQ.Add((RelayWire.Build(RelayWire.ShuffleRecall, RelayWire.CtrlSlot, h.Src,
+                            r.Session, ++leg.TxSeq, recall, kSrc), from));
                     break;
                 case RelayWire.PunchReq:
                     leg.Ep = from;

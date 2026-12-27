@@ -196,7 +196,8 @@ public class PresenceController : ControllerBase
             queue = _mm?.QueueCount(pilotId, now); last = _mm?.LastRoomOutcome(pilotId);   // [2026-12-10 room outcome]
         }
         catch (Exception) { /* a status line must never break presence */ }
-        if (team == null && !update && !clientOutdated && queue == null && last == null) return Ok(body);
+        var recall = _mm?.ShuffleRecallFor(pilotId, now);
+        if (team == null && !update && !clientOutdated && queue == null && last == null && recall == null) return Ok(body);
         var node = System.Text.Json.JsonSerializer.SerializeToNode(body, WebJson) as System.Text.Json.Nodes.JsonObject;
         if (node == null) return Ok(body);
         if (team != null) node["teamUp"] = new System.Text.Json.Nodes.JsonObject { ["state"] = team };
@@ -206,6 +207,12 @@ public class PresenceController : ControllerBase
         // [2026-12-10 room outcome] counts only (never who), and why this card's last room ended
         if (queue is { } q) node["queue"] = new System.Text.Json.Nodes.JsonObject { ["humans"] = q.Humans, ["needed"] = q.Needed };
         if (last is { } l) node["lastRoom"] = new System.Text.Json.Nodes.JsonObject { ["roomId"] = l.RoomId, ["endReason"] = l.EndReason };
+        // Mix in-session recall: older Clients ignore the field. Present only while a recall is pending for this card.
+        if (recall is { } pending)
+            node["shuffleRecall"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["v"] = 1, ["action"] = pending.Action, ["roomId"] = pending.RoomId, ["world"] = pending.World, ["reason"] = pending.Reason,
+            };
         return Ok(node);
     }
 }

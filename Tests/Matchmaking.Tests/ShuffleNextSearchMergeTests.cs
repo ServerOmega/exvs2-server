@@ -38,12 +38,12 @@ public class ShuffleNextSearchMergeTests
     }
 
     private static Matchmaker New(bool nextSearch = true, bool noCpu = true, bool shuffleHold = true,
-        double cooldown = 0, List<string>? log = null) =>
+        double cooldown = 0, List<string>? log = null, bool recall = false) =>
         new(fillAfter: 3, allowPartial: true, softWait: 15, seed: 1)
         {
             StaleAfter = 1e6, MaxFillWait = 3, InStoreFillAfter = 3, InStoreMaxFillWait = 3,
             NoCpuPartner = noCpu, ShuffleHoldForMerge = shuffleHold, ShuffleNextSearchMerge = nextSearch,
-            RematchCooldownSeconds = cooldown, Log = log == null ? null : log.Add,
+            ShuffleInSessionRecall = recall, RematchCooldownSeconds = cooldown, Log = log == null ? null : log.Add,
         };
 
     private static Matchmaker.Room? RoomAt(Matchmaker mm, Request.EntryMatching e, double t) =>
@@ -77,8 +77,10 @@ public class ShuffleNextSearchMergeTests
     public void Config_default_is_off_and_live_holds_stay_on()
     {
         Assert.False(new Matchmaker(3, true, 15, 1).ShuffleNextSearchMerge);
+        Assert.False(new Matchmaker(3, true, 15, 1).ShuffleInSessionRecall);
         var cfg = new ServerInfinite.Models.Config.OnlineMatchingConfigurations();
         Assert.False(cfg.ShuffleNextSearchMerge);
+        Assert.False(cfg.ShuffleInSessionRecall);
         Assert.True(cfg.NoCpuPartner);
         Assert.True(cfg.ShuffleHoldForMerge);
         Assert.False(cfg.CrossWorldTeamRooms);
@@ -306,5 +308,68 @@ public class ShuffleNextSearchMergeTests
         var merged = mm.Check(a.Myclient.NodeId, 210.6).Room;
         Assert.NotNull(merged);
         AssertFourHumans(merged!);
+    }
+
+    [Fact]
+    public void Recall_off_does_not_signal_the_in_session_pair()
+    {
+        var mm = New(recall: false);
+        var a = Entry(); var b = Entry();
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        var first = RoomAt(mm, a, 5);
+        Fetch(mm, first!, 5);
+        mm.Entry(Entry(), 83); mm.Entry(Entry(), 83.2);
+        mm.Check(a.Myclient.NodeId, 84);
+        Assert.Null(mm.ShuffleRecallFor((uint)a.Myplayer.BanapassportAmId, 84));
+    }
+
+    [Fact]
+    public void Recall_on_signals_the_in_session_pair_and_forms_a_2v2_after_they_reenter()
+    {
+        var log = new List<string>();
+        var mm = New(log: log, recall: true);
+        var a = Entry(); var b = Entry();
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        var first = RoomAt(mm, a, 5);
+        Assert.NotNull(first);
+        Fetch(mm, first!, 5);
+
+        var c = Entry(); var d = Entry();
+        mm.Entry(c, 83); mm.Entry(d, 83.2);
+        Assert.Null(RoomAt(mm, c, 84));
+        var ra = mm.ShuffleRecallFor((uint)a.Myplayer.BanapassportAmId, 84);
+        var rb = mm.ShuffleRecallFor((uint)b.Myplayer.BanapassportAmId, 84);
+        Assert.NotNull(ra);
+        Assert.NotNull(rb);
+        Assert.Equal(first!.RoomId, ra!.RoomId);
+        Assert.Equal("leave-room-and-search", ra.Action);
+        Assert.Equal(23u, ra.World);
+        Assert.Equal("mix-merge", ra.Reason);
+        Assert.Null(mm.ShuffleRecallFor((uint)c.Myplayer.BanapassportAmId, 84));
+        Assert.Contains(log, l => l.StartsWith("SHUFFLE recall") && l.Contains("leave the room and search again"));
+        Assert.Equal(2, first.Humans);
+
+        mm.Entry(Entry(apply: 2, node: a.Myclient.NodeId), 90);
+        Assert.Null(RoomAt(mm, c, 90.2));
+        mm.Entry(Entry(apply: 2, node: b.Myclient.NodeId), 90.4);
+        var merged = mm.Check(a.Myclient.NodeId, 90.6).Room;
+        Assert.NotNull(merged);
+        AssertFourHumans(merged!);
+        Assert.NotEqual(first.RoomId, merged.RoomId);
+        Assert.Same(merged, RoomAt(mm, c, 90.6));
+        Assert.Same(merged, RoomAt(mm, d, 90.6));
+        Assert.Null(mm.ShuffleRecallFor((uint)a.Myplayer.BanapassportAmId, 90.6));
+        Assert.Contains(log, l => l.Contains("both in-session cabinets are searching again"));
+    }
+
+    [Fact]
+    public void Relay_shuffle_recall_payload_is_room_world_and_action()
+    {
+        var payload = ServerInfinite.RelayFallback.RelayWire.ShuffleRecallPayload(1798382371, 23, 1);
+        Assert.Equal(6, payload.Length);
+        Assert.Equal(1798382371u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(payload));
+        Assert.Equal(23, payload[4]);
+        Assert.Equal(1, payload[5]);
+        Assert.Equal(14, ServerInfinite.RelayFallback.RelayWire.ShuffleRecall);
     }
 }

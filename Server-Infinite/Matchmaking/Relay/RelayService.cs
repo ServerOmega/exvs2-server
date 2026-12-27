@@ -133,13 +133,27 @@ public sealed class RelayService : BackgroundService
             while (!ct.IsCancellationRequested)
             {
                 UdpReceiveResult r;
-                try { r = await sock.ReceiveAsync(ct); }
+                try
+                {
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    wait.CancelAfter(250);
+                    r = await sock.ReceiveAsync(wait.Token);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    var idleNow = Now();
+                    foreach (var (data, to) in _hub.DrainShuffleRecalls(idleNow))
+                        try { sock.Send(data, data.Length, to); } catch (SocketException) { }
+                    if (idleNow >= sweepAt) { _hub.Sweep(idleNow); sweepAt = idleNow + 30; }
+                    continue;
+                }
                 catch (OperationCanceledException) { break; }
                 catch (SocketException) { continue; }
                 var now = Now();
                 List<(byte[] Data, IPEndPoint To)> outQ;
                 try { outQ = _hub.Handle(r.Buffer, r.RemoteEndPoint, now); }
                 catch (Exception e) { _log.LogDebug("Relay: bad datagram ({Error})", e.GetType().Name); continue; }
+                outQ.AddRange(_hub.DrainShuffleRecalls(now));
                 foreach (var (data, to) in outQ)
                     try { sock.Send(data, data.Length, to); } catch (SocketException) { }
                 if (now >= sweepAt) { _hub.Sweep(now); sweepAt = now + 30; }

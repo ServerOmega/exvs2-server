@@ -38,6 +38,23 @@ public static class RelayWire
     /// 16-byte peer IPv6 address | u16 peer port | u32 go id | 16-byte pair key XOR pad (same pad as PUNCH_GO).
     /// The cabs then send the existing signed PUNCH / PUNCH_ACK to each other over IPv6 with that pair key.</summary>
     public const int V6Go = 13, V6GoLength = 42;
+    /// <summary>
+    /// SHUFFLE_RECALL (relay to cab, signed with the receiver's key): ask a cabinet that is already in a
+    /// fetched Mix 2-human room to leave that room and search again so a 2v2 can form. Payload: u32 room_id |
+    /// u8 world | u8 action (1 = leave-room-and-search). Type 14 was unused. Older hooks that ignore unknown
+    /// types stay safe. The relay keepalive path stays up during the battle; this datagram does not itself
+    /// put the cab back into matching.
+    /// </summary>
+    public const int ShuffleRecall = 14, ShuffleRecallLength = 6, ShuffleRecallReturnToMatching = 1;
+
+    public static byte[] ShuffleRecallPayload(uint roomId, byte world, byte action)
+    {
+        var p = new byte[ShuffleRecallLength];
+        BinaryPrimitives.WriteUInt32BigEndian(p, roomId);
+        p[4] = world;
+        p[5] = action;
+        return p;
+    }
     /// <summary>DEAD reasons (the hook's RL_DEAD_*): relayed but silent, went silent, dropped by the relay, another cab said so
     /// (second-hand), silent on the direct path (never sent here), never came, test silence.</summary>
     public const int DeadRelaySilent = 1, DeadWentSilent = 2, DeadRelayDropped = 3, DeadPeerSaid = 4, DeadDirectSilent = 5, DeadNeverCame = 6, DeadTest = 9;
