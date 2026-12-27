@@ -191,6 +191,16 @@ public class OnlineMatchingConfigurations
     /// </summary>
     public bool ShuffleHoldForMerge { get; set; } = true;
     /// <summary>
+    /// Mix Match (world 23) next-search merge. Off by default. When on, two solos may get a 2-human
+    /// room (the game plays 1+CPU vs 1+CPU) even if NoCpuPartner or ShuffleHoldForMerge is on.
+    /// After that match, the next search puts those players into one 4-human 2v2 when two more
+    /// humans are still searching. If nobody else is searching they may get another 2-human room.
+    /// Four humans already waiting still form a 4-human room. A room already answered is never
+    /// modified. Class Match, free-mixed (world 25), and Fes 1on1 are unchanged. Live defaults
+    /// keep this off so Los Angeles, Paris, and Taipei stay on the 4-human hold.
+    /// </summary>
+    public bool ShuffleNextSearchMerge { get; set; } = false;
+    /// <summary>
     /// Class Match (worlds 13 / 14): when queues are thin, let a searcher that has waited ClassMergeAfterSeconds
     /// without a same-class room meet the adjacent class, widening one class per ClassMergeWidenSeconds up to
     /// ClassMergeMaxDistance. Same-class rooms are always preferred; solo and team entries never mix; the level band

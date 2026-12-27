@@ -747,6 +747,17 @@ public sealed partial class Matchmaker
     public bool ShuffleHoldForMerge { get; set; } = false;
 
     /// <summary>
+    /// Mix Match (world 23) next-search merge: two solos may get a 2-human room (the game plays
+    /// 1+CPU vs 1+CPU). After that match, the next search puts those players into a 4-human 2v2
+    /// when two more humans are still searching. A 2-human room is formed only while exactly two
+    /// compatible humans are waiting, so a later pair is not split off while a 4-human room is
+    /// still possible. A room already answered by CheckMatching is never modified. Off by default
+    /// on both the matchmaker and OnlineMatching so live 4-human holds stay in place.
+    /// Does not change Class Match, free-mixed (world 25), or Fes 1on1.
+    /// </summary>
+    public bool ShuffleNextSearchMerge { get; set; } = false;
+
+    /// <summary>
     /// [class merge] Class Match (worlds 13 solo / 14 team) normally keeps each class (attr2: 1 Pilot, 2 Valiant,
     /// 3 Ace, 4 Over) in its own queue. With few players online a promoted card would then only ever meet CPUs. When
     /// on, a ranked searcher that has waited <see cref="ClassMergeAfterSeconds"/> without a same-class room may meet
@@ -800,6 +811,16 @@ public sealed partial class Matchmaker
 
     /// <summary>Shuffle hold only (Mix / free-mixed), independent of the global NoCpuPartner switch.</summary>
     private bool ShuffleHold(Unit a) => ShuffleHoldForMerge && IsShuffleWorld(a.World) && !a.OneOnOne && !a.Pair;
+
+    /// <summary>Mix Match next-search merge for this unit. World 23 only.</summary>
+    private bool ShuffleNextSearch(Unit a) =>
+        ShuffleNextSearchMerge && a.World == 23 && !a.OneOnOne && !a.Pair;
+
+    /// <summary>Compatible humans in this bucket, including earlier searchers and other soft flags.</summary>
+    private int CompatibleHumanCount(Unit a, List<Unit> bucket, double now) =>
+        a.Humans.Count() +
+        bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft: true))
+              .Sum(u => u.Humans.Count());
 
     /// <summary>
     /// 0 = same as <see cref="PairNeverCpu"/> (never a CPU fallback for a searching duo).
@@ -2283,9 +2304,33 @@ public sealed partial class Matchmaker
                         made = true;
                         continue;
                     }
-                    if (NoCpuPartner && SoloPairVsCpuSeconds > 0 && !ShuffleHold(a) && TrySoloPairVsCpu(a, bucket, now))
+                    if (NoCpuPartner && SoloPairVsCpuSeconds > 0 && !ShuffleHold(a) && !ShuffleNextSearch(a) && TrySoloPairVsCpu(a, bucket, now))
                     {
                         made = true;
+                        continue;
+                    }
+                    if (ShuffleNextSearch(a))
+                    {
+                        // Next-search merge: a 4-human room already won if one could form. Start a
+                        // 2-human Mix room only while exactly two compatible humans are waiting, so
+                        // two returning players plus two still searching stay together for the 2v2.
+                        // Three waiting humans keep waiting for a fourth rather than a 2v1.
+                        var humans = CompatibleHumanCount(a, bucket, now);
+                        if (humans == 2 && ReadyForPartial(a, pool, now))
+                        {
+                            var sides = BestRoom(a, pool, idx, now, true);
+                            if (sides != null && Humans(sides.Value) == 2 && TryMakeRoom(sides.Value, now))
+                            {
+                                made = true;
+                                continue;
+                            }
+                        }
+                        if (!a.NoCpuHoldLogged && humans != 2 && ReadyForPartial(a, pool, now))
+                        {
+                            a.NoCpuHoldLogged = true;
+                            Log?.Invoke($"SHUFFLE next-search {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] " +
+                                        $"compatible-humans={humans}/4: waiting for a 4-human room before any short Mix room");
+                        }
                         continue;
                     }
                     if (HoldShortRooms(a))
