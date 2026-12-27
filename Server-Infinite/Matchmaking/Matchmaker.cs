@@ -747,13 +747,15 @@ public sealed partial class Matchmaker
     public bool ShuffleHoldForMerge { get; set; } = false;
 
     /// <summary>
-    /// Mix Match (world 23) next-search merge: two solos may get a 2-human room (the game plays
-    /// 1+CPU vs 1+CPU). After that match, the next search puts those players into a 4-human 2v2
-    /// when two more humans are still searching. A 2-human room is formed only while exactly two
-    /// compatible humans are waiting, so a later pair is not split off while a 4-human room is
-    /// still possible. A room already answered by CheckMatching is never modified. Off by default
-    /// on both the matchmaker and OnlineMatching so live 4-human holds stay in place.
-    /// Does not change Class Match, free-mixed (world 25), or Fes 1on1.
+    /// Mix Match (world 23) shuffle merge: two solos may get a 2-human room (the game plays
+    /// 1+CPU vs 1+CPU) without delaying that first room. While that 2-human room is in session,
+    /// two later solos are held instead of being given a second 2-human room. CheckMatching has
+    /// already answered the first pair and those cabinets stop polling, so they cannot be moved
+    /// into a 2v2 during the battle. The 2v2 starts when that pair re-enters matching and the
+    /// held solos are still searching. If the first room was made but not yet fetched, it is
+    /// dissolved and the four humans get a 2v2 on the next CheckMatching. A fetched room is
+    /// never modified. Off by default on both the matchmaker and OnlineMatching so live 4-human
+    /// holds stay in place. Does not change Class Match, free-mixed (world 25), or Fes 1on1.
     /// </summary>
     public bool ShuffleNextSearchMerge { get; set; } = false;
 
@@ -821,6 +823,61 @@ public sealed partial class Matchmaker
         a.Humans.Count() +
         bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft: true))
               .Sum(u => u.Humans.Count());
+
+    /// <summary>A fetched 2-human Mix room whose cabinets have not all left yet.</summary>
+    private bool MixOneVOneInSession(double now)
+    {
+        var maxAge = RoomEndTimeoutSeconds > 0 ? RoomEndTimeoutSeconds : 900;
+        foreach (var tr in _rooms.Values)
+        {
+            if (tr.Room.World != 23 || tr.Humans.Count != 2) continue;
+            if (!_fetchedRooms.Contains(tr.Room.RoomId)) continue;
+            if (tr.Ended.Count >= tr.Humans.Count) continue;
+            if (now - tr.Room.At > maxAge) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// A 2-human Mix room that no cabinet has fetched yet can still be replaced: those cabinets
+    /// are still polling. Put them back in the queue so a waiting pair can make a 4-human room.
+    /// </summary>
+    private bool TryReclaimUnfetchedMixOneVOne(double now)
+    {
+        if (!ShuffleNextSearchMerge) return false;
+        var waiting = _queue.Count(u => u.Room == null && ShuffleNextSearch(u));
+        if (waiting < 2) return false;
+        foreach (var tr in _rooms.Values.ToList())
+        {
+            if (tr.Room.World != 23 || tr.Humans.Count != 2) continue;
+            if (_fetchedRooms.Contains(tr.Room.RoomId) || tr.Fetched.Count > 0) continue;
+            var units = _byNode.Values.Distinct()
+                .Where(u => u.Room != null && u.Room.RoomId == tr.Room.RoomId).ToList();
+            if (units.Count == 0) continue;
+            var roomId = tr.Room.RoomId;
+            foreach (var rc in tr.Room.Clients)
+            {
+                if (!Unit.IsHuman(rc.Client)) continue;
+                _lastSideByNode.Remove(rc.Client.NodeId);
+                _lastRoomByNode.Remove(rc.Client.NodeId);
+            }
+            _pvpRoomIds.Remove(roomId);
+            RememberEndedRoom(roomId);
+            _rooms.Remove(roomId);
+            _fetchedRooms.Remove(roomId);
+            _roomFirstReentry.Remove(roomId);
+            foreach (var u in units)
+            {
+                u.Room = null;
+                if (!_queue.Contains(u)) _queue.Add(u);
+            }
+            Log?.Invoke($"SHUFFLE next-search mix-match room={roomId}: unfetched 2-human room dissolved so " +
+                        $"{waiting + units.Sum(u => u.Humans.Count())} humans can form a 2v2");
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// 0 = same as <see cref="PairNeverCpu"/> (never a CPU fallback for a searching duo).
@@ -2175,6 +2232,11 @@ public sealed partial class Matchmaker
                 made = true;
                 continue;
             }
+            if (TryReclaimUnfetchedMixOneVOne(now))
+            {
+                made = true;
+                continue;
+            }
             // [room federation] a search in another server's room waits for that home (never a local room here)
             var orderedQueue = _queue.Any(u => u.RetrySince != null) ? _queue.OrderBy(QueueSince).ToList() : _queue;
             foreach (var bucket in orderedQueue.Where(u => HumanFirstEligible(u, now) && !PastFailureHeld(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&
@@ -2311,12 +2373,14 @@ public sealed partial class Matchmaker
                     }
                     if (ShuffleNextSearch(a))
                     {
-                        // Next-search merge: a 4-human room already won if one could form. Start a
-                        // 2-human Mix room only while exactly two compatible humans are waiting, so
-                        // two returning players plus two still searching stay together for the 2v2.
-                        // Three waiting humans keep waiting for a fourth rather than a 2v1.
+                        // A 4-human room already won if one could form. Start a 2-human Mix room
+                        // only while exactly two compatible humans are waiting and no fetched
+                        // 2-human Mix room is already in session. Two later solos stay queued
+                        // instead of starting a second 1v1; they join the in-session pair in a
+                        // 2v2 after that pair re-enters. Three waiting humans keep waiting.
                         var humans = CompatibleHumanCount(a, bucket, now);
-                        if (humans == 2 && ReadyForPartial(a, pool, now))
+                        var inSession = MixOneVOneInSession(now);
+                        if (humans == 2 && !inSession && ReadyForPartial(a, pool, now))
                         {
                             var sides = BestRoom(a, pool, idx, now, true);
                             if (sides != null && Humans(sides.Value) == 2 && TryMakeRoom(sides.Value, now))
@@ -2325,11 +2389,14 @@ public sealed partial class Matchmaker
                                 continue;
                             }
                         }
-                        if (!a.NoCpuHoldLogged && humans != 2 && ReadyForPartial(a, pool, now))
+                        if (!a.NoCpuHoldLogged && ReadyForPartial(a, pool, now) && (humans != 2 || inSession))
                         {
                             a.NoCpuHoldLogged = true;
                             Log?.Invoke($"SHUFFLE next-search {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] " +
-                                        $"compatible-humans={humans}/4: waiting for a 4-human room before any short Mix room");
+                                        $"compatible-humans={humans}/4: " +
+                                        (inSession
+                                            ? "holding; a 2-human Mix room is already in session and cannot take more players"
+                                            : "waiting for a 4-human room before any short Mix room"));
                         }
                         continue;
                     }

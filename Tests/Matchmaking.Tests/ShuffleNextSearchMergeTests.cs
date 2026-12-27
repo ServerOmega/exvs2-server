@@ -4,9 +4,9 @@ using Xunit;
 
 namespace Matchmaking.Tests;
 
-// ShuffleNextSearchMerge (Mix world 23): two solos may start a 2-human room. After that match,
-// the next search merges them with two other searching humans into one 4-human 2v2. A room
-// already answered by CheckMatching is never modified. Default off.
+// ShuffleNextSearchMerge (Mix world 23): two solos may start a 2-human room. While that room
+// is in session, two later solos are held instead of starting a second 1v1. After the first
+// pair re-enters, those four humans get one 2v2. A fetched room is never modified. Default off.
 public class ShuffleNextSearchMergeTests
 {
     private uint _node = 71000;
@@ -178,14 +178,82 @@ public class ShuffleNextSearchMergeTests
 
         var c = Entry(); var d = Entry();
         mm.Entry(c, 6); mm.Entry(d, 7);
-        var second = RoomAt(mm, c, 12);
-        Assert.NotNull(second);
-        AssertTwoHumans(second!);
-        Assert.NotEqual(first.RoomId, second!.RoomId);
+        Assert.Null(RoomAt(mm, c, 12));
+        Assert.Null(RoomAt(mm, d, 12));
         Assert.Equal(2, first.Humans);
         Assert.Equal(2, first.Clients.Count);
         Assert.Equal(firstIds, first.Clients.Select(x => x.Client.NodeId).OrderBy(n => n).ToArray());
         Assert.Same(first, mm.Check(a.Myclient.NodeId, 12).Room);
+    }
+
+    [Fact]
+    public void Two_more_solos_during_an_in_session_1v1_are_not_given_a_second_2_human_room()
+    {
+        var log = new List<string>();
+        var mm = New(log: log);
+        var a = Entry(); var b = Entry();
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        var first = RoomAt(mm, a, 5);
+        Assert.NotNull(first);
+        AssertTwoHumans(first!);
+        Fetch(mm, first!, 5);
+
+        // Morning local-test shape: two more Mix solos enter while the first 1v1 is underway.
+        var c = Entry(); var d = Entry();
+        mm.Entry(c, 83); mm.Entry(d, 83.2);
+        foreach (var t in new[] { 83.5, 87.0, 90.0, 120.0 })
+        {
+            Assert.Null(RoomAt(mm, c, t));
+            Assert.Null(RoomAt(mm, d, t));
+        }
+        Assert.Equal(2, first!.Humans);
+        Assert.Equal(2, first.Clients.Count);
+        Assert.Contains(log, l => l.StartsWith("SHUFFLE next-search") && l.Contains("already in session"));
+        Assert.DoesNotContain(log, l => l.StartsWith("MATCH") && l.Contains($"S[{c.Myclient.NodeId}]"));
+    }
+
+    [Fact]
+    public void Held_later_pair_joins_the_in_session_pair_in_a_2v2_after_that_pair_reenters()
+    {
+        var mm = New();
+        var a = Entry(); var b = Entry();
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        var first = RoomAt(mm, a, 5);
+        Assert.NotNull(first);
+        Fetch(mm, first!, 5);
+
+        var c = Entry(); var d = Entry();
+        mm.Entry(c, 83); mm.Entry(d, 83.2);
+        Assert.Null(RoomAt(mm, c, 90));
+
+        mm.Entry(Entry(apply: 2, node: a.Myclient.NodeId), 160);
+        Assert.Null(RoomAt(mm, c, 161));
+        mm.Entry(Entry(apply: 2, node: b.Myclient.NodeId), 162);
+        var merged = mm.Check(a.Myclient.NodeId, 162.2).Room;
+        Assert.NotNull(merged);
+        AssertFourHumans(merged!);
+        Assert.NotEqual(first!.RoomId, merged.RoomId);
+        Assert.Same(merged, RoomAt(mm, c, 162.2));
+        Assert.Same(merged, RoomAt(mm, d, 162.2));
+        AssertTwoHumans(first);
+    }
+
+    [Fact]
+    public void Unfetched_2_human_room_is_replaced_by_a_2v2_when_two_more_solos_enter()
+    {
+        var mm = New();
+        var a = Entry();
+        mm.Entry(a, 0);
+        var b = Entry();
+        mm.Entry(b, 5);   // fill is ready, so the 2-human room is made here and not yet fetched
+        var c = Entry(); var d = Entry();
+        mm.Entry(c, 5.1); mm.Entry(d, 5.2);
+        var room = RoomAt(mm, a, 5.3);
+        Assert.NotNull(room);
+        AssertFourHumans(room!);
+        Assert.Same(room, RoomAt(mm, b, 5.3));
+        Assert.Same(room, RoomAt(mm, c, 5.3));
+        Assert.Same(room, RoomAt(mm, d, 5.3));
     }
 
     [Fact]
