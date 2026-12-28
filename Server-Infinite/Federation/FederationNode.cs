@@ -714,6 +714,8 @@ public sealed class FederationNode
         var seq = (long?)o["seq"] ?? 0;
         if ((double?)o["rttMs"] is double rr && rr is > 0 and < 5000) p.ReportedRttMs = rr;
         if (!SharedQueues || !p.Compatible) return gone;
+        if (o["mix1v1"] is JsonValue mixFlag && mixFlag.TryGetValue<bool>(out var mix1v1))
+            _mm.NotePeerMixOneVOne(p.ServerId, mix1v1, _clock());
         lock (p) { if (seq <= p.LastSeqIn) return gone; p.LastSeqIn = seq; }
         var list = new List<FedTicketIn>();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Take(400))
@@ -779,7 +781,12 @@ public sealed class FederationNode
             arr.Add(o);
         }
         p.TicketsOut += arr.Count;
-        return new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr };
+        // Optional: older peers ignore mix1v1. A fetched 2-human Mix room here holds later Mix solos on every peer.
+        return new JsonObject
+        {
+            ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr,
+            ["mix1v1"] = _mm.ShuffleNextSearchMerge && _mm.LocalMixOneVOneInSession(_clock()),
+        };
     }
 
     /// <summary>

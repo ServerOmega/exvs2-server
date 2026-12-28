@@ -193,10 +193,11 @@ public class OnlineMatchingConfigurations
     /// <summary>
     /// Mix Match (world 23) shuffle merge. Off by default. When on, two solos may get a 2-human
     /// room (the game plays 1+CPU vs 1+CPU) even if NoCpuPartner or ShuffleHoldForMerge is on.
-    /// The first 2-human room is not delayed. While that room is in session, two later solos are
-    /// held instead of starting a second 1v1. Those in-session cabinets have stopped polling, so
-    /// the 2v2 starts after they re-enter matching. If nobody else is searching they may get
-    /// another 2-human room. Four humans already waiting still form a 4-human room. A room
+    /// The two solos may be on this server or on federated peers. The first 2-human room is not
+    /// delayed. While that room is in session, two later solos are held instead of starting a
+    /// second 1v1, including later solos on other servers. Those in-session cabinets have stopped
+    /// polling, so the 2v2 starts after they re-enter matching. If nobody else is searching they
+    /// may get another 2-human room. Four humans already waiting still form a 4-human room. A room
     /// already answered is never modified. Class Match, free-mixed (world 25), and Fes 1on1 are
     /// unchanged. Live defaults keep this off so Los Angeles, Paris, and Taipei stay on the
     /// 4-human hold.

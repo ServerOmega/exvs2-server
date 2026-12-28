@@ -7,7 +7,7 @@
 > hang is not caused by this server). Project: [exvs2-matchmaking](https://github.com/ServerOmega/exvs2-matchmaking).
 > You must already have a copy of the game. Upstream: Chiang-17/EXVS2-IB-Server (v1.2.0, commit 7f4b280).
 
-> **2v2 matches only form with at least 4 human players**, except a lone all-human pair that has waited `ContinuePairSeconds` (default **18 s**, `ContinuePairMode=VsCpu`): that pair is sent a room against two CPU stand-ins, so the game's ~30 s pair timer does not cancel the search. With `NoCpuPartner` (default on), 2v2 modes never give a solo a CPU *teammate*. Fewer than 4 searchers who are not a waiting pair wait until each cabinet's own matching timeout (~150 s), then return to practice mode and can search again. Fes 1on1 (world 20) still needs only 2 players. Optional `ShuffleNextSearchMerge` (default off) lets Mix Match world 23 start a 2-human room, hold two later solos instead of starting a second 1v1, and form a 4-human 2v2 when the first pair is searching again.
+> **2v2 matches only form with at least 4 human players**, except a lone all-human pair that has waited `ContinuePairSeconds` (default **18 s**, `ContinuePairMode=VsCpu`): that pair is sent a room against two CPU stand-ins, so the game's ~30 s pair timer does not cancel the search. With `NoCpuPartner` (default on), 2v2 modes never give a solo a CPU *teammate*. Fewer than 4 searchers who are not a waiting pair wait until each cabinet's own matching timeout (~150 s), then return to practice mode and can search again. Fes 1on1 (world 20) still needs only 2 players. Optional `ShuffleNextSearchMerge` (default off) lets Mix Match world 23 start a 2-human room, including two solos queued on different federated servers, hold two later solos instead of starting a second 1v1, and form a 4-human 2v2 when the first pair is searching again.
 
 
 Failed pre-battle rooms and repeated connection-pair retries: see
@@ -529,8 +529,12 @@ answer that prompt differently, both can sit on a black screen for around two mi
 When CheckMatching returns a room, that room is finished. The server cannot later merge two 1v1 groups into one
 2v2, or pull new humans into an already-sent CPU room. Official Infinite Boost documentation does not describe
 that kind of mid-search merge either. Mix Match can put a pair and two solos in one room **at matching time**;
-that is not combining two rooms that already started. With `ShuffleNextSearchMerge` on, two later Mix solos
-are held while a fetched 2-human room is in session; the 2v2 starts after that pair re-enters matching.
+that is not combining two rooms that already started. With `ShuffleNextSearchMerge` on, two compatible Mix
+solos may form that 2-human room even when they are queued on different federated servers. The room lists
+the two humans only; the game seats each human's CPU partner, so the matchmaker does not put a CPU
+stand-in on another server's node id. A 4-human room still wins if one can form now. Two later Mix solos
+are held while a fetched 2-human room is in session, including later solos on other servers; the 2v2
+starts after that pair re-enters matching.
 `ShuffleInSessionRecall` (default off, needs `ShuffleNextSearchMerge`) asks those in-session cabinets to
 leave the room and search again. The signal is `shuffleRecall` on `GET /tag/room/{pilotId}` and
 `POST /tag/presence`, and relay type 14 (also pushed without waiting for the next keepalive).
