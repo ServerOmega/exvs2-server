@@ -5,7 +5,7 @@ using Xunit;
 namespace Matchmaking.Tests;
 
 // Wait fallback: after 30 s, connection-quality limits no longer keep a full room from forming, except the
-// preferences a player asked never to loosen (Wired only with no Wi-Fi ever; never-widen bars and region).
+// preferences that never loosen (Wired only with no Wi-Fi ever; same region only; never-widen bars).
 // Player-created rooms ignore all of those limits immediately. The original live case was Wired only against
 // unknown, which counted one compatible human and sat until the 150 s timeout.
 public class QualityFallbackTests
@@ -202,11 +202,11 @@ public class QualityFallbackTests
     }
 
     [Fact]
-    public void MinimumBars_AndRegion_AndMeasuredPing_WaitForTheFallback()
+    public void MinimumBars_AndMeasuredPing_WaitForTheFallback()
     {
         var conns = new Dictionary<uint, PlayerConn>
         {
-            [1] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, MinBars = 5, RttMs = 20, Region = "NA", SameRegion = true },
+            [1] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, MinBars = 5, RttMs = 20, Region = "NA" },
             [2] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 1, MinBars = 0, RttMs = 20, Region = "JP" },
             [3] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 1, MinBars = 0, RttMs = 20, Region = "JP" },
             [4] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 2, MinBars = 0, RttMs = 20, Region = "JP" },
@@ -218,6 +218,25 @@ public class QualityFallbackTests
         foreach (var e in es) mm.Entry(e, 0);
         Assert.Null(mm.Check(es[0].Myclient.NodeId, 29).Room);
         Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 31).Room);
+    }
+
+    [Fact]
+    public void SameRegionOnly_StaysOnPastTheQualityFallback_WithoutNeverWiden()
+    {
+        var conns = new Dictionary<uint, PlayerConn>
+        {
+            [1] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, MinBars = 0, RttMs = 20, Region = "NA", SameRegion = true },
+            [2] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, MinBars = 0, RttMs = 20, Region = "JP" },
+            [3] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, MinBars = 0, RttMs = 20, Region = "JP" },
+            [4] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, MinBars = 0, RttMs = 20, Region = "JP" },
+        };
+        var mm = New(conns);
+        var es = new[] { Solo(Mix, 1), Solo(Mix, 2), Solo(Mix, 3), Solo(Mix, 4) };
+        foreach (var e in es) mm.Entry(e, 0);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 29).Room);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 31).Room);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 140).Room);
+        Assert.Equal(0, mm.QualityFallbackRooms);
     }
 
     [Fact]

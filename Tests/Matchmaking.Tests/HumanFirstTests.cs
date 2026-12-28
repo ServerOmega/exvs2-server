@@ -33,11 +33,10 @@ public sealed class HumanFirstTests
     };
 
     // Strict filters that still widen on the normal schedule: the human-first pass may skip them.
-    // "No Wi-Fi ever" and never-widen are not in here; see NeverWidenPreferencesStayInForceInTheHumanFirstPass.
-    private static PlayerConn Strict(uint am) => new(LinkKind.Wifi, ConnPref.WiredOnly)
+    // "No Wi-Fi ever", "Same region only", and never-widen are not in here.
+    private static PlayerConn Strict(uint _) => new(LinkKind.Wifi, ConnPref.WiredOnly)
     {
-        MinBars = 5, Bars = 1, SameRegion = true,
-        Region = am % 20 == 10 ? "NA" : "ME", RttMs = 180,
+        MinBars = 5, Bars = 1, RttMs = 180,
     };
 
     private static void StrictQuality(Matchmaker mm)
@@ -254,11 +253,34 @@ public sealed class HumanFirstTests
         Assert.Null(mm2.Check(10, 100).Room);
         Assert.Null(mm2.Check(10, 140).Room);
 
-        // Without never-widen the same filters are only a preference: the full human room starts at once.
+        // Without never-widen, minimum bars may relax, but "Same region only" still keeps the other region out.
         conns[100010] = conns[100010] with { NoWiden = false };
+        conns[100040] = WiredAnyone("JP");
         var mm3 = WithConns(conns);
         foreach (var n in new uint[] { 10, 20, 30, 40 }) mm3.Entry(Entry(n), 100);
-        Assert.NotNull(mm3.Check(10, 100).Room);
+        Assert.Null(mm3.Check(10, 100).Room);
+        Assert.Null(mm3.Check(10, 140).Room);
+
+        // Same region, bars too low, never-widen off: the human-first pass may start the full human room.
+        conns[100040] = new(LinkKind.Wired, ConnPref.Anyone) { Bars = 2, RttMs = 20, Region = "NA" };
+        var mm4 = WithConns(conns);
+        foreach (var n in new uint[] { 10, 20, 30, 40 }) mm4.Entry(Entry(n), 100);
+        Assert.NotNull(mm4.Check(10, 100).Room);
+    }
+
+    [Fact]
+    public void SameRegionOnly_WithoutNeverWiden_StaysInForceInTheHumanFirstPass()
+    {
+        var conns = new Dictionary<uint, PlayerConn>
+        {
+            [100010] = new(LinkKind.Wired, ConnPref.Anyone) { SameRegion = true, Region = "NA", Bars = 5, RttMs = 20 },
+            [100020] = WiredAnyone("EU"),
+        };
+        var mm = WithConns(conns);
+        mm.Entry(Entry(10, 20), 100);
+        mm.Entry(Entry(20, 20), 100);
+        Assert.Null(mm.Check(10, 100).Room);
+        Assert.Null(mm.Check(10, 140).Room);
     }
 
     [Fact]

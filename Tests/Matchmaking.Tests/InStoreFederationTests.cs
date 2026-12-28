@@ -91,6 +91,25 @@ public sealed class InStoreFederationTests
     }
 
     [Fact]
+    public async Task SameShop_CabinetsThatChoseEachOther_StillMeetAcrossRegions()
+    {
+        // Same-shop in-store matching skips the connection filter, including "Same region only".
+        var (w, la, fr, tw) = Three(mm: m => { m.ConnFilterEnabled = true; m.ConnFilterWidenSteps = new double[] { 60, 120 }; });
+        await w.Pump(1);
+        const string shop = "198.51.100.45";
+        PlayerConn Side(string region) => new(LinkKind.Wired, ConnPref.Anyone) { Bars = 5, Region = region, SameRegion = true };
+        var cabs = new[] { (la, Cab(w, la, shop)), (la, Cab(w, la, shop)), (tw, Cab(w, tw, shop)), (fr, Cab(w, fr, shop)) };
+        la.Conns[cabs[0].Item2.Am] = Side("NA");
+        la.Conns[cabs[1].Item2.Am] = Side("NA");
+        tw.Conns[cabs[2].Item2.Am] = Side("EU");
+        fr.Conns[cabs[3].Item2.Am] = Side("EU");
+        await w.Pump(5);
+        var rooms = cabs.Select(x => w.Room(x.Item1, x.Item2.Node)).ToList();
+        Assert.All(rooms, Assert.NotNull);
+        Assert.Single(rooms.Select(r => r!.RoomId).Distinct());
+    }
+
+    [Fact]
     public async Task SameIpMembers_GetTheirLanAddress_InTheCrossRoom()
     {
         var (w, la, fr, tw) = Three(mm: m => m.SamePublicIpUseLan = true);

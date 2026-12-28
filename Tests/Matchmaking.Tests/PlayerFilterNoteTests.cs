@@ -58,6 +58,8 @@ public class PlayerFilterNoteTests
         In(p, 3, "NOREGION", "wired", region: "NONE", same: true);
         In(p, 4, "OPEN", "wired", region: "EU");
         Assert.Equal(new[] { "HOMEBODY" }, Names(PlayerFilterNote.Blocked(1, list.Get().Players, conn, (_, _) => null, 1)));
+        // same region only still blocks after the search has widened
+        Assert.Equal(new[] { "HOMEBODY" }, Names(PlayerFilterNote.Blocked(1, list.Get().Players, conn, (pilot, _) => pilot == 2 ? (130.0, 2, 2) : null, 1)));
         // bars: nobody has measured bars here (probes off), so a minimum never blocks
         Assert.False(PlayerFilterNote.Blocks(new PlayerConn(LinkKind.Wired, ConnPref.Anyone) { Bars = 0 }, new PlayerConn(LinkKind.Wired, ConnPref.Anyone) { MinBars = 5 }));
         Assert.True(PlayerFilterNote.Blocks(new PlayerConn(LinkKind.Wired, ConnPref.Anyone) { Bars = 3 }, new PlayerConn(LinkKind.Wired, ConnPref.Anyone) { MinBars = 4 }));

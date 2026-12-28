@@ -575,26 +575,61 @@ public class FederationTests
     }
 
     [Fact]
-    public async Task SameRegionWidensAtFirstStep_UnlessNeverWiden()
+    public async Task SameRegionStaysOnAcrossServers_WithoutNeverWiden()
     {
         var (w, la, fr) = Two();
-        // never-widen first: it stays apart even after the widening time
-        var keep = w.Enter(la, OneOnOne, Wired(region: "NA", same: true, noWiden: true));
-        var b0 = w.Enter(fr, OneOnOne, Wired(region: "EU"));
-        w.Offset += 45;
-        await w.Pump(4);
-        Assert.Null(w.Room(la, keep.Node));
-        la.Mm.Cancel(keep.Node, w.Now());
-        fr.Mm.Cancel(b0.Node, w.Now());
-        // a normal same-region search widens at 60 s and meets the EU player
         var a = w.Enter(la, OneOnOne, Wired(region: "NA", same: true));
         var b = w.Enter(fr, OneOnOne, Wired(region: "EU"));
         await w.Pump(3);
         Assert.Null(w.Room(la, a.Node));
-        w.Offset += 45;
+        w.Offset += 45;   // past the first widening step
         await w.Pump(4);
-        Assert.NotNull(w.Room(fr, b.Node));
-        Assert.Equal(a.Node, w.Room(fr, b.Node)!.Clients.Select(c => c.Client.NodeId).Single(n => n != b.Node));
+        Assert.Null(w.Room(la, a.Node));
+        Assert.Null(w.Room(fr, b.Node));
+        w.Offset += 80;   // past the last widening step
+        await w.Pump(4);
+        Assert.Null(w.Room(la, a.Node));
+        Assert.Null(w.Room(fr, b.Node));
+    }
+
+    [Fact]
+    public async Task SameRegionOnly_Fes1on1_LaNaNeverMeetsParisEu_EvenWhenHumanFirstWouldRelaxBars()
+    {
+        // 2026-12-22 12:42:51 PT, room 3396981025: LA fes-1on1, node with NA / wired-only / min 5 / same region /
+        // never-widen off / no Wi-Fi ever, against a Paris EU searcher who had waited 123.6 s. The cross filter kept
+        // them apart on pair bars (~155 ms, 4 bars), then the human-first pass bypassed the remaining limits and
+        // offered the room. Same region only must keep this pair apart on its own.
+        var w = new FedWorld();
+        void Tweak(Matchmaker mm)
+        {
+            mm.MinimizeHumanWait = true;
+            mm.QualityFallback = true;
+            mm.QualityFallbackSeconds = 30;
+            mm.ConnFilterEnabled = true;
+            mm.ConnFilterWidenSteps = new double[] { 60, 120 };
+        }
+        var la = w.Add("la", 101, crossAfter: 0, mmTweak: Tweak);
+        var paris = w.Add("paris", 202, crossAfter: 0, mmTweak: Tweak);
+        w.Start();
+        w.Latency(la, paris, 55);   // hop ~110 ms; with 20+25 ms local RTTs the pair estimate is ~155 ms (4 bars)
+        var laConn = new PlayerConn(LinkKind.Wired, ConnPref.WiredOnly)
+        {
+            Bars = 5, MinBars = 5, RttMs = 20, Region = "NA", SameRegion = true, NoWiden = false, StrictWired = true,
+        };
+        var parisConn = new PlayerConn(LinkKind.Wired, ConnPref.Anyone)
+        {
+            Bars = 5, MinBars = 0, RttMs = 25, Region = "EU", SameRegion = false, NoWiden = false,
+        };
+        var a = w.Enter(la, OneOnOne, laConn, waited: 0);
+        var b = w.Enter(paris, OneOnOne, parisConn, waited: 123.6);
+        await w.Pump(6);
+        Assert.Null(w.Room(la, a.Node));
+        Assert.Null(w.Room(paris, b.Node));
+        Assert.DoesNotContain(la.Log.Concat(paris.Log), l => l.Contains("XMATCH-OFFER"));
+        w.Offset += 31;
+        await w.Pump(6);
+        Assert.Null(w.Room(la, a.Node));
+        Assert.Null(w.Room(paris, b.Node));
     }
 
     [Fact]

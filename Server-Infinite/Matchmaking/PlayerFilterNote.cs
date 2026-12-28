@@ -6,7 +6,7 @@ namespace ServerInfinite.Matchmaking;
 /// public GET /players, so other players' filters are not readable by anyone who can read the list. The reply names players the way the
 /// public list already does (name, profileKey) and nothing else: no filter values, no ids, no addresses.
 /// Same rules as the pair check (<see cref="ConnectionFilter"/>), looking only at the other player's side, with their search widening
-/// applied (a search that has widened no longer blocks).
+/// applied (a search that has widened no longer blocks on connection type or bars). "Same region only" still blocks after widening.
 /// </summary>
 public static class PlayerFilterNote
 {

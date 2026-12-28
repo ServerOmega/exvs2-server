@@ -308,7 +308,8 @@ public sealed partial class Matchmaker
     /// <summary>
     /// Connection rules for a pair that involves another server's player. Always on (a peer's player keeps their filter
     /// even if this host has no filter of its own), same rules as the local filter: link kind both ways, minimum bars both
-    /// ways, region, widening at the steps (60 s / 120 s by default) unless a player chose never to widen. Bars are also
+    /// ways, "Same region only" (kept at every widening step), widening at the steps (60 s / 120 s by default) unless a
+    /// player chose never to widen the bars. Bars are also
     /// checked against the PAIR estimate: A's RTT to its home + server-to-server hop + B's RTT to its home (an upper
     /// bound of the direct path), converted with <see cref="PairBarsRttMs"/>. Unknown RTT fails any minimum.
     /// </summary>

@@ -63,20 +63,22 @@ human-first passes.
 
 **Intentional policy change:** when enough humans are waiting, quality preferences
 that would widen on their own schedule are relaxed immediately: wired-first and
-plain Wired only, minimum bars and same region (without never-widen), team
-worst-link preferences, wait-relaxed RTT estimates and configured network-realm
-quality filtering. It is not a promise that a geographically distant or weak link
-will work. Turn the new policy off to retain the prior wait behavior.
+plain Wired only, minimum bars (without never-widen), team worst-link preferences,
+wait-relaxed RTT estimates and configured network-realm quality filtering. It is
+not a promise that a geographically distant or weak link will work. Turn the new
+policy off to retain the prior wait behavior.
 
 **Never relaxed by these passes:** "Wired only, no Wi-Fi ever" (`StrictWired`),
-and for a player with "Never widen my search" (`NoWiden`) their minimum bars and
-"Same region only". The relaxed pass judges each side as if every widening step had
-passed, so only those preferences remain (log: `conn-filter (never-widen) ... in
-human-first`). The same holds for the 30 s quality fallback and the legacy
-`WidenAfterSeconds`, locally and cross-server. Player-created rooms and chosen
-partners (online tag pair, same-shop in-store) stay exempt. Until 2026-12-19 the
-relaxed pass skipped these checks too (Virginia 03:40 UTC: wired-only/no-Wi-Fi-ever
-roomed with a Wi-Fi player in the same millisecond the filter had kept them apart).
+"Same region only" (whether or not the player chose never-widen), and for a player
+with "Never widen my search" (`NoWiden`) their minimum bars. The relaxed pass
+judges each side as if every widening step had passed, so only those preferences
+remain (log: `conn-filter (never-widen) ... in human-first`). The same holds for
+the 30 s quality fallback and the legacy `WidenAfterSeconds`, locally and
+cross-server. Player-created rooms and chosen partners (online tag pair, same-shop
+in-store) stay exempt. Until 2026-12-19 the relaxed pass skipped these checks too
+(Virginia 03:40 UTC: wired-only/no-Wi-Fi-ever roomed with a Wi-Fi player in the
+same millisecond the filter had kept them apart). Until 2026-12-22, "Same region
+only" was kept in those passes only when the player had also chosen never-widen.
 A side with no region (None, unset, mixed-region team) still counts as any region.
 
 ## Timer audit

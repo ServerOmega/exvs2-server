@@ -69,11 +69,14 @@ and never rename one.
   (readers show no chip and must not fall back to the top-level `region`). The top-level `region` is still the
   server's own tag. Older Clients read `"none"` as an unknown code and fall back to the server's region.
 - Optional matching preference `regionFilter: "same"` (Client: Player settings → Connection, "Same region only"):
-  pair only with players of the same region. A player whose region is None or unknown counts as any, both ways. A team
-  matches as its members' common region (mixed teams count as any). It widens away at the first widening step unless the
-  player ticked "never widen". Server switch: `ConnectionFilter.RegionFilter` (default on); the presence reply's
-  `connFilter.regionFilter` says whether it is honoured, and `connection.region` / `connection.sameRegion` show what the
-  server uses.
+  pair only with players of the same region. The region tag is the player's own: Auto from the Client's public IP,
+  None, or a manual region chosen in the Client. A player whose region is None or unknown counts as any, both ways. A
+  team matches as its members' common region (mixed teams count as any). The preference stays on in every matching
+  pass: the normal pass, widening steps, the human-first relaxed pass, the quality fallback, and cross-server
+  matching. It does not need "Never widen my search". Online tag partners and same-shop in-store cabinets that chose
+  each other stay exempt, as before. Player-created rooms still skip connection filters. Server switch:
+  `ConnectionFilter.RegionFilter` (default on); the presence reply's `connFilter.regionFilter` says whether it is
+  honoured, and `connection.region` / `connection.sameRegion` show what the server uses.
 
 ## Live servers
 

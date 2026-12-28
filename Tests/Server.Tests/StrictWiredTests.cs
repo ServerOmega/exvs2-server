@@ -31,9 +31,9 @@ public class StrictWiredTests
     }
 
     [Fact]
-    public void Never_widen_freezes_bars_and_region_but_not_the_connection_type()
+    public void Never_widen_freezes_bars_but_not_the_connection_type_and_same_region_stays_on()
     {
-        // [2026-11-22 batch] "Wired first" + never widen
+        // [2026-11-22 batch] "Wired first" + never widen. [2026-12-22] same region stays on without never widen.
         var me = Me(false) with { NoWiden = true, Region = "NA", SameRegion = true };
         var one = ConnectionFilter.Combine(new[] { me }, 1, 3);
         Assert.Equal(ConnPref.WiredOrUnknown, one.Pref);
@@ -44,6 +44,7 @@ public class StrictWiredTests
         Assert.True(ConnectionFilter.PairAllowed(last, new PlayerConn(LinkKind.Wifi, ConnPref.Anyone)));
         Assert.Equal(4, last.MinBars);
         Assert.True(last.SameRegion);
+        Assert.True(ConnectionFilter.Combine(new[] { me with { NoWiden = false } }, 3, 3).SameRegion);
         // "no Wi-Fi ever" + never widen: everything stays
         var strict = ConnectionFilter.Combine(new[] { me with { StrictWired = true } }, 3, 3);
         Assert.Equal(ConnPref.WiredOnly, strict.Pref);

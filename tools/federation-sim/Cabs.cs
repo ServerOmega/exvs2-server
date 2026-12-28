@@ -254,11 +254,10 @@ static class Rules
         return Allows(WPref(a), Kind(b.Effective)) && Allows(WPref(b), Kind(a.Effective));
     }
 
-    /// <summary>Same-region-only widens at the first step (unless never-widen). No region = any.</summary>
+    /// <summary>Same-region-only stays on at every widening step. No region = any.</summary>
     public static bool RegionOk(Cab a, Cab b, double[] steps, double slack = 1.5)
     {
-        bool Strict(Cab c) => c.SameRegion && (c.NoWiden || Level(c.Waited + slack, steps) == 0);
         if (a.Region == null || b.Region == null || a.Region == b.Region) return true;
-        return !Strict(a) && !Strict(b);
+        return !a.SameRegion && !b.SameRegion;
     }
 }

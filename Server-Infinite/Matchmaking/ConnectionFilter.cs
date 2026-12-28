@@ -20,17 +20,21 @@ public readonly record struct PlayerConn(LinkKind Kind, ConnPref Pref)
     public int MinBars { get; init; }
     /// <summary>[2026-11-20 quality] Median RTT to this matchmaker (null = not measured).</summary>
     public double? RttMs { get; init; }
-    /// <summary>[2026-11-20 quality] "Never widen my search": the player keeps their bars and region filters however
+    /// <summary>[2026-11-20 quality] "Never widen my search": the player keeps their bars filter however
     /// long they search. [2026-11-22 batch] It no longer freezes the connection type: "Wired first" still opens up to
-    /// Wi-Fi on the normal schedule; only <see cref="StrictWired"/> keeps wired-only for good.</summary>
+    /// Wi-Fi on the normal schedule; only <see cref="StrictWired"/> keeps wired-only for good.
+    /// [2026-12-22] "Same region only" stays on by itself; it does not need this tick.</summary>
     public bool NoWiden { get; init; }
-    /// <summary>[2026-11-22] "Wired only, no Wi-Fi ever": a Wired only filter that never widens (the bars and region
-    /// filters still widen as usual unless <see cref="NoWiden"/>).</summary>
+    /// <summary>[2026-11-22] "Wired only, no Wi-Fi ever": a Wired only filter that never widens (the bars filter
+    /// still widens as usual unless <see cref="NoWiden"/>). "Same region only" stays on either way.</summary>
     public bool StrictWired { get; init; }
-    /// <summary>[2026-11-20 player region] The region this side matches as (player's pick, else the server's); null =
-    /// None / not set / a team of mixed regions, which counts as "any".</summary>
+    /// <summary>[2026-11-20 player region] The region this side matches as (the player's own tag: Auto from the
+    /// Client's public IP, a manual pick, or None); null = None / not set / a team of mixed regions, which counts
+    /// as "any".</summary>
     public string? Region { get; init; }
-    /// <summary>[2026-11-20 player region] "Same region only" (after widening).</summary>
+    /// <summary>[2026-11-20 player region] "Same region only". [2026-12-22] Kept in every matching pass, including
+    /// widening, the human-first relaxed pass, the quality fallback, and cross-server matching. Independent of
+    /// <see cref="NoWiden"/>.</summary>
     public bool SameRegion { get; init; }
     /// <summary>[2026-11-22] The word players see when it differs from <see cref="Kind"/> (null = same as Kind). See
     /// <see cref="ConnectionFilter.Shown"/>.</summary>
@@ -132,8 +136,9 @@ public static class ConnectionFilter
     /// <summary>
     /// A unit (team) as one side: its worst human's kind, bars and RTT and its strictest human's filters. Each member's
     /// filter is first loosened by <paramref name="widenLevel"/>, so a team widens together. [2026-11-22 batch] "Never
-    /// widen" keeps a member's bars and region filters; the connection type widens for everyone except a member with
-    /// "Wired only, no Wi-Fi ever" (StrictWired). An unmeasured member makes the team's bars 0 and RTT unknown.
+    /// widen" keeps a member's bars filter; the connection type widens for everyone except a member with
+    /// "Wired only, no Wi-Fi ever" (StrictWired). [2026-12-22] "Same region only" stays on at every widening level.
+    /// An unmeasured member makes the team's bars 0 and RTT unknown.
     /// </summary>
     public static PlayerConn Combine(IEnumerable<PlayerConn> members, int widenLevel = 0, int steps = 0)
     {
@@ -147,9 +152,9 @@ public static class ConnectionFilter
         foreach (var m in members)
         {
             // [2026-11-20 player region] a team has a region only when every member has the same one; "same region
-            // only" holds if any member keeps it (it widens away at the first step unless that member never widens)
+            // only" holds if any member asked for it, at every widening level and in every relaxed pass.
             if (!any) region = m.Region; else if (region != m.Region) mixed = true;
-            if (m.SameRegion && (m.NoWiden || widenLevel <= 0)) same = true;
+            if (m.SameRegion) same = true;
             if (m.Vpn) vpn = true;
             if (m.ExcludeVpn) excludeVpn = true;
             any = true;
@@ -193,7 +198,8 @@ public static class ConnectionFilter
         (a.MinBars <= 0 || b.Bars >= a.MinBars) && (b.MinBars <= 0 || a.Bars >= b.MinBars);
 
     /// <summary>[2026-11-20 player region] A side that wants "same region only" meets only the same region; a side
-    /// without a region (None, not set, mixed team) is "unknown" and counts as any, both ways.</summary>
+    /// without a region (None, not set, mixed team) is "unknown" and counts as any, both ways. [2026-12-22] This
+    /// check is not loosened by widening, never-widen, or a relaxed pass.</summary>
     public static bool RegionAllowed(PlayerConn a, PlayerConn b) =>
         !(a.SameRegion || b.SameRegion) || a.Region is null || b.Region is null || a.Region == b.Region;
 
