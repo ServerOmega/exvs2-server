@@ -191,6 +191,29 @@ public class OnlineMatchingConfigurations
     /// </summary>
     public bool ShuffleHoldForMerge { get; set; } = true;
     /// <summary>
+    /// Mix Match (world 23) shuffle merge. Off by default. When on, two solos may get a 2-human
+    /// room (the game plays 1+CPU vs 1+CPU) even if NoCpuPartner or ShuffleHoldForMerge is on.
+    /// The first 2-human room is not delayed. While that room is in session, two later solos are
+    /// held instead of starting a second 1v1. Those in-session cabinets have stopped polling, so
+    /// the 2v2 starts after they re-enter matching. If nobody else is searching they may get
+    /// another 2-human room. Four humans already waiting still form a 4-human room. A room
+    /// already answered is never modified. Class Match, free-mixed (world 25), and Fes 1on1 are
+    /// unchanged. Live defaults keep this off so Los Angeles, Paris, and Taipei stay on the
+    /// 4-human hold.
+    /// </summary>
+    public bool ShuffleNextSearchMerge { get; set; } = false;
+    /// <summary>
+    /// Mix Match in-session recall. Off by default. When on together with ShuffleNextSearchMerge,
+    /// two later Mix solos waiting while a fetched 2-human Mix room is in session cause the server
+    /// to ask those in-session cabinets to leave the room and search again. The first 1v1 is not delayed.
+    /// The signal is shuffleRecall on GET /tag/room and POST /tag/presence, and relay type 14.
+    /// Calling the game's back-to-searching routine only works while the matching entry node still
+    /// exists, about 3 seconds after the room is received. After that node is gone, the hook must
+    /// leave the load or battle and send a new EntryMatching. The 2v2 forms after they re-enter.
+    /// Live defaults stay off.
+    /// </summary>
+    public bool ShuffleInSessionRecall { get; set; } = false;
+    /// <summary>
     /// Class Match (worlds 13 / 14): when queues are thin, let a searcher that has waited ClassMergeAfterSeconds
     /// without a same-class room meet the adjacent class, widening one class per ClassMergeWidenSeconds up to
     /// ClassMergeMaxDistance. Same-class rooms are always preferred; solo and team entries never mix; the level band

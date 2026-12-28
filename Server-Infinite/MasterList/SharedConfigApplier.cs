@@ -52,6 +52,8 @@ public static class SharedConfigApplier
             m.PairPracticeSearch = mm.PairPracticeSearch;
             m.PairPracticeDwellSeconds = mm.PairPracticeDwellSeconds;
             m.ShuffleHoldForMerge = mm.ShuffleHoldForMerge;
+            m.ShuffleNextSearchMerge = mm.ShuffleNextSearchMerge;
+            m.ShuffleInSessionRecall = mm.ShuffleInSessionRecall;
             m.ClassMergeWhenThin = mm.ClassMergeWhenThin;
             m.ClassMergeAfterSeconds = mm.ClassMergeAfterSeconds;
             m.ClassMergeWidenSeconds = mm.ClassMergeWidenSeconds;
@@ -160,6 +162,8 @@ public static class SharedConfigApplier
         tm.PairPracticeSearch = sm.PairPracticeSearch;
         tm.PairPracticeDwellSeconds = sm.PairPracticeDwellSeconds;
         tm.ShuffleHoldForMerge = sm.ShuffleHoldForMerge;
+        tm.ShuffleNextSearchMerge = sm.ShuffleNextSearchMerge;
+        tm.ShuffleInSessionRecall = sm.ShuffleInSessionRecall;
         tm.ClassMergeWhenThin = sm.ClassMergeWhenThin;
         tm.ClassMergeAfterSeconds = sm.ClassMergeAfterSeconds;
         tm.ClassMergeWidenSeconds = sm.ClassMergeWidenSeconds;
@@ -313,6 +317,8 @@ public static class SharedConfigApplier
             case "OnlineMatching.PairPracticeSearch": om.PairPracticeSearch = val.GetBoolean(); return true;
             case "OnlineMatching.PairPracticeDwellSeconds": om.PairPracticeDwellSeconds = val.GetDouble(); return true;
             case "OnlineMatching.ShuffleHoldForMerge": om.ShuffleHoldForMerge = val.GetBoolean(); return true;
+            case "OnlineMatching.ShuffleNextSearchMerge": om.ShuffleNextSearchMerge = val.GetBoolean(); return true;
+            case "OnlineMatching.ShuffleInSessionRecall": om.ShuffleInSessionRecall = val.GetBoolean(); return true;
             case "OnlineMatching.ClassMergeWhenThin": om.ClassMergeWhenThin = val.GetBoolean(); return true;
             case "OnlineMatching.ClassMergeAfterSeconds": om.ClassMergeAfterSeconds = val.GetDouble(); return true;
             case "OnlineMatching.ClassMergeWidenSeconds": om.ClassMergeWidenSeconds = val.GetDouble(); return true;

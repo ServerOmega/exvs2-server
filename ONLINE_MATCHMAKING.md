@@ -7,7 +7,7 @@
 > hang is not caused by this server). Project: [exvs2-matchmaking](https://github.com/ServerOmega/exvs2-matchmaking).
 > You must already have a copy of the game. Upstream: Chiang-17/EXVS2-IB-Server (v1.2.0, commit 7f4b280).
 
-> **2v2 matches only form with at least 4 human players**, except a lone all-human pair that has waited `ContinuePairSeconds` (default **18 s**, `ContinuePairMode=VsCpu`): that pair is sent a room against two CPU stand-ins, so the game's ~30 s pair timer does not cancel the search. With `NoCpuPartner` (default on), 2v2 modes never give a solo a CPU *teammate*. Fewer than 4 searchers who are not a waiting pair wait until each cabinet's own matching timeout (~150 s), then return to practice mode and can search again. Fes 1on1 (world 20) still needs only 2 players.
+> **2v2 matches only form with at least 4 human players**, except a lone all-human pair that has waited `ContinuePairSeconds` (default **18 s**, `ContinuePairMode=VsCpu`): that pair is sent a room against two CPU stand-ins, so the game's ~30 s pair timer does not cancel the search. With `NoCpuPartner` (default on), 2v2 modes never give a solo a CPU *teammate*. Fewer than 4 searchers who are not a waiting pair wait until each cabinet's own matching timeout (~150 s), then return to practice mode and can search again. Fes 1on1 (world 20) still needs only 2 players. Optional `ShuffleNextSearchMerge` (default off) lets Mix Match world 23 start a 2-human room, hold two later solos instead of starting a second 1v1, and form a 4-human 2v2 when the first pair is searching again.
 
 
 Failed pre-battle rooms and repeated connection-pair retries: see
@@ -529,7 +529,17 @@ answer that prompt differently, both can sit on a black screen for around two mi
 When CheckMatching returns a room, that room is finished. The server cannot later merge two 1v1 groups into one
 2v2, or pull new humans into an already-sent CPU room. Official Infinite Boost documentation does not describe
 that kind of mid-search merge either. Mix Match can put a pair and two solos in one room **at matching time**;
-that is not combining two rooms that already started.
+that is not combining two rooms that already started. With `ShuffleNextSearchMerge` on, two later Mix solos
+are held while a fetched 2-human room is in session; the 2v2 starts after that pair re-enters matching.
+`ShuffleInSessionRecall` (default off, needs `ShuffleNextSearchMerge`) asks those in-session cabinets to
+leave the room and search again. The signal is `shuffleRecall` on `GET /tag/room/{pilotId}` and
+`POST /tag/presence`, and relay type 14 (also pushed without waiting for the next keepalive).
+The game's back-to-searching routine belongs to the matching entry node, which is gone about 3 seconds
+after the room is received and is absent during battle. In that short window the hook may use
+back-to-searching. After the entry node is gone, the hook must leave the load or battle and send a new
+`EntryMatching` with a new apply id. Relay keepalive continues during battle and can carry the signal,
+but the datagram itself does not return the cab to matching. The Client can also write
+`xinput-hook-shuffle-recall.txt` (`v=1`, `action=leave-room-and-search`, `room=<id>`, `world=23`).
 
 ### ContinuePair VsCpu at 18 s
 `ContinuePairMode=VsCpu` (default) sends a lone all-human pair a room against two CPU stand-ins after

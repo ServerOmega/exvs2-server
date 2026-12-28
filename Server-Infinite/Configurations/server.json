@@ -90,6 +90,8 @@
       "TeamUpWaitPracticeRoster": false,
       "TeamUpWaitPracticeCpuBattle": false,
       "ShuffleHoldForMerge": true,
+      "ShuffleNextSearchMerge": false,
+      "ShuffleInSessionRecall": false,
       "ClassMergeWhenThin": false,
       "ClassMergeAfterSeconds": 20,
       "ClassMergeWidenSeconds": 30,

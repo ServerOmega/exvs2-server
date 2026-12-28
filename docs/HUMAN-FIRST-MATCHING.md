@@ -108,7 +108,7 @@ currently live hard-compatible human entries.
 | InStoreFillAfterSeconds / InStoreMaxFillWaitSeconds | 60s /120s | Same; no bypass of shop/site/room isolation. |
 | ContinuePairSeconds / ContinuePairAfterCpuSeconds | 18s /2s | Human opponents first; CPU/cancel fallback only when no full human room is available. |
 | PairHoldMaxSeconds / PairCpuFallbackSeconds | 20s /-1(legacy) | Full humans first; no new CPU fill or extension of waiting-only queues. |
-| NoCpuPartner / PairNeverCpu / PairPracticeSearch / ShuffleHoldForMerge | true /false /false /true | Human-only/CPU-shape constraints unchanged. These policies cannot hold a ready full-human room. |
+| NoCpuPartner / PairNeverCpu / PairPracticeSearch / ShuffleHoldForMerge / ShuffleNextSearchMerge | true /false /false /true /false | Human-only/CPU-shape constraints unchanged. These policies cannot hold a ready full-human room. ShuffleNextSearchMerge stays off unless a test server turns it on. |
 | CpuPartnerCancelSeconds | 5s | Unchanged invalid/CPU entry recovery; no implicit CPU-to-human partner replacement. |
 | TeamUpCancelGraceSeconds | 30s | Unchanged cancellation protection; not a new-room admission delay. |
 | PairCancelQuarantineSeconds | 180s | Preserved safety quarantine, not relaxed. |
