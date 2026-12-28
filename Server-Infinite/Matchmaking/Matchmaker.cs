@@ -748,14 +748,16 @@ public sealed partial class Matchmaker
 
     /// <summary>
     /// Mix Match (world 23) shuffle merge: two solos may get a 2-human room (the game plays
-    /// 1+CPU vs 1+CPU) without delaying that first room. While that 2-human room is in session,
-    /// two later solos are held instead of being given a second 2-human room. CheckMatching has
-    /// already answered the first pair and those cabinets stop polling, so they cannot be moved
-    /// into a 2v2 during the battle. The 2v2 starts when that pair re-enters matching and the
-    /// held solos are still searching. If the first room was made but not yet fetched, it is
-    /// dissolved and the four humans get a 2v2 on the next CheckMatching. A fetched room is
-    /// never modified. Off by default on both the matchmaker and OnlineMatching so live 4-human
-    /// holds stay in place. Does not change Class Match, free-mixed (world 25), or Fes 1on1.
+    /// 1+CPU vs 1+CPU) without delaying that first room. The two solos may be queued on this
+    /// server or on federated peers. While that 2-human room is in session, two later solos
+    /// are held instead of being given a second 2-human room, including later solos on other
+    /// servers. CheckMatching has already answered the first pair and those cabinets stop
+    /// polling, so they cannot be moved into a 2v2 during the battle. The 2v2 starts when
+    /// that pair re-enters matching and the held solos are still searching. If the first
+    /// room was made but not yet fetched, it is dissolved and the four humans get a 2v2 on
+    /// the next CheckMatching. A fetched room is never modified. Off by default on both the
+    /// matchmaker and OnlineMatching so live 4-human holds stay in place. Does not change
+    /// Class Match, free-mixed (world 25), or Fes 1on1.
     /// </summary>
     public bool ShuffleNextSearchMerge { get; set; } = false;
 
@@ -818,21 +820,41 @@ public sealed partial class Matchmaker
     private bool ShuffleNextSearch(Unit a) =>
         ShuffleNextSearchMerge && a.World == 23 && !a.OneOnOne && !a.Pair;
 
-    /// <summary>Compatible humans in this bucket, including earlier searchers and other soft flags.</summary>
-    private int CompatibleHumanCount(Unit a, List<Unit> bucket, double now) =>
-        a.Humans.Count() +
-        bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft: true))
-              .Sum(u => u.Humans.Count());
+    /// <summary>Compatible humans in this bucket, including earlier searchers, other soft flags, and federated tickets.</summary>
+    private int CompatibleHumanCount(Unit a, List<Unit> bucket, double now)
+    {
+        var n = a.Humans.Count() +
+                bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft: true))
+                      .Sum(u => u.Humans.Count());
+        if (!FedEnabled) return n;
+        var key = BucketKey(a);
+        n += _remote.Values.Where(u => u.Reserved == null && u.Remote is { } r && r.ExpiresAt > now &&
+                                       BucketKey(u) == key && Compatible(a, u, now, ignoreSoft: true))
+                           .Sum(u => u.Humans.Count());
+        return n;
+    }
 
-    /// <summary>A fetched 2-human Mix room whose cabinets have not all left yet.</summary>
-    private bool MixOneVOneInSession(double now)
+    /// <summary>A fetched 2-human Mix room whose cabinets have not all left yet, here or on a peer.</summary>
+    private bool MixOneVOneInSession(double now) =>
+        LocalMixOneVOneInSession(now) || PeerMixOneVOneInSession(now);
+
+    /// <summary>
+    /// This server still has a fetched 2-human Mix room whose local cabinets have not all left.
+    /// Cross-server rooms track only local humans, so the room's human count is the 2-human test.
+    /// </summary>
+    internal bool LocalMixOneVOneInSession(double now)
+    {
+        lock (_gate) return LocalMixOneVOneInSessionUnlocked(now);
+    }
+
+    private bool LocalMixOneVOneInSessionUnlocked(double now)
     {
         var maxAge = RoomEndTimeoutSeconds > 0 ? RoomEndTimeoutSeconds : 900;
         foreach (var tr in _rooms.Values)
         {
-            if (tr.Room.World != 23 || tr.Humans.Count != 2) continue;
+            if (tr.Room.World != 23 || tr.Room.Humans != 2) continue;
             if (!_fetchedRooms.Contains(tr.Room.RoomId)) continue;
-            if (tr.Ended.Count >= tr.Humans.Count) continue;
+            if (tr.Humans.Count == 0 || tr.Ended.Count >= tr.Humans.Count) continue;
             if (now - tr.Room.At > maxAge) continue;
             return true;
         }
@@ -847,10 +869,14 @@ public sealed partial class Matchmaker
     {
         if (!ShuffleNextSearchMerge) return false;
         var waiting = _queue.Count(u => u.Room == null && ShuffleNextSearch(u));
+        if (FedEnabled)
+            waiting += _remote.Values.Count(u => u.Reserved == null && u.Remote is { } r && r.ExpiresAt > now &&
+                                                 ShuffleNextSearch(u));
         if (waiting < 2) return false;
         foreach (var tr in _rooms.Values.ToList())
         {
-            if (tr.Room.World != 23 || tr.Humans.Count != 2) continue;
+            if (tr.Room.World != 23 || tr.Room.Humans != 2) continue;
+            if (IsFedRoomId(tr.Room.RoomId)) continue;   // a committed cross-server room is dissolved by its host, not here
             if (_fetchedRooms.Contains(tr.Room.RoomId) || tr.Fetched.Count > 0) continue;
             var units = _byNode.Values.Distinct()
                 .Where(u => u.Room != null && u.Room.RoomId == tr.Room.RoomId).ToList();
@@ -2383,7 +2409,11 @@ public sealed partial class Matchmaker
                         // 2v2 after that pair re-enters. Three waiting humans keep waiting.
                         var humans = CompatibleHumanCount(a, bucket, now);
                         var inSession = MixOneVOneInSession(now);
-                        if (humans == 2 && !inSession && ReadyForPartial(a, pool, now))
+                        if (inSession) MixCrossDiscoverReady(BucketKey(a), 0, now);
+                        // Federated tickets can still complete a 4-human room after a local pair
+                        // becomes visible, including the first pair re-entering on two servers.
+                        var discoverReady = !inSession && MixCrossDiscoverReady(BucketKey(a), humans, now);
+                        if (humans == 2 && !inSession && discoverReady && ReadyForPartial(a, pool, now))
                         {
                             var sides = BestRoom(a, pool, idx, now, true);
                             if (sides != null && Humans(sides.Value) == 2 && TryMakeRoom(sides.Value, now))

@@ -631,7 +631,9 @@ public sealed partial class Matchmaker
 
     /// <summary>Cross pass (under _gate, after the local pass): rooms that need at least one ticket from a peer and at
     /// least one of this server's own searches. Same rules as local rooms (Compatible: keys, versions, class bands, soft
-    /// flags, block lists, tag codes, connection filter); full rooms only (no CPU stand-ins on another server's ids).</summary>
+    /// flags, block lists, tag codes, connection filter). Full 4-human rooms first. Mix Match may then form a
+    /// 2-human room of two solos (the game adds each human's CPU partner; this path never lists a CPU stand-in
+    /// on another server's node id).</summary>
     private void TryCrossMatch(double now)
     {
         if (_remote.Count == 0) return;
@@ -652,6 +654,7 @@ public sealed partial class Matchmaker
                                                    !InOfferBackoff(u, now)).ToList();
             if (remotes.Count == 0) return;
             if (locals.Count == 0 && !remotes.Any(u => u.CustomRoomId > 0)) return;
+            var mixShort = new List<List<Unit>>();
             foreach (var bucket in locals.Concat(remotes).GroupBy(BucketKey)
                          .Select(g => g.OrderBy(QueueSince).ThenBy(u => u.Remote == null ? 0 : 1).ToList()))
             {
@@ -702,10 +705,117 @@ public sealed partial class Matchmaker
                         }
                         if (made) break;
                     }
+                    if (!made) mixShort.Add(bucket);
                 }
                 if (made) break;
             }
+            // Full rooms already had their chance this round, including a 4-human Mix room.
+            if (!made)
+                foreach (var bucket in mixShort)
+                    if (TryCrossMixOneVOne(bucket, now))
+                    {
+                        made = true;
+                        break;
+                    }
         }
+    }
+
+    /// <summary>
+    /// Cross-server Mix 1v1: exactly two compatible Mix solos, at least one of them on a peer, fill timer ready,
+    /// and no fetched 2-human Mix room already in session. The room lists the two humans only; the game seats
+    /// each human's CPU partner. Three waiting humans keep waiting for four.
+    /// </summary>
+    private bool TryCrossMixOneVOne(List<Unit> bucket, double now)
+    {
+        if (_humanFirstPass || _qualityFallbackPass) return false;
+        if (!ShuffleNextSearchMerge || bucket.Count == 0) return false;
+        if (bucket[0].World != 23 || bucket[0].OneOnOne || bucket[0].Pair) return false;
+        if (MixOneVOneInSession(now))
+        {
+            MixCrossDiscoverReady(BucketKey(bucket[0]), 0, now);
+            foreach (var a in bucket.Where(u => u.Remote == null && ShuffleNextSearch(u) && !u.NoCpuHoldLogged))
+            {
+                a.NoCpuHoldLogged = true;
+                Log?.Invoke($"SHUFFLE next-search {a.WorldName} nodes=[{string.Join(",", a.NodeIds)}] " +
+                            "holding; a 2-human Mix room is already in session and cannot take more players");
+            }
+            return false;
+        }
+        var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
+        foreach (var ignoreSoft in new[] { false, true })
+        {
+            foreach (var a in bucket.Where(u => u.Remote == null && ShuffleNextSearch(u)))
+            {
+                var humans = a.Humans.Count() +
+                             bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft: true))
+                                   .Sum(u => u.Humans.Count());
+                if (!MixCrossDiscoverReady(BucketKey(a), humans, now)) continue;
+                var pool = bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft)).Take(PoolMax).ToList();
+                if (!pool.Any(u => u.Remote != null)) continue;
+                if (!ReadyForPartial(a, pool, now)) continue;
+                var sides = BestRoom(a, pool, idx, now, true, ignoreSoft);
+                if (sides == null || Humans(sides.Value) != 2) continue;
+                var all = sides.Value.Item1.Concat(sides.Value.Item2).ToList();
+                if (!all.Any(u => u.Remote != null) || all.Any(u => u.HasCpuPartner)) continue;
+                var clients = sides.Value.Item1.SelectMany(u => u.Clients.Select(c => new RoomClient(0, c)))
+                    .Concat(sides.Value.Item2.SelectMany(u => u.Clients.Select(c => new RoomClient(1, c)))).ToList();
+                if (clients.Count != 2 || clients.Any(c => !Unit.IsHuman(c.Client))) continue;
+                Propose(all, clients, now);
+                _mixCrossTwoSince.Remove(BucketKey(a));
+                Log?.Invoke($"SHUFFLE next-search mix-match cross-server nodes=[{string.Join(",", all.SelectMany(u => u.NodeIds))}] " +
+                            "2-human room (the game seats each human's CPU partner)");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Seconds a host waits after first seeing exactly two compatible Mix humans across servers
+    /// before starting a 2-human room, so tickets still in flight can complete a 4-human room.
+    /// </summary>
+    public double MixCrossDiscoverSeconds { get; set; } = 3;
+
+    /// <summary>Bucket key -> first time this host saw exactly two compatible Mix humans for a 1v1.</summary>
+    private readonly Dictionary<string, double> _mixCrossTwoSince = new();
+
+    /// <summary>
+    /// Federation on: after first seeing exactly two compatible Mix humans, wait
+    /// <see cref="MixCrossDiscoverSeconds"/> so tickets still in flight can complete a 4-human room.
+    /// Federation off: ready immediately.
+    /// </summary>
+    private bool MixCrossDiscoverReady(string bucketKey, int humans, double now)
+    {
+        if (!FedEnabled || MixCrossDiscoverSeconds <= 0) return humans == 2;
+        if (humans != 2)
+        {
+            _mixCrossTwoSince.Remove(bucketKey);
+            return false;
+        }
+        if (!_mixCrossTwoSince.ContainsKey(bucketKey)) _mixCrossTwoSince[bucketKey] = now;
+        return now - _mixCrossTwoSince[bucketKey] >= MixCrossDiscoverSeconds;
+    }
+
+    /// <summary>Peer home -> until when that peer reported a fetched 2-human Mix room still in session.</summary>
+    private readonly Dictionary<string, double> _peerMixOneVOneUntil = new();
+
+    /// <summary>Remember a peer's Mix 1v1 in-session flag from its ticket batch. Older peers omit the field.</summary>
+    public void NotePeerMixOneVOne(string home, bool inSession, double now)
+    {
+        if (string.IsNullOrEmpty(home)) return;
+        lock (_gate)
+        {
+            if (inSession) _peerMixOneVOneUntil[home] = now + Math.Max(FedTicketTtl * 2, 8);
+            else _peerMixOneVOneUntil.Remove(home);
+        }
+    }
+
+    private bool PeerMixOneVOneInSession(double now)
+    {
+        if (_peerMixOneVOneUntil.Count == 0) return false;
+        foreach (var k in _peerMixOneVOneUntil.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToList())
+            _peerMixOneVOneUntil.Remove(k);
+        return _peerMixOneVOneUntil.Count > 0;
     }
 
     private void Propose(List<Unit> units, List<RoomClient> clients, double now)
@@ -1014,6 +1124,9 @@ public sealed partial class Matchmaker
             _homeCommits.Remove(k);
         if (_offerBackoff.Count > 0)
             foreach (var k in _offerBackoff.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToList()) _offerBackoff.Remove(k);
+        if (_peerMixOneVOneUntil.Count > 0)
+            foreach (var k in _peerMixOneVOneUntil.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToList())
+                _peerMixOneVOneUntil.Remove(k);
         foreach (var k in _exported.Where(kv => kv.Value.Room != null && now - kv.Value.Room!.At > MatchedKeep * 2).Select(kv => kv.Key).ToList())
             _exported.Remove(k);
     }

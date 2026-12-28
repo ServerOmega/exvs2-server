@@ -494,6 +494,11 @@ Not deployed. Everything below is off unless `Federation.Enabled` (identity + si
   `status` (committed/aborted) before releasing. Cross rooms use room ids `0x80000000 | block | seq`.
 - **Rules that hold across servers.** Connection filter (both sides must allow the pair), regions and
   same-region-only, widening at the 60/120 s steps (and never-widen), tag pairs (key + hashed code), min bars.
+  Full 4-human rooms first. With `ShuffleNextSearchMerge` on, two compatible Mix Match solos may form a
+  2-human room across servers; the room lists those two humans and the game seats each CPU partner.
+  The host waits a short discovery window after first seeing those two humans so tickets still in
+  flight can complete a 4-human room. Ticket batches carry an optional `mix1v1` flag while a fetched
+  2-human Mix room is in session, so later Mix solos on other servers stay queued.
 - **Latency for bars.** Pair RTT = player A's probe RTT to its server + the measured server-to-server hop + player
   B's RTT to its server. Bars use the player thresholds doubled (80/160/260/400 ms) because it's a two-player
   path. `MaxCrossPairRttMs` (0 = off) is an extra cap dropped at the last widening step.
