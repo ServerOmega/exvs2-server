@@ -56,6 +56,14 @@ This makes an innocent player eligible for the **next available compatible room*
 not a promise to produce missing opponents or override filters. It does not undo
 a room already assigned before that player re-enters.
 
+When a fetched room is explicitly marked torn down, its next `CheckMatching`
+releases the old search unit and returns `MatchCanceled`, allowing the cabinet
+to enter a fresh search immediately. Merely clearing the unit's room left it
+outside the queue while answering empty successful polls until its original
+matching timeout. This also covers a home server receiving the committed host's
+`retryRelease` after an early re-entry was kept in the loading room. It does not
+cancel a room based only on age, issue badges, or a peer's missing traffic.
+
 ## Soft pair avoidance
 
 `CardServerConfig.OnlineMatching` settings:

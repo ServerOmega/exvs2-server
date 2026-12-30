@@ -487,6 +487,67 @@ public sealed class FailedRoomRetryTests
         Assert.Equal(room.RoomId, w.Room(home, node)!.RoomId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvalidatedHomeRoomCancelsPollingInsteadOfWaitingForTheOriginalSearchTimeout(bool reentered)
+    {
+        var w = new FedWorld();
+        void Tweak(Matchmaker mm)
+        {
+            mm.DeadSeatReports = true;
+            mm.CrossRoomReleaseReentries = 3;
+        }
+        var a = w.Add("a", 101, crossAfter: 0, mmTweak: Tweak);
+        var b = w.Add("b", 202, crossAfter: 0, mmTweak: Tweak);
+        w.Start();
+        var entries = new[] { (Server: a, Entry: w.Enter(a, 23)), (Server: a, Entry: w.Enter(a, 23)),
+            (Server: b, Entry: w.Enter(b, 23)), (Server: b, Entry: w.Enter(b, 23)) };
+        await w.Pump(5);
+        var host = Assert.Single(w.Servers, s => s.Mm.FedCounters().Committed == 1);
+        var home = w.Servers.Single(s => s != host);
+        var local = entries.Where(e => e.Server == home).ToArray();
+        var room = Assert.IsType<Matchmaker.Room>(w.Room(home, local[0].Entry.Node));
+        foreach (var e in entries) Assert.Equal(room.RoomId, w.Room(e.Server, e.Entry.Node)!.RoomId);
+        w.Offset += 24;
+        if (reentered)
+        {
+            local[0].Entry.E.ApplyId++;
+            Assert.Equal(ErrorCode.Success, home.Mm.Entry(local[0].Entry.E, w.Now()));
+            Assert.Equal(room.RoomId, w.Room(home, local[0].Entry.Node)!.RoomId);
+        }
+        var hostEntry = entries.First(e => e.Server == host);
+        var hostRoom = Assert.IsType<Matchmaker.Room>(w.Room(host, hostEntry.Entry.Node));
+        Dead(host.Mm, hostRoom, local[0].Entry.Node, hostEntry.Entry.Node, w.Now());
+        await w.Pump(3);
+
+        foreach (var e in local)
+        {
+            var poll = home.Mm.Check(e.Entry.Node, w.Now());
+            Assert.Equal(ErrorCode.MatchCanceled, poll.Code);
+            Assert.Null(poll.Room);
+            Assert.Equal(ErrorCode.MatchCanceled, home.Mm.Check(e.Entry.Node, w.Now()).Code);
+        }
+        local[0].Entry.E.ApplyId++;
+        Assert.Equal(ErrorCode.Success, home.Mm.Entry(local[0].Entry.E, w.Now()));
+        var ticket = Assert.Single(home.Mm.ExportTickets(w.Now()), t => Node(t) == local[0].Entry.Node);
+        Assert.InRange(ticket.SearchAge!.Value, 0, 1);
+        Assert.NotEqual(room.RoomId, home.Mm.Check(local[0].Entry.Node, w.Now()).Room?.RoomId);
+    }
+
+    [Fact]
+    public void InvalidatedLocalRoomAlsoCancelsAnAlreadyFetchedSeat()
+    {
+        var mm = New();
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var room = Form(mm, es, 130);
+        Dead(mm, room, 10, 11, 140);
+        var poll = mm.Check(12, 141);
+        Assert.Equal(ErrorCode.MatchCanceled, poll.Code);
+        Assert.Null(poll.Room);
+        Assert.Equal(ErrorCode.MatchCanceled, mm.Check(12, 142).Code);
+    }
+
     [Fact]
     public void BattleThatRecoversAndReportsAResultRetractsItsProvisionalFailureAndRetryCredit()
     {
