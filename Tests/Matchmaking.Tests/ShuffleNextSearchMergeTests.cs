@@ -84,6 +84,20 @@ public class ShuffleNextSearchMergeTests
         Assert.True(cfg.NoCpuPartner);
         Assert.True(cfg.ShuffleHoldForMerge);
         Assert.False(cfg.CrossWorldTeamRooms);
+
+        var shipped = File.ReadAllText(Path.Combine(RepoRoot(), "Server-Infinite", "Configurations", "server.json"));
+        Assert.Contains("\"ShuffleNextSearchMerge\": false", shipped);
+        Assert.Contains("\"ShuffleInSessionRecall\": false", shipped);
+        Assert.DoesNotContain("\"ShuffleNextSearchMerge\": true", shipped);
+        Assert.DoesNotContain("\"ShuffleInSessionRecall\": true", shipped);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "Server-Infinite", "Configurations", "server.json")))
+            dir = dir.Parent;
+        return dir?.FullName ?? throw new DirectoryNotFoundException("repo root with Server-Infinite/Configurations/server.json");
     }
 
     [Fact]

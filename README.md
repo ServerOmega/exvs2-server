@@ -10,6 +10,7 @@ You supply your own legally obtained copy of the game. This project is not affil
 
 - Built-in matchmaker at `/match` (also `/mms`) and an optional built-in STUN server (UDP 3478). Matching is off until `OnlineMatching.Enabled` is set.
 - By default, 2v2 modes only form a room when four human players are searching (`NoCpuPartner`). Fes 1-on-1 (world 20) needs two players.
+- Mix Match 1v1 is off by default (`ShuffleNextSearchMerge` and `ShuffleInSessionRecall`). Two Mix solos wait for four humans unless an operator turns those settings on.
 - After a match, a continuing pair can wait briefly for a full room and then play against CPU stand-ins (`ContinuePairMode: VsCpu`) so the cabinets do not time out. `PairNeverCpu` keeps a duo in the queue until other humans arrive instead.
 - Optional, off-by-default CPU fill modes also exist (`CpuStandInSeats`, `HumansTeamVsCpu`, `LoneTeamVsCpu`, and `SoloPairVsCpuSeconds` for two solos versus CPU). Solo-pair-versus-CPU is off because it left cabinets stuck on the results screen in testing.
 - A rolling fill timer waits for a full room, with a cap (`FillAfterSeconds`, `MaxFillWaitSeconds`).

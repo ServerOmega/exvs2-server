@@ -71,6 +71,8 @@
             "SoloPairRegroupSeconds": 75,
             "SoloPairReturnWaitSeconds": 270,
             "CrossWorldTeamRooms": false,
+            "ShuffleNextSearchMerge": false,
+            "ShuffleInSessionRecall": false,
             "PairNeverCpu": true,
             "PairCpuFallbackSeconds": 0,
             "PairPracticeDwellSeconds": 30,
