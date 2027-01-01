@@ -824,13 +824,15 @@ public sealed partial class Matchmaker
         bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft: true))
               .Sum(u => u.Humans.Count());
 
-    /// <summary>A fetched 2-human Mix room whose cabinets have not all left yet.</summary>
+    /// <summary>A fetched 2-human Mix room whose cabinets have not all left yet.
+    /// Uses the room's total human count so a 4-human federated room is not treated as a 1v1
+    /// just because this home tracks only two local members.</summary>
     private bool MixOneVOneInSession(double now)
     {
         var maxAge = RoomEndTimeoutSeconds > 0 ? RoomEndTimeoutSeconds : 900;
         foreach (var tr in _rooms.Values)
         {
-            if (tr.Room.World != 23 || tr.Humans.Count != 2) continue;
+            if (tr.Room.World != 23 || tr.Room.Humans != 2) continue;
             if (!_fetchedRooms.Contains(tr.Room.RoomId)) continue;
             if (tr.Ended.Count >= tr.Humans.Count) continue;
             if (now - tr.Room.At > maxAge) continue;
@@ -850,7 +852,9 @@ public sealed partial class Matchmaker
         if (waiting < 2) return false;
         foreach (var tr in _rooms.Values.ToList())
         {
-            if (tr.Room.World != 23 || tr.Humans.Count != 2) continue;
+            // Total roster, not local tracking: a 4-human federated room with two local members
+            // must not be dissolved as if it were an unfetched 1v1.
+            if (tr.Room.World != 23 || tr.Room.Humans != 2) continue;
             if (_fetchedRooms.Contains(tr.Room.RoomId) || tr.Fetched.Count > 0) continue;
             var units = _byNode.Values.Distinct()
                 .Where(u => u.Room != null && u.Room.RoomId == tr.Room.RoomId).ToList();
