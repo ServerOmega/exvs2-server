@@ -14,7 +14,7 @@ namespace ServerInfinite.Middlewares;
 /// The current <c>TagSecret</c> is read from the live config on each request, so an operator rotation takes effect without a restart.</item>
 /// <item>[2026-11-22 tag keys] Or a per-card-server key (OnlineTag.TagAccess open / invite, docs/TAG-KEYS.md) in the
 /// same header. /tag/keys (registration) needs neither and has its own per-IP bucket.</item>
-/// <item>Per source IP token buckets for /match + /mms and for /tag: 429 when exceeded.</item>
+/// <item>Per source IP token buckets for /match + /mms, /tag, and POST /moderation/v1/check: 429 when exceeded.</item>
 /// </list>
 /// The connection's remote address is used as is; X-Forwarded-For is never trusted.
 /// </summary>
@@ -40,6 +40,7 @@ public sealed class SecurityGuardMiddleware
     private readonly IpRateLimiter _fedLimiter;
     private readonly bool _publicHubPass;
     private readonly IpRateLimiter _hubPassLimiter;
+    private readonly IpRateLimiter _moderationCheckLimiter;
     private readonly ServerInfinite.Matchmaking.TagKeyStore? _keys;
     private readonly ServerInfinite.Matchmaking.TagAccessMode _tagAccess;
     private readonly IpRateLimiter _registerLimiter;
@@ -76,6 +77,8 @@ public sealed class SecurityGuardMiddleware
         // [2026-11-20 card sign-in] public POST /hub/pass and GET /hub/pass-key, own bucket
         _publicHubPass = cfg.HubPass.Enabled;
         _hubPassLimiter = new IpRateLimiter(Math.Max(1, cfg.HubPass.RequestsPerMinute), Math.Max(1, cfg.HubPass.Burst));
+        // Ban banner: POST /moderation/v1/check, own bucket so a guessing loop cannot hide behind /match
+        _moderationCheckLimiter = new IpRateLimiter(cfg.Security.ModerationCheckRequestsPerMinute, cfg.Security.ModerationCheckBurst);
     }
 
     public AccessMode Mode => _mode;
@@ -86,7 +89,7 @@ public sealed class SecurityGuardMiddleware
         var path = context.Request.Path.Value ?? "/";
         var now = System.Diagnostics.Stopwatch.GetTimestamp() / TickFreq;
 
-        if (!NetworkAccess.IsAllowed(_mode, path, ip, _extra, _publicLeaderboard, _publicStatus, _publicPlayerList, _publicFederation, _publicHubPass, _publicBoardFeed))
+        if (!NetworkAccess.IsAllowed(_mode, path, ip, _extra, _publicLeaderboard, _publicStatus, _publicPlayerList, _publicFederation, _publicHubPass, _publicBoardFeed, context.Request.Method))
         {
             Refuse(context, StatusCodes.Status403Forbidden, ip, "not allowed from this network", now);
             return;
@@ -166,7 +169,8 @@ public sealed class SecurityGuardMiddleware
             : NetworkAccess.IsStatusPath(path) ? _statusLimiter
             : NetworkAccess.IsPlayersPath(path) ? _playersLimiter
             : NetworkAccess.IsFederationPath(path) || NetworkAccess.IsBoardFeedPath(path) ? _fedLimiter
-            : NetworkAccess.IsHubPassPath(path) ? _hubPassLimiter : null;
+            : NetworkAccess.IsHubPassPath(path) ? _hubPassLimiter
+            : NetworkAccess.IsModerationCheckPath(path) ? _moderationCheckLimiter : null;
         if (limiter != null && !(_exemptLoopback && NetworkAccess.IsLoopback(ip)) &&
             !limiter.TryAcquire(ip?.ToString() ?? "?", now))
         {
@@ -175,7 +179,8 @@ public sealed class SecurityGuardMiddleware
                 isTag ? "/tag rate limit" : NetworkAccess.IsLeaderboardPath(path) ? "/leaderboard rate limit"
                     : NetworkAccess.IsStatusPath(path) ? "/status rate limit"
                     : NetworkAccess.IsPlayersPath(path) ? "/players rate limit"
-                    : NetworkAccess.IsHubPassPath(path) ? "/hub/pass rate limit" : "/match rate limit", now);
+                    : NetworkAccess.IsHubPassPath(path) ? "/hub/pass rate limit"
+                    : NetworkAccess.IsModerationCheckPath(path) ? "/moderation/v1/check rate limit" : "/match rate limit", now);
             return;
         }
 

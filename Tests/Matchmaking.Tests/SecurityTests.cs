@@ -76,10 +76,31 @@ public class SecurityTests
     [InlineData("/swagger/index.html", false)]
     [InlineData("/sys/servlet/PowerOn", false)]
     [InlineData("/game", false)]
+    [InlineData("/moderation", false)]
+    [InlineData("/moderation/v1", false)]
+    [InlineData("/ui/operator/moderation", false)]
     public void PublicMatchmakerExposesOnlyMatchAndTagToTheInternet(string path, bool allowed)
     {
         Assert.Equal(allowed, NetworkAccess.IsAllowed(AccessMode.PublicMatchmaker, path, Ip("198.51.100.20")));
         Assert.True(NetworkAccess.IsAllowed(AccessMode.PublicMatchmaker, path, Ip("127.0.0.1")));   // ssh tunnel / local admin
+    }
+
+    [Theory]
+    [InlineData("/moderation/v1/check", "POST", true)]
+    [InlineData("/moderation/v1/check/", "POST", true)]
+    [InlineData("/MODERATION/V1/CHECK", "post", true)]
+    [InlineData("/moderation/v1/check", "GET", false)]
+    [InlineData("/moderation/v1/check", "PUT", false)]
+    [InlineData("/moderation/v1/check/x", "POST", false)]
+    [InlineData("/moderation/v1", "POST", false)]
+    [InlineData("/moderation", "POST", false)]
+    public void PublicMatchmakerAllowsOnlyPostToTheBanCheck(string path, string method, bool allowed)
+    {
+        var internet = Ip("198.51.100.20");
+        Assert.Equal(allowed, NetworkAccess.IsAllowed(AccessMode.PublicMatchmaker, path, internet, method: method));
+        Assert.False(NetworkAccess.IsAllowed(AccessMode.LanOnly, path, internet, method: method));
+        Assert.True(NetworkAccess.IsAllowed(AccessMode.PublicMatchmaker, path, Ip("127.0.0.1"), method: method));
+        Assert.True(NetworkAccess.IsAllowed(AccessMode.Open, path, internet, method: method));
     }
 
     [Fact]
@@ -160,6 +181,22 @@ public class SecurityTests
             if ((int)t % 60 == 0)
                 for (var c = 0; c < 16 * 4; c++) Assert.True(rl.TryAcquire("203.0.113.50", t + 0.5));
         }
+    }
+
+    [Fact]
+    public void DefaultModerationCheckLimitLetsAShopPollAndStopsAGuessingLoop()
+    {
+        var s = new SecurityConfigurations();
+        Assert.Equal(600, s.ModerationCheckRequestsPerMinute);
+        Assert.Equal(80, s.ModerationCheckBurst);
+        var rl = new IpRateLimiter(s.ModerationCheckRequestsPerMinute, s.ModerationCheckBurst);
+        // 16 cabinets, each doing an address check plus one card, every 15 s for 10 minutes
+        for (var t = 0.0; t < 600; t += 15)
+            for (var c = 0; c < 16 * 2; c++)
+                Assert.True(rl.TryAcquire("203.0.113.70", t + c * 0.01));
+        var ok = 0;
+        for (var i = 0; i < 10_000; i++) if (rl.TryAcquire("203.0.113.71", i * 0.006)) ok++;
+        Assert.InRange(ok, 1, s.ModerationCheckBurst + s.ModerationCheckRequestsPerMinute + 1);
     }
 
     [Fact]

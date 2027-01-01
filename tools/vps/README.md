@@ -25,7 +25,7 @@ Never copy a PC database (card ChipId/AccessCode) or the game to the VPS.
 
 ## Security (2026-11-15)
 - ufw allows only SSH (22/tcp), 28090/tcp and 3478-3479/udp. On 28090, the server's own filter
-  (`Security.AccessMode=PublicMatchmaker`) serves only `/match`, `/mms` and `/tag` to the internet. Everything else
+  (`Security.AccessMode=PublicMatchmaker`) serves `/match`, `/mms`, `/tag` and `POST /moderation/v1/check` to the internet. Everything else
   (WebUI, `/ui`, `/sys`, `/game`) gets 403 unless it comes from loopback:
   `ssh -L 28090:127.0.0.1:28090 root@<VPS_IP>` and open http://127.0.0.1:28090/.
 - `/tag` needs the shared secret (`OnlineTag.TagSecret`, header `X-Tag-Secret`). It lives only in the VPS

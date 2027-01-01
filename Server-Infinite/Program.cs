@@ -1081,12 +1081,14 @@ try
         config.PlayerList.Burst, config.PlayerList.PresenceTtlSeconds, config.PlayerList.HeartbeatSeconds,
         config.PlayerList.IdleAfterSeconds, config.PlayerList.MaxPlayers);
     Log.Information("Security: AccessMode={Mode} ExtraAllowedCidrs={Extra} rate /match={MatchRate}/min burst {MatchBurst}, " +
-                    "/tag={TagRate}/min burst {TagBurst}, BindMatchNodesToSourceIp={Bind}, MaskNetworkInLog={Mask}, " +
+                    "/tag={TagRate}/min burst {TagBurst}, /moderation/v1/check={CheckRate}/min burst {CheckBurst}, " +
+                    "BindMatchNodesToSourceIp={Bind}, MaskNetworkInLog={Mask}, " +
                     "partner codes expire open {OpenDays}d / joined idle {JoinedDays}d",
         ServerInfinite.Lobbies.NetworkAccess.ParseMode(config.Security.AccessMode),
         string.IsNullOrWhiteSpace(config.Security.ExtraAllowedCidrs) ? "-" : config.Security.ExtraAllowedCidrs,
         config.Security.MatchRequestsPerMinute, config.Security.MatchBurst,
         config.Security.TagRequestsPerMinute, config.Security.TagBurst,
+        config.Security.ModerationCheckRequestsPerMinute, config.Security.ModerationCheckBurst,
         config.Security.BindMatchNodesToSourceIp, config.Security.MaskNetworkInLog,
         config.OnlineTag.OpenCodeExpiryDays, config.OnlineTag.JoinedCodeExpiryDays);
     

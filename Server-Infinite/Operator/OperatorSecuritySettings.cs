@@ -159,5 +159,6 @@ public sealed class OperatorAllowlistMiddleware(RequestDelegate next, OperatorSe
 
     public static bool IsOperatorPath(string path) =>
         path.StartsWith("/ui/operator", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/setup", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWith("/operator", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/moderation", StringComparison.OrdinalIgnoreCase);
+        || path.StartsWith("/operator", StringComparison.OrdinalIgnoreCase)
+        || (path.StartsWith("/moderation", StringComparison.OrdinalIgnoreCase) && !NetworkAccess.IsModerationCheckPath(path));
 }

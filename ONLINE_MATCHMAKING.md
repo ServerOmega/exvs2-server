@@ -394,7 +394,7 @@ Config: `CardServerConfig.Security` and `CardServerConfig.OnlineTag` in `Configu
   - `LanOnly` is the default, for a card server. Every path answers only loopback, 10/8, 172.16/12, 192.168/16,
     169.254/16, ::1, fc00::/7 and fe80::/10, plus `ExtraAllowedCidrs` (for example `100.64.0.0/10` for Tailscale or
     `26.0.0.0/8` for Radmin). Other sources get 403 with no body. Nothing changes in Windows Firewall or TinyWall.
-  - `PublicMatchmaker` is for the VPS. The internet can reach only `/match`, `/mms` and `/tag`. The WebUI, `/ui`,
+  - `PublicMatchmaker` is for the VPS. The internet can reach `/match`, `/mms`, `/tag` and `POST /moderation/v1/check`. The WebUI, `/ui`,
     `/sys`, `/game`, uploads, swagger and static files answer loopback only, so use an SSH tunnel for admin.
   - `Open` is the upstream behaviour. Not recommended.
 - **`/tag` shared secret** (`OnlineTag.TagSecret`, header `X-Tag-Secret`). The matchmaker and every card server that

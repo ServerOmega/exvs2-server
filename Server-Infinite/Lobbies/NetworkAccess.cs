@@ -109,6 +109,17 @@ public static class NetworkAccess
     public static bool IsHubPassPath(string? path) =>
         string.Equals(path, "/hub/pass", StringComparison.OrdinalIgnoreCase) || string.Equals(path, "/hub/pass-key", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Exactly <c>/moderation/v1/check</c> or <c>/moderation/v1/check/</c>. The Client polls this for the ban banner.
+    /// Other <c>/moderation</c> paths stay LAN-only (the operator page).</summary>
+    public static bool IsModerationCheckPath(string? path) =>
+        string.Equals(path, "/moderation/v1/check", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(path, "/moderation/v1/check/", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>POST (or a missing method, for path-only callers) to the exact ban-check path.</summary>
+    public static bool IsModerationCheckRequest(string? path, string? method) =>
+        IsModerationCheckPath(path) &&
+        (string.IsNullOrEmpty(method) || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase));
+
     private static bool Under(string? path, string prefix)
     {
         if (string.IsNullOrEmpty(path)) return false;
@@ -118,7 +129,8 @@ public static class NetworkAccess
 
     /// <summary>Whether a request from <paramref name="ip"/> to <paramref name="path"/> may be served at all.</summary>
     public static bool IsAllowed(AccessMode mode, string? path, IPAddress? ip, IReadOnlyList<IPNetwork>? extra = null,
-        bool publicLeaderboard = false, bool publicStatus = false, bool publicPlayerList = false, bool publicFederation = false, bool publicHubPass = false, bool publicBoardFeed = false)
+        bool publicLeaderboard = false, bool publicStatus = false, bool publicPlayerList = false, bool publicFederation = false, bool publicHubPass = false, bool publicBoardFeed = false,
+        string? method = null)
     {
         if (mode == AccessMode.Open) return true;
         if (IsLan(ip, extra)) return true;
@@ -126,7 +138,7 @@ public static class NetworkAccess
                (IsMatchPath(path) || IsTagPath(path) || (publicLeaderboard && IsLeaderboardPath(path)) ||
                 (publicStatus && IsStatusPath(path)) || (publicPlayerList && IsPlayersPath(path)) ||
                 (publicFederation && IsFederationPath(path)) || (publicHubPass && IsHubPassPath(path)) ||
-                (publicBoardFeed && IsBoardFeedPath(path)));
+                (publicBoardFeed && IsBoardFeedPath(path)) || IsModerationCheckRequest(path, method));
     }
 
     /// <summary>
