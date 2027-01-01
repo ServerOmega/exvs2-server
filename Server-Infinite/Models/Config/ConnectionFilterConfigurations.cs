@@ -92,8 +92,9 @@ public class ConnectionFilterConfigurations
     /// [2026-12-18 max P2P ping] Honor each player's "max P2P ping" choice (Any / 80 / 120 / 160 / 200 ms, sent with presence as
     /// maxP2pPingMs). A room forms only when every human pair's cab-to-cab ping is at or under the stricter of the two players' current
     /// limits. The pair ping is a fresh measured sample (POST /tag/room/peer-rtt, live / pre-battle pings) when one is on file, else the
-    /// server estimate (A's RTT + B's RTT + server hop). Unknown pings never block. Independent of <see cref="Enabled"/>. Old Clients
-    /// never send it (= Any), so turning this on changes nothing for them.
+    /// server estimate (A's RTT + B's RTT + server hop). Unknown pings hold a limited room only for
+    /// <see cref="UnknownPingWaitSeconds"/>; after that a hop estimate or the normal matching rules decide. Independent of
+    /// <see cref="Enabled"/>. Old Clients never send it (= Any), so turning this on changes nothing for them.
     /// </summary>
     public bool MaxP2pPing { get; set; } = true;
 
@@ -116,8 +117,14 @@ public class ConnectionFilterConfigurations
     public double NoWidenP2pCeilingMs { get; set; } = 275;
 
     /// <summary>[2026-12-21 ping filters] A pair whose pre-battle ping was over the refusal threshold (PingHardCapMs, else 300 ms) is kept
-    /// apart in every matching pass for this long, and the refused room is released at once (s; 0 = off).</summary>
-    public double PreBattleRefusalHoldSeconds { get; set; } = 600;
+    /// apart in every matching pass for this long, and the refused room is released at once (s; 0 = off). Default 60 so players get
+    /// back into matching quickly.</summary>
+    public double PreBattleRefusalHoldSeconds { get; set; } = 60;
+
+    /// <summary>[2026-12-21 ping filters] While a ping limit is in force, an unknown cab-to-cab ping (no measured sample and no hop
+    /// estimate) holds the room only until a searcher has waited this many seconds. After that the hop estimate is used when one
+    /// exists, otherwise normal matching rules decide. Default 10. 0 = unknown never blocks.</summary>
+    public double UnknownPingWaitSeconds { get; set; } = 10;
 
     /// <summary>[2026-12-18 max P2P ping] A post-battle peer report (POST /tag/room/peer-rtt) needs at least this many RTT samples behind its p50.</summary>
     public int PeerRttMinSamples { get; set; } = 10;

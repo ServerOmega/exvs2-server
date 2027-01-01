@@ -1368,12 +1368,14 @@ limit and Avoid laggy players now apply to **every player-to-player link of the 
   again), each widened by their own wait. "Never widen my search" freezes both and, when neither was chosen, sets
   `NoWidenP2pCeilingMs` (default 275 ms). It is separate from the 260 ms measured hard cap (`PingHardCapMs`), which still stops a measured link over 260 ms until the 30 s fallback, so the 275 ms ceiling mainly decides estimated links and links past the fallback.
 - **Each link is judged on its own:** its fresh measured sample, else its estimate (A's RTT + B's RTT + server hop). A link with
-  neither **fails** while a limit is in force (it no longer passes as good), and a good measured link no longer hides an
-  unmeasured bad one. Pre-battle samples keep the worst of the last 120 s, so a later low sample does not erase a refusal.
+  neither **fails** while a limit is in force, but only until `UnknownPingWaitSeconds` (default 10 s) of searching. After that
+  wait, a hop estimate decides when one exists; if the ping is still unknown, normal matching rules decide and the unknown
+  ping does not block. A good measured link no longer hides an unmeasured bad one. Pre-battle samples keep the worst of the
+  last 120 s, so a later low sample does not erase a refusal.
 - **Relaxing.** The human-first relaxed pass keeps every ping limit. The 30 s quality fallback drops the widening bars limit as
   before (never-widen keeps it) and keeps `maxP2pPingMs` (`MaxP2pPingPastQualityFallback`, default true, now means that).
 - **Refused starts.** A pre-battle sample over the hard cap (else the game's 300 ms) latches that pair for
-  `PreBattleRefusalHoldSeconds` (default 600 s). No pass, fallback or human-first, may put them in one room in that time, and the
+  `PreBattleRefusalHoldSeconds` (default 60 s). No pass, fallback or human-first, may put them in one room in that time, and the
   refused room is released at once instead of holding its cabs in "loading". Pre-battle samples for seats hosted by another
   server (AmId 0 on the home) are now kept by stable identity; the reply `n` counts only the samples kept.
 - **Cross-server rooms** (federation capability `fed-pair-evidence-v1`, sent only to peers advertising it): tickets carry their
@@ -1385,13 +1387,14 @@ limit and Avoid laggy players now apply to **every player-to-player link of the 
 - Logs: `max-p2p: ... kept apart: ping unknown|measured|estimated X ms > L ms (room limit of node=N)`, `pair-separate: ... another
   player of the room chose Avoid laggy players`, `ping-refusal: pair=TAG ... kept apart ... (every pass)`,
   `PAIR-SEARCH release-refused-room room=N`, `ROOM-PREPING ... refused-pairs=N`, `XMATCH-VETO offer=... room=N home=H`.
-- Cost: a never-widen player, or anyone with a limit, cannot match a player whose link is still unknown (no probe RTT, no hop)
-  until an estimate or a sample exists. That is the intended reading of "never widen".
+- Cost: a never-widen player, or anyone with a limit, waits at most `UnknownPingWaitSeconds` (default 10 s) for an unknown
+  link to become a measurement or a hop estimate. After that the search is not blocked on the missing ping.
 
 | Key (`ConnectionFilter.`) | Default | |
 |---|---|---|
 | `NoWidenP2pCeilingMs` | `275` | never widen with no limit chosen; 0 = off |
-| `PreBattleRefusalHoldSeconds` | `600` | refused pre-battle pair kept apart in every pass; 0 = off |
+| `PreBattleRefusalHoldSeconds` | `60` | refused pre-battle pair kept apart in every pass; 0 = off |
+| `UnknownPingWaitSeconds` | `10` | unknown ping may hold a limited room this long; 0 = unknown never blocks |
 
 
 ## Shared player profiles (2026-11-22, branch `feature/mm-player-profiles`) — unit tests; not deployed

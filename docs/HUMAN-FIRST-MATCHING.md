@@ -58,7 +58,8 @@ wait-relaxed ping-aware cap remain soft; they are not a measured P2P failure.
 The cab-to-cab limit that follows a player's minimum bars (ONLINE_MATCHMAKING.md
 "Max P2P ping follows minimum bars") also applies to the human-first passes, including the relaxed pass, and to every link
 of the room ("Ping filters: every link of the room", 2026-12-21); player-created rooms skip it. A refused pre-battle pair
-stays apart in every pass for `PreBattleRefusalHoldSeconds`.
+stays apart in every pass for `PreBattleRefusalHoldSeconds` (default 60 s). An unknown cab-to-cab ping holds a limited
+room only for `UnknownPingWaitSeconds` (default 10 s); after that a hop estimate or the normal matching rules decide.
 The existing remembered “no relay support for this NAT” check is retained in
 human-first passes.
 

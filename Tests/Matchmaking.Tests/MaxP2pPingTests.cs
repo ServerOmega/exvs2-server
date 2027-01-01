@@ -8,7 +8,7 @@ namespace Matchmaking.Tests;
 
 // [2026-12-18 max P2P ping] A player's own cab-to-cab ping limit (Any / 80 / 120 / 160 / 200 ms): every human pair must be at or under the
 // strictest current limit in the room ([2026-12-21] every link, not only the strict player's own); measured samples beat the server estimate;
-// [2026-12-21] unknown fails while a limit is in force; the limit widens with the player's own
+// [2026-12-21] unknown fails while a limit is in force, until UnknownPingWaitSeconds; the limit widens with the player's own
 // wait; a strict player never blocks others; post-battle peer reports feed the same pair-RTT cache.
 public class MaxP2pPingTests
 {
@@ -141,13 +141,38 @@ public class MaxP2pPingTests
     [Fact]
     public void Unknown_ping_fails_under_a_limit_and_old_clients_mean_any()
     {
-        // [2026-12-21 ping filters] was "unknown never blocks": a limit with no measured or estimated ping cannot be met
+        // [2026-12-21 ping filters] a limit with no measured or estimated ping cannot be met at first; after
+        // UnknownPingWaitSeconds the unknown ping no longer blocks.
         var (es, mm) = Queue(Mix, new[] { 5, 5, 5, 5 });
         Assert.Null(mm.Check(es[0].Myclient.NodeId, 1).Room);
         Assert.True(mm.MaxP2pDefers > 0);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 9).Room);
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 10).Room);
         var (es2, mm2) = Queue(Mix, new[] { 0, 0, 0, 0 }, new double?[] { 150, 150, 150, 150 });
         Assert.NotNull(mm2.Check(es2[0].Myclient.NodeId, 1).Room);
         Assert.Equal(0, mm2.MaxP2pDefers);
+    }
+
+    [Fact]
+    public void After_the_unknown_ping_wait_a_hop_estimate_still_decides()
+    {
+        // 60 + 60 ms estimate is over the 5-bar 80 ms limit. After the unknown wait the estimate still applies.
+        var rtt = new double?[] { 60, 60, 60, 60 };
+        var (es, mm) = Queue(Mix, new[] { 5, 0, 0, 0 }, rtt, noWiden: new[] { true, false, false, false });
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 1).Room);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 10).Room);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 30).Room);
+    }
+
+    [Fact]
+    public void Unknown_ping_wait_is_a_config_value()
+    {
+        var (es, mm) = Queue(Mix, new[] { 5, 5, 5, 5 }, tweak: m => m.UnknownPingWaitSeconds = 4);
+        Assert.Null(mm.Check(es[0].Myclient.NodeId, 3).Room);
+        Assert.NotNull(mm.Check(es[0].Myclient.NodeId, 4).Room);
+
+        var (off, offMm) = Queue(Mix, new[] { 5, 5, 5, 5 }, tweak: m => m.UnknownPingWaitSeconds = 0);
+        Assert.NotNull(offMm.Check(off[0].Myclient.NodeId, 1).Room);
     }
 
     [Fact]

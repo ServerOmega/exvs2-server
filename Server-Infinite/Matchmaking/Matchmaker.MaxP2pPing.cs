@@ -9,7 +9,8 @@ namespace ServerInfinite.Matchmaking;
 /// at or under the strictest CURRENT limit of the room's players (<see cref="MaxP2pAllows"/>, Matchmaker.RoomLinks.cs).</item>
 /// <item>Link ping: that link's own fresh measured cab-to-cab sample when one is on file (post-battle <c>POST /tag/room/peer-rtt</c>,
 /// live <c>POST /tag/room/ping</c> or pre-battle samples, the cache shared with ping-aware pairing and the hard cap), else the server
-/// estimate (A's RTT + B's RTT + the server hop). Unknown fails while a limit is in force.</item>
+/// estimate (A's RTT + B's RTT + the server hop). Unknown fails while a limit is in force, until
+/// <see cref="UnknownPingWaitSeconds"/> of searching; after that a hop estimate or the normal matching rules decide.</item>
 /// <item>Each side's max P2P ping loosens one choice at every <see cref="MaxP2pWidenSteps"/> of its OWN wait and is dropped at the last;
 /// the bars limit widens with the bars filter. "Never widen my search" freezes both.</item>
 /// <item>Player-created rooms ignore it. The 30 s <see cref="QualityFallback"/> drops the max P2P ping only when

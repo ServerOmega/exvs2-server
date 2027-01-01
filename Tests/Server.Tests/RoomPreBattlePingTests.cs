@@ -86,5 +86,9 @@ public class RoomPreBattlePingTests
         Assert.Equal(275, cfg.NoWidenP2pCeilingMs);
         Assert.Equal(260, cfg.PingHardCapMs);
         Assert.Equal(275, new ServerInfinite.Matchmaking.Matchmaker().NoWidenP2pCeilingMs);
+        Assert.Equal(60, cfg.PreBattleRefusalHoldSeconds);
+        Assert.Equal(60, new ServerInfinite.Matchmaking.Matchmaker().PreBattleRefusalHoldSeconds);
+        Assert.Equal(10, cfg.UnknownPingWaitSeconds);
+        Assert.Equal(10, new ServerInfinite.Matchmaking.Matchmaker().UnknownPingWaitSeconds);
     }
 }

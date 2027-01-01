@@ -172,6 +172,7 @@ public class PingFiltersRegressionTests
         var (es, mm, _) = Queue(OneOnOne, new[] { C(), C() }, m =>
         {
             m.MinimizeHumanWait = true; m.QualityFallback = true; m.QualityFallbackSeconds = 30;
+            m.RematchCooldownSeconds = 0;
         });
         var room = RoomOf(mm, es[0], 1);
         Assert.NotNull(room);
@@ -182,8 +183,26 @@ public class PingFiltersRegressionTests
         ReenterAll(mm, es, 3);
         Assert.Null(RoomOf(mm, es[0], 3));
         Assert.Null(RoomOf(mm, es[0], 40));    // past the 30 s quality fallback (the measured cap is exempt there)
-        Assert.Null(RoomOf(mm, es[0], 590));
-        Assert.NotNull(RoomOf(mm, es[0], 2 + 600 + 40));   // the hold (600 s) is over
+        Assert.Null(RoomOf(mm, es[0], 50));
+        Assert.NotNull(RoomOf(mm, es[0], 2 + 60 + 1));   // the default hold (60 s) is over
+    }
+
+    [Fact]
+    public void The_refused_start_hold_is_a_config_value()
+    {
+        var (es, mm, _) = Queue(OneOnOne, new[] { C(), C() }, m =>
+        {
+            m.PreBattleRefusalHoldSeconds = 15;
+            m.PingHardCapMs = 0;   // isolate the hold from the measured hard cap
+        });
+        var room = RoomOf(mm, es[0], 1);
+        Assert.NotNull(room);
+        RoomOf(mm, es[1], 1);
+        var sk = SerialKeyOf(mm, room!.RoomId, 100, 101, 1);
+        Assert.Equal(1, mm.NoteRoomPreBattle(room.RoomId, Matchmaker.SeatPilotKey(room.RoomId, 100), new[] { (sk, 320) }, 2));
+        ReenterAll(mm, es, 3);
+        Assert.Null(RoomOf(mm, es[0], 10));
+        Assert.NotNull(RoomOf(mm, es[0], 2 + 15 + 1));
     }
 
     [Fact]

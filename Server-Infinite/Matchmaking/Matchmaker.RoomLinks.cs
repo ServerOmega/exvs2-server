@@ -19,7 +19,8 @@ public sealed record OfferRoster(IReadOnlyList<(string Key, int Unit)> Seats, in
 /// <item>A member's limit is the stricter of their minimum bars (as cab-to-cab ms) and their max P2P ping, widened by their own wait;
 /// "Never widen my search" freezes it and, when they chose no limit, sets <see cref="NoWidenP2pCeilingMs"/>.</item>
 /// <item>A link's ping is its own fresh measured sample, else the estimate (A's RTT + B's RTT + server hop). Unknown fails when a
-/// limit is in force.</item>
+/// limit is in force, but only until <see cref="UnknownPingWaitSeconds"/> of searching; after that a hop estimate or the normal
+/// matching rules decide.</item>
 /// <item>The human-first relaxed pass never drops these limits. The wait fallback drops widening bars limits as before and the max
 /// P2P ping only when <see cref="MaxP2pPastQualityFallback"/> is false.</item>
 /// <item>A pre-battle ping over the refusal threshold latches the pair for <see cref="PreBattleRefusalHoldSeconds"/>: no pass may put
@@ -34,7 +35,11 @@ public sealed partial class Matchmaker
 
     /// <summary>How long a pair whose pre-battle ping was over the refusal threshold is kept apart in every pass (s;
     /// ConnectionFilter.PreBattleRefusalHoldSeconds; 0 = off).</summary>
-    public double PreBattleRefusalHoldSeconds { get; set; } = 600;
+    public double PreBattleRefusalHoldSeconds { get; set; } = 60;
+
+    /// <summary>How long an unknown cab-to-cab ping may hold a limited room (s; ConnectionFilter.UnknownPingWaitSeconds;
+    /// 0 = unknown never blocks). After this wait a hop estimate is used when one exists, otherwise normal matching rules decide.</summary>
+    public double UnknownPingWaitSeconds { get; set; } = 10;
 
     /// <summary>A pre-battle sample over this refuses the start (ms): the hard cap when set, else the game's 300 ms.</summary>
     private double PreBattleRefusalMs => PingHardCapMs > 0 ? PingHardCapMs : 300;
@@ -135,8 +140,9 @@ public sealed partial class Matchmaker
     }
 
     /// <summary>Call under <c>_gate</c>. False when any human link of the room (teammates included) is over the strictest limit that
-    /// applies to it, or unknown while a limit is in force. Links between units use the strictest limit of the room; a team's own link
-    /// uses the strictest limit of the OTHER units (a team chose each other).</summary>
+    /// applies to it, or unknown while a limit is in force and no searcher has waited <see cref="UnknownPingWaitSeconds"/>. Links
+    /// between units use the strictest limit of the room; a team's own link uses the strictest limit of the OTHER units (a team chose
+    /// each other).</summary>
     private bool MaxP2pAllows(IReadOnlyList<Unit> units, double now)
     {
         if (!MaxP2pPing || units.Count < 2 || units.All(u => u.CustomRoomId > 0)) return true;
@@ -173,6 +179,7 @@ public sealed partial class Matchmaker
         if (x.Am == y.Am) return true;
         var (rtt, measured) = LinkRtt(x, y, now);
         if (rtt is double r && r <= limit) return true;
+        if (rtt is null && UnknownPingWaitElapsed(units, now)) return true;
         Unit a = units[i], b = units[j];
         var key = (Math.Min(a.LeaderNode, b.LeaderNode), Math.Max(a.LeaderNode, b.LeaderNode));
         if (_maxP2pLogged.Count > 4096) _maxP2pLogged.Clear();
@@ -187,6 +194,10 @@ public sealed partial class Matchmaker
         }
         return false;
     }
+
+    /// <summary>Unknown ping may stop blocking: 0 = never wait; otherwise once any searcher in the room has waited the configured time.</summary>
+    private bool UnknownPingWaitElapsed(IReadOnlyList<Unit> units, double now) =>
+        UnknownPingWaitSeconds <= 0 || units.Any(u => now - u.Created >= UnknownPingWaitSeconds);
 
     /// <summary>Call under <c>_gate</c>. "Avoid laggy players" of ANY member keeps every separated pair of the room apart, not only
     /// that member's own pairs (teammates excepted). "on" lets them meet only in the final quality-fallback pass after the hold.</summary>
