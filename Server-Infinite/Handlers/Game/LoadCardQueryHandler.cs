@@ -72,10 +72,11 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
             return Task.FromResult(response);
         }
 
-        // Bind the load to the card PreLoadCard selected. The game always sends pilot_id.
+        // Bind the load to the card PreLoadCard selected. PilotId 0 means "the card for this session":
+        // the request has no other card fields, and a stock-game capture that always sends a nonzero id is not in the repo.
         var wantPilot = request.load_card.PilotId;
         var wire = ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id);
-        if (wantPilot == 0 || (wantPilot != wire && wantPilot != (uint)cardProfile.Id))
+        if (wantPilot != 0 && wantPilot != wire && wantPilot != (uint)cardProfile.Id)
         {
             _logger.LogInformation("LoadCard: session does not belong to pilot {PilotId}", wantPilot);
             response.Error = Error.ErrServer;

@@ -58,7 +58,7 @@ public class SecurityHardeningTests : IDisposable
     }
 
     [Fact]
-    public async Task PreLoadCard_RejectsBadIdentity_AndLoadCardRequiresPilot()
+    public async Task PreLoadCard_RejectsBadIdentity_AndLoadCardPilotZeroUsesTheSession()
     {
         using var db = Open();
         var pre = new PreLoadCardQueryHandler(NullLogger<PreLoadCardQueryHandler>.Instance, db);
@@ -84,7 +84,20 @@ public class SecurityHardeningTests : IDisposable
         {
             load_card = new Request.LoadCard { SessionId = loaded.pre_load_card!.SessionId, PilotId = 0 },
         }), CancellationToken.None);
-        Assert.Equal(Error.ErrServer, zero.Error);
+        Assert.NotEqual(Error.ErrServer, zero.Error);
+        Assert.NotNull(zero.load_card);
+
+        var wrong = await load.Handle(new LoadCardQuery(new Request
+        {
+            load_card = new Request.LoadCard { SessionId = loaded.pre_load_card!.SessionId, PilotId = 999999 },
+        }), CancellationToken.None);
+        Assert.Equal(Error.ErrServer, wrong.Error);
+
+        var missing = await load.Handle(new LoadCardQuery(new Request
+        {
+            load_card = new Request.LoadCard { SessionId = "no-such-session", PilotId = 0 },
+        }), CancellationToken.None);
+        Assert.Equal(Error.ErrServer, missing.Error);
     }
 
     [Fact]
