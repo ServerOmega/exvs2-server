@@ -13,11 +13,13 @@ public class LoadMeetingCardCommandHandler : IRequestHandler<LoadMeetingCardComm
 {
     private readonly ILogger<LoadMeetingCardCommandHandler> _logger;
     private readonly ServerDbContext _context;
+    private readonly CardPlayBind? _play;
 
-    public LoadMeetingCardCommandHandler(ILogger<LoadMeetingCardCommandHandler> logger, ServerDbContext context)
+    public LoadMeetingCardCommandHandler(ILogger<LoadMeetingCardCommandHandler> logger, ServerDbContext context, CardPlayBind? play = null)
     {
         _logger = logger;
         _context = context;
+        _play = play;
     }
 
     public Task<Response> Handle(LoadMeetingCardCommand query, CancellationToken cancellationToken)
@@ -35,6 +37,11 @@ public class LoadMeetingCardCommandHandler : IRequestHandler<LoadMeetingCardComm
 
         var accessCode = loadMeetingCardRequest.AccessCode;
         var chipId = loadMeetingCardRequest.ChipId;
+        if (!CardIdentity.Ok(accessCode) || !CardIdentity.Ok(chipId))
+        {
+            response.Error = Error.ErrServer;
+            return Task.FromResult(response);
+        }
 
         var cardProfile = _context.CardProfiles
             .FirstOrDefault(x => x.AccessCode == accessCode && x.ChipId == chipId);
@@ -43,6 +50,17 @@ public class LoadMeetingCardCommandHandler : IRequestHandler<LoadMeetingCardComm
         {
             response.Error = Error.ErrServer;
             return Task.FromResult(response);
+        }
+
+        if (_play is not null)
+        {
+            var held = _play.CardForPcb(_context, request.PcbSerial);
+            if (held is null || held.Id != cardProfile.Id || string.IsNullOrEmpty(cardProfile.SessionId))
+            {
+                _logger.LogInformation("LoadMeetingCard: refused a card this cabinet did not load");
+                response.Error = Error.ErrServer;
+                return Task.FromResult(response);
+            }
         }
 
         var playerLevel = _context.PlayerLevelDbSet

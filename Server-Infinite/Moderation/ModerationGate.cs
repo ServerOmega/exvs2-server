@@ -58,13 +58,26 @@ public sealed class ModerationGate
         if (request.load_card is { } load)
         {
             if (load.PilotId > 0) subjects.Add(("card", "pilot:" + load.PilotId.ToString(CultureInfo.InvariantCulture)));
-            if (db is not null && !string.IsNullOrEmpty(load.SessionId))
-            {
-                var code = db.CardProfiles.AsNoTracking().Where(x => x.SessionId == load.SessionId).Select(x => x.AccessCode).FirstOrDefault();
-                if (!string.IsNullOrEmpty(code)) AddCard(subjects, code);
-            }
+            AddSession(subjects, db, load.SessionId);
         }
+        AddSession(subjects, db, request.save_vsm_result?.SessionId);
+        AddSession(subjects, db, request.save_vsm_on_result?.SessionId);
+        AddSession(subjects, db, request.save_vsc_result?.SessionId);
+        AddSession(subjects, db, request.save_vst_result?.SessionId);
+        AddSession(subjects, db, request.save_practice_result?.SessionId);
+        AddSession(subjects, db, request.save_stage_result?.SessionId);
+        AddSession(subjects, db, request.save_battle_log?.SessionId);
+        AddSession(subjects, db, request.save_battle_log_on?.SessionId);
+        AddSession(subjects, db, request.save_user_play_research_data?.SessionId);
+        AddSession(subjects, db, request.save_result_capture?.SessionId);
         return _log.Hit(DateTimeOffset.UtcNow, subjects);
+    }
+
+    private static void AddSession(List<(string, string)> subjects, ServerDbContext? db, string? sessionId)
+    {
+        if (db is null || string.IsNullOrEmpty(sessionId)) return;
+        var code = db.CardProfiles.AsNoTracking().Where(x => x.SessionId == sessionId).Select(x => x.AccessCode).FirstOrDefault();
+        if (!string.IsNullOrEmpty(code)) AddCard(subjects, code);
     }
 
     /// <summary>POST /moderation/v1/check. The connection address is always checked. Access code and pilot id are optional.</summary>
@@ -73,7 +86,20 @@ public sealed class ModerationGate
         var subjects = new List<(string, string)>();
         AddIp(subjects, sourceIp);
         AddCard(subjects, accessCode);
-        if (pilotId > 0) subjects.Add(("card", "pilot:" + pilotId.ToString(CultureInfo.InvariantCulture)));
+        if (pilotId > 0)
+        {
+            subjects.Add(("card", "pilot:" + pilotId.ToString(CultureInfo.InvariantCulture)));
+            try
+            {
+                using var scope = _scopes.CreateScope();
+                var db = scope.ServiceProvider.GetService<ServerDbContext>();
+                if (db is not null && AccessCode(db, pilotId) is { Length: > 0 } code) AddCard(subjects, code);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                // a missing database must not turn a ban check into a crash
+            }
+        }
         return _log.Hit(DateTimeOffset.UtcNow, subjects);
     }
 

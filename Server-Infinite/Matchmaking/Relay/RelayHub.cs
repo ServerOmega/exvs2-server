@@ -168,10 +168,30 @@ public sealed class RelayHub
         public uint[] DeadBy = new uint[RelayWire.MaxSlots];
         /// <summary>[2026-12-13] Seats a cab only passed on as dead (peer-said): not counted as reporters.</summary>
         public uint[] DeadSaid = new uint[RelayWire.MaxSlots];
+        /// <summary>This room's grants include <c>sidekey=</c>.</summary>
+        public bool SideChannel;
     }
 
     public static byte[] DeriveKey(byte[] secret, ulong session, int slot) =>
         HMACSHA256.HashData(secret, Encoding.ASCII.GetBytes($"exvs2-relay-v1|{session:x16}|{slot}"))[..16];
+
+    /// <summary>Operator option: grants may carry <c>sidekey=</c>. Off unless every matched cab is on a hook that understands it.</summary>
+    public bool SideChannelKey { get; init; }
+    /// <summary>Optional hook keys that may receive <c>sidekey=</c>. Empty = operator option alone decides.</summary>
+    public HashSet<string> SideChannelKeyHookKeys { get; init; } = new(StringComparer.Ordinal);
+
+    /// <summary>Per-room side-channel key derived from the relay secret. 16 bytes.</summary>
+    public static byte[] DeriveSideChannelKey(byte[] secret, ulong session) =>
+        HMACSHA256.HashData(secret, Encoding.ASCII.GetBytes($"exvs2-sidekey-v1|{session:x16}"))[..16];
+
+    /// <summary>Mark whether this room's grants include <c>sidekey=</c>. Safe to call after the session exists.</summary>
+    public void SetSideChannel(uint roomId, bool on)
+    {
+        lock (_gate)
+        {
+            if (_rooms.TryGetValue(roomId, out var r)) r.SideChannel = on && SideChannelKey;
+        }
+    }
 
     // ---------------- prediction ----------------
 
@@ -283,7 +303,9 @@ public sealed class RelayHub
                 if (ownNode(m.NodeId)) { s["key"] = Convert.ToHexString(r.Keys[m.Slot]!).ToLowerInvariant(); s["first"] = r.First[m.Slot]; }
                 seats.Add(s);
             }
-            return new JsonObject { ["v"] = 1, ["endpoint"] = r.Endpoint, ["session"] = r.Session.ToString("x16"), ["expires"] = r.ExpiresUnix, ["seats"] = seats };
+            var exported = new JsonObject { ["v"] = 1, ["endpoint"] = r.Endpoint, ["session"] = r.Session.ToString("x16"), ["expires"] = r.ExpiresUnix, ["seats"] = seats };
+            if (r.SideChannel) exported["side"] = true;
+            return exported;
         }
     }
 
@@ -313,6 +335,7 @@ public sealed class RelayHub
             }
         }
         r.Members = members.OrderBy(m => m.Slot).ToArray();
+        r.SideChannel = SideChannelKey && o["side"] is JsonValue side && side.TryGetValue<bool>(out var want) && want;
         lock (_gate)
         {
             Evict(now);
@@ -343,8 +366,10 @@ public sealed class RelayHub
             sb.Append("v=1\n").Append("relay=").Append(r.Endpoint).Append('\n')
               .Append("session=").Append(r.Session.ToString("x16")).Append('\n')
               .Append("slot=").Append(me.Slot).Append('\n')
-              .Append("key=").Append(Convert.ToHexString(key).ToLowerInvariant()).Append('\n')
-              .Append("expires=").Append(expires).Append('\n');
+              .Append("key=").Append(Convert.ToHexString(key).ToLowerInvariant()).Append('\n');
+            if (r.SideChannel)
+                sb.Append("sidekey=").Append(Convert.ToHexString(DeriveSideChannelKey(_secret, r.Session)).ToLowerInvariant()).Append('\n');
+            sb.Append("expires=").Append(expires).Append('\n');
             var first = Enumerable.Range(0, RelayWire.MaxSlots).Where(i => (r.First[me.Slot] >> i & 1) != 0).ToList();
             if (first.Count > 0) sb.Append("first=").Append(string.Join(',', first)).Append('\n');
             foreach (var p in r.Members)
@@ -492,6 +517,7 @@ public sealed class RelayHub
     {
         _rooms.Remove(r.RoomId);
         _bySession.Remove(r.Session);
+        _shuffleRecallSent.RemoveWhere(x => x.Room == r.RoomId);
         if (r.Hosted && Log != null)
         {
             var fwd = r.Legs.Sum(l => l.Fwd);

@@ -28,6 +28,14 @@ public class RelayConfigurations
     /// (relay-first prediction is off, whatever RelayFirstPrediction says). Pairs that can't connect directly or through a
     /// hole punch then fail instead of playing through the relay.</summary>
     public bool ForwardData { get; set; } = false;
+    /// <summary>Put a per-room <c>sidekey=</c> line in relay grants. Off by default: an older hook cannot use it, and a
+    /// newer hook rejects the old session signatures once the line is present, so a mixed room would break.
+    /// Turn this on only after every cab that can be matched together is on a hook that understands <c>sidekey=</c>.
+    /// When <see cref="SideChannelKeyHookKeys"/> is set, the line is added only if every seat reported one of those hook keys.</summary>
+    public bool SideChannelKey { get; set; } = false;
+    /// <summary>Hook keys (SHA-256, same form as presence) whose builds understand <c>sidekey=</c>. Empty = when
+    /// <see cref="SideChannelKey"/> is on, rely on the operator option alone.</summary>
+    public string SideChannelKeyHookKeys { get; set; } = "";
     /// <summary>Start a pair on the relay at once when it can't connect directly (a seat with no public address or a
     /// carrier-grade NAT address, or both seats behind port-changing NATs). Others start direct and switch only on failure.</summary>
     public bool RelayFirstPrediction { get; set; } = true;

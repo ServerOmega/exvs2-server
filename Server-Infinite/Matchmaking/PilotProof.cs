@@ -121,7 +121,7 @@ public sealed class NonceCache(int max = 200_000)
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (_seen.Count >= max)
             foreach (var kv in _seen) if (kv.Value < now) _seen.TryRemove(kv.Key, out _);
-        if (_seen.Count >= max) _seen.Clear();   // flooded with fresh nonces: forget rather than refuse every Client
+        if (_seen.Count >= max) return false;   // full of fresh nonces: refuse rather than forget and reopen replay
         return _seen.TryAdd(key, expiresUnix);
     }
 }

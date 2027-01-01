@@ -51,6 +51,14 @@ public sealed class GameFoldersService
         _now = now ?? (() => DateTime.Now);
     }
 
+    /// <summary>Folder browsing stays off on a public matchmaker or an Open host.</summary>
+    private bool BrowseAllowed()
+    {
+        if (!_live.GameFolders.AllowBrowse) return false;
+        var mode = ServerInfinite.Lobbies.NetworkAccess.ParseMode(_live.Security.AccessMode);
+        return mode == ServerInfinite.Lobbies.AccessMode.LanOnly;
+    }
+
     // ---------- folders ----------
 
     public GameFolderListResponse List()
@@ -58,7 +66,7 @@ public sealed class GameFoldersService
         var options = CardServers();
         return new GameFolderListResponse
         {
-            Success = true, Status = "Ok", AllowBrowse = _live.GameFolders.AllowBrowse, CardServers = options,
+            Success = true, Status = "Ok", AllowBrowse = BrowseAllowed(), CardServers = options,
             Cabs = _live.GameFolders.Folders.Select(f => View(f, options)).ToList(),
         };
     }
@@ -652,7 +660,7 @@ public sealed class GameFoldersService
 
     public GameBrowseResponse Browse(string? path)
     {
-        if (!_live.GameFolders.AllowBrowse) return new GameBrowseResponse { Status = "Off", Message = "Folder browsing is turned off (GameFolders.AllowBrowse)." };
+        if (!BrowseAllowed()) return new GameBrowseResponse { Status = "Off", Message = "Folder browsing is turned off (GameFolders.AllowBrowse)." };
         var r = new GameBrowseResponse { Success = true, Status = "Ok" };
         if (string.IsNullOrWhiteSpace(path))
         {

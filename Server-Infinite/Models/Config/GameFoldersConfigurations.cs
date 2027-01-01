@@ -10,7 +10,7 @@ public class GameFoldersConfigurations
     public List<GameFolderEntryConfig> Folders { get; set; } = new();
 
     /// <summary>Let the operator browse this PC's drives and folders (names only) when adding a folder.</summary>
-    public bool AllowBrowse { get; set; } = true;
+    public bool AllowBrowse { get; set; } = false;
 }
 
 public class GameFolderEntryConfig

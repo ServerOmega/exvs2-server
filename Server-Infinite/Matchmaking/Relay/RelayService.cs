@@ -67,7 +67,21 @@ public sealed class RelayService : BackgroundService
             PunchEnabled = r.HolePunch, ProbePort = r.HolePunch && r.ProbePort is > 0 and < 65536 && r.ProbePort != r.Port ? r.ProbePort : 0,
             SprayPorts = Math.Clamp(r.PunchSprayPorts, 0, 32), PunchDelayMs = Math.Clamp(r.PunchDelayMs, 50, 600),
             Ipv6Signal = r.Ipv6Signal,
+            SideChannelKey = r.SideChannelKey,
+            SideChannelKeyHookKeys = ParseHookKeys(r.SideChannelKeyHookKeys),
         };
+    }
+
+    static HashSet<string> ParseHookKeys(string? raw)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(raw)) return set;
+        foreach (var part in raw.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var k = ServerInfinite.Matchmaking.HookLock.Normalize(part);
+            if (k.Length > 0) set.Add(k);
+        }
+        return set;
     }
 
     private UdpClient? Bind(int port, out string error)

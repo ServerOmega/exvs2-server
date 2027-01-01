@@ -46,7 +46,46 @@ public sealed partial class Matchmaker
     private void RelayNoteRoom(Room room)
     {
         if (Relay is not { CanHost: true } hub || room.FedOffer != null) return;
-        try { hub.EnsureHosted(room.RoomId, RelayMembers(room.Clients), room.At); } catch (Exception) { }
+        try
+        {
+            hub.EnsureHosted(room.RoomId, RelayMembers(room.Clients), room.At);
+            hub.SetSideChannel(room.RoomId, RoomMayUseSideChannel(room));
+        }
+        catch (Exception) { }
+    }
+
+    /// <summary>sidekey= only when the operator turned it on, and, if hook keys are listed, every human seat reported one of them.</summary>
+    private bool RoomMayUseSideChannel(Room room, IEnumerable<Unit>? units = null)
+    {
+        if (Relay is not { SideChannelKey: true } hub) return false;
+        if (hub.SideChannelKeyHookKeys.Count == 0) return true;
+        foreach (var rc in room.Clients)
+        {
+            if (!Unit.IsHuman(rc.Client)) continue;
+            var key = HookKeyForSeat(room, rc.Client, units);
+            if (key.Length == 0 || !hub.SideChannelKeyHookKeys.Contains(key)) return false;
+        }
+        return true;
+    }
+
+    private string HookKeyForSeat(Room room, Client client, IEnumerable<Unit>? units)
+    {
+        if (room.IsForeign(client))
+        {
+            var unit = units?.FirstOrDefault(u => u.Clients.Any(c => c.NodeId == client.NodeId))
+                       ?? _byNode.Values.FirstOrDefault(u => u.Remote != null && u.Clients.Any(c => c.NodeId == client.NodeId));
+            if (unit?.Remote?.HookKeys is not { } keys) return HookLock.Unknown;
+            var ix = unit.Clients.FindIndex(c => c.NodeId == client.NodeId);
+            return ix >= 0 && ix < keys.Length ? HookLock.Normalize(keys[ix]) : HookLock.Unknown;
+        }
+        uint am = 0;
+        if (_rooms.TryGetValue(room.RoomId, out var tr)) tr.AmByNode.TryGetValue(client.NodeId, out am);
+        if (am == 0 && _byNode.TryGetValue(client.NodeId, out var owner))
+        {
+            var ix = owner.Clients.FindIndex(c => c.NodeId == client.NodeId);
+            if (ix >= 0 && ix < owner.Players.Count) am = owner.Players[ix].BanapassportAmId;
+        }
+        return am == 0 ? HookLock.Unknown : LookupLocal(am).Hook;
     }
 
     /// <summary>
@@ -61,6 +100,8 @@ public sealed partial class Matchmaker
             if (u.Remote is { } r)
                 foreach (var c in u.Clients) homeOf[c.NodeId] = r.Home;
         if (!hub.EnsureHosted(pr.RoomId, RelayMembers(pr.Clients), now)) return null;
+        var foreign = pr.Remote.SelectMany(u => u.Clients).ToHashSet();
+        hub.SetSideChannel(pr.RoomId, RoomMayUseSideChannel(new Room { RoomId = pr.RoomId, Clients = pr.Clients, Foreign = foreign }, pr.Remote));
         var parts = new Dictionary<string, JsonObject>();
         foreach (var home in pr.Homes.Keys)
             if (hub.ExportFor(pr.RoomId, node => homeOf.TryGetValue(node, out var h) && h == home) is { } x) parts[home] = x;

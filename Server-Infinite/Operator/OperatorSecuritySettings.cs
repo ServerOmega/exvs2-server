@@ -140,12 +140,18 @@ public sealed class OperatorSecuritySettings
 }
 
 /// <summary>[2026-12-17 security] Blocks operator pages and APIs from addresses outside the allowlist (when one is set).</summary>
-public sealed class OperatorAllowlistMiddleware(RequestDelegate next, OperatorSecuritySettings security)
+public sealed class OperatorAllowlistMiddleware(RequestDelegate next, OperatorSecuritySettings security,
+    Microsoft.Extensions.Options.IOptions<ServerInfinite.Models.Config.CardServerConfig> options)
 {
     public async Task InvokeAsync(HttpContext ctx)
     {
         var path = ctx.Request.Path.Value ?? "";
-        if (security.AllowlistActive && IsOperatorPath(path) && !security.IsAllowed(ctx.Connection.RemoteIpAddress))
+        var open = ServerInfinite.Lobbies.NetworkAccess.ParseMode(options.Value.Security.AccessMode) == ServerInfinite.Lobbies.AccessMode.Open;
+        var remote = ctx.Connection.RemoteIpAddress;
+        var blocked = IsOperatorPath(path) && (
+            (security.AllowlistActive && !security.IsAllowed(remote)) ||
+            (open && !security.AllowlistActive && !ServerInfinite.Lobbies.NetworkAccess.IsLoopback(remote)));
+        if (blocked)
         {
             ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
             if (path.StartsWith("/ui/", StringComparison.OrdinalIgnoreCase))
@@ -160,5 +166,5 @@ public sealed class OperatorAllowlistMiddleware(RequestDelegate next, OperatorSe
     public static bool IsOperatorPath(string path) =>
         path.StartsWith("/ui/operator", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/setup", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/operator", StringComparison.OrdinalIgnoreCase)
-        || (path.StartsWith("/moderation", StringComparison.OrdinalIgnoreCase) && !NetworkAccess.IsModerationCheckPath(path));
+        || (path.StartsWith("/moderation", StringComparison.OrdinalIgnoreCase) && !ServerInfinite.Lobbies.NetworkAccess.IsModerationCheckPath(path));
 }

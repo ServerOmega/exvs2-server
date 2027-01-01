@@ -1002,6 +1002,8 @@ public sealed partial class Matchmaker
     /// cancel its search. Off by default here; the config default is on.
     /// </summary>
     public bool BindNodesToSource { get; set; } = false;
+    /// <summary>Most waiting searches kept in memory. 0 = no cap. Default 4096.</summary>
+    public int MaxQueueUnits { get; set; } = 4096;
     private readonly HashSet<(uint, string)> _sourceWarned = new();
     /// <summary>Network realms (NetDiag.DefaultRealms by default). null = realm matching off: one pool per mode.</summary>
     public IReadOnlyList<(string Name, string Cidr)>? Realms { get; set; } = NetDiag.DefaultRealms;
@@ -1067,6 +1069,10 @@ public sealed partial class Matchmaker
         /// <summary>[2026-12-13 room disconnect v2] The room was already let go (a cab searched again) when its first DEAD report came:
         /// its reports are cabs giving up and name nobody.</summary>
         public bool ReleasedBeforeDead;
+        /// <summary>Dead seat slot -> mask of seats that reported it, including peer-said.</summary>
+        public readonly uint[] DeadReporters = new uint[8];
+        /// <summary>Dead seat slot -> mask of seats that reported it first-hand.</summary>
+        public readonly uint[] DeadFirstHand = new uint[8];
         /// <summary>[2026-12-10 no-show seat] The room was judged (dropped for an absent seat, or all seats showed up).</summary>
         public bool NoShowDone;
         /// <summary>[2026-12-10 cross-server rooms] Host side: this room's only local cab had its run counted (judged against the
@@ -1419,10 +1425,19 @@ public sealed partial class Matchmaker
             t.Key += site;
             t.MergeKey += site;
         }
-        if (!string.IsNullOrEmpty(sourceIp)) t.SourceByNode[e.Myclient.NodeId] = NetDiag.Norm(sourceIp);
+        if (!string.IsNullOrEmpty(sourceIp))
+        {
+            var src = NetDiag.Norm(sourceIp);
+            foreach (var n in t.NodeIds) t.SourceByNode[n] = src;
+        }
         lock (_gate)
         {
             Sweep(now);
+            if (MaxQueueUnits > 0 && _queue.Count >= MaxQueueUnits && !_byNode.ContainsKey(e.Myclient.NodeId))
+            {
+                DiagUnit("entry-guard", "EntryMatching", "queue-full", t, now, e.Myclient.NodeId);
+                return ErrorCode.ErrMatchCondition;
+            }
             DiagUnit("entry", "EntryMatching", "received", t, now, e.Myclient.NodeId);
             // load test 2026-11-13: a node id held by ANOTHER cabinet (different pcb_serial) must not replace or
             // merge into that cabinet's entry (node ids are sequential, so guessable).
@@ -1736,6 +1751,21 @@ public sealed partial class Matchmaker
         }
     }
 
+    /// <summary>Remove a banned cabinet's search or matched seat so it cannot be paired with anyone else.</summary>
+    public void DropBanned(uint nodeId, double now)
+    {
+        if (nodeId == 0) return;
+        lock (_gate)
+        {
+            if (!_byNode.TryGetValue(nodeId, out var t)) return;
+            if (t.Room != null)
+            {
+                foreach (var n in t.NodeIds) RoomEnd(t.Room.RoomId, n, now, "banned");
+            }
+            Drop(t, now, reason: "banned");
+        }
+    }
+
     public void Cancel(uint nodeId, double now = 0, uint applyId = 0, string? sourceIp = null)
     {
         if (ForeignSource(nodeId, sourceIp, "cancel", now)) return;
@@ -1810,7 +1840,7 @@ public sealed partial class Matchmaker
 
     /// <summary>
     /// True when <see cref="BindNodesToSource"/> is on and this node's entry was recorded from a different source IP.
-    /// Nodes with no recorded source (e.g. a team partner that has not sent its own entry yet) are not refused.
+    /// A team partner node is stamped with the leader's entry source, so a stranger cannot cancel or read that seat.
     /// </summary>
     private bool ForeignSource(uint nodeId, string? sourceIp, string what, double now)
     {
@@ -2675,7 +2705,10 @@ public sealed partial class Matchmaker
         }
         if (_rooms.Count > RoomTrackMax)
             foreach (var k in _rooms.OrderBy(kv => kv.Value.Room.At).Take(_rooms.Count - RoomTrackMax).Select(kv => kv.Key).ToList())
+            {
+                RememberEndedRoom(k);
                 _rooms.Remove(k);
+            }
     }
 
     /// <summary>[2026-12-11 multi-ticket rooms] Add the local humans of <paramref name="room"/> (one ticket's copy of a tracked room)
@@ -2705,9 +2738,7 @@ public sealed partial class Matchmaker
     private void MarkFetched(uint roomId)
     {
         _fetchedRooms.Add(roomId);
-        if (_fetchedRooms.Count > RoomTrackMax * 2)
-            foreach (var k in _fetchedRooms.Take(_fetchedRooms.Count - RoomTrackMax).ToList())
-                _fetchedRooms.Remove(k);
+        PruneRoomIds(_fetchedRooms);
     }
 
     /// <summary>
@@ -2818,7 +2849,7 @@ public sealed partial class Matchmaker
     private void SweepRooms(double now)
     {
         SweepMixRoomEnds(now);
-        if (!RoomEndLog || RoomEndTimeoutSeconds <= 0) return;
+        if (RoomEndTimeoutSeconds <= 0) return;
         foreach (var tr in _rooms.Values.Where(r => now - r.Room.At > RoomEndTimeoutSeconds).ToList())
             foreach (var h in tr.Humans.ToList())
                 if (!tr.Ended.ContainsKey(h.NodeId))
@@ -3297,9 +3328,18 @@ public sealed partial class Matchmaker
     {
         Relay?.Checkpoint(roomId, "ended");
         _endedRooms.Add(roomId);
-        if (_endedRooms.Count > RoomTrackMax * 2)
-            foreach (var k in _endedRooms.Take(_endedRooms.Count - RoomTrackMax).ToList())
-                _endedRooms.Remove(k);
+        PruneRoomIds(_endedRooms);
+    }
+
+    /// <summary>Drop old room ids, but never one that is still tracked or still attached to a live unit.</summary>
+    private void PruneRoomIds(HashSet<uint> ids)
+    {
+        if (ids.Count <= RoomTrackMax * 2) return;
+        var live = new HashSet<uint>(_rooms.Keys);
+        foreach (var u in _byNode.Values)
+            if (u.Room != null) live.Add(u.Room.RoomId);
+        foreach (var k in ids.Where(id => !live.Contains(id)).Take(ids.Count - RoomTrackMax).ToList())
+            ids.Remove(k);
     }
 
     private void ForgetLastRoomAnnotations(uint roomId)

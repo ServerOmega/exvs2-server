@@ -205,6 +205,8 @@ public class OnlineMatchingConfigurations
     /// <summary>Full public Mix rooms prefer the oldest completed-2v2 wait, capped at 15 minutes.
     /// Failed full rooms allow up to 60 seconds for missing members to reenter before restored places are released.</summary>
     public bool MixCompletedMatchPriority { get; set; } = true;
+    /// <summary>Most waiting searches kept in memory. 0 = no cap.</summary>
+    public int MaxQueueUnits { get; set; } = 4096;
     /// <summary>
     /// Mix Match in-session recall. Off by default. When on together with ShuffleNextSearchMerge,
     /// two later Mix solos waiting while a fetched 2-human Mix room is in session cause the server

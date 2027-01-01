@@ -136,6 +136,10 @@ public sealed partial class Matchmaker
         if (!IsOwnCard(am) || string.IsNullOrEmpty(from)) return false;
         lock (_gate)
         {
+            if (room is not null && room.Seats.Count is > 0 and <= 8 &&
+                !string.Equals(room.Host, from, StringComparison.Ordinal) &&
+                room.Seats.All(s => !string.Equals(s.Home, from, StringComparison.Ordinal)))
+                return false;
             if (room is null || room.Seats.Count is 0 or > 8)
             {
                 if (_partnerRooms.TryGetValue(am, out var old) && old.From == from) _partnerRooms.Remove(am);

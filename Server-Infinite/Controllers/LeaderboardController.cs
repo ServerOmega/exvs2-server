@@ -179,6 +179,7 @@ public class LeaderboardTagController : ControllerBase
             if (e?.PilotId is uint pid && pid > 0 && _moderation.ForCard(pid) is not null)
             {
                 skipped++;
+                _store.DropPilot(pid);
                 continue;
             }
             if (e is not null) kept.Add(e);

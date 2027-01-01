@@ -60,6 +60,11 @@ public sealed class IpRateLimiter
         var full = rate > 0 ? Burst / rate : 0;   // a bucket idle this long is full again = same as absent
         foreach (var k in _buckets.Where(kv => now - kv.Value.Last >= full).Select(kv => kv.Key).ToList())
             _buckets.Remove(k);
-        if (_buckets.Count > MaxKeys) _buckets.Clear();
+        if (_buckets.Count > MaxKeys)
+        {
+            // Evict the oldest idle keys. Clearing every bucket would reset limits for everyone.
+            foreach (var k in _buckets.OrderBy(kv => kv.Value.Last).Take(_buckets.Count - MaxKeys).Select(kv => kv.Key).ToList())
+                _buckets.Remove(k);
+        }
     }
 }
