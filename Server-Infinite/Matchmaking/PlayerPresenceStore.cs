@@ -84,7 +84,8 @@ public sealed class PresenceReport
     /// <summary>[2026-11-22 profiles] Optional profile summary (see <see cref="ProfileSummaryIn"/>), only with ShareProfile.</summary>
     public ProfileSummaryIn? Profile { get; set; }
     /// <summary>[2026-12-06] Optional netcode settings fingerprint of the cab this card is in (<see cref="NetcodeFingerprint"/>).
-    /// Omitted or malformed = missing: compatible with everyone.</summary>
+    /// Omitted or malformed = missing: compatible with everyone. The matchmaker does not read the hook's second-send
+    /// setting (<c>MicroDupSendMs</c>); a cab that turns it off is treated like any other cab.</summary>
     public string? NetcodeProfile { get; set; }
     /// <summary>[2026-12-05 hook lock] Optional: SHA-256 of the hook DLL at the cab this card is in (newer Clients).</summary>
     public string? HookKey { get; set; }
