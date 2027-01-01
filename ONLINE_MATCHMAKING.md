@@ -531,8 +531,12 @@ When CheckMatching returns a room, that room is finished. The server cannot late
 that kind of mid-search merge either. Mix Match can put a pair and two solos in one room **at matching time**;
 that is not combining two rooms that already started. With `ShuffleNextSearchMerge` on, two later Mix solos
 are held while a fetched 2-human room is in session; the 2v2 starts after that pair re-enters matching.
+An unfetched 2-human Mix room can still be dissolved so those cabinets and two later solos form a 2v2.
 `ShuffleInSessionRecall` (default off, needs `ShuffleNextSearchMerge`) asks those in-session cabinets to
-leave the room and search again. The signal is `shuffleRecall` on `GET /tag/room/{pilotId}` and
+leave the room and search again. The in-session hold, the unfetched-room reclaim, and the recall all use
+the room's total human count, not the number tracked locally: a 4-human federated room must not be held,
+dissolved, or recalled just because two members use this home server.
+The signal is `shuffleRecall` on `GET /tag/room/{pilotId}` and
 `POST /tag/presence`, and relay type 14 (also pushed without waiting for the next keepalive).
 The game's back-to-searching routine belongs to the matching entry node, which is gone about 3 seconds
 after the room is received and is absent during battle. In that short window the hook may use
