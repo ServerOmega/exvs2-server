@@ -307,6 +307,7 @@ public sealed partial class Matchmaker
         }
         if (changed)
         {
+            InvalidateMixWinner(cr.RoomId);
             if (RetryRoomTrack(cr.RoomId, now) is { } failedRoom)
             {
                 var excluded = failedRoom.Room.Clients.Select((rc, i) => (rc, i))

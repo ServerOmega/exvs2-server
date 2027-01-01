@@ -714,7 +714,25 @@ public sealed class FederationNode
         var seq = (long?)o["seq"] ?? 0;
         if ((double?)o["rttMs"] is double rr && rr is > 0 and < 5000) p.ReportedRttMs = rr;
         if (!SharedQueues || !p.Compatible) return gone;
+        if (o["mix1v1"] is JsonValue mixFlag && mixFlag.TryGetValue<bool>(out var mix1v1))
+            _mm.NotePeerMixOneVOne(p.ServerId, mix1v1, _clock());
         lock (p) { if (seq <= p.LastSeqIn) return gone; p.LastSeqIn = seq; }
+        if (o["mixMerges"] is JsonArray mixMerges)
+            _mm.NotePeerShuffleMerges(p.ServerId, mixMerges.OfType<JsonObject>().Take(400)
+                .Where(e => e["owner"] is JsonValue owner && owner.TryGetValue<string>(out _) &&
+                    e["room"] is JsonValue room && room.TryGetValue<uint>(out _) &&
+                    e["seconds"] is JsonValue seconds && seconds.TryGetValue<double>(out _) &&
+                    e["accepted"] is JsonValue accepted && accepted.TryGetValue<bool>(out _))
+                .Select(e => new ShuffleMergeNotice(e["owner"]!.GetValue<string>(), e["room"]!.GetValue<uint>(),
+                    (e["nodes"] as JsonArray ?? new JsonArray()).OfType<JsonValue>().Take(5)
+                        .Where(n => n.TryGetValue<uint>(out _)).Select(n => n.GetValue<uint>()).ToArray(),
+                    e["seconds"]!.GetValue<double>(), e["accepted"]!.GetValue<bool>())).ToArray(), _clock());
+        if (o["mixEnds"] is JsonArray mixEnds)
+            _mm.NotePeerMixRoomEnds(p.ServerId, mixEnds.OfType<JsonObject>().Take(400)
+                .Where(e => e["room"] is JsonValue r && r.TryGetValue<uint>(out _))
+                .Select(e => new MixRoomEnds(e["room"]!.GetValue<uint>(),
+                    (e["nodes"] as JsonArray ?? new JsonArray()).OfType<JsonValue>().Take(2)
+                        .Where(n => n.TryGetValue<uint>(out _)).Select(n => n.GetValue<uint>()).ToArray())).ToArray(), _clock());
         var list = new List<FedTicketIn>();
         foreach (var t in (o["tickets"] as JsonArray ?? new JsonArray()).Take(400))
         {
@@ -743,6 +761,8 @@ public sealed class FederationNode
             { ShopTag = shop, HookKeys = Keys(t["hooks"]), CardDllKeys = Keys(t["cardDlls"]), LmDllKeys = Keys(t["lmDlls"]),
               NetcodeProfiles = Strings(t["nets"], s => NetcodeFingerprint.Clean(s)), ClientVersions = Strings(t["cvs"], s => BuildInfo.CleanVersion(s)),
               SearchAge = t["searchAge"] is JsonValue age && age.TryGetValue<double>(out var seconds) && double.IsFinite(seconds) ? seconds : null,
+              WinnerRoom = t["winnerRoom"] is JsonValue wr && wr.TryGetValue<uint>(out var winRoom) ? winRoom : 0,
+              WinnerSeconds = t["winnerSeconds"] is JsonValue ws && ws.TryGetValue<double>(out var winSeconds) && double.IsFinite(winSeconds) ? winSeconds : 0,
               FailedPairs = ReadFailedPairAvoidances(t["failedPairs"] as JsonArray) });
         }
         p.TicketsIn += list.Count;
@@ -774,12 +794,24 @@ public sealed class FederationNode
             if (t.NetcodeProfiles != null) o["nets"] = new JsonArray(t.NetcodeProfiles.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());   // [2026-12-13]
             if (t.ClientVersions != null) o["cvs"] = new JsonArray(t.ClientVersions.Select(h => (JsonNode)JsonValue.Create(h)!).ToArray());
             if (t.SearchAge != null) o["searchAge"] = t.SearchAge;
+            if (t.WinnerRoom != 0 && t.WinnerSeconds > 0)
+            { o["winnerRoom"] = t.WinnerRoom; o["winnerSeconds"] = t.WinnerSeconds; }
             if (t.FailedPairs.Length > 0) o["failedPairs"] = new JsonArray(t.FailedPairs.Select(x => (JsonNode)new JsonObject
                 { ["seat"] = x.Seat, ["peer"] = x.Peer, ["seconds"] = x.Seconds }).ToArray());
             arr.Add(o);
         }
         p.TicketsOut += arr.Count;
-        return new JsonObject { ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr };
+        // Optional: older peers ignore mix1v1. A fetched 2-human Mix room here holds later Mix solos on every peer.
+        return new JsonObject
+        {
+            ["seq"] = Interlocked.Increment(ref _seq), ["rttMs"] = p.HopRttMs, ["tickets"] = arr,
+            ["mix1v1"] = _mm.ShuffleNextSearchMerge && _mm.LocalMixOneVOneInSession(_clock()),
+            ["mixEnds"] = new JsonArray(_mm.ExportMixRoomEnds(_clock()).Take(400).Select(e => (JsonNode)new JsonObject
+                { ["room"] = e.RoomId, ["nodes"] = new JsonArray(e.Nodes.Select(n => (JsonNode)JsonValue.Create(n)!).ToArray()) }).ToArray()),
+            ["mixMerges"] = new JsonArray(_mm.ExportShuffleMerges(_clock()).Select(e => (JsonNode)new JsonObject
+                { ["owner"] = e.Owner, ["room"] = e.RoomId, ["seconds"] = e.Seconds, ["accepted"] = e.Accepted,
+                    ["nodes"] = new JsonArray(e.Nodes.Select(n => (JsonNode)JsonValue.Create(n)!).ToArray()) }).ToArray()),
+        };
     }
 
     /// <summary>

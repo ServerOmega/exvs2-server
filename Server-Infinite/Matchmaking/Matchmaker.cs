@@ -81,6 +81,9 @@ public sealed partial class Matchmaker
         public uint ApplyId;
         public List<Client> Clients = new();
         public List<Player> Players = new();
+        public double? MixPrioritySince;
+        public uint MixWinnerRoom;
+        public double MixWinnerUntil;
         public int Slots => Clients.Count;
         public bool IsTeam => Slots > 1;
         public uint World;
@@ -819,15 +822,27 @@ public sealed partial class Matchmaker
         ShuffleNextSearchMerge && a.World == 23 && !a.OneOnOne && !a.Pair;
 
     /// <summary>Compatible humans in this bucket, including earlier searchers and other soft flags.</summary>
-    private int CompatibleHumanCount(Unit a, List<Unit> bucket, double now) =>
-        a.Humans.Count() +
-        bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft: true))
-              .Sum(u => u.Humans.Count());
+    private int CompatibleHumanCount(Unit a, List<Unit> bucket, double now)
+    {
+        var count = a.Humans.Count() + bucket.Where(u => !ReferenceEquals(u, a) &&
+            Compatible(a, u, now, ignoreSoft: true)).Sum(u => u.Humans.Count());
+        if (!FedEnabled) return count;
+        var key = BucketKey(a);
+        return count + _remote.Values.Where(u => u.Reserved == null && u.Remote is { } r && r.ExpiresAt > now &&
+            BucketKey(u) == key && Compatible(a, u, now, ignoreSoft: true)).Sum(u => u.Humans.Count());
+    }
 
     /// <summary>A fetched 2-human Mix room whose cabinets have not all left yet.
     /// Uses the room's total human count so a 4-human federated room is not treated as a 1v1
     /// just because this home tracks only two local members.</summary>
-    private bool MixOneVOneInSession(double now)
+    private bool MixOneVOneInSession(double now) => LocalMixOneVOneInSession(now) || PeerMixOneVOneInSession(now);
+
+    internal bool LocalMixOneVOneInSession(double now)
+    {
+        lock (_gate) return LocalMixOneVOneInSessionUnlocked(now);
+    }
+
+    private bool LocalMixOneVOneInSessionUnlocked(double now)
     {
         var maxAge = RoomEndTimeoutSeconds > 0 ? RoomEndTimeoutSeconds : 900;
         foreach (var tr in _rooms.Values)
@@ -1027,6 +1042,8 @@ public sealed partial class Matchmaker
 
     private sealed class RoomTrack
     {
+        public readonly List<Unit> Units = new();
+        public bool ShuffleRecallIssued;
         public required Room Room;
         public required string WorldName;
         public required List<Client> Humans;
@@ -1523,6 +1540,7 @@ public sealed partial class Matchmaker
             foreach (var old in _queue.Where(u => u.Room == null &&
                          u.Humans.Any(c2 => t.Humans.Any(c => NetDiag.SameCabinet(c, c2)))).ToList())
                 Drop(old, now, reason: "same cabinet entered again");
+            ApplyMixPriority(t, now);
             foreach (var n in t.NodeIds) _byNode[n] = t;
             RememberLocalCabinet(e.Myclient.NodeId);
             if (ApplyNoShowPriority(t, now))   // [2026-12-10 no-show seat] released from a dead room: front of the queue, wait kept
@@ -2066,6 +2084,9 @@ public sealed partial class Matchmaker
 
     private bool Compatible(Unit a, Unit b, double now, bool ignoreSoft = false)
     {
+        if (!ShuffleMergeCompatible(a, b, now) || !RetryAdmissionReady(a, now) || !RetryAdmissionReady(b, now) ||
+            a.World == 23 && b.World == 23 && MixWinnerPending(now))
+            return false;
         if (a.World == OnlineTagWorld && b.World == OnlineTagWorld)
         {
             var aHas = a.TagCodes.Length > 0;
@@ -2142,10 +2163,14 @@ public sealed partial class Matchmaker
 
     /// <param name="ping">[2026-11-23 ping tiebreak] The room's ping bucket (<see cref="PingTerm"/>; 0 = off / neutral),
     /// ranked after all-human / same-flag (ranked: after level fairness) and before FIFO order.</param>
-    private (double, double, double) Score((List<Unit> S0, List<Unit> S1) sides, Dictionary<Unit, int> idx, double ping = 0)
+    private (double, double, double) Score((List<Unit> S0, List<Unit> S1) sides, Dictionary<Unit, int> idx, double ping = 0, uint winner = 0)
     {
         var units = sides.S0.Concat(sides.S1).ToList();
         double order = units.Sum(u => idx[u]);
+        if (MixCompletedMatchPriority && units.All(u => u.World == 23 && u.CustomRoomId == 0) &&
+            units.Sum(u => u.Humans.Count()) == 4)
+            return ((winner == 0 ? 0 : (2 - units.Where(u => u.MixWinnerRoom == winner).Sum(u => u.Humans.Count())) * 4096) + order,
+                ping, _rng.NextDouble() * 0.5);
         if (units[0].Ranked)
         {
             // most even split by level, then smallest level spread, then lower ping bucket, then FIFO
@@ -2167,6 +2192,12 @@ public sealed partial class Matchmaker
         (double, (double, double, double))? fifoScore = null;   // [ping tiebreak] the pick without it (diagnostics)
         (List<Unit>, List<Unit>)? fifo = null;
         var rttCache = new Dictionary<Unit, double?>();
+        var globalWinner = MixWinningRoom(_queue.Concat(_remote.Values), now);
+        if (!shortHanded && anchor.World == 23 && anchor.CustomRoomId == 0 && anchor.Remote == null &&
+            pool.All(u => u.Remote == null) && globalWinner != 0 &&
+            pool.Prepend(anchor).Where(u => u.MixWinnerRoom == globalWinner).Sum(u => u.Humans.Count()) < 2)
+            return null;
+        var winner = shortHanded ? 0 : MixWinningRoom(pool.Prepend(anchor), now);
         for (var r = 1; r <= Math.Min(3, pool.Count); r++)
         {
             foreach (var combo in Combinations(pool, r))
@@ -2203,7 +2234,7 @@ public sealed partial class Matchmaker
                 var ping = PingTerm(units, now, rttCache);
                 foreach (var sides in SideSplits(units))
                 {
-                    var sc = Score(sides, idx, ping);
+                    var sc = Score(sides, idx, ping, winner);
                     var s = ((double)(shortHanded ? -slots : 0), sc);
                     if (bestScore == null || s.CompareTo(bestScore.Value) < 0)
                     {
@@ -2251,7 +2282,9 @@ public sealed partial class Matchmaker
             }
             TryIssueShuffleRecall(now);
             // [room federation] a search in another server's room waits for that home (never a local room here)
-            var orderedQueue = _queue.Any(u => u.RetrySince != null) ? _queue.OrderBy(QueueSince).ToList() : _queue;
+            var winningRoom = MixWinningRoom(_queue.Concat(_remote.Values), now);
+            var orderedQueue = _queue.Any(u => u.RetrySince != null || u.MixPrioritySince != null)
+                ? _queue.OrderBy(u => winningRoom != 0 && u.MixWinnerRoom == winningRoom ? 0 : 1).ThenBy(QueueSince).ToList() : _queue;
             foreach (var bucket in orderedQueue.Where(u => HumanFirstEligible(u, now) && !PastFailureHeld(u, now) && u.Reserved == null && !Lagging(u, now) && !HeldForTeammate(u, now) &&
                                                      !(u.CustomRoomId > 0 && FedEnabled && IsForwarded(u, now)))
                          .GroupBy(BucketKey).Select(g => g.ToList()))
@@ -2393,7 +2426,11 @@ public sealed partial class Matchmaker
                         // 2v2 after that pair re-enters. Three waiting humans keep waiting.
                         var humans = CompatibleHumanCount(a, bucket, now);
                         var inSession = MixOneVOneInSession(now);
-                        if (humans == 2 && !inSession && ReadyForPartial(a, pool, now))
+                        if (inSession) MixCrossDiscoverReady(BucketKey(a), 0, now);
+                        // Federated tickets can still complete a 4-human room after a local pair
+                        // becomes visible, including the first pair re-entering on two servers.
+                        var discoverReady = !inSession && MixCrossDiscoverReady(BucketKey(a), humans, now);
+                        if (humans == 2 && !inSession && discoverReady && !ShuffleMergeHeld(a, now) && ReadyForPartial(a, pool, now))
                         {
                             var sides = BestRoom(a, pool, idx, now, true);
                             if (sides != null && Humans(sides.Value) == 2 && TryMakeRoom(sides.Value, now))
@@ -2588,6 +2625,9 @@ public sealed partial class Matchmaker
 
     private void TrackRoom(Unit u, Room room)
     {
+        ConsumeMixWinner(u, room);
+        foreach (var merge in _shuffleMerges.Values.Where(m => m.Room != room.RoomId && u.NodeIds.Overlaps(m.Nodes)))
+            _shuffleMerges.TryRemove(merge.Room, out _);
         // rematch cooldown counts only humans-vs-humans rooms (both failures were 4-human P2P rooms): not humans-vs-CPU,
         // lone-team or pair rooms (all group 0), so CPU-room teammates regroup with the waiting solos as before
         if (_pvpRoomIds.Count > LastRoomMax) _pvpRoomIds.Clear();
@@ -2601,6 +2641,7 @@ public sealed partial class Matchmaker
             // others' fetches, re-entries, ROOM-FAIL lines and bench runs were never counted (Taipei, Dec 10-11: 63 rooms). Add this
             // ticket's own cabs to the tracked room (once each; on a host every unit shares one Room object and nothing is added).
             AddTrackedHumans(existing, u, room);
+            if (!existing.Units.Contains(u)) existing.Units.Add(u);
             return;
         }
         // first unit of a new room: every unit of the room is still mapped in _byNode
@@ -2620,6 +2661,7 @@ public sealed partial class Matchmaker
             Room = room, WorldName = u.WorldName,
             Humans = room.Clients.Where(rc => Unit.IsHuman(rc.Client) && !room.IsForeign(rc.Client)).Select(rc => rc.Client).ToList(),
         };
+        _rooms[room.RoomId].Units.Add(u);
         // [2026-12-08 remote bench] host side: remember who the other servers' players were (home + cab)
         if (room.ForeignHome is { } fh)
             foreach (var rc in room.Clients)
@@ -2752,6 +2794,7 @@ public sealed partial class Matchmaker
         if (!tr.Humans.Any(h => h.NodeId == node)) return;
         DiagSeatEnd(tr, node, now, reason);
         tr.Ended[node] = (now, reason);
+        RememberMixRoomEnd(tr, node, now);
         BenchNoteEnd(tr, node, now, reason);   // [2026-12-07 repeat-failure bench]
         EvRoomEnd(roomId, tr.Humans.First(h => h.NodeId == node), now - tr.Room.At, tr.Fetched.ContainsKey(node), reason);
         var serial = tr.Humans.First(h => h.NodeId == node).PcbSerial;
@@ -2774,6 +2817,7 @@ public sealed partial class Matchmaker
 
     private void SweepRooms(double now)
     {
+        SweepMixRoomEnds(now);
         if (!RoomEndLog || RoomEndTimeoutSeconds <= 0) return;
         foreach (var tr in _rooms.Values.Where(r => now - r.Room.At > RoomEndTimeoutSeconds).ToList())
             foreach (var h in tr.Humans.ToList())

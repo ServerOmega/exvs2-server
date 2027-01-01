@@ -511,6 +511,7 @@ try
             ShuffleHoldForMerge = mm.ShuffleHoldForMerge,
             ShuffleNextSearchMerge = mm.ShuffleNextSearchMerge,
             ShuffleInSessionRecall = mm.ShuffleInSessionRecall,
+            MixCompletedMatchPriority = mm.MixCompletedMatchPriority,
             ClassMergeWhenThin = mm.ClassMergeWhenThin,
             ClassMergeAfterSeconds = mm.ClassMergeAfterSeconds,
             ClassMergeWidenSeconds = mm.ClassMergeWidenSeconds,

@@ -37,8 +37,14 @@ public sealed partial class Matchmaker
     private const int RetryStateMax = 4096;
     private const double RetryLifetime = 90, EarlyFailureSeconds = 60;
     private bool _failedPairFallbackPass;
+    private readonly Dictionary<uint, double> _retryAdmissionAt = new();
 
-    private static double QueueSince(Unit u) => u.RetrySince ?? u.Created;
+    private bool RetryAdmissionReady(Unit u, double now) =>
+        !MixCompletedMatchPriority || u.World != 23 || u.RetrySince == null || u.RetryRoom == 0 ||
+        !_retryAdmissionAt.TryGetValue(u.RetryRoom, out var at) || now - at >= 60 ||
+        !_retryCredits.Values.Any(c => c.Room == u.RetryRoom && c.Until > now);
+
+    private static double QueueSince(Unit u) => Math.Min(u.RetrySince ?? u.Created, u.MixPrioritySince ?? u.Created);
     private static string RetryHash(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)))[..32];
     private static bool RetryKeyValid(string s) => s.Length == 32 && s.All(Uri.IsHexDigit);
     private static string PlayerRetryKey(Unit u, int i, string self) =>
@@ -46,7 +52,7 @@ public sealed partial class Matchmaker
     private static string FailurePairKey(string a, string b) =>
         string.CompareOrdinal(a, b) < 0 ? a + ":" + b : b + ":" + a;
     private static string RetryIdentity(Unit u) => RetryHash(u.Key + "|" + string.Join("|",
-        u.Clients.Select((c, i) => $"{c.NodeId}:{u.Players[i].BanapassportAmId}:{c.PcbSerial}:{NetDiag.Norm(c.GlobalIpaddress)}")
+        u.Clients.Select((c, i) => $"{(u.World == 23 ? "" : c.NodeId + ":")}{u.Players[i].BanapassportAmId}:{c.PcbSerial}:{NetDiag.Norm(c.GlobalIpaddress)}")
             .OrderBy(x => x, StringComparer.Ordinal)));
 
     private RoomTrack? RetryRoomTrack(uint room, double now)
@@ -68,7 +74,8 @@ public sealed partial class Matchmaker
         var targets = rep.Dead.Where(x => x.Slot >= 0 && x.Slot < room.Clients.Count && x.Slot != rep.ReporterSlot)
             .Select(x => x.Slot).Distinct().ToArray();
         if (targets.Length > 0)
-            FailedRoomRetry(tr, targets, targets.Select(s => (rep.ReporterSlot, s)).ToArray(), now, allowLatePairEvidence: true);
+            FailedRoomRetry(tr, room.World == 23 ? Array.Empty<int>() : targets,
+                targets.Select(s => (rep.ReporterSlot, s)).ToArray(), now, allowLatePairEvidence: true);
     }
 
     private void RememberRetrySnapshot(Unit u, Room room)
@@ -101,13 +108,17 @@ public sealed partial class Matchmaker
         var until = snapshot.Until > 0 ? Math.Min(snapshot.Until, now + RetryLifetime) : now + RetryLifetime;
         var since = Math.Max(snapshot.Since, now - Math.Clamp(NoShowPriorityMaxSeconds, 0, 900));
         foreach (var n in u.NodeIds) _retryCredits[n] = new RetryCredit(room, identity, since, until);
+        _retryAdmissionAt.TryAdd(room, now);
     }
 
     private bool ApplyRetryCredit(Unit u, double now)
     {
         RetryPrune(now);
-        var credits = u.NodeIds.Where(_retryCredits.ContainsKey).Select(n => _retryCredits[n]).Distinct().ToArray();
-        foreach (var n in u.NodeIds) _retryCredits.Remove(n);
+        var keys = u.NodeIds.Where(_retryCredits.ContainsKey).ToArray();
+        if (keys.Length == 0)
+            keys = _retryCredits.Where(kv => kv.Value.Identity == RetryIdentity(u)).Select(kv => kv.Key).ToArray();
+        var credits = keys.Select(n => _retryCredits[n]).Distinct().ToArray();
+        foreach (var n in keys) _retryCredits.Remove(n);
         if (credits.Length != 1 || credits[0].Identity != RetryIdentity(u) || credits[0].Until <= now) return false;
         var credit = credits[0];
         u.RetrySince = credit.Since;
@@ -121,6 +132,9 @@ public sealed partial class Matchmaker
 
     private void RetryPrune(double now)
     {
+        PruneMixPriority(now);
+        foreach (var room in _retryAdmissionAt.Where(kv => now - kv.Value > RetryLifetime).Select(kv => kv.Key).ToArray())
+            _retryAdmissionAt.Remove(room);
         foreach (var u in _queue.Where(u => u.RetrySince != null && u.RetryUntil > 0 && u.RetryUntil <= now))
         { u.RetrySince = null; u.RetryUntil = 0; u.RetryRoom = 0; }
         foreach (var n in _retryCredits.Where(x => x.Value.Until <= now).Select(x => x.Key).ToArray()) _retryCredits.Remove(n);
@@ -199,6 +213,9 @@ public sealed partial class Matchmaker
 
     private void RefreshRemoteRetry(Unit u, FedTicketIn ticket, double now)
     {
+        u.MixWinnerRoom = MixCompletedMatchPriority && u.World == 23 && double.IsFinite(ticket.WinnerSeconds) &&
+            ticket.WinnerSeconds > 0 ? ticket.WinnerRoom : 0;
+        u.MixWinnerUntil = u.MixWinnerRoom == 0 ? 0 : now + Math.Clamp(ticket.WinnerSeconds, 0, 90);
         u.RetrySince = now - Math.Clamp(double.IsFinite(ticket.Waited) ? ticket.Waited : 0, 0, 900);
         u.FailedPairAvoidances = ticket.FailedPairs.Where(x => x.Seat >= 0 && x.Seat < u.Clients.Count &&
             RetryKeyValid(x.Peer) && double.IsFinite(x.Seconds) && x.Seconds > 0)
