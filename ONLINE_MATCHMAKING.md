@@ -1609,6 +1609,12 @@ The matchmaker keeps the value with the player's presence (fresh presence only) 
 values in one match, in every world (Class, Mix Match, 1on1, pair worlds, team rooms); both members of a team count.
 A player without a value (older Clients) is compatible with everyone, so nobody is locked out. No config key.
 
+The matchmaker does not read the hook's second-send setting (`MicroDupSendMs`). A cab that turns that
+setting off (`MicroDupSendMs=0`) is queued and matched like any other cab, as long as the existing
+checks pass: the reported fingerprint still has to agree, and a reported `exeOk` / `netActive` /
+`hookOk` / `readerOk` of false is still refused. Extra presence fields for that setting are ignored.
+Connection-filter rules are unchanged.
+
 Log lines (info): `netcode-profile: a player's Client reported n1-… (was none; client …)` once per new value per
 session, and `netcode-profile: node=… (n1-…) and node=… (n1-…) kept apart: different delay settings` once per
 cabinet pair. No addresses or player ids.
