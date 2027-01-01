@@ -513,6 +513,8 @@ public sealed class GameFoldersServiceTests : IDisposable
     {
         File.WriteAllText(Path.Combine(_dir, "file.txt"), "x");
         Directory.CreateDirectory(Path.Combine(_dir, ".hidden"));
+        _live.GameFolders.AllowBrowse = true;
+        _live.Security.AccessMode = "LanOnly";
         var b = _svc.Browse(_dir);
         Assert.True(b.Success);
         Assert.Contains(b.Entries, e => e.Name == "EXVS2IB_V29" && e.LooksLikeGame);

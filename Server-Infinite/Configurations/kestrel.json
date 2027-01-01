@@ -9,7 +9,7 @@
       "Default": {
         "Path": "Certificates/cert.pfx",
         "Password": "",
-        "AllowInvalid": true
+        "AllowInvalid": false
       }
     }
   }

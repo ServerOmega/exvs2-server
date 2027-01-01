@@ -92,7 +92,7 @@ public sealed class FedResultWatch
     private readonly Dictionary<(string Host, uint Room), Orphan> _orphans = new();
     private readonly Dictionary<(uint Room, string Gid), string> _localClaims = new();
     private readonly Dictionary<(uint Room, string Gid), long> _localClaimAt = new();
-    private readonly HashSet<string> _finalIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _finalIds = new(StringComparer.Ordinal);
     private readonly List<Forward> _forwards = new();
     private readonly long _startedAt;
 
@@ -294,7 +294,7 @@ public sealed class FedResultWatch
     private void AppendRecord(JsonObject rec)
     {
         var id = (string?)rec["matchId"] ?? "";
-        if (id.Length == 0 || _records.ContainsKey(id) || _finalIds.Contains(id)) return;   // the same record twice (commit retried)
+        if (id.Length == 0 || _records.ContainsKey(id) || _finalIds.ContainsKey(id)) return;   // the same record twice (commit retried)
         _log.Append(KindRecord, rec, out _);
         RecordsLogged++;
         Ingest(rec);
@@ -362,7 +362,7 @@ public sealed class FedResultWatch
         {
             MatchId = id, Host = (string?)rec["host"] ?? "", RoomId = (uint?)rec["roomId"] ?? 0, CommittedAt = (long?)rec["committedAt"] ?? Now(),
             World = int.TryParse(rec["world"]?.ToJsonString(), out var wi) ? wi : 0,
-            Final = _finalIds.Contains(id), Local = (string?)rec["scope"] == ServerInfinite.Matchmaking.LeaderboardScope.Local,
+            Final = _finalIds.ContainsKey(id), Local = (string?)rec["scope"] == ServerInfinite.Matchmaking.LeaderboardScope.Local,
         };
         foreach (var side in rec["sides"] as JsonArray ?? new JsonArray())
         {
@@ -393,7 +393,7 @@ public sealed class FedResultWatch
         var rec = matchId.Length > 0 && _records.TryGetValue(matchId, out var m) && m.Host == SelfId && m.RoomId == roomId ? m : FindRecord(SelfId, roomId, gid, at);
         if (rec is null)
         {
-            if (_finalIds.Contains(matchId)) return;   // a late claim for a match already decided
+            if (_finalIds.ContainsKey(matchId)) return;   // a late claim for a match already decided
             if (!_orphans.TryGetValue((SelfId, roomId), out var o)) _orphans[(SelfId, roomId)] = o = new Orphan { Host = SelfId, RoomId = roomId, FirstAt = at };
             o.ClaimHashes.Add(entryHash);
             o.Gids.Add(gid);
@@ -561,7 +561,7 @@ public sealed class FedResultWatch
     private void WriteVerdict(string matchId, uint roomId, string verdict, List<string> reasons, List<string> claimHashes, int players, int claimed, int teams, List<string> peers,
         List<string> gids, Dictionary<string, string>? outcomes, long committedAt, bool local)
     {
-        if (!_finalIds.Add(matchId)) return;
+        if (!_finalIds.TryAdd(matchId, Now())) return;
         var gating = Gating;
         var body = new JsonObject
         {
@@ -712,6 +712,8 @@ public sealed class FedResultWatch
         if (_seenPeerClaims.Count > 100_000) _seenPeerClaims.Clear();
         if (_peerVerdicts.Count > 100_000) _peerVerdicts.Clear();   // the ledger itself dedupes by (match id, player)
         _recent.RemoveAll(x => now - x.At > 86400);
+        foreach (var id in _finalIds.Where(kv => now - kv.Value > WindowSeconds * 2).Select(kv => kv.Key).ToList())
+            _finalIds.Remove(id);
     }
 
     // ===================== startup replay =====================
@@ -730,7 +732,7 @@ public sealed class FedResultWatch
                 case KindRecord: RecordsLogged++; Ingest(body); break;
                 case KindClaim: claims.Add((body, FedMatchLog.HashOf(e))); break;
                 case KindVerdict:
-                    if ((string?)body["matchId"] is { Length: > 0 } id && _finalIds.Add(id))
+                    if ((string?)body["matchId"] is { Length: > 0 } id && _finalIds.TryAdd(id, (long?)e["at"] ?? now))
                     {
                         if (_records.TryGetValue(id, out var r)) r.Final = true;
                         Count(body, (long?)e["at"] ?? now);
@@ -745,7 +747,7 @@ public sealed class FedResultWatch
                     break;
             }
         }
-        foreach (var r in _records.Values) if (_finalIds.Contains(r.MatchId)) r.Final = true;
+        foreach (var r in _records.Values) if (_finalIds.ContainsKey(r.MatchId)) r.Final = true;
         foreach (var (c, h) in claims)
         {
             var by = (string?)c["by"] ?? "";

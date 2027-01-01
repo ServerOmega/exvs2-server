@@ -71,24 +71,24 @@
     <PackageReference Include="MediatR" Version="12.4.1" />
     <!-- [2026-11-24 security audit L6] 9.0.2 has GHSA-qjpx-jqm5-h2c4 (fixed in 9.0.21) -->
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="9.0.23" />
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="9.0.2" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="9.0.2" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.2" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="9.0.2">
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="9.0.23" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="9.0.23" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.23" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="9.0.23">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <PackageReference Include="Microsoft.VisualStudio.Web.CodeGeneration.Design" Version="9.0.0" />
     <PackageReference Include="MinimalApis.Extensions" Version="0.11.0" />
-    <PackageReference Include="protobuf-net" Version="3.2.45" />
-    <PackageReference Include="protobuf-net.AspNetCore" Version="3.2.12" />
+    <PackageReference Include="protobuf-net" Version="3.4.57" />
+    <PackageReference Include="protobuf-net.AspNetCore" Version="3.4.57" />
     <PackageReference Include="Quartz" Version="3.7.0" />
     <PackageReference Include="Quartz.Extensions.Hosting" Version="3.7.0" />
     <PackageReference Include="Riok.Mapperly" Version="4.1.1" />
     <PackageReference Include="Serilog.AspNetCore" Version="8.0.3" />
     <PackageReference Include="Serilog.Expressions" Version="5.0.0" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3mc" Version="2.1.10" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
     <PackageReference Include="Swan.Core" Version="7.0.0-beta.2" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="7.1.0" />
     <PackageReference Include="System.Management" Version="9.0.2" />
@@ -131,7 +131,6 @@
     <ProjectReference Include="$(CleanRoomCardServerDir)\src\Exvs2.CardServer.Core\Exvs2.CardServer.Core.csproj" AdditionalProperties="AllowNoGameTables=true;Exvs2GameTables=" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The card server's SQLite bundle and the server's SQLite3MC bundle both ship SQLitePCLRaw.batteries_v2: keep the server's. -->
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" ExcludeAssets="all" />
+    <!-- SQLite 3.54.x via SQLitePCLRaw 2.1.14 (CVE fixes through 3.51.2). -->
   </ItemGroup>
 </Project>

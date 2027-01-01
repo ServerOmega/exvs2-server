@@ -94,7 +94,7 @@ public sealed class MasterPublisher : IHostedService, IDisposable
         var list = new List<Target>();
         void Add(string? url, string? keyFile)
         {
-            if (list.Count >= MaxMasters || !TryMasterUri(url, out var u)) return;
+            if (list.Count >= MaxMasters || !TryMasterUri(url, m.AllowHttp, out var u)) return;
             var norm = u.ToString().TrimEnd('/');
             if (list.Any(t => string.Equals(t.Url, norm, StringComparison.OrdinalIgnoreCase))) return;
             list.Add(new Target(norm, string.IsNullOrWhiteSpace(keyFile) ? "master_server.key" : keyFile.Trim()));
@@ -135,12 +135,18 @@ public sealed class MasterPublisher : IHostedService, IDisposable
         return ReadCredential(baseDir, targets[0].KeyFile, out cred);
     }
 
-    public static bool TryMasterUri(string? url, out Uri uri)
+    public static bool TryMasterUri(string? url, out Uri uri) => TryMasterUri(url, allowHttp: true, out uri);
+
+    public static bool TryMasterUri(string? url, bool allowHttp, out Uri uri)
     {
         uri = null!;
         var s = (url ?? "").Trim().TrimEnd('/');
-        return s.Length > 0 && Uri.TryCreate(s, UriKind.Absolute, out uri!) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            && uri.UserInfo.Length == 0 && uri.Query.Length == 0;
+        if (s.Length == 0 || !Uri.TryCreate(s, UriKind.Absolute, out uri!) || uri.UserInfo.Length > 0 || uri.Query.Length > 0)
+            return false;
+        if (uri.Scheme == Uri.UriSchemeHttps) return true;
+        if (uri.Scheme != Uri.UriSchemeHttp) return false;
+        if (allowHttp) return true;
+        return uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase);
     }
 
     public Task StartAsync(CancellationToken cancellationToken)

@@ -181,6 +181,7 @@ public sealed class HumanFirstTests
         foreach (var e in es) mm.Check(e.Myclient.NodeId, 101);
         int Slot(uint n) => first.Clients.ToList().FindIndex(c => c.Client.NodeId == n);
         mm.ReportDeadSeats(new RelayDeadReport(first.RoomId, Slot(10), new[] { (Slot(20), 1) }, RelayWire.DeadWentSilent), 110);
+        mm.ReportDeadSeats(new RelayDeadReport(first.RoomId, Slot(40), new[] { (Slot(20), 2) }, RelayWire.DeadWentSilent), 110);
         foreach (var e in es) { e.ApplyId++; mm.Entry(e, 111); }
         var next = Assert.IsType<Matchmaker.Room>(mm.Check(10, 111).Room);
         Assert.NotEqual(first.RoomId, next.RoomId);

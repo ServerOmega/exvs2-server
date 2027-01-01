@@ -61,8 +61,9 @@ public class EntryMatchingCommandHandler : IRequestHandler<EntryMatchingCommand,
         // request source IP for the address diagnostics (no proxy headers are trusted)
         var src = _http?.HttpContext?.Connection.RemoteIpAddress;
         if (src is { IsIPv4MappedToIPv6: true }) src = src.MapToIPv4();
-        var blocked = _moderation?.ForMatch(src?.ToString(), e.Myclient.GlobalIpaddress,
-            e.Groups.Select(g => g.Player?.BanapassportAmId ?? 0));
+        var amIds = e.Groups.Select(g => g.Player?.BanapassportAmId ?? 0)
+            .Append(e.Myplayer?.BanapassportAmId ?? 0);
+        var blocked = _moderation?.ForMatch(src?.ToString(), e.Myclient.GlobalIpaddress, amIds);
         if (blocked is not null && _http?.HttpContext is { } http)
         {
             blocked.WriteHeaders(http.Response);
@@ -112,6 +113,8 @@ public class CheckMatchingCommandHandler : IRequestHandler<CheckMatchingCommand,
             var am = _mm.AmIdsFor(node).Where(id => id > 0).Distinct().Take(8);
             _log?.LogInformation("moderation: refused a queue check ({Code}) am={Am} src={Src}",
                 blocked.Error, string.Join(",", am), NetworkAccess.MaskIp(MmsClock.Source(_http)));
+            // Drop the search so other cabinets cannot be matched with a banned card or address.
+            _mm.DropBanned(node, MmsClock.Now);
             return Task.FromResult(new Response { Type = req.Type, RequestId = req.RequestId ?? "", Code = ErrorCode.ErrMaintenance, check_matching = new Response.CheckMatching() });
         }
         var (code, room, applyId) = _mm.Check(req.check_matching?.NodeId ?? 0, MmsClock.Now, MmsClock.Source(_http));

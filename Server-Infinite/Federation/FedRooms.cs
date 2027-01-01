@@ -27,6 +27,16 @@ public sealed class FedRooms : ICustomRoomClient
     /// <summary>How long a remote pick's room is reused before asking its home again (PreLoadCard runs every credit).</summary>
     public TimeSpan SelectedCacheFor { get; set; } = TimeSpan.FromSeconds(20);
 
+    private void PruneSelCache()
+    {
+        var cutoff = DateTime.UtcNow - TimeSpan.FromMinutes(10);
+        foreach (var kv in _selCache)
+            if (kv.Value.At < cutoff) _selCache.TryRemove(kv.Key, out _);
+        if (_selCache.Count > 4096)
+            foreach (var k in _selCache.OrderBy(kv => kv.Value.At).Take(_selCache.Count - 2048).Select(kv => kv.Key).ToList())
+                _selCache.TryRemove(k, out _);
+    }
+
     public FedRooms(CustomRoomStore store, FederationNode? node, bool enabled, Action<string>? log = null)
     {
         _store = store;
@@ -155,6 +165,7 @@ public sealed class FedRooms : ICustomRoomClient
             _store.AddRemote(pilotId, peer.ServerId, r.Room);
             _store.SelectRemote(pilotId, roomId);
             _selCache[(pilotId, roomId)] = (DateTime.UtcNow, Stamp(r.Room, peer.ServerId));
+            PruneSelCache();
         }
         else if (r.Status is CustomRoomStatus.NotFound or CustomRoomStatus.NotMember) _store.RemoveRemote(pilotId, roomId);
         return r;
@@ -185,6 +196,7 @@ public sealed class FedRooms : ICustomRoomClient
             }
             var stamped = room == null ? null : Stamp(room, home);
             _selCache[(pilotId, id)] = (DateTime.UtcNow, stamped);
+            PruneSelCache();
             return stamped != null && stamped.IsOpenAt(now) ? CustomRoomStore.Copy(stamped) : null;
         }
         // home unreachable: keep the pick (the cabinet's search then stays on its own server until the home is back)

@@ -85,10 +85,16 @@ public class RegisterRoomCommandHandler : IRequestHandler<RegisterRoomCommand, R
     private readonly ILogger<RegisterRoomCommandHandler> _logger;
     private readonly ICustomRoomClient _rooms;
 
-    public RegisterRoomCommandHandler(ILogger<RegisterRoomCommandHandler> logger, ICustomRoomClient rooms)
+    private readonly ServerInfinite.Persistence.ServerDbContext? _db;
+    private readonly CardPlayBind? _play;
+
+    public RegisterRoomCommandHandler(ILogger<RegisterRoomCommandHandler> logger, ICustomRoomClient rooms,
+        ServerInfinite.Persistence.ServerDbContext? db = null, CardPlayBind? play = null)
     {
         _logger = logger;
         _rooms = rooms;
+        _db = db;
+        _play = play;
     }
 
     public async Task<Response> Handle(RegisterRoomCommand command, CancellationToken cancellationToken)
@@ -100,6 +106,18 @@ public class RegisterRoomCommandHandler : IRequestHandler<RegisterRoomCommand, R
         {
             response.register_room = CustomRoomReplies.RegisterRoom(false);
             return response;
+        }
+
+        // LM RegisterRoom has no session field. Bind it to a live card session, and to this cabinet when it loaded the card.
+        if (_db is not null && _play is not null)
+        {
+            var held = _play.PcbHolds(request.PcbSerial, req.PilotId) || _play.CardHasLiveSession(_db, req.PilotId);
+            if (!held)
+            {
+                _logger.LogInformation("RegisterRoom: refused a pilot with no live card session");
+                response.register_room = CustomRoomReplies.RegisterRoom(false);
+                return response;
+            }
         }
 
         CustomRoomResult result;

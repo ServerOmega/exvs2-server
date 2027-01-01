@@ -22,14 +22,16 @@ public class RegisterOptionCommandHandler : IRequestHandler<RegisterOptionComman
     private readonly ServerDbContext _context;
     private readonly IFriendClient _friends;
     private readonly FriendOutbox _outbox;
+    private readonly CardPlayBind? _play;
 
     public RegisterOptionCommandHandler(ILogger<RegisterOptionCommandHandler> logger, ServerDbContext context,
-        IFriendClient friends, FriendOutbox outbox)
+        IFriendClient friends, FriendOutbox outbox, CardPlayBind? play = null)
     {
         _logger = logger;
         _context = context;
         _friends = friends;
         _outbox = outbox;
+        _play = play;
     }
 
     public Task<Response> Handle(RegisterOptionCommand command, CancellationToken cancellationToken)
@@ -45,6 +47,12 @@ public class RegisterOptionCommandHandler : IRequestHandler<RegisterOptionComman
         var user = o.MobileUserId;
         var friend = o.FriendPilotId;
         var ng = o.NgPilotId;
+        if (_play is not null && !_play.PcbHolds(q.PcbSerial, user))
+        {
+            _logger.LogInformation("RegisterOption: refused a pilot that this cabinet did not load");
+            r.Error = Error.ErrServer;
+            return Task.FromResult(r);
+        }
         _logger.LogInformation("RegisterOption user={User} friend={Friend} ng={Ng}", user, friend, ng);
         if (friend == 0 && ng == 0) return Task.FromResult(r);
 

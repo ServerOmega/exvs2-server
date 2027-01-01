@@ -550,6 +550,7 @@ try
             PostMatchWindow = mm.LogPostMatchTraffic ? 1800 : 0,
             FirstNodeThisRun = (alloc as ServerInfinite.Matchmaking.FileNodeIdAllocator)?.FirstThisRun ?? 0,
             BindNodesToSource = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Security.BindMatchNodesToSourceIp,
+            MaxQueueUnits = Math.Max(0, mm.MaxQueueUnits),
             Events = sp.GetRequiredService<ServerInfinite.Lobbies.IEventSink>() is { Enabled: true } sink ? sink.Emit : null,
             RoomFetchWarnSeconds = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.StructuredLog.Gaps.RoomFetchSeconds,
             ConnFilterEnabled = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.ConnectionFilter.Enabled,
@@ -963,6 +964,8 @@ try
     builder.Services.AddHostedService(sp => new ServerInfinite.Federation.MasterListPeerService(
         sp.GetService<ServerInfinite.Federation.MasterListPeerSync>(), sp.GetRequiredService<IOptions<CardServerConfig>>().Value.Federation.MasterListPeers.PollSeconds));
     builder.Services.AddHttpContextAccessor();
+    builder.Services.AddSingleton<ServerInfinite.Handlers.Game.CardPlayBind>();
+    builder.Services.AddSingleton<ServerInfinite.Handlers.Upload.ReplayUploadGate>();
     
     // [2026-12-14] peer-to-peer federated friends (off by default; refuses to start together with Friends.Shared)
     builder.Services.AddSingleton(sp => new ServerInfinite.Common.Friends.Federated.FederatedFriendsHolder(
@@ -1155,6 +1158,8 @@ try
     try
     {
         var boards = app.Services.GetRequiredService<ServerInfinite.Matchmaking.LeaderboardStore>();
+        var moderation = app.Services.GetRequiredService<ServerInfinite.Moderation.ModerationGate>();
+        boards.PilotBanned = pilot => moderation.ForCard(pilot) is not null;
         foreach (var (pilot, name) in app.Services.GetRequiredService<ServerInfinite.Matchmaking.FriendStore>().AllNames())
             boards.RememberPilot(pilot, name);
         using var scope = app.Services.CreateScope();
@@ -1198,7 +1203,6 @@ try
 
         return Task.CompletedTask;
     });
-    app.UseForwardedHeaders();
     // exvs2-lobbies 2026-11-18: until web setup is finished, the console only points the operator to /setup.
     {
         var hubPass = app.Services.GetRequiredService<ServerInfinite.HubPass.HubPassService>();
