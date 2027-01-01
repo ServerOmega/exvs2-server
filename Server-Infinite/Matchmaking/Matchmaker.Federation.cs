@@ -28,6 +28,8 @@ public sealed class RemoteTicket
 /// cabinet sent, its wait, and the home's connection view of each player).</summary>
 public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null)
 {
+    public uint WinnerRoom { get; init; }
+    public double WinnerSeconds { get; init; }
     public double? SearchAge { get; init; }
     public FailedPairAvoidance[] FailedPairs { get; init; } = Array.Empty<FailedPairAvoidance>();
     /// <summary>[2026-11-23 room federation] A search in another server's custom room: sent to that home only.</summary>
@@ -49,6 +51,8 @@ public sealed record FedTicketOut(string TicketId, byte[] Entry, double Waited, 
 /// <summary>[federation] A ticket as received from a peer (already parsed).</summary>
 public sealed record FedTicketIn(string TicketId, Request.EntryMatching Entry, double Waited, PlayerConn[] Conns, string[] TagHashes, SeatProfile?[]? Pubs = null)
 {
+    public uint WinnerRoom { get; init; }
+    public double WinnerSeconds { get; init; }
     public double? SearchAge { get; init; }
     public FailedPairAvoidance[] FailedPairs { get; init; } = Array.Empty<FailedPairAvoidance>();
     /// <summary>[in-store federation] The home's shop tag for an in-store search (null from older peers).</summary>
@@ -386,8 +390,9 @@ public sealed partial class Matchmaker
         return false;
     }
 
-    private bool FedEligibleLocal(Unit u, double now) =>
-        u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null && HumanFirstEligible(u, now) &&
+    private bool FedEligibleLocal(Unit u, double now, string? mergeHost = null) =>
+        u.Remote == null && u.Room == null && u.Reserved == null && u.Entry != null &&
+        (!ShuffleMergeHeld(u, now) || ShuffleMergeFor(u, now)?.Owner == mergeHost) && HumanFirstEligible(u, now) &&
         (u.CustomRoomId > 0 || !IsQuarantinedUnit(u, now)) && !Lagging(u, now) && (MinimizeHumanWait || !TeamCrossHeld(u, now)) && !HeldForTeammate(u, now) && u.Clients.All(Unit.IsHuman) &&
         (FedRoomUnit(u, now) || FedInStoreUnit(u) ||
          ((MinimizeHumanWait || IsSplitHomeTeam(u) || now - QueueSince(u) >= CrossAfterSeconds) &&
@@ -436,6 +441,7 @@ public sealed partial class Matchmaker
                 list.Add(new FedTicketOut(u.FedTicketId, ms.ToArray(), Math.Round(now - QueueSince(u), 1), conns,
                     u.TagCodes.Select(FedTagHash).ToArray(), UnitProfiles(u, now)) { OnlyTo = onlyTo, ShopTag = FedInStoreUnit(u) ? u.ShopTag : null,
                     SearchAge = Math.Round(now - u.Created, 1), FailedPairs = ExportFailedPairs(u, now),
+                    WinnerRoom = u.MixWinnerRoom, WinnerSeconds = Math.Max(0, u.MixWinnerUntil - now),
                     HookKeys = HookLockEnabled ? ExportHookKeys(u) : null,
                     CardDllKeys = HookLockEnabled ? ExportCardDllKeys(u) : null,
                     LmDllKeys = HookLockEnabled ? ExportLmDllKeys(u) : null,
@@ -552,7 +558,7 @@ public sealed partial class Matchmaker
                 IngestPairEvidence(u, t.PairEvidence, now);   // [2026-12-21 ping filters]
                 accepted++;
             }
-            foreach (var k in _remote.Where(kv => kv.Key.Home == home && !seen.Contains(kv.Key.Ticket) && kv.Value.Reserved == null)
+            foreach (var k in _remote.Where(kv => kv.Key.Home == home && !seen.Contains(kv.Key.Ticket) && kv.Value.Reserved == null && !ShuffleMergeHeld(kv.Value, now))
                          .Select(kv => kv.Key).ToList())
                 _remote.Remove(k);
             TryMatch(now);
@@ -652,19 +658,23 @@ public sealed partial class Matchmaker
         {
             made = false;
             // [room federation] searches waiting for another server's room are never matched here
-            var locals = _queue.Where(u => FedEligibleLocal(u, now) && !IsForwarded(u, now)).ToList();
+            var locals = _queue.Where(u => FedEligibleLocal(u, now, FedSelfId) && !IsForwarded(u, now)).ToList();
             // a peer's ticket for one of OUR rooms: this server hosts it whatever the id order (the room's home hosts)
             bool Hostable(Unit u) => u.CustomRoomId > 0 && IsCustomRoomWorld(u.World)
                 ? IsOwnFedRoom(u.CustomRoomId) && (FedReach?.Invoke(u.Remote!.Home) ?? true)
-                : FedMayHostWith?.Invoke(u.Remote!.Home) ?? true;
+                : ShuffleMergeFor(u, now)?.Owner == FedSelfId || (FedMayHostWith?.Invoke(u.Remote!.Home) ?? true);
             // [2026-12-08 remote bench] another server's cab that keeps breaking rooms hosted here is not offered from here
             // [2026-12-11 offer race] nor a ticket this server just lost a race for (another server is placing it)
-            var remotes = _remote.Values.Where(u => HumanFirstEligible(u, now) && u.Reserved == null && u.Remote!.ExpiresAt > now && Hostable(u) && (u.CustomRoomId > 0 || !IsRemoteBenched(u, now)) &&
+            var remotes = _remote.Values.Where(u => HumanFirstEligible(u, now) && u.Reserved == null &&
+                                                   (u.Remote!.ExpiresAt > now || ShuffleMergeFor(u, now)?.Owner == FedSelfId) && Hostable(u) && (u.CustomRoomId > 0 || !IsRemoteBenched(u, now)) &&
                                                    !InOfferBackoff(u, now)).ToList();
             if (remotes.Count == 0) return;
             if (locals.Count == 0 && !remotes.Any(u => u.CustomRoomId > 0)) return;
+            var winnerRoom = MixWinningRoom(locals.Concat(remotes), now);
+            var mixShort = new List<List<Unit>>();
             foreach (var bucket in locals.Concat(remotes).GroupBy(BucketKey)
-                         .Select(g => g.OrderBy(QueueSince).ThenBy(u => u.Remote == null ? 0 : 1).ToList()))
+                         .Select(g => g.OrderBy(u => winnerRoom != 0 && u.MixWinnerRoom == winnerRoom ? 0 : 1)
+                             .ThenBy(QueueSince).ThenBy(u => u.Remote == null ? 0 : 1).ToList()))
             {
                 // a room of ours may be all peers' players (nobody from here): any member can anchor the room
                 var roomBucket = bucket[0].CustomRoomId > 0 && IsOwnFedRoom(bucket[0].CustomRoomId);
@@ -713,10 +723,75 @@ public sealed partial class Matchmaker
                         }
                         if (made) break;
                     }
+                    if (!made) mixShort.Add(bucket);
                 }
                 if (made) break;
             }
+            if (!made)
+                foreach (var bucket in mixShort)
+                    if (TryCrossMixOneVOne(bucket, now)) { made = true; break; }
         }
+    }
+
+    private bool TryCrossMixOneVOne(List<Unit> bucket, double now)
+    {
+        if (_humanFirstPass || _qualityFallbackPass || !ShuffleNextSearchMerge || bucket.Count == 0) return false;
+        if (bucket[0].World != 23 || bucket[0].OneOnOne || bucket[0].Pair) return false;
+        if (MixOneVOneInSession(now))
+        {
+            MixCrossDiscoverReady(BucketKey(bucket[0]), 0, now);
+            return false;
+        }
+        var idx = bucket.Select((u, i) => (u, i)).ToDictionary(x => x.u, x => x.i);
+        foreach (var ignoreSoft in new[] { false, true })
+            foreach (var a in bucket.Where(u => u.Remote == null && ShuffleNextSearch(u)))
+            {
+                var humans = a.Humans.Count() + bucket.Where(u => !ReferenceEquals(u, a) &&
+                    Compatible(a, u, now, ignoreSoft: true)).Sum(u => u.Humans.Count());
+                if (!MixCrossDiscoverReady(BucketKey(a), humans, now)) continue;
+                var pool = bucket.Where(u => !ReferenceEquals(u, a) && Compatible(a, u, now, ignoreSoft)).Take(PoolMax).ToList();
+                if (!pool.Any(u => u.Remote != null) || !ReadyForPartial(a, pool, now)) continue;
+                var sides = BestRoom(a, pool, idx, now, true, ignoreSoft);
+                if (sides == null || Humans(sides.Value) != 2) continue;
+                var all = sides.Value.Item1.Concat(sides.Value.Item2).ToList();
+                if (!all.Any(u => u.Remote != null) || all.Any(u => u.HasCpuPartner)) continue;
+                var clients = sides.Value.Item1.SelectMany(u => u.Clients.Select(c => new RoomClient(0, c)))
+                    .Concat(sides.Value.Item2.SelectMany(u => u.Clients.Select(c => new RoomClient(1, c)))).ToList();
+                if (clients.Count != 2 || clients.Any(c => !Unit.IsHuman(c.Client))) continue;
+                Propose(all, clients, now);
+                _mixCrossTwoSince.Remove(BucketKey(a));
+                return true;
+            }
+        return false;
+    }
+
+    public double MixCrossDiscoverSeconds { get; set; } = 3;
+    private readonly Dictionary<string, double> _mixCrossTwoSince = new();
+    private readonly Dictionary<string, double> _peerMixOneVOneUntil = new();
+
+    private bool MixCrossDiscoverReady(string bucketKey, int humans, double now)
+    {
+        if (!FedEnabled || MixCrossDiscoverSeconds <= 0) return humans == 2;
+        if (humans != 2) { _mixCrossTwoSince.Remove(bucketKey); return false; }
+        if (!_mixCrossTwoSince.ContainsKey(bucketKey)) _mixCrossTwoSince[bucketKey] = now;
+        return now - _mixCrossTwoSince[bucketKey] >= MixCrossDiscoverSeconds;
+    }
+
+    public void NotePeerMixOneVOne(string home, bool inSession, double now)
+    {
+        if (string.IsNullOrEmpty(home)) return;
+        lock (_gate)
+        {
+            if (inSession) _peerMixOneVOneUntil[home] = now + Math.Max(FedTicketTtl * 2, 8);
+            else _peerMixOneVOneUntil.Remove(home);
+        }
+    }
+
+    private bool PeerMixOneVOneInSession(double now)
+    {
+        foreach (var key in _peerMixOneVOneUntil.Where(x => x.Value <= now).Select(x => x.Key).ToArray())
+            _peerMixOneVOneUntil.Remove(key);
+        return _peerMixOneVOneUntil.Count > 0;
     }
 
     private void Propose(List<Unit> units, List<RoomClient> clients, double now)
@@ -904,7 +979,7 @@ public sealed partial class Matchmaker
                 }
                 else return ReserveAnswer.Reserved;
             }
-            if (!FedEligibleLocal(u, now)) return ReserveAnswer.Gone;
+            if (!FedEligibleLocal(u, now, hostId)) return ReserveAnswer.Gone;
             u.Reserved = offerId;
             u.ReservedHost = hostId;
             u.ReservedUntil = now + FedReserveSeconds;
@@ -922,6 +997,8 @@ public sealed partial class Matchmaker
             if (!IsFedRoomId(roomId)) return false;
             if (!_exported.TryGetValue(ticketId, out var u) || !_queue.Contains(u)) return false;
             if (u.Reserved != offerId || u.ReservedHost != hostId || u.Room != null) return false;
+            if (ShuffleMergeFor(u, now) is { } merge &&
+                !merge.Nodes.ToHashSet().SetEquals(clients.Select(c => c.Client.NodeId))) return false;
             // the roster must hold exactly this unit's cabinets (by node id + serial), once each
             foreach (var c in u.Clients)
                 if (clients.Count(rc => rc.Client.NodeId == c.NodeId && rc.Client.PcbSerial == c.PcbSerial) != 1) return false;
@@ -1031,7 +1108,7 @@ public sealed partial class Matchmaker
 
     private void FedSweep(double now)
     {
-        foreach (var k in _remote.Where(kv => kv.Value.Reserved == null && kv.Value.Remote!.ExpiresAt < now).Select(kv => kv.Key).ToList())
+        foreach (var k in _remote.Where(kv => kv.Value.Reserved == null && kv.Value.Remote!.ExpiresAt < now && !ShuffleMergeHeld(kv.Value, now)).Select(kv => kv.Key).ToList())
             _remote.Remove(k);
         foreach (var p in _proposals.Values.Where(p => p.State is "offering" or "committing" && now - p.At > FedProposalTimeout).ToList())
         {

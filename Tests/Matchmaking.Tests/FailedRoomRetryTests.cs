@@ -43,6 +43,57 @@ public sealed class FailedRoomRetryTests
     }
 
     [Fact]
+    public void Failed_mix_room_preserves_places_for_a_game_reentering_fifty_two_seconds_later()
+    {
+        var mm = New();
+        mm.MixCompletedMatchPriority = true;
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var failed = Form(mm, es, 130);
+        Dead(mm, failed, 10, 13, 140);
+        foreach (var e in es.Take(3)) mm.Entry(Entry(e.Myclient.NodeId, 2), 141);
+        mm.Entry(Entry(20), 142);
+        Assert.Null(mm.Check(10, 191).Room);
+        mm.Entry(Entry(13, 2), 192);
+        var room = mm.Check(10, 192.1).Room!;
+        Assert.Equal(new uint[] { 10, 11, 12, 13 }, room.Clients.Select(c => c.Client.NodeId).Order());
+    }
+
+    [Fact]
+    public void Failed_room_retries_get_a_bounded_reentry_window_before_new_players_take_the_room()
+    {
+        var mm = New();
+        mm.MinimizeHumanWait = true;
+        mm.ShuffleNextSearchMerge = true;
+        mm.MixCompletedMatchPriority = true;
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var failed = Form(mm, es, 130);
+        Dead(mm, failed, 10, 11, 140);
+        mm.Entry(Entry(12, 2), 141);
+        mm.Entry(Entry(20), 141.1);
+        mm.Entry(Entry(21), 141.2);
+        mm.Entry(Entry(22), 141.3);
+        Assert.Null(mm.Check(12, 141.9).Room);
+        mm.Entry(Entry(13, 2), 141.95);
+        Assert.Null(mm.Check(12, 143.1).Room);
+        var room = mm.Check(12, 200.1).Room!;
+        Assert.Contains(room.Clients, x => x.Client.NodeId == 13);
+        Assert.DoesNotContain(room.Clients, x => x.Client.NodeId == 22);
+    }
+
+    [Fact]
+    public void Reported_connection_target_recovers_earned_wait_on_the_same_cabinet_after_a_new_node()
+    {
+        var mm = New();
+        var es = Enumerable.Range(10, 4).Select(n => Entry((uint)n)).ToArray();
+        var failed = Form(mm, es, 130);
+        Dead(mm, failed, 10, 11, 140);
+        var retry = Entry(11, 2);
+        retry.Myclient.NodeId = 90;
+        mm.Entry(retry, 141);
+        Assert.True(Assert.Single(mm.ExportTickets(145)).Waited >= 20);
+    }
+
+    [Fact]
     public void DeadRoomInnocentKeepsWaitAcrossReentryAndExportsImmediatelyWithoutRestartingSearchTimeout()
     {
         var mm = New();
@@ -62,8 +113,8 @@ public sealed class FailedRoomRetryTests
         var ticket = Assert.Single(other.ExportTickets(312), t => Node(t) == 12);
         Assert.InRange(ticket.Waited, 21, 23);
         Assert.Equal(1, ticket.SearchAge);
-        other.Entry(Entry(11, 3), 311); // A reported missing seat gets no bonus; this is not a permanent blame verdict.
-        Assert.DoesNotContain(other.ExportTickets(312), t => Node(t) == 11);
+        other.Entry(Entry(11, 3), 311); // A failed route is not proof that its target caused the failure.
+        Assert.Contains(other.ExportTickets(312), t => Node(t) == 11);
         other.Entry(Entry(10, 3), 311);
         Assert.Contains(other.ExportTickets(312), t => Node(t) == 10); // The first-hand reporter recovers its earned wait.
     }
@@ -86,7 +137,6 @@ public sealed class FailedRoomRetryTests
     [Theory]
     [InlineData("source")]
     [InlineData("pilot")]
-    [InlineData("node")]
     [InlineData("mode")]
     [InlineData("expired")]
     public void CreditIsOneShotAndBoundToExactCabinetPlayerModeAndLifetime(string change)
@@ -264,11 +314,11 @@ public sealed class FailedRoomRetryTests
                 e.Entry.E.ApplyId++;
                 Assert.Equal(ErrorCode.Success, e.Server.Mm.Entry(e.Entry.E, w.Now()));
             }
-        var ct = Assert.Single(taipei.Mm.ExportTickets(w.Now()), t => Node(t) == c.Node);
+        var ct = Assert.Single(taipei.Mm.ExportTickets(w.Now() + 1), t => Node(t) == c.Node);
         if (age == 0) Assert.True(ct.Waited >= 39);
         else Assert.InRange(ct.Waited, 0, 2);
         Assert.InRange(ct.SearchAge!.Value, 0, 2);
-        var aticket = Assert.Single(la.Mm.ExportTickets(w.Now()), t => Node(t) == a.Node);
+        var aticket = Assert.Single(la.Mm.ExportTickets(w.Now() + 1), t => Node(t) == a.Node);
         Assert.NotEmpty(aticket.FailedPairs);
         await w.Pump(3);
         // Every host now knows this relationship either locally or from authenticated home tickets.
@@ -530,7 +580,7 @@ public sealed class FailedRoomRetryTests
         }
         local[0].Entry.E.ApplyId++;
         Assert.Equal(ErrorCode.Success, home.Mm.Entry(local[0].Entry.E, w.Now()));
-        var ticket = Assert.Single(home.Mm.ExportTickets(w.Now()), t => Node(t) == local[0].Entry.Node);
+        var ticket = Assert.Single(home.Mm.ExportTickets(w.Now() + 1), t => Node(t) == local[0].Entry.Node);
         Assert.InRange(ticket.SearchAge!.Value, 0, 1);
         Assert.NotEqual(room.RoomId, home.Mm.Check(local[0].Entry.Node, w.Now()).Room?.RoomId);
     }

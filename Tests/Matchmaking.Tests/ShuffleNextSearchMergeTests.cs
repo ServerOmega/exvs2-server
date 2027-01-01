@@ -73,6 +73,72 @@ public class ShuffleNextSearchMergeTests
         Assert.Equal(1, r.Clients.Count(c => c.GroupId == 1));
     }
 
+    [Theory]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void Completed_full_Mix_winners_stay_and_remaining_seats_go_to_oldest_waiters(int players)
+    {
+        var mm = New(nextSearch: false);
+        mm.MixCompletedMatchPriority = true;
+        var recent = new[] { Entry(), Entry(), Entry(), Entry() };
+        foreach (var e in recent) mm.Entry(e, 0);
+        var first = RoomAt(mm, recent[0], 0)!;
+        Fetch(mm, first, 0);
+        var winners = first.Clients.Where(c => c.GroupId == 0).Select(c => c.Client.NodeId).ToHashSet();
+        var waiting = Enumerable.Range(0, players - 4).Select(_ => Entry()).ToArray();
+        mm.NetcodeProfileOf = am => "n1-" + am.ToString("x16");
+        foreach (var e in waiting) mm.Entry(e, 80);
+        var pk = Matchmaker.SeatPilotKey(first.RoomId, winners.First());
+        Assert.True(mm.NoteRoomReport(first.RoomId, pk, new System.Text.Json.Nodes.JsonObject
+            { ["pk"] = pk, ["suitId"] = 1, ["win"] = true }, 100));
+        foreach (var e in recent.OrderBy(e => winners.Contains(e.Myclient.NodeId) ? 1 : 0))
+            mm.Entry(Entry(apply: 2, node: e.Myclient.NodeId), 101);
+        mm.NetcodeProfileOf = null;
+        var second = RoomAt(mm, recent[0], 102) ?? RoomAt(mm, waiting[0], 102)!;
+        AssertFourHumans(second);
+        Assert.All(winners, n => Assert.Contains(second.Clients, c => c.Client.NodeId == n));
+        Assert.All(waiting, e => Assert.Contains(second.Clients, c => c.Client.NodeId == e.Myclient.NodeId));
+        Assert.Equal(6 - players, second.Clients.Count(c => !winners.Contains(c.Client.NodeId) &&
+            recent.Any(e => e.Myclient.NodeId == c.Client.NodeId)));
+        mm.FedEnabled = true; mm.FedSelfId = "home"; mm.CrossAfterSeconds = 0;
+        Fetch(mm, second, 102);
+        foreach (var e in recent.Where(e => winners.Contains(e.Myclient.NodeId)))
+            mm.Entry(Entry(apply: 3, node: e.Myclient.NodeId), 103);
+        Assert.All(mm.ExportTickets(104), t => Assert.Equal(0u, t.WinnerRoom));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("draw")]
+    [InlineData("conflict")]
+    [InlineData("drop")]
+    public void Missing_draw_conflicting_or_dropped_Mix_result_uses_longest_wait_only(string result)
+    {
+        var mm = New(nextSearch: false);
+        mm.MixCompletedMatchPriority = true;
+        var recent = new[] { Entry(), Entry(), Entry(), Entry() };
+        foreach (var e in recent) mm.Entry(e, 0);
+        var first = RoomAt(mm, recent[0], 0)!;
+        Fetch(mm, first, 0);
+        mm.FedEnabled = true; mm.FedSelfId = "home"; mm.CrossAfterSeconds = 0;
+        mm.NetcodeProfileOf = am => "n1-" + am.ToString("x16");
+        foreach (var c in first.Clients)
+        {
+            var pk = Matchmaker.SeatPilotKey(first.RoomId, c.Client.NodeId);
+            var report = new System.Text.Json.Nodes.JsonObject { ["pk"] = pk, ["suitId"] = 1 };
+            if (result != "missing") report["win"] = result == "conflict" || result == "drop" && c.GroupId == 0;
+            Assert.True(mm.NoteRoomReport(first.RoomId, pk, report, 100));
+        }
+        if (result == "drop")
+        {
+            var pk = Matchmaker.SeatPilotKey(first.RoomId, recent[0].Myclient.NodeId);
+            Assert.True(mm.NoteRoomDrop(first.RoomId, Array.Empty<string>(), pk, 100));
+        }
+        foreach (var e in recent) mm.Entry(Entry(apply: 2, node: e.Myclient.NodeId), 101);
+        Assert.All(mm.ExportTickets(102), t => Assert.Equal(0u, t.WinnerRoom));
+    }
+
     [Fact]
     public void Config_default_is_off_and_live_holds_stay_on()
     {
@@ -322,6 +388,90 @@ public class ShuffleNextSearchMergeTests
         var merged = mm.Check(a.Myclient.NodeId, 210.6).Room;
         Assert.NotNull(merged);
         AssertFourHumans(merged!);
+    }
+
+    [Fact]
+    public void Full_mix_room_prioritizes_players_since_their_last_completed_2v2()
+    {
+        var mm = New();
+        mm.MixCompletedMatchPriority = true;
+        var recent = new[] { Entry(), Entry(), Entry(), Entry() };
+        foreach (var e in recent) mm.Entry(e, 0);
+        var first = RoomAt(mm, recent[0], 0)!;
+        Fetch(mm, first, 0);
+        var waiting = new[] { Entry(), Entry() };
+        mm.NetcodeProfileOf = am => "n1-" + am.ToString("x16");
+        foreach (var e in waiting) mm.Entry(e, 80);
+        var pk = Matchmaker.SeatPilotKey(first.RoomId, recent[0].Myplayer.BanapassportAmId);
+        Assert.True(mm.NoteRoomReport(first.RoomId, pk,
+            new System.Text.Json.Nodes.JsonObject { ["pk"] = pk, ["suitId"] = 1 }, 100));
+        foreach (var e in recent.Take(3)) mm.Entry(Entry(apply: 2, node: e.Myclient.NodeId), 101);
+        foreach (var e in waiting) mm.Cancel(e.Myclient.NodeId, 102, applyId: 1);
+        foreach (var e in waiting) mm.Entry(Entry(apply: 2, node: e.Myclient.NodeId), 103);
+        mm.NetcodeProfileOf = null;
+        var room = RoomAt(mm, recent[0], 104)!;
+        AssertFourHumans(room);
+        Assert.All(waiting, e => Assert.Contains(room.Clients, c => c.Client.NodeId == e.Myclient.NodeId));
+    }
+
+    [Fact]
+    public void Two_human_room_does_not_reset_completed_match_priority_and_credit_is_bounded()
+    {
+        var mm = New();
+        mm.MixCompletedMatchPriority = true;
+        mm.FedEnabled = true;
+        mm.FedSelfId = "home";
+        mm.CrossAfterSeconds = 0;
+        var a = Entry(); var b = Entry();
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        var first = RoomAt(mm, a, 5)!;
+        Fetch(mm, first, 5);
+        mm.Entry(Entry(apply: 2, node: a.Myclient.NodeId), 40);
+        var ticket = Assert.Single(mm.ExportTickets(41));
+        Assert.Equal(41, ticket.Waited);
+        Assert.Equal(1, ticket.SearchAge);
+        mm.Cancel(a.Myclient.NodeId, 42, applyId: 2);
+        mm.Entry(Entry(apply: 3, node: a.Myclient.NodeId), 1000);
+        Assert.Equal(900, Assert.Single(mm.ExportTickets(1001)).Waited);
+    }
+
+    [Fact]
+    public void Recall_keeps_its_waiting_solos_for_the_returning_pair()
+    {
+        var mm = New(recall: true);
+        mm.MinimizeHumanWait = true;
+        var a = Entry(); var b = Entry();
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        var first = RoomAt(mm, a, 5)!;
+        Fetch(mm, first, 5);
+        var c = Entry(); var d = Entry(); var e = Entry(); var f = Entry();
+        mm.Entry(c, 83); mm.Entry(d, 83.2);
+        Assert.NotNull(mm.ShuffleRecallFor((uint)a.Myplayer.BanapassportAmId, 84));
+        mm.Entry(e, 84); mm.Entry(f, 84.1);
+        Assert.Null(RoomAt(mm, c, 85));
+        Assert.Null(RoomAt(mm, d, 85));
+
+        mm.Entry(Entry(apply: 2, node: a.Myclient.NodeId), 86);
+        mm.Entry(Entry(apply: 2, node: b.Myclient.NodeId), 87);
+        var merged = RoomAt(mm, a, 87.1)!;
+        AssertFourHumans(merged);
+        Assert.Equal(new[] { a, b, c, d }.Select(x => x.Myclient.NodeId).Order(),
+            merged.Clients.Select(x => x.Client.NodeId).Order());
+    }
+
+    [Fact]
+    public void Recall_hold_expires_when_the_pair_does_not_return()
+    {
+        var mm = New(recall: true);
+        mm.MinimizeHumanWait = true;
+        var a = Entry(); var b = Entry();
+        mm.Entry(a, 0); mm.Entry(b, 1);
+        Fetch(mm, RoomAt(mm, a, 5)!, 5);
+        var c = Entry(); var d = Entry(); var e = Entry(); var f = Entry();
+        mm.Entry(c, 83); mm.Entry(d, 83.2);
+        mm.Entry(e, 84); mm.Entry(f, 84.1);
+        Assert.Null(RoomAt(mm, c, 85));
+        AssertFourHumans(RoomAt(mm, c, 114)!);
     }
 
     [Fact]

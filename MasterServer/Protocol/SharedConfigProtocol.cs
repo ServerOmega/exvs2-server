@@ -83,6 +83,7 @@ public static class SharedConfigCatalog
         Bool("OnlineMatching.ShuffleHoldForMerge", "OnlineMatching"),
         Bool("OnlineMatching.ShuffleNextSearchMerge", "OnlineMatching"),
         Bool("OnlineMatching.ShuffleInSessionRecall", "OnlineMatching"),
+        Bool("OnlineMatching.MixCompletedMatchPriority", "OnlineMatching"),
         Bool("OnlineMatching.ClassMergeWhenThin", "OnlineMatching"),
         Double("OnlineMatching.ClassMergeAfterSeconds", "OnlineMatching", 0, 300),
         Double("OnlineMatching.ClassMergeWidenSeconds", "OnlineMatching", 0, 300),

@@ -12,6 +12,7 @@ public sealed partial class Matchmaker
 
     private bool HumanFirstEligible(Unit u, double now)
     {
+        if (!RetryAdmissionReady(u, now)) return false;
         if (MinimizeHumanWait && now - u.Created > u.Timeout && !InPracticeBattle(u)) return false;
         if (!_humanFirstPass) return true;
         if (!u.Clients.All(Unit.IsHuman) || u.Room != null || u.Reserved != null ||

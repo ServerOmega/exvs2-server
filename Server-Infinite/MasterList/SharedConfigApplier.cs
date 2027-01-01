@@ -54,6 +54,7 @@ public static class SharedConfigApplier
             m.ShuffleHoldForMerge = mm.ShuffleHoldForMerge;
             m.ShuffleNextSearchMerge = mm.ShuffleNextSearchMerge;
             m.ShuffleInSessionRecall = mm.ShuffleInSessionRecall;
+            m.MixCompletedMatchPriority = mm.MixCompletedMatchPriority;
             m.ClassMergeWhenThin = mm.ClassMergeWhenThin;
             m.ClassMergeAfterSeconds = mm.ClassMergeAfterSeconds;
             m.ClassMergeWidenSeconds = mm.ClassMergeWidenSeconds;
@@ -164,6 +165,7 @@ public static class SharedConfigApplier
         tm.ShuffleHoldForMerge = sm.ShuffleHoldForMerge;
         tm.ShuffleNextSearchMerge = sm.ShuffleNextSearchMerge;
         tm.ShuffleInSessionRecall = sm.ShuffleInSessionRecall;
+        tm.MixCompletedMatchPriority = sm.MixCompletedMatchPriority;
         tm.ClassMergeWhenThin = sm.ClassMergeWhenThin;
         tm.ClassMergeAfterSeconds = sm.ClassMergeAfterSeconds;
         tm.ClassMergeWidenSeconds = sm.ClassMergeWidenSeconds;
@@ -319,6 +321,7 @@ public static class SharedConfigApplier
             case "OnlineMatching.ShuffleHoldForMerge": om.ShuffleHoldForMerge = val.GetBoolean(); return true;
             case "OnlineMatching.ShuffleNextSearchMerge": om.ShuffleNextSearchMerge = val.GetBoolean(); return true;
             case "OnlineMatching.ShuffleInSessionRecall": om.ShuffleInSessionRecall = val.GetBoolean(); return true;
+            case "OnlineMatching.MixCompletedMatchPriority": om.MixCompletedMatchPriority = val.GetBoolean(); return true;
             case "OnlineMatching.ClassMergeWhenThin": om.ClassMergeWhenThin = val.GetBoolean(); return true;
             case "OnlineMatching.ClassMergeAfterSeconds": om.ClassMergeAfterSeconds = val.GetDouble(); return true;
             case "OnlineMatching.ClassMergeWidenSeconds": om.ClassMergeWidenSeconds = val.GetDouble(); return true;

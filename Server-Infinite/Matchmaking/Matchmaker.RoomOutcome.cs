@@ -17,7 +17,12 @@ public sealed partial class Matchmaker
     private void NoteRoomOutcome(uint roomId, string reason, double now)
     {
         if (roomId == 0) return;
-        if (reason == "played") RetryRoomPlayed(roomId, now);
+        if (reason == "played")
+        {
+            MixRoomCompleted(roomId, now);
+            ObserveMixWinner(roomId, now);
+            RetryRoomPlayed(roomId, now);
+        }
         PairTransportRevokeRoom(roomId);
         if (_roomOutcome.TryGetValue(roomId, out var had) && OutcomeRank(had.Reason) >= OutcomeRank(reason)) return;
         _roomOutcome[roomId] = (reason, now);
