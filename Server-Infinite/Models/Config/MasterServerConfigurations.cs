@@ -10,6 +10,8 @@ public class MasterServerConfigurations
     public bool Enabled { get; set; }
     /// <summary>The master's base URL, e.g. "https://master.example.net".</summary>
     public string Url { get; set; } = "";
+    /// <summary>Allow http:// master URLs. Off by default. Loopback http is always allowed for a local master.</summary>
+    public bool AllowHttp { get; set; }
     /// <summary>[2026-11-20 F1] More masters to publish to (docs/FEDERATION.md F1). Heartbeats go to every master in
     /// parallel; each master issues its own key, read from the file at the same index in <see cref="KeyFiles"/>
     /// (default master_server.N.key). The old <see cref="Url"/> still works and comes first. Null/empty = Url only.</summary>

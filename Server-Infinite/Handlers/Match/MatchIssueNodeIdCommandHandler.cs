@@ -16,18 +16,36 @@ public class MatchIssueNodeIdCommandHandler : IRequestHandler<MatchIssueNodeIdCo
     private readonly ILogger<MatchIssueNodeIdCommandHandler> _logger;
     private readonly Matchmaker? _mm;
     private readonly IHttpContextAccessor? _http;
+    private readonly ServerInfinite.Moderation.ModerationGate? _moderation;
 
     public MatchIssueNodeIdCommandHandler(INodeIdAllocator ids, ILogger<MatchIssueNodeIdCommandHandler> logger,
-        Matchmaker? mm = null, IHttpContextAccessor? http = null)
+        Matchmaker? mm = null, IHttpContextAccessor? http = null,
+        ServerInfinite.Moderation.ModerationGate? moderation = null)
     {
         _ids = ids;
         _logger = logger;
         _mm = mm;
         _http = http;
+        _moderation = moderation;
     }
 
     public Task<Response> Handle(MatchIssueNodeIdCommand request, CancellationToken cancellationToken)
     {
+        var src = MmsClock.Source(_http);
+        var blocked = _moderation?.ForMatch(src, null, null);
+        if (blocked is not null)
+        {
+            if (_http?.HttpContext is { } http) blocked.WriteHeaders(http.Response);
+            _logger.LogInformation("moderation: refused IssueNodeId ({Code}) src={Src}",
+                blocked.Error, ServerInfinite.Lobbies.NetworkAccess.MaskIp(src));
+            return Task.FromResult(new Response
+            {
+                Type = request.Request.Type,
+                RequestId = request.Request.RequestId ?? "",
+                Code = ErrorCode.ErrMaintenance,
+                issue_node_id = new Response.IssueNodeId()
+            });
+        }
         var count = (int)Math.Clamp(request.Request.issue_node_id?.IssueCount ?? 1u, 1u, 16u);
         var ids = _ids.Take(count);
         // ids[1] = this cabinet's CPU seat node id; also close leftover rooms for this public IP

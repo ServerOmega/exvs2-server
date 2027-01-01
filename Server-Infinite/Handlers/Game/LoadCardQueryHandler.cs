@@ -69,6 +69,19 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
             response.Error = Error.ErrServer;
             return Task.FromResult(response);
         }
+
+        // Bind the load to the card PreLoadCard selected. A guessed or reused session for another pilot is refused.
+        var wantPilot = request.load_card.PilotId;
+        if (wantPilot != 0)
+        {
+            var wire = ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id);
+            if (wantPilot != wire && wantPilot != (uint)cardProfile.Id)
+            {
+                _logger.LogInformation("LoadCard: session does not belong to pilot {PilotId}", wantPilot);
+                response.Error = Error.ErrServer;
+                return Task.FromResult(response);
+            }
+        }
         
         var pilotDataGroup = new Response.LoadCard.PilotDataGroup()
         {

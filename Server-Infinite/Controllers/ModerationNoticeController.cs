@@ -44,6 +44,7 @@ public class ModerationNoticeController : ControllerBase
     }
 
     [HttpPost("check")]
+    [RequestSizeLimit(8192)]
     public ActionResult<ClearBody> Check([FromBody] CheckBody? body)
     {
         Response.Headers.CacheControl = "no-store";

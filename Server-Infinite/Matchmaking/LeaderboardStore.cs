@@ -206,6 +206,8 @@ public sealed class LeaderboardStore
     }
 
     public Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
+    /// <summary>When set, banned or timed-out pilots are left off every board read.</summary>
+    public Func<uint, bool>? PilotBanned { get; set; }
     public bool AcceptSubmissions { get; set; } = true;
     public string Region { get; set; } = "";
     public int MinMatches { get; set; } = 5;
@@ -352,6 +354,19 @@ public sealed class LeaderboardStore
         }
     }
 
+    /// <summary>Remove every stored row for this pilot. Used when a ban is added.</summary>
+    public int DropPilot(uint pilotId)
+    {
+        if (pilotId == 0) return 0;
+        lock (_gate)
+        {
+            var keys = _rows.Where(kv => kv.Value.PilotId == pilotId).Select(kv => kv.Key).ToList();
+            foreach (var k in keys) _rows.Remove(k);
+            if (keys.Count > 0) { ReindexPilots(); Persist(); }
+            return keys.Count;
+        }
+    }
+
     public LeaderboardPage Board(string board, int? limit = null, int? minMatches = null)
     {
         var b = LeaderboardBoards.Normalize(board) ?? LeaderboardBoards.Mix;
@@ -362,6 +377,7 @@ public sealed class LeaderboardStore
             PruneExpired(UtcNow());
             var gate = Gate is { Active: true } g ? g : null;
             var candidates = _rows.Values
+                .Where(r => r.PilotId == 0 || PilotBanned is null || !PilotBanned(r.PilotId))
                 .Select(r => (Row: r, Stats: Pick(r, b)))
                 .Select(x => (x.Row, Stats: gate is null || x.Stats is null ? x.Stats : gate.Publish(x.Row.ServerId, x.Row.Key, b, x.Stats)))
                 .Where(x => x.Stats != null && x.Stats.Matches >= min)
@@ -410,6 +426,7 @@ public sealed class LeaderboardStore
             if (ShowProvisional)
             {
                 var under = _rows.Values
+                    .Where(r => r.PilotId == 0 || PilotBanned is null || !PilotBanned(r.PilotId))
                     .Select(r => (Row: r, Stats: Pick(r, b)))
                     .Select(x => (x.Row, Stats: gate is null || x.Stats is null ? x.Stats : gate.Publish(x.Row.ServerId, x.Row.Key, b, x.Stats)))
                     .Where(x => x.Stats != null && x.Stats.Matches > 0 && x.Stats.Matches < min)

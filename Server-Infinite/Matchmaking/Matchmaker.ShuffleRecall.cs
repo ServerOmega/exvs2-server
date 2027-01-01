@@ -59,7 +59,7 @@ public sealed partial class Matchmaker
         if (waiting.Sum(u => u.Humans.Count()) < 2) return;
         foreach (var tr in _rooms.Values.ToList())
         {
-            if (tr.Room.World != 23 || tr.Humans.Count != 2) continue;
+            if (tr.Room.World != 23 || tr.Room.Humans != 2) continue;
             if (!_fetchedRooms.Contains(tr.Room.RoomId)) continue;
             if (tr.Ended.Count >= tr.Humans.Count) continue;
             if (_shuffleRecalls.ContainsKey(tr.Room.RoomId)) continue;

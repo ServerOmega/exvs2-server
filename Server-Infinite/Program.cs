@@ -1150,6 +1150,8 @@ try
     try
     {
         var boards = app.Services.GetRequiredService<ServerInfinite.Matchmaking.LeaderboardStore>();
+        var moderation = app.Services.GetRequiredService<ServerInfinite.Moderation.ModerationGate>();
+        boards.PilotBanned = pilot => moderation.ForCard(pilot) is not null;
         foreach (var (pilot, name) in app.Services.GetRequiredService<ServerInfinite.Matchmaking.FriendStore>().AllNames())
             boards.RememberPilot(pilot, name);
         using var scope = app.Services.CreateScope();

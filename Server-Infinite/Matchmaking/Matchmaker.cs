@@ -830,7 +830,7 @@ public sealed partial class Matchmaker
         var maxAge = RoomEndTimeoutSeconds > 0 ? RoomEndTimeoutSeconds : 900;
         foreach (var tr in _rooms.Values)
         {
-            if (tr.Room.World != 23 || tr.Humans.Count != 2) continue;
+            if (tr.Room.World != 23 || tr.Room.Humans != 2) continue;
             if (!_fetchedRooms.Contains(tr.Room.RoomId)) continue;
             if (tr.Ended.Count >= tr.Humans.Count) continue;
             if (now - tr.Room.At > maxAge) continue;
@@ -850,7 +850,7 @@ public sealed partial class Matchmaker
         if (waiting < 2) return false;
         foreach (var tr in _rooms.Values.ToList())
         {
-            if (tr.Room.World != 23 || tr.Humans.Count != 2) continue;
+            if (tr.Room.World != 23 || tr.Room.Humans != 2) continue;
             if (_fetchedRooms.Contains(tr.Room.RoomId) || tr.Fetched.Count > 0) continue;
             var units = _byNode.Values.Distinct()
                 .Where(u => u.Room != null && u.Room.RoomId == tr.Room.RoomId).ToList();
@@ -1398,7 +1398,11 @@ public sealed partial class Matchmaker
             t.Key += site;
             t.MergeKey += site;
         }
-        if (!string.IsNullOrEmpty(sourceIp)) t.SourceByNode[e.Myclient.NodeId] = NetDiag.Norm(sourceIp);
+        if (!string.IsNullOrEmpty(sourceIp))
+        {
+            var src = NetDiag.Norm(sourceIp);
+            foreach (var n in t.NodeIds) t.SourceByNode[n] = src;
+        }
         lock (_gate)
         {
             Sweep(now);
@@ -1714,6 +1718,21 @@ public sealed partial class Matchmaker
         }
     }
 
+    /// <summary>Remove a banned cabinet's search or matched seat so it cannot be paired with anyone else.</summary>
+    public void DropBanned(uint nodeId, double now)
+    {
+        if (nodeId == 0) return;
+        lock (_gate)
+        {
+            if (!_byNode.TryGetValue(nodeId, out var t)) return;
+            if (t.Room != null)
+            {
+                foreach (var n in t.NodeIds) RoomEnd(t.Room.RoomId, n, now, "banned");
+            }
+            Drop(t, now, reason: "banned");
+        }
+    }
+
     public void Cancel(uint nodeId, double now = 0, uint applyId = 0, string? sourceIp = null)
     {
         if (ForeignSource(nodeId, sourceIp, "cancel", now)) return;
@@ -1788,7 +1807,7 @@ public sealed partial class Matchmaker
 
     /// <summary>
     /// True when <see cref="BindNodesToSource"/> is on and this node's entry was recorded from a different source IP.
-    /// Nodes with no recorded source (e.g. a team partner that has not sent its own entry yet) are not refused.
+    /// A team partner node is stamped with the leader's entry source, so a stranger cannot cancel or read that seat.
     /// </summary>
     private bool ForeignSource(uint nodeId, string? sourceIp, string what, double now)
     {
@@ -2629,7 +2648,10 @@ public sealed partial class Matchmaker
         }
         if (_rooms.Count > RoomTrackMax)
             foreach (var k in _rooms.OrderBy(kv => kv.Value.Room.At).Take(_rooms.Count - RoomTrackMax).Select(kv => kv.Key).ToList())
+            {
+                RememberEndedRoom(k);
                 _rooms.Remove(k);
+            }
     }
 
     /// <summary>[2026-12-11 multi-ticket rooms] Add the local humans of <paramref name="room"/> (one ticket's copy of a tracked room)
@@ -2659,9 +2681,7 @@ public sealed partial class Matchmaker
     private void MarkFetched(uint roomId)
     {
         _fetchedRooms.Add(roomId);
-        if (_fetchedRooms.Count > RoomTrackMax * 2)
-            foreach (var k in _fetchedRooms.Take(_fetchedRooms.Count - RoomTrackMax).ToList())
-                _fetchedRooms.Remove(k);
+        PruneRoomIds(_fetchedRooms);
     }
 
     /// <summary>
@@ -2770,7 +2790,7 @@ public sealed partial class Matchmaker
 
     private void SweepRooms(double now)
     {
-        if (!RoomEndLog || RoomEndTimeoutSeconds <= 0) return;
+        if (RoomEndTimeoutSeconds <= 0) return;
         foreach (var tr in _rooms.Values.Where(r => now - r.Room.At > RoomEndTimeoutSeconds).ToList())
             foreach (var h in tr.Humans.ToList())
                 if (!tr.Ended.ContainsKey(h.NodeId))
@@ -3247,9 +3267,18 @@ public sealed partial class Matchmaker
     {
         Relay?.Checkpoint(roomId, "ended");
         _endedRooms.Add(roomId);
-        if (_endedRooms.Count > RoomTrackMax * 2)
-            foreach (var k in _endedRooms.Take(_endedRooms.Count - RoomTrackMax).ToList())
-                _endedRooms.Remove(k);
+        PruneRoomIds(_endedRooms);
+    }
+
+    /// <summary>Drop old room ids, but never one that is still tracked or still attached to a live unit.</summary>
+    private void PruneRoomIds(HashSet<uint> ids)
+    {
+        if (ids.Count <= RoomTrackMax * 2) return;
+        var live = new HashSet<uint>(_rooms.Keys);
+        foreach (var u in _byNode.Values)
+            if (u.Room != null) live.Add(u.Room.RoomId);
+        foreach (var k in ids.Where(id => !live.Contains(id)).Take(ids.Count - RoomTrackMax).ToList())
+            ids.Remove(k);
     }
 
     private void ForgetLastRoomAnnotations(uint roomId)

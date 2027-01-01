@@ -29,24 +29,19 @@ public class RegisterCardCommandHandler : IRequestHandler<RegisterCardCommand, R
             Error = Error.Success
         };
         
+        if (string.IsNullOrEmpty(registerCardRequest.SessionId))
+        {
+            _logger.LogInformation("RegisterCard: refused an empty SessionId");
+            response.Error = Error.ErrServer;
+            return Task.FromResult(response);
+        }
+
         var cardProfile = _context.CardProfiles
             .FirstOrDefault(x => x.AccessCode == registerCardRequest.AccessCode && x.SessionId == registerCardRequest.SessionId);
 
-        // Some clients (POC/SnowLauncher builds) send register_card with an empty SessionId.
-        // Fall back to the pending new card with the same access code (and chip id when sent).
-        if (cardProfile == null && string.IsNullOrEmpty(registerCardRequest.SessionId))
-        {
-            var chipId = registerCardRequest.ChipId;
-            cardProfile = _context.CardProfiles
-                .Where(x => x.IsNewCard && x.AccessCode == registerCardRequest.AccessCode)
-                .AsEnumerable()
-                .FirstOrDefault(x => string.IsNullOrEmpty(chipId) || x.ChipId == chipId);
-            if (cardProfile != null)
-                _logger.LogInformation("RegisterCard: empty SessionId, matched pending card {CardId} by access code", cardProfile.Id);
-        }
-
         if (cardProfile == null)
         {
+            response.Error = Error.ErrServer;
             return Task.FromResult(response);
         }
 

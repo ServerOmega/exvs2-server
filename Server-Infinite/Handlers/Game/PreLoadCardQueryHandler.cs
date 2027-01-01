@@ -43,7 +43,7 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
         var cardProfile = await _context.CardProfiles
             .FirstOrDefaultAsync(x => x.AccessCode == preLoadCardRequest.AccessCode && x.ChipId == preLoadCardRequest.ChipId, cancellationToken);
         
-        var sessionId = preLoadCardRequest.AccessCode + new DateTimeOffset(DateTime.UtcNow).ToUnixTimeSeconds();
+        var sessionId = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
 
         if (cardProfile != null)
         {

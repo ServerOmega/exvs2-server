@@ -125,7 +125,7 @@ public sealed class BanLog
         try
         {
             var file = JsonSerializer.Deserialize<FileDto>(File.ReadAllText(path), FileJson);
-            if (file is null) return log;
+            if (file is null) throw new JsonException("ban file is empty");
             if (CleanIssuer(file.Issuer) is { } id) log.Issuer = id;
             log._nextSeq = Math.Max(1, file.NextSeq);
             foreach (var r in file.Records ?? new List<BanRecord>())
@@ -139,9 +139,10 @@ public sealed class BanLog
         }
         catch (Exception ex) when (ex is JsonException or IOException)
         {
-            // a damaged file must not wipe the log: keep it aside and start empty
+            // Keep the damaged file for the operator, and refuse to start with an empty ban list.
             try { File.Move(path, path + ".bad-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture), overwrite: true); }
             catch (IOException) { }
+            throw new InvalidDataException("The ban list could not be read. Restore moderation.json from the .bad copy before starting.", ex);
         }
         return log;
     }

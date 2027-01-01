@@ -492,6 +492,7 @@ public sealed class RelayHub
     {
         _rooms.Remove(r.RoomId);
         _bySession.Remove(r.Session);
+        _shuffleRecallSent.RemoveWhere(x => x.Room == r.RoomId);
         if (r.Hosted && Log != null)
         {
             var fwd = r.Legs.Sum(l => l.Fwd);

@@ -884,11 +884,16 @@ public sealed class FederatedFriends
     private JsonObject Sync(string from, JsonObject b)
     {
         var theirs = new Dictionary<string, string>();
+        var truncated = false;
         if (b["links"] is JsonArray a)
+        {
+            if (a.Count > 20000) truncated = true;
             foreach (var n in a.Take(20000))
                 if (n is JsonObject o) theirs[Key(HomeRecord.U(o["b"]), HomeRecord.U(o["a"]))] = (string?)o["phase"] ?? "none";
+        }
         var mine = SyncList(from);
-        Reconcile(from, theirs);
+        // A truncated list is not a full view: missing pairs must not be treated as removals.
+        if (!truncated) Reconcile(from, theirs);
         return new JsonObject { ["links"] = mine };
     }
 

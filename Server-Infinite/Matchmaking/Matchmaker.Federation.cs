@@ -931,6 +931,7 @@ public sealed partial class Matchmaker
         {
             if (_homeCommits.TryGetValue((offerId, ticketId), out var c))
             {
+                if (!string.Equals(c.Host, hostId, StringComparison.Ordinal)) return;
                 var u2 = _exported.TryGetValue(c.Ticket, out var x) ? x : null;
                 if (roomDead && u2 != null && HomeRoomDead(u2, c.Room, noShow, now, noRelaySeats, noShowSeats))
                 {

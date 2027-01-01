@@ -73,7 +73,20 @@ public sealed class ModerationGate
         var subjects = new List<(string, string)>();
         AddIp(subjects, sourceIp);
         AddCard(subjects, accessCode);
-        if (pilotId > 0) subjects.Add(("card", "pilot:" + pilotId.ToString(CultureInfo.InvariantCulture)));
+        if (pilotId > 0)
+        {
+            subjects.Add(("card", "pilot:" + pilotId.ToString(CultureInfo.InvariantCulture)));
+            try
+            {
+                using var scope = _scopes.CreateScope();
+                var db = scope.ServiceProvider.GetService<ServerDbContext>();
+                if (db is not null && AccessCode(db, pilotId) is { Length: > 0 } code) AddCard(subjects, code);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                // a missing database must not turn a ban check into a crash
+            }
+        }
         return _log.Hit(DateTimeOffset.UtcNow, subjects);
     }
 
