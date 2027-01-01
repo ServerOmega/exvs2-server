@@ -68,12 +68,31 @@ public sealed class ModerationGate
     }
 
     /// <summary>POST /moderation/v1/check. The connection address is always checked. Access code and pilot id are optional.</summary>
-    public BanNotice? ForCheck(string? sourceIp, string? accessCode, uint pilotId) 
+    public BanNotice? ForCheck(string? sourceIp, string? accessCode, uint pilotId)
     {
         var subjects = new List<(string, string)>();
         AddIp(subjects, sourceIp);
         AddCard(subjects, accessCode);
         if (pilotId > 0) subjects.Add(("card", "pilot:" + pilotId.ToString(CultureInfo.InvariantCulture)));
+        return _log.Hit(DateTimeOffset.UtcNow, subjects);
+    }
+
+    /// <summary>Whether this pilot (and the local access code, when this server has the card) is banned or timed out.
+    /// Does not check the submitter's address: a card-server snapshot is not the player's connection.</summary>
+    public BanNotice? ForCard(uint pilotId)
+    {
+        if (pilotId == 0) return null;
+        var subjects = new List<(string, string)> { ("card", "pilot:" + pilotId.ToString(CultureInfo.InvariantCulture)) };
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            var db = scope.ServiceProvider.GetService<ServerDbContext>();
+            if (db is not null && AccessCode(db, pilotId) is { Length: > 0 } code) AddCard(subjects, code);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            // a missing database must not turn a leaderboard snapshot into a crash
+        }
         return _log.Hit(DateTimeOffset.UtcNow, subjects);
     }
 

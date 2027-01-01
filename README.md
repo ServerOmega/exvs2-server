@@ -126,7 +126,7 @@ The master server's own settings are in `MasterServer/appsettings.json` under `M
 
 The script does not upload or delete card databases or secret files already on the host. Existing configuration is kept unless you pass `--force-config`.
 
-For a public matchmaker, use `Security.AccessMode: PublicMatchmaker`. The internet can then reach `/match`, `/mms`, `/tag`, and any of `/status`, `/players`, `/leaderboard`, `/hub/pass` and `/fed/v1` that you have turned on. The card web UI stays local. Open UDP 3478/3479 for STUN, and UDP 28091 if connection-filter probes are enabled.
+For a public matchmaker, use `Security.AccessMode: PublicMatchmaker`. The internet can then reach `/match`, `/mms`, `/tag`, `POST /moderation/v1/check`, and any of `/status`, `/players`, `/leaderboard`, `/hub/pass` and `/fed/v1` that you have turned on. The card web UI stays local. Open UDP 3478/3479 for STUN, and UDP 28091 if connection-filter probes are enabled.
 
 See `tools/vps/README.md` for the full steps.
 

@@ -149,6 +149,8 @@
       "MatchBurst": 300,
       "TagRequestsPerMinute": 240,
       "TagBurst": 60,
+      "ModerationCheckRequestsPerMinute": 600,
+      "ModerationCheckBurst": 80,
       "ExemptLoopbackFromRateLimit": true,
       "BindMatchNodesToSourceIp": true,
       "MaskNetworkInLog": true

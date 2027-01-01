@@ -26,12 +26,15 @@ public class LeaderboardTagController : ControllerBase
     private readonly LeaderboardStore _store;
     private readonly LeaderboardConfigurations _cfg;
     private readonly bool _sharedActsForKeyed;
+    private readonly ServerInfinite.Moderation.ModerationGate? _moderation;
 
-    public LeaderboardTagController(LeaderboardStore store, IOptions<CardServerConfig> options)
+    public LeaderboardTagController(LeaderboardStore store, IOptions<CardServerConfig> options,
+        ServerInfinite.Moderation.ModerationGate? moderation = null)
     {
         _store = store;
         _cfg = options.Value.Leaderboard;
         _sharedActsForKeyed = options.Value.OnlineTag.SharedSecretActsForKeyedCardServers;
+        _moderation = moderation;
     }
 
     [HttpPost("submit")]
@@ -94,7 +97,9 @@ public class LeaderboardTagController : ControllerBase
                 keys.NoteLegacyServerId((int)Math.Min(submission.ServerId, int.MaxValue));
             }
         }
+        var skipped = DropBannedEntries(submission);
         var r = _store.Submit(submission);
+        if (skipped > 0) r.Rejected += skipped;
         return StatusCode(r.Status, r);
     }
 
@@ -133,6 +138,7 @@ public class LeaderboardTagController : ControllerBase
     internal LeaderboardSubmitResult SubmitByPilotPrefix(LeaderboardSubmission s, TagKeyRecord key, bool restricted, TagKeyStore? keys)
     {
         var total = new LeaderboardSubmitResult { Ok = true };
+        total.Rejected += DropBannedEntries(s);
         var groups = new SortedDictionary<uint, List<LeaderboardEntryIn>>();
         foreach (var e in s.Entries ?? new List<LeaderboardEntryIn>())
         {
@@ -159,6 +165,26 @@ public class LeaderboardTagController : ControllerBase
         if (!anyOk && firstFail is not null) return firstFail;
         total.Status = 200;
         return total;
+    }
+
+    /// <summary>Drop snapshot rows whose pilot is banned or timed out. A full snapshot then removes those rows from
+    /// the board. The rest of the snapshot is still accepted. Entries with no pilot id cannot be matched here.</summary>
+    internal int DropBannedEntries(LeaderboardSubmission? s)
+    {
+        if (_moderation is null || s?.Entries is null || s.Entries.Count == 0) return 0;
+        var kept = new List<LeaderboardEntryIn>(s.Entries.Count);
+        var skipped = 0;
+        foreach (var e in s.Entries)
+        {
+            if (e?.PilotId is uint pid && pid > 0 && _moderation.ForCard(pid) is not null)
+            {
+                skipped++;
+                continue;
+            }
+            if (e is not null) kept.Add(e);
+        }
+        s.Entries = kept;
+        return skipped;
     }
 
     private ObjectResult TooLarge(int max) =>

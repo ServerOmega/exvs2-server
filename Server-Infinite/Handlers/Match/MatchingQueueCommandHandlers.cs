@@ -1,6 +1,8 @@
 using MediatR;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using nue.protocol.mms;
+using ServerInfinite.Lobbies;
 using ServerInfinite.Matchmaking;
 using ServerInfinite.Models.Config;
 
@@ -34,14 +36,16 @@ public class EntryMatchingCommandHandler : IRequestHandler<EntryMatchingCommand,
     private readonly OnlineMatchingConfigurations _cfg;
     private readonly IHttpContextAccessor? _http;
     private readonly ServerInfinite.Moderation.ModerationGate? _moderation;
+    private readonly ILogger<EntryMatchingCommandHandler>? _log;
 
     public EntryMatchingCommandHandler(Matchmaker mm, IOptions<CardServerConfig> options, IHttpContextAccessor? http = null,
-        ServerInfinite.Moderation.ModerationGate? moderation = null)
+        ServerInfinite.Moderation.ModerationGate? moderation = null, ILogger<EntryMatchingCommandHandler>? log = null)
     {
         _mm = mm;
         _cfg = options.Value.OnlineMatching;
         _http = http;
         _moderation = moderation;
+        _log = log;
     }
 
     public Task<Response> Handle(EntryMatchingCommand request, CancellationToken cancellationToken)
@@ -62,6 +66,10 @@ public class EntryMatchingCommandHandler : IRequestHandler<EntryMatchingCommand,
         if (blocked is not null && _http?.HttpContext is { } http)
         {
             blocked.WriteHeaders(http.Response);
+            var am = e.Groups.Select(g => g.Player?.BanapassportAmId ?? 0).Concat(new[] { e.Myplayer?.BanapassportAmId ?? 0 })
+                .Where(id => id > 0).Distinct().Take(8);
+            _log?.LogInformation("moderation: refused a queue entry ({Code}) am={Am} src={Src}",
+                blocked.Error, string.Join(",", am), NetworkAccess.MaskIp(src?.ToString()));
             response.Code = ErrorCode.ErrMaintenance;
             response.entry_matching = new Response.EntryMatching { PolingInterval = Math.Max(1u, _cfg.PollingIntervalSeconds), ApplyId = e.ApplyId };
             return Task.FromResult(response);
@@ -82,13 +90,15 @@ public class CheckMatchingCommandHandler : IRequestHandler<CheckMatchingCommand,
     private readonly Matchmaker _mm;
     private readonly IHttpContextAccessor? _http;
     private readonly ServerInfinite.Moderation.ModerationGate? _moderation;
+    private readonly ILogger<CheckMatchingCommandHandler>? _log;
 
     public CheckMatchingCommandHandler(Matchmaker mm, IHttpContextAccessor? http = null,
-        ServerInfinite.Moderation.ModerationGate? moderation = null)
+        ServerInfinite.Moderation.ModerationGate? moderation = null, ILogger<CheckMatchingCommandHandler>? log = null)
     {
         _mm = mm;
         _http = http;
         _moderation = moderation;
+        _log = log;
     }
 
     public Task<Response> Handle(CheckMatchingCommand request, CancellationToken cancellationToken)
@@ -98,6 +108,10 @@ public class CheckMatchingCommandHandler : IRequestHandler<CheckMatchingCommand,
         if (blocked is not null && _http?.HttpContext is { } http)
         {
             blocked.WriteHeaders(http.Response);
+            var node = req.check_matching?.NodeId ?? 0;
+            var am = _mm.AmIdsFor(node).Where(id => id > 0).Distinct().Take(8);
+            _log?.LogInformation("moderation: refused a queue check ({Code}) am={Am} src={Src}",
+                blocked.Error, string.Join(",", am), NetworkAccess.MaskIp(MmsClock.Source(_http)));
             return Task.FromResult(new Response { Type = req.Type, RequestId = req.RequestId ?? "", Code = ErrorCode.ErrMaintenance, check_matching = new Response.CheckMatching() });
         }
         var (code, room, applyId) = _mm.Check(req.check_matching?.NodeId ?? 0, MmsClock.Now, MmsClock.Source(_http));

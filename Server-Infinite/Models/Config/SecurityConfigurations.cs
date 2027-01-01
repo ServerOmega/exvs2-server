@@ -7,8 +7,8 @@ namespace ServerInfinite.Models.Config;
 /// <item><c>LanOnly</c> (default): every path answers only loopback / private / link-local sources
 /// (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, ::1, fc00::/7, fe80::/10) plus <see cref="ExtraAllowedCidrs"/>.
 /// For a card server whose cabinets are on the same LAN.</item>
-/// <item><c>PublicMatchmaker</c>: internet sources may reach only <c>/match</c>, <c>/mms</c> and <c>/tag</c>;
-/// the WebUI, card APIs (<c>/ui</c>, <c>/sys</c>, <c>/game</c> …) and static files stay LAN-only. For the VPS.</item>
+/// <item><c>PublicMatchmaker</c>: internet sources may reach <c>/match</c>, <c>/mms</c>, <c>/tag</c> and
+/// <c>POST /moderation/v1/check</c>; the WebUI, card APIs (<c>/ui</c>, <c>/sys</c>, <c>/game</c> …) and static files stay LAN-only. For the VPS.</item>
 /// <item><c>Open</c>: upstream behaviour (no source filtering). Not recommended.</item>
 /// </list>
 /// </summary>
@@ -31,6 +31,14 @@ public class SecurityConfigurations
 
     /// <summary>Burst size for /tag.</summary>
     public int TagBurst { get; set; } = 60;
+
+    /// <summary>Per source IP token bucket for POST /moderation/v1/check (0 = off).
+    /// The Client polls about every 15 s: one address check plus one per signed-in card, at most 12 calls.
+    /// 600/min leaves room for a shop of cabinets behind one NAT and still stops a guessing loop.</summary>
+    public int ModerationCheckRequestsPerMinute { get; set; } = 600;
+
+    /// <summary>Burst size for POST /moderation/v1/check.</summary>
+    public int ModerationCheckBurst { get; set; } = 80;
 
     /// <summary>Loopback sources are never rate limited.</summary>
     public bool ExemptLoopbackFromRateLimit { get; set; } = true;

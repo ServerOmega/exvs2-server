@@ -35,6 +35,8 @@ The cabinet game call stays HTTP 200 with a protobuf body, which is what the cab
 
 JSON body, either field optional: `{"accessCode":"…","pilotId":123}`. The connection's own address is always checked.
 
+On a `PublicMatchmaker` this is the only `/moderation` path the internet may call, and only with POST. The reply is the same as on an Open server: `blocked` plus, when blocked, the error, message, reason, until, scope and kind for that card or address. It does not list other bans, card codes, or addresses. Each source IP has its own rate limit (`Security.ModerationCheckRequestsPerMinute` / `ModerationCheckBurst`, default 600/min, burst 80).
+
 HTTP 200, `Content-Type: application/json`, `Cache-Control: no-store`.
 
 Not blocked:
