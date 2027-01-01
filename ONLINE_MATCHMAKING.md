@@ -536,6 +536,16 @@ An unfetched 2-human Mix room can still be dissolved so those cabinets and two l
 leave the room and search again. The in-session hold, the unfetched-room reclaim, and the recall all use
 the room's total human count, not the number tracked locally: a 4-human federated room must not be held,
 dissolved, or recalled just because two members use this home server.
+A 2-human cross-server room may signal its single local member.
+For a two-human room whose original members are local, recall reserves two compatible
+waiting solos as a four-member cohort. The waiting solos cannot be taken by another
+local room or a stale federated offer. If a waiting solo is on another home, that home
+must acknowledge the bounded reservation before the original battle is recalled;
+only the originating host may reserve that ticket for the cohort. The same two
+original members cannot immediately start another short room while the reservation
+is active. The hold expires after `ShuffleRecallSeconds` (clamped to 5-60 seconds),
+and a given room is recalled only once. This is a new room after reentry, not adding
+seats to a running battle. Cross-home original pairs retain their per-home signals.
 The signal is `shuffleRecall` on `GET /tag/room/{pilotId}` and
 `POST /tag/presence`, and relay type 14 (also pushed without waiting for the next keepalive).
 The game's back-to-searching routine belongs to the matching entry node, which is gone about 3 seconds
@@ -544,6 +554,58 @@ back-to-searching. After the entry node is gone, the hook must leave the load or
 `EntryMatching` with a new apply id. Relay keepalive continues during battle and can carry the signal,
 but the datagram itself does not return the cab to matching. The Client can also write
 `xinput-hook-shuffle-recall.txt` (`v=1`, `action=leave-room-and-search`, `room=<id>`, `world=23`).
+
+Federated ticket batches also carry authenticated, room-specific end notices for
+two-human Mix rooms. A home only accepts notices about the sender's recorded seats.
+Once a member has left, an unresponsive remaining local seat is released after
+30 seconds instead of holding the next search until the ordinary 900-second room
+timeout. Older peers ignore the optional notices.
+
+### Full Mix admission and failed-room restoration
+`MixCompletedMatchPriority` defaults on in `OnlineMatching` configuration and is
+independent of `ShuffleNextSearchMerge`. Full public Mix rooms prefer the players
+who have waited longest since their last observed completed four-human room.
+The credit starts at the first observed search when no completion is known, survives
+search cancellation/reentry and two-human or failed rooms, and is capped at 900 seconds.
+A valid post-match report for a four-human room resets the local members' credit;
+allocation alone does not. Homes export the credit through the existing ticket wait,
+but the fresh search age and matching timeout are unchanged. All compatibility,
+hard ping and player-selected P2P limits still apply. Other modes and custom rooms
+keep their existing room scoring.
+
+With more than four available Mix players, both members of the last confirmed
+winning team have priority for their next full room; its other two seats use the
+same longest-wait order. With exactly four players, everyone plays. Team splitting
+is unchanged: retaining seats does not force the winners to remain teammates.
+The result comes from the existing authenticated post-match `win` reports and
+per-room pilot keys, not `ROOM-END` timing. A positive, consistent winning group is
+required; absent/all-false, conflicting or dropped results award no winner priority.
+The grant expires after 90 seconds and is consumed on the next full allocation.
+If one winner has reentered and the other has not, admission waits at most 60 seconds.
+Signed ticket metadata carries only the winning room and remaining grant duration,
+so home servers can preserve the pair without sharing card identities. A local
+four-player room cannot steal a ready winning pair that needs a cross-home room.
+Hard ping/compatibility filters remain mandatory; priority is not a guarantee when
+the winning pair cannot join a compatible room. History is bounded and in-memory.
+
+After an early full Mix setup failure, recovered local members wait for the remaining
+eligible members of that failed room on their home, or at most 60 seconds after the
+failure. This covers a game that takes 52 seconds to reenter without allowing an
+unbounded hold. The existing one-shot 90-second lifetime and two-award budget remain.
+A reported missing game route is not proof that its target caused the failure: that
+target also recovers credit, while failed-pair avoidance and repeat-failure checks
+remain in force. A new node preserves Mix credit only when the cabinet, player,
+source and mode identity still match.
+
+To keep Mix four-human-only, set `ShuffleNextSearchMerge=false` while retaining
+`NoCpuPartner` or `ShuffleHoldForMerge`. This does not disable full-room priority.
+The running matchmaker does not reload these fields from a file edit; applying that
+edit requires an authorized restart, which clears in-memory searches and priority
+history. Clients must poll and reenter. Do not alter relay settings as a side effect.
+`Relay.Enabled=true` with `ForwardData=false` enables relay control but does not
+forward game payloads. Enabling payload forwarding is a separate operational
+decision: the route detours through the relay host and is not a guarantee of a
+successful setup.
 
 ### ContinuePair VsCpu at 18 s
 `ContinuePairMode=VsCpu` (default) sends a lone all-human pair a room against two CPU stand-ins after
