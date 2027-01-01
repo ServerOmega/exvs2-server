@@ -21,7 +21,7 @@ public sealed class ResponseSigningMiddleware
 {
     public const string NonceHeader = "X-MM-Nonce", SigHeader = "X-MM-Sig", KeyHeader = "X-MM-Key";
     /// <summary>Bodies above this are passed through unsigned (no matchmaker reply is near it).</summary>
-    public const int MaxSignedBytes = 8 * 1024 * 1024;
+    public const int MaxSignedBytes = 256 * 1024;
     private readonly RequestDelegate _next;
     private readonly ResponseSigner _signer;
     private readonly bool _on;
@@ -37,8 +37,14 @@ public sealed class ResponseSigningMiddleware
 
     internal static bool ValidNonce(string? n) => n is { Length: >= 16 and <= 64 } && n.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    private static bool Skip(PathString p) => p.StartsWithSegments("/ui") || p.StartsWithSegments("/_framework") || p.StartsWithSegments("/_content")
-        || p.StartsWithSegments("/fed") || p.StartsWithSegments("/setup") || p.StartsWithSegments("/swagger");
+    private static bool Skip(PathString p)
+    {
+        if (p.StartsWithSegments("/match") || p.StartsWithSegments("/mms") || p.StartsWithSegments("/tag")
+            || p.StartsWithSegments("/status") || p.StartsWithSegments("/players") || p.StartsWithSegments("/leaderboard")
+            || p.StartsWithSegments("/hub") || p.StartsWithSegments("/moderation/v1/check"))
+            return false;
+        return true;
+    }
 
     public async Task InvokeAsync(HttpContext ctx)
     {

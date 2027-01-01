@@ -17,15 +17,21 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
     private readonly ServerDbContext _context;
     private readonly ServerInfinite.Matchmaking.ICustomRoomClient? _rooms;
     private readonly ServerInfinite.Models.Config.CustomRoomConfigurations _roomCfg;
+    private readonly CardPlayBind? _play;
+    private readonly Microsoft.AspNetCore.Http.IHttpContextAccessor? _http;
+    private static readonly ServerInfinite.Lobbies.IpRateLimiter NewCards = new(30, 10);
 
     public PreLoadCardQueryHandler(ILogger<PreLoadCardQueryHandler> logger, ServerDbContext context,
         Microsoft.Extensions.Options.IOptions<ServerInfinite.Models.Config.CardServerConfig>? options = null,
-        ServerInfinite.Matchmaking.ICustomRoomClient? rooms = null)
+        ServerInfinite.Matchmaking.ICustomRoomClient? rooms = null, CardPlayBind? play = null,
+        Microsoft.AspNetCore.Http.IHttpContextAccessor? http = null)
     {
         _logger = logger;
         _context = context;
         _rooms = rooms;
         _roomCfg = options?.Value.CustomRooms ?? new ServerInfinite.Models.Config.CustomRoomConfigurations();
+        _play = play;
+        _http = http;
     }
 
     public async Task<Response> Handle(PreLoadCardQuery query, CancellationToken cancellationToken)
@@ -39,6 +45,11 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
         };
 
         var preLoadCardRequest = request.pre_load_card;
+        if (preLoadCardRequest is null || !CardIdentity.Ok(preLoadCardRequest.AccessCode) || !CardIdentity.Ok(preLoadCardRequest.ChipId))
+        {
+            response.Error = Error.ErrServer;
+            return response;
+        }
         
         var cardProfile = await _context.CardProfiles
             .FirstOrDefaultAsync(x => x.AccessCode == preLoadCardRequest.AccessCode && x.ChipId == preLoadCardRequest.ChipId, cancellationToken);
@@ -47,9 +58,18 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
 
         if (cardProfile != null)
         {
-            return await ReadAndReturn(preLoadCardRequest, cardProfile, sessionId, response);
+            return await ReadAndReturn(request, preLoadCardRequest, cardProfile, sessionId, response);
         }
         
+        var src = _http?.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? request.PcbSerial ?? "?";
+        var now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        if (!NewCards.TryAcquire(src, now))
+        {
+            _logger.LogInformation("PreLoadCard: new-card rate limit");
+            response.Error = Error.ErrServer;
+            return response;
+        }
+
         _logger.LogInformation("Card not exist for ChipId = {ChipId}, Now creating...", preLoadCardRequest.ChipId);
 
         var newCardProfile = new CardProfile()
@@ -78,6 +98,7 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
         
         _context.CardProfiles.Add(newCardProfile);
         await _context.SaveChangesAsync(cancellationToken);
+        _play?.Note(request.PcbSerial, newCardProfile);
         
         response.pre_load_card = new Response.PreLoadCard
         {
@@ -90,7 +111,7 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
         return response;
     }
 
-    private async Task<Response> ReadAndReturn(Request.PreLoadCard preLoadCardRequest, CardProfile cardProfile,
+    private async Task<Response> ReadAndReturn(Request request, Request.PreLoadCard preLoadCardRequest, CardProfile cardProfile,
         string sessionId, Response response)
     {
         if (cardProfile.OperatorLocked)
@@ -105,6 +126,7 @@ public class PreLoadCardQueryHandler : IRequestHandler<PreLoadCardQuery, Respons
         
         cardProfile.SessionId = sessionId;
         await _context.SaveChangesAsync();
+        _play?.Note(request.PcbSerial, cardProfile);
         
         if (cardProfile.IsNewCard)
         {

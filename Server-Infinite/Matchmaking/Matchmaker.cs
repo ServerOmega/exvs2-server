@@ -983,6 +983,8 @@ public sealed partial class Matchmaker
     /// cancel its search. Off by default here; the config default is on.
     /// </summary>
     public bool BindNodesToSource { get; set; } = false;
+    /// <summary>Most waiting searches kept in memory. 0 = no cap. Default 4096.</summary>
+    public int MaxQueueUnits { get; set; } = 4096;
     private readonly HashSet<(uint, string)> _sourceWarned = new();
     /// <summary>Network realms (NetDiag.DefaultRealms by default). null = realm matching off: one pool per mode.</summary>
     public IReadOnlyList<(string Name, string Cidr)>? Realms { get; set; } = NetDiag.DefaultRealms;
@@ -1046,6 +1048,10 @@ public sealed partial class Matchmaker
         /// <summary>[2026-12-13 room disconnect v2] The room was already let go (a cab searched again) when its first DEAD report came:
         /// its reports are cabs giving up and name nobody.</summary>
         public bool ReleasedBeforeDead;
+        /// <summary>Dead seat slot -> mask of seats that reported it, including peer-said.</summary>
+        public readonly uint[] DeadReporters = new uint[8];
+        /// <summary>Dead seat slot -> mask of seats that reported it first-hand.</summary>
+        public readonly uint[] DeadFirstHand = new uint[8];
         /// <summary>[2026-12-10 no-show seat] The room was judged (dropped for an absent seat, or all seats showed up).</summary>
         public bool NoShowDone;
         /// <summary>[2026-12-10 cross-server rooms] Host side: this room's only local cab had its run counted (judged against the
@@ -1406,6 +1412,11 @@ public sealed partial class Matchmaker
         lock (_gate)
         {
             Sweep(now);
+            if (MaxQueueUnits > 0 && _queue.Count >= MaxQueueUnits && !_byNode.ContainsKey(e.Myclient.NodeId))
+            {
+                DiagUnit("entry-guard", "EntryMatching", "queue-full", t, now, e.Myclient.NodeId);
+                return ErrorCode.ErrMatchCondition;
+            }
             DiagUnit("entry", "EntryMatching", "received", t, now, e.Myclient.NodeId);
             // load test 2026-11-13: a node id held by ANOTHER cabinet (different pcb_serial) must not replace or
             // merge into that cabinet's entry (node ids are sequential, so guessable).

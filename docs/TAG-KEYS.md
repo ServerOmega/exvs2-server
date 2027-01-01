@@ -11,7 +11,7 @@ either and is unchanged.
 | Value | Who gets a key | Use it for |
 |---|---|---|
 | `legacy-only` | Nobody. Only the shared secret works (or LAN without one). | The default when the setting is missing, so an existing `server.json` behaves exactly as before. |
-| `open` | Any card server that asks. | A public matchmaker. Recommended for a new install (the shipped `Configurations/server.json` sets it). |
+| `open` | Any card server that asks. | Opt-in for a public matchmaker. The shipped `Configurations/server.json` leaves this `legacy-only`. |
 | `invite` | A card server with an invite code the operator made. | A private / invite-only matchmaker. |
 
 The shared secret keeps working in **every** mode, so existing card servers don't break. In `open` and `invite` modes

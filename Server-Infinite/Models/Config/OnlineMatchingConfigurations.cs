@@ -202,6 +202,8 @@ public class OnlineMatchingConfigurations
     /// 4-human hold.
     /// </summary>
     public bool ShuffleNextSearchMerge { get; set; } = false;
+    /// <summary>Most waiting searches kept in memory. 0 = no cap.</summary>
+    public int MaxQueueUnits { get; set; } = 4096;
     /// <summary>
     /// Mix Match in-session recall. Off by default. When on together with ShuffleNextSearchMerge,
     /// two later Mix solos waiting while a fetched 2-human Mix room is in session cause the server

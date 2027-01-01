@@ -25,6 +25,7 @@ public class MatchController : BaseController<MatchController>
     [Route("match")]
     [Route("mms")]
     [HttpPost]
+    [RequestSizeLimit(256 * 1024)]
     [Produces("application/protobuf")]
     public async Task<IActionResult> Match([FromBody] Request request)
     {

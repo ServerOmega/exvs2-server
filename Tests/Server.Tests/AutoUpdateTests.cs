@@ -521,7 +521,7 @@ public sealed class AutoUpdateTests : IDisposable
                      "tag_keys.json", "friends.json", "friends_outbox.json", "leaderboard_confirmed.json", "leaderboard_salt.txt", "tag_server_id.txt",
                      "master_server.key", "custom_rooms.json", "lm_pair_secret.txt", "redecide-x.json", "Data/federation/identity.key", "Logs/a.txt" })
             Assert.True(ReleasePackage.IsProtected(n), n);
-        foreach (var n in new[] { "Server-Infinite", "Server-Infinite.dll", "wwwroot/index.html", "BUILD_COMMIT", "BUILD_VERSION", "libe_sqlite3mc.so", "createdump" })
+        foreach (var n in new[] { "Server-Infinite", "Server-Infinite.dll", "wwwroot/index.html", "BUILD_COMMIT", "BUILD_VERSION", "libe_sqlite3.so", "createdump" })
             Assert.False(ReleasePackage.IsProtected(n), n);
     }
 

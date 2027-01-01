@@ -42,6 +42,7 @@ public class GameController : BaseController<GameController>
 
     [Route("")]
     [HttpPost]
+    [RequestSizeLimit(4 * 1024 * 1024)]
     [Produces("application/protobuf")]
     public async Task<IActionResult> Game([FromBody] Request request)
     {

@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 
 [ApiController]
 [Route("mucha_activation")]
-public class ActivatorController
+public class ActivatorController : ControllerBase
 {
     private readonly IMediator _mediator;
 
@@ -16,12 +16,19 @@ public class ActivatorController
     {
         _mediator = mediator;
     }
+
+    private bool LanOnly()
+    {
+        var ip = HttpContext.Connection.RemoteIpAddress;
+        return ServerInfinite.Lobbies.NetworkAccess.IsLan(ip);
+    }
     
     [HttpPost("otk")]
     [Produces("application/json")]
     // This API seemingly only triggered in Test Menu -> Network -> Activation -> One Time Key
-    public OneTimeKeyResponse ObtainOneTimeKey([FromBody] OneTimeKeyRequest oneTimeKeyRequest)
+    public ActionResult<OneTimeKeyResponse> ObtainOneTimeKey([FromBody] OneTimeKeyRequest oneTimeKeyRequest)
     {
+        if (!LanOnly()) return NotFound();
         return new OneTimeKeyResponse()
         {
             Status = 200,
@@ -35,8 +42,9 @@ public class ActivatorController
     [HttpPost("signature")]
     [Produces("application/json")]
     // This API seemingly only triggered in Test Menu -> Network -> Activation -> One Time Key
-    public SignatureResponse ObtainSignature([FromBody] SignatureRequest signatureRequest)
+    public ActionResult<SignatureResponse> ObtainSignature([FromBody] SignatureRequest signatureRequest)
     {
+        if (!LanOnly()) return NotFound();
         return new SignatureResponse()
         {
             Status = 200,

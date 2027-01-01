@@ -11,12 +11,17 @@ public class UploadReplayCommandHandler : IRequestHandler<UploadReplayCommand, s
     private readonly ILogger<UploadReplayCommandHandler> _logger;
     private readonly ServerDbContext _context;
     private readonly IConfiguration _config;
+    private readonly ReplayUploadGate? _gate;
+    private readonly Microsoft.AspNetCore.Http.IHttpContextAccessor? _http;
 
-    public UploadReplayCommandHandler(ILogger<UploadReplayCommandHandler> logger, ServerDbContext context, IConfiguration config)
+    public UploadReplayCommandHandler(ILogger<UploadReplayCommandHandler> logger, ServerDbContext context, IConfiguration config,
+        ReplayUploadGate? gate = null, Microsoft.AspNetCore.Http.IHttpContextAccessor? http = null)
     {
         _logger = logger;
         _context = context;
         _config = config;
+        _gate = gate;
+        _http = http;
     }
     
     public async Task<string> Handle(UploadReplayCommand request, CancellationToken cancellationToken)
@@ -24,6 +29,8 @@ public class UploadReplayCommandHandler : IRequestHandler<UploadReplayCommand, s
         // [2026-11-24 security audit M6] route values become a file name: safe characters only
         if (!UploadSafety.IsId(request.PlayerId) || !UploadSafety.IsToken(request.ReplayTime))
             throw new BadHttpRequestException("invalid replay upload name", StatusCodes.Status400BadRequest);
+        if (_gate is not null && !_gate.Allow(request.PlayerId, request.ReplayTime, ReplayUploadGate.SourceOf(_http?.HttpContext)))
+            throw new BadHttpRequestException("replay upload was not issued to this cabinet", StatusCodes.Status403Forbidden);
         var fileName = "0_" + request.ReplayTime + ".json";
         
         if (request.PlayerId == "0")

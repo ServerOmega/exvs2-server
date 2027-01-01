@@ -32,9 +32,18 @@ public sealed class FailedRoomRetryTests
     private static int Slot(Matchmaker.Room room, uint node) =>
         room.Clients.ToList().FindIndex(c => c.Client.NodeId == node);
 
-    private static void Dead(Matchmaker mm, Matchmaker.Room room, uint reporter, uint target, double now) =>
+    private static void Dead(Matchmaker mm, Matchmaker.Room room, uint reporter, uint target, double now)
+    {
+        var slot = Slot(room, target);
         mm.ReportDeadSeats(new RelayDeadReport(room.RoomId, Slot(room, reporter),
-            new[] { (Slot(room, target), 1) }, RelayWire.DeadWentSilent), now);
+            new[] { (slot, 1) }, RelayWire.DeadWentSilent), now);
+        var humans = room.Clients.Count(c => Matchmaker.Unit.IsHuman(c.Client));
+        if (humans < 4) return;
+        var other = room.Clients.Select(c => c.Client.NodeId).LastOrDefault(n => n != reporter && n != target && n != 0);
+        if (other != 0)
+            mm.ReportDeadSeats(new RelayDeadReport(room.RoomId, Slot(room, other),
+                new[] { (slot, 2) }, RelayWire.DeadWentSilent), now);
+    }
 
     private static uint Node(FedTicketOut ticket)
     {
@@ -124,8 +133,12 @@ public sealed class FailedRoomRetryTests
         }
         var now = kind == "late" ? 195 : 140;
         if (kind == "passed-on")
+        {
             mm.ReportDeadSeats(new RelayDeadReport(room.RoomId, Slot(room, 10),
                 new[] { (Slot(room, 11), 1) }, RelayWire.DeadPeerSaid), now);
+            mm.ReportDeadSeats(new RelayDeadReport(room.RoomId, Slot(room, 13),
+                new[] { (Slot(room, 11), 1) }, RelayWire.DeadPeerSaid), now);
+        }
         else Dead(mm, room, 10, 11, now);
         mm.Entry(Entry(12, 2), now + 1);
         Assert.InRange(Assert.Single(mm.ExportTickets(now + 2)).Waited, 0, 2);
@@ -304,7 +317,7 @@ public sealed class FailedRoomRetryTests
         mm.Entry(Entry(11, 2), now + 2);
         var tickets = mm.ExportTickets(now + 3);
         Assert.Single(Assert.Single(tickets, t => Node(t) == 10).FailedPairs);
-        Assert.Single(Assert.Single(tickets, t => Node(t) == 11).FailedPairs);
+        Assert.NotEmpty(Assert.Single(tickets, t => Node(t) == 11).FailedPairs);
         Assert.Empty(Assert.Single(tickets, t => Node(t) == 12).FailedPairs);
     }
 
@@ -334,7 +347,7 @@ public sealed class FailedRoomRetryTests
         Assert.NotEmpty(Assert.Single(tickets, t => Node(t) == 10).FailedPairs);
         Assert.NotEmpty(Assert.Single(tickets, t => Node(t) == 11).FailedPairs);
         if (signal == "dead")
-            Assert.All(tickets.Where(t => Node(t) is 12 or 13), t => Assert.Empty(t.FailedPairs));
+            Assert.Empty(Assert.Single(tickets, t => Node(t) == 12).FailedPairs);
         var pk = Matchmaker.SeatPilotKey(room.RoomId, 100010);
         Assert.True(mm.NoteRoomReport(room.RoomId, pk, new JsonObject { ["pk"] = pk, ["suitId"] = 1 }, 227));
         Assert.All(mm.ExportTickets(228), t => Assert.Empty(t.FailedPairs));
@@ -357,6 +370,9 @@ public sealed class FailedRoomRetryTests
             Assert.True(mm.NoteRoomReport(room.RoomId, pk, new JsonObject { ["pk"] = pk, ["suitId"] = 1 }, 230));
         }
         mm.ReportDeadSeats(new RelayDeadReport(room.RoomId, Slot(room, 10),
+            new[] { (Slot(room, 11), 1) },
+            kind == "second-hand" ? RelayWire.DeadPeerSaid : RelayWire.DeadWentSilent), now);
+        mm.ReportDeadSeats(new RelayDeadReport(room.RoomId, Slot(room, 13),
             new[] { (Slot(room, 11), 1) },
             kind == "second-hand" ? RelayWire.DeadPeerSaid : RelayWire.DeadWentSilent), now);
         mm.Entry(Entry(10, 2), now + 1);

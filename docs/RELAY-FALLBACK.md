@@ -8,7 +8,11 @@ traffic through it. Everyone else stays direct, so ping is unchanged for them.
 ## How it works
 
 1. A room forms. The server hosting the room creates a relay session for it with a random session id and one key per
-   seat (derived from `relay-secret.bin`).
+   seat (derived from `relay-secret.bin`). When `Relay.SideChannelKey` is on, each grant may also carry
+   `sidekey=` (32 lowercase hex characters) derived from the same secret. The line is omitted by default:
+   an older hook cannot use it, and a newer hook rejects the old session signatures once `sidekey=` is present,
+   so a mixed room would break. If `Relay.SideChannelKeyHookKeys` lists the hook keys that understand the line,
+   it is added only when every seat reported one of those keys.
 2. Each card's Client gets its seat's grant with the room view it already polls (`GET /tag/room/{pilotId}`, field
    `relay`; also on its own at `GET /tag/relay/{pilotId}`, same `/tag` secret and card proof) and writes it into that
    cab's game folder (`xinput-hook-relay.txt`). It removes the file when the room is over.
@@ -33,6 +37,8 @@ Old servers (no `/tag/relay`), old Clients and old hooks all mean direct play.
 | `PublicIp` | `""` | Address cabs send relay traffic to. Empty = `OnlineMatching.StunHost` when it is an IPv4 address. |
 | `BindIp` | `""` | Local bind address (empty = any). |
 | `SecretFile` | `relay-secret.bin` | Created on first run. |
+| `SideChannelKey` | `false` | Add `sidekey=` to relay grants. Leave off until every cab that can share a room runs a hook that understands the line. |
+| `SideChannelKeyHookKeys` | `""` | Optional hook keys (presence SHA-256 form). When set and `SideChannelKey` is on, `sidekey=` is added only if every seat reported one of these keys. Empty = the operator option alone decides. |
 | `ForwardData` | `false` (since 2026-12-17; was `true`) | Forward relayed game traffic between cabs. `false` = signaling only: the relay socket keeps hole punch coordination, port probing, IPv6 candidate exchange and fast dead-room reporting, but drops every relayed game datagram and never marks a seat "relay first" (`RelayFirstPrediction` has no effect). A pair that can't connect directly or through a hole punch then fails instead of playing through the relay. The startup log adds a `signaling only ... forward=off` line. |
 | `RelayFirstPrediction` | `true` | Start predicted pairs on the relay at once. |
 | `SessionMaxSeconds` | `1800` | A session ends this long after its room formed. |

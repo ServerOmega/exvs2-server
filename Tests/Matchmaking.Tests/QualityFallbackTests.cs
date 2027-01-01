@@ -421,13 +421,19 @@ public class QualityFallbackTests
         Wave(100, 1);
         var first = mm.Check(10, 101).Room;
         Assert.NotNull(first);
+        foreach (var e in es) Assert.Equal(first!.RoomId, mm.Check(e.Myclient.NodeId, 101).Room!.RoomId);
         mm.ReportDeadSeats(new ServerInfinite.RelayFallback.RelayDeadReport(first!.RoomId, Slot(first, 10),
             new[] { (Slot(first, 11), 1) }, ServerInfinite.RelayFallback.RelayWire.DeadWentSilent), 110);
+        mm.ReportDeadSeats(new ServerInfinite.RelayFallback.RelayDeadReport(first.RoomId, Slot(first, 13),
+            new[] { (Slot(first, 11), 2) }, ServerInfinite.RelayFallback.RelayWire.DeadWentSilent), 110);
         Wave(140, 2);
         var second = mm.Check(10, 141).Room;
         Assert.NotNull(second);
+        foreach (var e in es) Assert.Equal(second!.RoomId, mm.Check(e.Myclient.NodeId, 141).Room!.RoomId);
         mm.ReportDeadSeats(new ServerInfinite.RelayFallback.RelayDeadReport(second!.RoomId, Slot(second, 10),
             new[] { (Slot(second, 11), 1) }, ServerInfinite.RelayFallback.RelayWire.DeadWentSilent), 150);
+        mm.ReportDeadSeats(new ServerInfinite.RelayFallback.RelayDeadReport(second.RoomId, Slot(second, 13),
+            new[] { (Slot(second, 11), 2) }, ServerInfinite.RelayFallback.RelayWire.DeadWentSilent), 150);
         Wave(220, 3);
         Assert.Null(mm.Check(10, 221).Room);
         Assert.Null(mm.Check(10, 249).Room);
@@ -447,12 +453,18 @@ public class QualityFallbackTests
         es = new[] { E(10), E(11), E(12), E(13) };
         Wave(100, 1);
         first = mm.Check(10, 101).Room!;
+        foreach (var e in es) Assert.Equal(first.RoomId, mm.Check(e.Myclient.NodeId, 101).Room!.RoomId);
         mm.ReportDeadSeats(new ServerInfinite.RelayFallback.RelayDeadReport(first.RoomId, Slot(first, 10),
             new[] { (Slot(first, 11), 1) }, ServerInfinite.RelayFallback.RelayWire.DeadWentSilent), 110);
+        mm.ReportDeadSeats(new ServerInfinite.RelayFallback.RelayDeadReport(first.RoomId, Slot(first, 13),
+            new[] { (Slot(first, 11), 2) }, ServerInfinite.RelayFallback.RelayWire.DeadWentSilent), 110);
         Wave(140, 2);
         second = mm.Check(10, 141).Room!;
+        foreach (var e in es) Assert.Equal(second.RoomId, mm.Check(e.Myclient.NodeId, 141).Room!.RoomId);
         mm.ReportDeadSeats(new ServerInfinite.RelayFallback.RelayDeadReport(second.RoomId, Slot(second, 10),
             new[] { (Slot(second, 11), 1) }, ServerInfinite.RelayFallback.RelayWire.DeadWentSilent), 150);
+        mm.ReportDeadSeats(new ServerInfinite.RelayFallback.RelayDeadReport(second.RoomId, Slot(second, 13),
+            new[] { (Slot(second, 11), 2) }, ServerInfinite.RelayFallback.RelayWire.DeadWentSilent), 150);
         Wave(220, 3);
         mm.Entry(alt, 221);
         var mixed = mm.Check(12, 222).Room;

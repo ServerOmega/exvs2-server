@@ -32,8 +32,22 @@ public static class OperatorApi
         {
             if (!Csrf(h)) return Results.StatusCode(403);
             if (!lim.Login.TryTake(MasterApi.ClientAddress(h, opt.CurrentValue))) return Results.StatusCode(429);
+            const int maxLogin = 4096;
+            if (h.Request.ContentLength is { } n && n > maxLogin) return Results.StatusCode(413);
             LoginBody? b;
-            try { b = await JsonSerializer.DeserializeAsync<LoginBody>(h.Request.Body, Json); } catch (JsonException) { b = null; }
+            try
+            {
+                using var ms = new MemoryStream();
+                var buf = new byte[1024];
+                int read;
+                while ((read = await h.Request.Body.ReadAsync(buf, h.RequestAborted)) > 0)
+                {
+                    if (ms.Length + read > maxLogin) return Results.StatusCode(413);
+                    ms.Write(buf, 0, read);
+                }
+                b = JsonSerializer.Deserialize<LoginBody>(ms.ToArray(), Json);
+            }
+            catch (JsonException) { b = null; }
             var tok = auth.Login(b?.Password);
             if (tok is null) return Results.Json(new { ok = false, error = auth.PasswordSet ? "Wrong password." : "No operator password is set (run: set-password)." }, Json, statusCode: 401);
             h.Response.Cookies.Append(OperatorAuth.Cookie, tok, new CookieOptions

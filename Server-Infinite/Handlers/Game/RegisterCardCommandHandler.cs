@@ -29,7 +29,7 @@ public class RegisterCardCommandHandler : IRequestHandler<RegisterCardCommand, R
             Error = Error.Success
         };
         
-        if (string.IsNullOrEmpty(registerCardRequest.SessionId))
+        if (registerCardRequest is null || !CardIdentity.Ok(registerCardRequest.AccessCode) || string.IsNullOrEmpty(registerCardRequest.SessionId))
         {
             _logger.LogInformation("RegisterCard: refused an empty SessionId");
             response.Error = Error.ErrServer;

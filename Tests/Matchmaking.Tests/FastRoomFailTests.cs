@@ -150,13 +150,15 @@ public class FastRoomFailTests
         var r = s.Form(new[] { X, A, B });   // C never fetched it
         s.T += 6;
         var ans = Assert.Single(s.Dead(r, A, new[] { X }));
+        s.Dead(r, B, new[] { X });
         var h = RelayWire.Parse(ans.Data)!.Value;
         Assert.Equal((RelayWire.Dead, (int)RelayWire.CtrlSlot, s.SlotOf(r, A)), (h.Type, h.Src, h.Dst));
         Assert.Equal(1u << s.SlotOf(r, X), BinaryPrimitives.ReadUInt32BigEndian(ans.Data.AsSpan(RelayWire.Header)));
         Assert.Contains(s.Log, l => l.StartsWith("ROOM-DEAD room=") && l.Contains($"room={r.RoomId}") && l.Contains("room dropped"));
         Assert.Contains(s.Log, l => l.StartsWith("ROOM-DEAD requeue") && l.Contains($"{C}"));
         Assert.Equal(1, s.Mm.DeadRoomCount);
-        Assert.DoesNotContain(s.Log, l => l.StartsWith("BENCH add"));
+        // two reporters drop the room; benching still needs two first-hand names of the same seat
+        Assert.Contains(s.Log, l => l.StartsWith("BENCH add"));
         // the cab that never fetched it is not handed the dead room
         Assert.NotEqual(r.RoomId, s.Mm.Check(C, s.T + 0.1).Room?.RoomId ?? 0);
         // a re-entering cab is not kept in it either

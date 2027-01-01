@@ -18,9 +18,30 @@ public static class ProtobufExceptionGuard
                           NetworkAccess.IsMatchPath(ctx.Request.Path.Value);
             if (isMatch)
             {
-                ctx.Request.EnableBuffering();
+                const int maxMatchBody = 256 * 1024;
+                var size = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+                if (size is { IsReadOnly: false }) size.MaxRequestBodySize = maxMatchBody;
+                if (ctx.Request.ContentLength is { } len && len > maxMatchBody)
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                    ctx.Response.ContentLength = 0;
+                    return;
+                }
+                ctx.Request.EnableBuffering(bufferThreshold: 64 * 1024, bufferLimit: maxMatchBody);
                 // Eagerly fill the rewindable buffer so a mid-parse throw does not leave Kestrel mid-read.
-                await ctx.Request.Body.CopyToAsync(Stream.Null, ctx.RequestAborted);
+                try { await ctx.Request.Body.CopyToAsync(Stream.Null, ctx.RequestAborted); }
+                catch (IOException)
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                    ctx.Response.ContentLength = 0;
+                    return;
+                }
+                if (ctx.Request.Body.CanSeek && ctx.Request.Body.Length > maxMatchBody)
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                    ctx.Response.ContentLength = 0;
+                    return;
+                }
                 ctx.Request.Body.Position = 0;
             }
 

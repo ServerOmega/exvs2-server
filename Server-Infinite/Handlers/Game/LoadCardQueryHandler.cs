@@ -29,12 +29,14 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
     private readonly ServerInfinite.Matchmaking.IFriendClient? _friends;
     private readonly ServerInfinite.Lobbies.FriendOutbox? _friendOutbox;
     private readonly PresenceSender? _presence;
+    private readonly CardPlayBind? _play;
 
     public LoadCardQueryHandler(ILogger<LoadCardQueryHandler> logger, ServerDbContext context, ITrackerCatalog? trackerCatalog = null,
         IOptions<CardServerConfig>? options = null, ITagInviteClient? invites = null,
         ServerInfinite.Matchmaking.IFriendClient? friends = null, ServerInfinite.Lobbies.FriendOutbox? friendOutbox = null,
-        PresenceSender? presence = null)
+        PresenceSender? presence = null, CardPlayBind? play = null)
     {
+        _play = play;
         _friendsCfg = options?.Value.Friends ?? new FriendsConfigurations();
         _friends = friends;
         _friendOutbox = friendOutbox;
@@ -70,18 +72,16 @@ public class LoadCardQueryHandler : IRequestHandler<LoadCardQuery, Response>
             return Task.FromResult(response);
         }
 
-        // Bind the load to the card PreLoadCard selected. A guessed or reused session for another pilot is refused.
+        // Bind the load to the card PreLoadCard selected. The game always sends pilot_id.
         var wantPilot = request.load_card.PilotId;
-        if (wantPilot != 0)
+        var wire = ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id);
+        if (wantPilot == 0 || (wantPilot != wire && wantPilot != (uint)cardProfile.Id))
         {
-            var wire = ServerInfinite.Matchmaking.PilotId.Wire(cardProfile.Id);
-            if (wantPilot != wire && wantPilot != (uint)cardProfile.Id)
-            {
-                _logger.LogInformation("LoadCard: session does not belong to pilot {PilotId}", wantPilot);
-                response.Error = Error.ErrServer;
-                return Task.FromResult(response);
-            }
+            _logger.LogInformation("LoadCard: session does not belong to pilot {PilotId}", wantPilot);
+            response.Error = Error.ErrServer;
+            return Task.FromResult(response);
         }
+        _play?.Note(request.PcbSerial, cardProfile);
         
         var pilotDataGroup = new Response.LoadCard.PilotDataGroup()
         {

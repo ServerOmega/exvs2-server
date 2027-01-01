@@ -92,6 +92,7 @@
       "ShuffleHoldForMerge": true,
       "ShuffleNextSearchMerge": false,
       "ShuffleInSessionRecall": false,
+      "MaxQueueUnits": 4096,
       "ClassMergeWhenThin": false,
       "ClassMergeAfterSeconds": 20,
       "ClassMergeWidenSeconds": 30,
@@ -121,7 +122,7 @@
       "ServerIdFile": "tag_server_id.txt",
       "InviteUrl": "",
       "InviteStateFile": "tag_invites.json",
-      "TagAccess": "open",
+      "TagAccess": "legacy-only",
       "TagKeyStateFile": "tag_keys.json",
       "TagSecret": "",
       "OpenCodeExpiryDays": 7,
@@ -255,7 +256,7 @@
     "RegionCode": "",
     "GameFolders": {
       "Folders": [],
-      "AllowBrowse": true
+      "AllowBrowse": false
     },
     "WebSetup": {
       "Completed": false,

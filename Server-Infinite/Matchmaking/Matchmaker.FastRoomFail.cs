@@ -60,6 +60,23 @@ public sealed partial class Matchmaker
             var room = tr.Room;
             string Who(int slot) => slot >= 0 && slot < room.Clients.Count
                 ? $"{slot}:{room.Clients[slot].Client.NodeId}{(room.IsForeign(room.Clients[slot].Client) ? "r" : "")}" : $"{slot}:?";
+            if (!tr.DeadNoted && !tr.ReleasedBeforeDead && tr.Released)
+                tr.ReleasedBeforeDead = true;
+            if (rep.ReporterSlot >= 0 && rep.ReporterSlot < tr.DeadReporters.Length)
+                foreach (var (slot, _) in rep.Dead)
+                    if (slot >= 0 && slot < tr.DeadReporters.Length && slot != rep.ReporterSlot)
+                    {
+                        tr.DeadReporters[slot] |= 1u << rep.ReporterSlot;
+                        if (IsFirstHandDeadReason(rep.Reason)) tr.DeadFirstHand[slot] |= 1u << rep.ReporterSlot;
+                    }
+            NoteDeadIssues(tr, rep, now);   // room-card words still use their own two-reporter rule
+            if (!DeadReportHasQuorum(room, tr, rep))
+            {
+                Log?.Invoke($"ROOM-DEAD room={room.RoomId} {tr.WorldName} from={Who(rep.ReporterSlot)} " +
+                            $"dead=[{string.Join(",", rep.Dead.Select(d => $"{Who(d.Slot)}x{d.Reporters}"))}] " +
+                            $"reason={RelayWire.DeadReasonText(rep.Reason)}: waiting for another cab to report the same seat");
+                return;
+            }
             var first = !tr.DeadNoted;
             if (first) tr.ReleasedBeforeDead = tr.Released;   // [2026-12-13] let go before any DEAD report: the reports name nobody
             tr.Released = true;
@@ -71,6 +88,7 @@ public sealed partial class Matchmaker
                 Relay?.Checkpoint(room.RoomId, "dead");
                 tr.DeadNoted = true;
                 DeadRoomCount++;
+                RecordDeadPairEvidence(tr, rep, now);
                 if (room.FedOffer == null && !RoomIsTornDown(room))
                 {
                     RememberEndedRoom(room.RoomId);
@@ -85,8 +103,6 @@ public sealed partial class Matchmaker
                     foreach (var k in _statusInMatch.Where(kv => kv.Value.Room == room.RoomId).Select(kv => kv.Key).ToList()) _statusInMatch.Remove(k);
                 }
             }
-            NoteDeadIssues(tr, rep, now);   // [2026-12-11 room issues] a seat two or more cabs could not hear is named in the room card
-            DeadPairFailure(tr, rep, now);
             if (!BenchOn || DeadSeatBenchReporters <= 0) return;
             foreach (var (slot, reporters) in rep.Dead)
             {
@@ -113,5 +129,48 @@ public sealed partial class Matchmaker
                             $"held out of matching for {hold:0}s{StepText(st)} (stays in waiting practice, no CPU fill, its team waits)");
             }
         }
+    }
+
+    /// <summary>
+    /// Same reporter quorum as the hook: two reporters when two other seats can report; a 2-cab room still needs only one.
+    /// </summary>
+    /// <summary>Record pair evidence for every seat that named a dead seat, once the room is actually dropped.</summary>
+    private void RecordDeadPairEvidence(RoomTrack tr, RelayDeadReport rep, double now)
+    {
+        var room = tr.Room;
+        var any = false;
+        for (var slot = 0; slot < tr.DeadFirstHand.Length && slot < room.Clients.Count; slot++)
+        {
+            var mask = tr.DeadFirstHand[slot];
+            if (mask == 0) continue;
+            for (var reporter = 0; reporter < RelayWireMaxSlots; reporter++)
+            {
+                if ((mask & (1u << reporter)) == 0) continue;
+                any = true;
+                DeadPairFailure(tr, new RelayDeadReport(room.RoomId, reporter, new[] { (slot, 1) }, RelayWire.DeadWentSilent), now);
+            }
+        }
+        if (!any) DeadPairFailure(tr, rep, now);
+    }
+
+    private const int RelayWireMaxSlots = 8;
+
+    internal static bool DeadReportHasQuorum(Room room, RelayDeadReport rep) =>
+        DeadReportHasQuorum(room, null, rep);
+
+    private static bool DeadReportHasQuorum(Room room, RoomTrack? tr, RelayDeadReport rep)
+    {
+        var humans = room.Clients.Count(c => Unit.IsHuman(c.Client));
+        if (humans <= 0) humans = room.Clients.Count;
+        foreach (var (slot, reporters) in rep.Dead)
+        {
+            var others = Math.Max(0, humans - 2);   // seats other than the reporter and the named seat
+            var need = others >= 2 ? 2 : 1;
+            var counted = reporters;
+            if (tr != null && slot >= 0 && slot < tr.DeadReporters.Length)
+                counted = Math.Max(counted, System.Numerics.BitOperations.PopCount(tr.DeadReporters[slot]));
+            if (counted >= need) return true;
+        }
+        return false;
     }
 }

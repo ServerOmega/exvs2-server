@@ -16,12 +16,17 @@ public class PreSaveReplayCommandHandler : IRequestHandler<PreSaveReplayCommand,
     private readonly ILogger<PreSaveReplayCommandHandler> _logger;
     private readonly ServerDbContext _context;
     private readonly CardServerConfig _config;
+    private readonly ServerInfinite.Handlers.Upload.ReplayUploadGate? _uploads;
+    private readonly Microsoft.AspNetCore.Http.IHttpContextAccessor? _http;
 
-    public PreSaveReplayCommandHandler(ILogger<PreSaveReplayCommandHandler> logger, ServerDbContext context, IOptions<CardServerConfig> options)
+    public PreSaveReplayCommandHandler(ILogger<PreSaveReplayCommandHandler> logger, ServerDbContext context, IOptions<CardServerConfig> options,
+        ServerInfinite.Handlers.Upload.ReplayUploadGate? uploads = null, Microsoft.AspNetCore.Http.IHttpContextAccessor? http = null)
     {
         _logger = logger;
         _context = context;
         _config = options.Value;
+        _uploads = uploads;
+        _http = http;
     }
 
     public Task<Response> Handle(PreSaveReplayCommand request, CancellationToken cancellationToken)
@@ -74,6 +79,8 @@ public class PreSaveReplayCommandHandler : IRequestHandler<PreSaveReplayCommand,
             _context.SaveChanges();
         });
 
+        _uploads?.Issue(preSaveRequest.MobileUserId.ToString(), preSaveRequest.PlayedAt.ToString(),
+            ServerInfinite.Handlers.Upload.ReplayUploadGate.SourceOf(_http?.HttpContext));
         return Task.FromResult(new Response
         {
             Type = request.Request.Type,
@@ -152,6 +159,8 @@ public class PreSaveReplayCommandHandler : IRequestHandler<PreSaveReplayCommand,
 
         _context.SaveChanges();
 
+        _uploads?.Issue(preSaveRequest.MobileUserId.ToString(), preSaveRequest.PlayedAt.ToString(),
+            ServerInfinite.Handlers.Upload.ReplayUploadGate.SourceOf(_http?.HttpContext));
         return Task.FromResult(new Response
         {
             Type = request.Request.Type,
