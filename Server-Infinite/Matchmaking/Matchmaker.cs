@@ -1655,7 +1655,10 @@ public sealed partial class Matchmaker
             }
             t.LastSeen = now;
             if (t.Room != null && RoomIsTornDown(t.Room))
-                t.Room = null;
+            {
+                ReleaseDeadRoomUnit(t, now, keepQueued: false);
+                return (ErrorCode.MatchCanceled, null, 0);
+            }
             // [2026-12-06 netcode active] presence changed while searching (the cab's check failed): stop the search, no CPU fill or room.
             // The cabinet re-enters and is refused at entry with the same reason.
             if (t.Room == null && NetcodeGateOf(t) is var gate and not NetcodeRefusal.None)
@@ -1666,7 +1669,10 @@ public sealed partial class Matchmaker
             }
             if (t.Room == null) TryMatch(now);           // bands widen / fill timer runs with time
             if (t.Room != null && RoomIsTornDown(t.Room))
-                t.Room = null;
+            {
+                ReleaseDeadRoomUnit(t, now, keepQueued: false);
+                return (ErrorCode.MatchCanceled, null, 0);
+            }
             if (t.Room != null)
             {
                 MarkFetched(t.Room.RoomId);
