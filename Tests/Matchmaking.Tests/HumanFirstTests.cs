@@ -170,21 +170,50 @@ public sealed class HumanFirstTests
         Assert.Null(mm.Check(20, 103).Room);
     }
 
-    [Fact]
-    public void KnownProblemPairDoesNotWaitWhenItIsTheOnlyCompleteRoom()
+    private static uint ReenterFailedPair(Matchmaker mm)
     {
-        var mm = New();
-        mm.DeadSeatReports = true; mm.FailedPairThreshold = 1; mm.FailedPairFallbackSeconds = 300;
+        mm.DeadSeatReports = true; mm.FailedPairThreshold = 1; mm.FailedPairFallbackSeconds = 90;
+        mm.FedEnabled = true; mm.FedSelfId = "local";
         var es = new uint[] { 10, 20, 30, 40 }.Select(n => Entry(n)).ToArray();
-        foreach (var e in es) mm.Entry(e, 100);
-        var first = mm.Check(10, 101).Room!;
-        foreach (var e in es) mm.Check(e.Myclient.NodeId, 101);
+        foreach (var e in es.Take(3)) Assert.Equal(ErrorCode.Success, mm.Entry(e, 100));
+        Assert.Equal(ErrorCode.Success, mm.Entry(es[3], 150));
+        var first = Assert.IsType<Matchmaker.Room>(mm.Check(10, 151).Room);
+        foreach (var e in es) mm.Check(e.Myclient.NodeId, 151);
         int Slot(uint n) => first.Clients.ToList().FindIndex(c => c.Client.NodeId == n);
-        mm.ReportDeadSeats(new RelayDeadReport(first.RoomId, Slot(10), new[] { (Slot(20), 1) }, RelayWire.DeadWentSilent), 110);
-        mm.ReportDeadSeats(new RelayDeadReport(first.RoomId, Slot(40), new[] { (Slot(20), 2) }, RelayWire.DeadWentSilent), 110);
-        foreach (var e in es) { e.ApplyId++; mm.Entry(e, 111); }
-        var next = Assert.IsType<Matchmaker.Room>(mm.Check(10, 111).Room);
-        Assert.NotEqual(first.RoomId, next.RoomId);
+        mm.ReportDeadSeats(new RelayDeadReport(first.RoomId, Slot(10), new[] { (Slot(20), 1) }, RelayWire.DeadWentSilent), 160);
+        mm.ReportDeadSeats(new RelayDeadReport(first.RoomId, Slot(40), new[] { (Slot(20), 2) }, RelayWire.DeadWentSilent), 160);
+        foreach (var e in es) { e.ApplyId++; Assert.Equal(ErrorCode.Success, mm.Entry(e, 161)); }
+        return first.RoomId;
+    }
+
+    [Theory]
+    [InlineData(true, 191, 191.001)]
+    [InlineData(false, 250.999, 251)]
+    public void KnownProblemPairWaitsForFreshSearchFallbackEvenWithRetryCredit(bool qualityFallback, double before, double ready)
+    {
+        var mm = New(); mm.QualityFallback = qualityFallback;
+        var previous = ReenterFailedPair(mm);
+        Assert.Null(mm.Check(10, 161).Room);
+        Assert.Contains(mm.ExportTickets(161), t => t.Waited > mm.QualityFallbackSeconds &&
+            t.SearchAge == 0 && t.FailedPairs.Length > 0);
+        Assert.Null(mm.Check(10, before).Room);
+        var next = Assert.IsType<Matchmaker.Room>(mm.Check(10, ready).Room);
+        Assert.NotEqual(previous, next.RoomId);
+        Assert.Equal(4, next.Humans);
+    }
+
+    [Fact]
+    public void KnownProblemPairDoesNotDelayAHealthyAlternative()
+    {
+        var mm = New(); mm.QualityFallback = false;
+        var previous = ReenterFailedPair(mm);
+        Assert.Null(mm.Check(10, 161).Room);
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(50), 162));
+        Assert.Equal(ErrorCode.Success, mm.Entry(Entry(60), 162));
+        var next = Assert.IsType<Matchmaker.Room>(mm.Check(10, 162).Room);
+        Assert.NotEqual(previous, next.RoomId);
+        Assert.Equal(4, next.Humans);
+        Assert.DoesNotContain(next.Clients, c => c.Client.NodeId == 20);
     }
 
     private static PlayerConn WifiAnyone() => new(LinkKind.Wifi, ConnPref.Anyone) { Bars = 3, RttMs = 60 };
