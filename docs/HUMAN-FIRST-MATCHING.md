@@ -21,7 +21,11 @@ matcher in full-human-only passes:
    connection/bar/region preferences, wait-relaxed RTT estimates, class/skill bands,
    rematch cooldown or leftover-practice dwell.
 3. If necessary, relax soft failed-pair avoidance too, **after searching
-   alternatives**. A fixed chosen team remains intact.
+   alternatives and serving the fresh-search fallback**. Allow it only when
+   either player is strictly overdue for the enabled quality fallback, or
+   reaches `FailedPairFallbackSeconds` (clamped to 0-300 seconds). Recovered
+   failed-room priority credit does not shorten this wait. A fixed chosen
+   team remains intact; player-created rooms retain their exemption.
 
 Full means two humans in an actual 1v1/partner-pair world, or four humans for a
 normal battle mode. This does not turn two Mix solos into a two-player battle,
@@ -92,7 +96,7 @@ currently live hard-compatible human entries.
 | Timer / gate | Default | With this policy on |
 |---|---|---|
 | RematchCooldownSeconds | 30s | Ready rematch forms now; no whole-room cooldown wait. |
-| FailedPairThreshold / Window / Cooldown / Fallback | 2 rooms /600s /1800s /90s | Alternatives first; if only avoided relationships can complete a room, no90s fallback wait. Evidence lifetimes remain unchanged. |
+| FailedPairThreshold / Window / Cooldown / Fallback | 2 rooms /600s /1800s /90s | Healthy alternatives remain immediate. An avoided pair waits strictly past the enabled quality fallback (normally30s), or reaches the fresh90s failed-pair fallback; retry credit cannot bypass it. Evidence lifetimes remain unchanged. |
 | ConnectionFilter.WidenSteps / WidenAfterSeconds | 60,120s /0(off) | Ready human room does not wait for widening. |
 | ConnectionFilter.QualityFallbackSeconds | 30s | Full-human priority runs immediately, not after30s. Legacy fallback still covers remaining configured paths. |
 | PingAwarePairing / MaxWait / relaxation | off /45s /4ms per second, start80ms | Wait-relaxed estimate gate skipped for a ready room; measured 260 ms hard cap applies before 30 s, and is skipped for custom rooms and after the 30 s fallback (#31). |
