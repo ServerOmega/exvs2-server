@@ -61,10 +61,10 @@ public class PartnerNetcodeTests
 
         public async Task Begin()
         {
-            var a = Solo(LeaderHome, LeaderPresence, 7001, 2_010_777_339);
-            Solo(LeaderHome, LeaderPresence, 7002, 2_010_777_340);
-            var b = Solo(PartnerHome, PartnerPresence, 7003, 2_104_123_533);
-            var c = Solo(PartnerHome, PartnerPresence, 7004, 2_104_123_534);
+            var a = Solo(LeaderHome, LeaderPresence, 7001, 2_000_000_001);
+            Solo(LeaderHome, LeaderPresence, 7002, 2_000_000_002);
+            var b = Solo(PartnerHome, PartnerPresence, 7003, 2_001_000_001);
+            var c = Solo(PartnerHome, PartnerPresence, 7004, 2_001_000_002);
             await W.Pump(6);
             Assert.NotNull(W.Room(LeaderHome, a.Myclient.NodeId));
             Assert.NotNull(W.Room(LeaderHome, 7002));
@@ -219,15 +219,15 @@ public class PartnerNetcodeTests
         Assert.Equal(new[] { Version, Version }, ticket.ClientVersions);
         Assert.Equal(new[] { Dlls.Hook, Dlls.Hook }, ticket.HookKeys);
         Assert.Null(f.LeaderHome.Mm.OwnPartnerNetcode(f.PartnerAm));
-        f.LeaderPresence[2_010_777_341] = f.LeaderPresence[2_010_777_342] = Good;
+        f.LeaderPresence[2_000_000_003] = f.LeaderPresence[2_000_000_004] = Good;
         var other = new Request.EntryMatching
         {
-            ApplyId = 1, Myclient = FedWorld.Cl(7101), Myplayer = new Player { BanapassportAmId = 2_010_777_341 },
+            ApplyId = 1, Myclient = FedWorld.Cl(7101), Myplayer = new Player { BanapassportAmId = 2_000_000_003 },
             MatchingTimeout = 600, World = f.Team.World,
         };
         other.Groups.Add(new Request.EntryMatching.Group
         {
-            Client = FedWorld.Cl(7102), Player = new Player { BanapassportAmId = 2_010_777_342 },
+            Client = FedWorld.Cl(7102), Player = new Player { BanapassportAmId = 2_000_000_004 },
         });
         Assert.Equal(ErrorCode.Success, f.LeaderHome.Mm.Entry(other, f.W.Now()));
         Assert.NotNull(f.W.Room(f.LeaderHome, f.Team.Myclient.NodeId));
@@ -292,15 +292,15 @@ public class PartnerNetcodeTests
         var f = new Fixture(false);
         await f.Begin();
         await f.Admit();
-        f.PartnerPresence[2_104_123_535] = f.PartnerPresence[2_104_123_536] = Good;
+        f.PartnerPresence[2_001_000_003] = f.PartnerPresence[2_001_000_004] = Good;
         var other = new Request.EntryMatching
         {
-            ApplyId = 1, Myclient = FedWorld.Cl(7201), Myplayer = new Player { BanapassportAmId = 2_104_123_535 },
+            ApplyId = 1, Myclient = FedWorld.Cl(7201), Myplayer = new Player { BanapassportAmId = 2_001_000_003 },
             MatchingTimeout = 600, World = f.Team.World,
         };
         other.Groups.Add(new Request.EntryMatching.Group
         {
-            Client = FedWorld.Cl(7202), Player = new Player { BanapassportAmId = 2_104_123_536 },
+            Client = FedWorld.Cl(7202), Player = new Player { BanapassportAmId = 2_001_000_004 },
         });
         Assert.Equal(ErrorCode.Success, f.PartnerHome.Mm.Entry(other, f.W.Now()));
         await f.W.Pump(4);
@@ -317,7 +317,7 @@ public class PartnerNetcodeTests
         await f.Admit();
         var other = new Request.EntryMatching
         {
-            ApplyId = 2, Myclient = FedWorld.Cl(7002), Myplayer = new Player { BanapassportAmId = 2_010_777_340 },
+            ApplyId = 2, Myclient = FedWorld.Cl(7002), Myplayer = new Player { BanapassportAmId = 2_000_000_002 },
             MatchingTimeout = 600, World = f.Team.World,
         };
         other.Groups.Add(new Request.EntryMatching.Group
