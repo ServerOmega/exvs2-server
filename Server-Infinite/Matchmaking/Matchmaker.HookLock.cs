@@ -57,7 +57,7 @@ public sealed partial class Matchmaker
         {
             var idx = i++;
             if (!Unit.IsHuman(c)) continue;
-            list.Add(u.Remote != null ? RemoteSet(u.Remote, idx) : LookupLocal(p.BanapassportAmId));
+            list.Add(u.Remote != null ? RemoteSet(u.Remote, idx) : ResolvedDlls(u, p.BanapassportAmId));
         }
         return list;
     }
@@ -73,7 +73,7 @@ public sealed partial class Matchmaker
         foreach (var (c, p) in u.Clients.Zip(u.Players))
         {
             if (!Unit.IsHuman(c) || p.BanapassportAmId == 0) { list.Add(DllSet.Empty); continue; }
-            list.Add(LookupLocal(p.BanapassportAmId));
+            list.Add(ResolvedDlls(u, p.BanapassportAmId));
         }
         return list.ToArray();
     }
@@ -86,7 +86,7 @@ public sealed partial class Matchmaker
         return u.Clients.Zip(u.Players).Select(x =>
         {
             if (!Unit.IsHuman(x.First) || x.Second.BanapassportAmId == 0) return "";
-            try { return NetcodeFingerprint.Clean(look(x.Second.BanapassportAmId)) ?? ""; } catch (Exception) { return ""; }
+            try { return NetcodeFingerprint.Clean(ResolvedNetcodeProfile(u, x.Second.BanapassportAmId)) ?? ""; } catch (Exception) { return ""; }
         }).ToArray();
     }
 
@@ -97,7 +97,7 @@ public sealed partial class Matchmaker
         return u.Clients.Zip(u.Players).Select(x =>
         {
             if (!Unit.IsHuman(x.First) || x.Second.BanapassportAmId == 0) return "";
-            try { return BuildInfo.CleanVersion(look(x.Second.BanapassportAmId)?.ClientVersion) ?? ""; } catch (Exception) { return ""; }
+            try { return BuildInfo.CleanVersion(ResolvedNetcodeStatus(u, x.Second.BanapassportAmId)?.ClientVersion) ?? ""; } catch (Exception) { return ""; }
         }).ToArray();
     }
 

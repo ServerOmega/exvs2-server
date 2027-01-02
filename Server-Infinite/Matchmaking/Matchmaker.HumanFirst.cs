@@ -20,7 +20,7 @@ public sealed partial class Matchmaker
         if (u.Remote != null) return u.Remote.ExpiresAt > now;
         if (now - u.LastSeen > StaleAfter || u.SeenByNode.Values.Any(seen => now - seen > StaleAfter)) return false;
         if (CardIn == null) return true;
-        try { return u.AmIds.All(am => CardIn(am, now) != false); }
+        try { return u.AmIds.All(am => PartnerEvidence(u, am) != null || CardIn(am, now) != false); }
         catch (Exception ex)
         {
             Warn?.Invoke($"human-first: card presence lookup failed: {ex.GetType().Name}");

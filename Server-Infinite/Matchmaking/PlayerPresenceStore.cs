@@ -586,6 +586,18 @@ public sealed class PlayerPresenceStore
         lock (_gate) return _byPilot.TryGetValue(pilotId, out var h) ? new NetcodeStatus(h.ExeKey, h.ExeOk, h.NetActive, h.HookOk, h.ReaderOk, KnownVersion(h.ClientVersion)) : null;
     }
 
+    internal PartnerNetcodeEvidence? PartnerNetcodeOf(uint pilotId, double now, double ttl)
+    {
+        if (pilotId == 0) return null;
+        if (ttl <= 0) ttl = DefaultTtl;
+        lock (_gate)
+            return _byPilot.TryGetValue(pilotId, out var h) && now - h.At < ttl
+                ? new PartnerNetcodeEvidence(
+                    new NetcodeStatus(h.ExeKey, h.ExeOk, h.NetActive, h.HookOk, h.ReaderOk, KnownVersion(h.ClientVersion)),
+                    h.Netcode, new DllSet(h.HookKey, h.CardDllKey, h.LmDllKey), ttl - Math.Max(0, now - h.At))
+                : null;
+    }
+
     /// <summary>[2026-12-06] The last stored fingerprint, ignoring freshness (for "changed" logging only).</summary>
     public string? LastNetcodeOf(uint pilotId)
     {
