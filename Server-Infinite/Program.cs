@@ -594,6 +594,9 @@ try
             NetcodeStatusOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().NetStatusOf(pilot,
                 System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
                 sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
+            OwnPartnerNetcodeOf = pilot => sp.GetRequiredService<ServerInfinite.Matchmaking.PlayerPresenceStore>().PartnerNetcodeOf(pilot,
+                System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency,
+                sp.GetRequiredService<IOptions<CardServerConfig>>().Value.PlayerList.PresenceTtlSeconds),
             RequireNetcodeActive = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.RequireNetcodeActive,
             RequireFileChecks = sp.GetRequiredService<IOptions<CardServerConfig>>().Value.NetcodeCheck.RequireFileChecks,
             // [2026-12-13] lowest Client version that may search ("" = off); an unreadable setting counts as off (warned at startup below)

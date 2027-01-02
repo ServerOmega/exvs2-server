@@ -271,7 +271,7 @@ public sealed class FederationNode
     private JsonObject BuildDescriptor()
     {
         var caps = new List<string> { FedCaps2.Sign };
-        if (SharedQueues) { caps.Add(FedCaps2.Queues); caps.Add("fed-failed-room-retry-v1"); caps.Add(Matchmaker.PairEvidenceCap); }
+        if (SharedQueues) { caps.Add(FedCaps2.Queues); caps.Add("fed-failed-room-retry-v1"); caps.Add(Matchmaker.PairEvidenceCap); caps.Add("fed-partner-check-v1"); }
         if (SharedQueues && _cfg.SharedInStore) caps.Add(FedCaps2.InStore);
         if (SharedQueues && _mm.Relay != null) caps.Add(FedCaps2.Relay);   // [2026-12-09 relay fallback]
         if (_cfg.Enabled && _friendsCap) caps.Add(FedCaps2.Friends);   // [2026-12-14 federated friends]
@@ -628,6 +628,7 @@ public sealed class FederationNode
                 "/abort" => OnAbort(p, o),
                 "/status" => OnStatus(p, o),
                 "/partners" => OnPartners(p, o),   // [2026-11-22 batch] older peers answer "not found"
+                "/partner-check" => OnPartnerCheck(o),
                 "/drop" => OnDrop(p, o),
                 "/issues" => OnIssues(p, o),   // [2026-12-11 room issues] older peers answer "not found"
                 "/roomdata" => OnRoomData(p, o),   // [2026-12-06 room data] older peers answer "not found"
@@ -1400,6 +1401,7 @@ public sealed class FederationNode
         StartProposals(ct);
         await Isolated("reservations", () => ResolveReservationsAsync(ct), ct);
         await Isolated("partners", () => PartnersAsync(ct), ct);
+        await Isolated("partner-check", () => PartnerChecksAsync(ct), ct);
         await Isolated("drops", () => DropsAsync(ct), ct);
         await Isolated("room data", () => RoomDataAsync(ct), ct);
         LogRoomDataRate();
@@ -1417,6 +1419,73 @@ public sealed class FederationNode
     }
 
     // ===================== [2026-11-22 batch] team partners from another server, and drops =====================
+
+    /// <summary>Ask authenticated recorded homes for the genuine checks of a cross-home duo's teammate.</summary>
+    private async Task PartnerChecksAsync(CancellationToken ct)
+    {
+        await Task.WhenAll(_mm.PartnerNetcodeQueries(_clock()).GroupBy(q => q.Home).Select(async group =>
+        {
+            var peer = Peer(group.Key);
+            if (peer is not { Enabled: true, Compatible: true } ||
+                peer.Descriptor?.Caps.Contains("fed-partner-check-v1") != true) return;
+            var requested = group.Take(16).ToArray();
+            var sent = _clock();
+            var items = new JsonArray(requested.Select(q => q.Pilot).Distinct().Select(am => (JsonNode)JsonValue.Create(am)!).ToArray());
+            var (ok, reply, _) = await CallAsync(peer, "/partner-check", new JsonObject { ["pilots"] = items },
+                _cfg.RequestTimeoutMs, ct);
+            if (!ok) return;
+            var cards = new Dictionary<uint, PartnerNetcodeEvidence?>();
+            foreach (var node in (reply?["cards"] as JsonArray ?? new JsonArray()).Take(16))
+                if (node is JsonObject card && card["pilot"] is JsonValue pv && pv.TryGetValue<uint>(out var am) &&
+                    requested.Any(q => q.Pilot == am))
+                {
+                    if (!cards.TryAdd(am, PartnerNetcodeFrom(card))) cards[am] = null;
+                }
+            foreach (var q in requested)
+                _mm.NotePartnerNetcode(peer.ServerId, q.Leader, q.Pilot, q.Revision, cards.GetValueOrDefault(q.Pilot), sent, _clock());
+        }));
+    }
+
+    private JsonObject OnPartnerCheck(JsonObject request)
+    {
+        var cards = new JsonArray();
+        foreach (var node in (request["pilots"] as JsonArray ?? new JsonArray()).Take(16))
+            if (node is JsonValue value && value.TryGetValue<uint>(out var am) &&
+                _mm.OwnPartnerNetcode(am) is { } e)
+                cards.Add(new JsonObject
+                {
+                    ["pilot"] = am, ["exe"] = e.Status.ExeOk, ["net"] = e.Status.NetActive,
+                    ["hook"] = e.Status.HookOk, ["reader"] = e.Status.ReaderOk,
+                    ["version"] = e.Status.ClientVersion, ["profile"] = e.Profile,
+                    ["hookKey"] = e.Dlls.Hook, ["cardKey"] = e.Dlls.CardDll, ["lmKey"] = e.Dlls.LmDll,
+                    ["remaining"] = e.Remaining,
+                });
+        return new JsonObject { ["cards"] = cards };
+    }
+
+    internal static PartnerNetcodeEvidence? PartnerNetcodeFrom(JsonObject card)
+    {
+        static bool Bool(JsonNode? node, out bool? result)
+        {
+            result = null;
+            if (node == null) return true;
+            if (node is not JsonValue value || !value.TryGetValue<bool>(out var b)) return false;
+            result = b; return true;
+        }
+        static bool Text(JsonNode? node, out string? result)
+        {
+            result = null;
+            return node == null || node is JsonValue value && value.TryGetValue(out result) && result?.Length <= 2048;
+        }
+        if (!Bool(card["exe"], out var exe) || !Bool(card["net"], out var net) ||
+            !Bool(card["hook"], out var hook) || !Bool(card["reader"], out var reader) ||
+            !Text(card["version"], out var version) || !Text(card["profile"], out var profile) ||
+            !Text(card["hookKey"], out var hk) || !Text(card["cardKey"], out var ck) || !Text(card["lmKey"], out var lk) ||
+            card["remaining"] is not JsonValue age || !age.TryGetValue<double>(out var remaining) ||
+            !double.IsFinite(remaining) || remaining <= 0) return null;
+        return new PartnerNetcodeEvidence(new NetcodeStatus(null, exe, net, hook, reader, version),
+            profile, new DllSet(HookLock.Normalize(hk), HookLock.Normalize(ck), HookLock.Normalize(lk)), remaining);
+    }
 
     /// <summary>Ask each card's home about peer cards in teams here (profile + connection) and tell it their room.</summary>
     private async Task PartnersAsync(CancellationToken ct)

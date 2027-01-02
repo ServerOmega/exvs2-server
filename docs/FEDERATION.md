@@ -543,6 +543,28 @@ is down, the search falls back to local matching. Config: `Federation.SharedRoom
 id layout and failure handling: `docs/ROOM-FEDERATION.md`.
 
 
+## Cross-home post-battle pair checks (2027-01-02)
+
+Peers advertising `fed-partner-check-v1` accept the signed `POST /fed/v1/partner-check`.
+The leader's server uses authenticated recent cross-room seat homes, pilot keys and cabinet serials,
+not original teams or card-number blocks, to ask the actual teammate's home for its fresh presence checks.
+The initial entry still fails closed; a subsequent game retry may queue the intact duo after the answer.
+The original file/netcode/version gate is unchanged, including reported false and missing required values.
+
+Replies contain raw checks, Client version, netcode fingerprint, DLL keys and remaining presence lifetime.
+Evidence is scoped to the exact duo and expires at the earlier of 30 seconds or the original presence expiry,
+counted from request send time. Queued pairs renew it; a successful reply omitting the card revokes it.
+Local fresh presence takes precedence. A responding server never exports another home's cached evidence.
+Requests run concurrently across homes, at most 16 bindings per home and once per four seconds per binding.
+Recent home snapshots and duo bindings are bounded and retained for at most 20 minutes without activity.
+
+Both participating homes must support the capability. Missing capability, unknown shared-room history or
+unreachable home keeps strict entry refused. A third-server room can identify a split-home ticket's partner
+as belonging to its leader's home; this remains fail-closed rather than querying arbitrary peers.
+Connection preferences still use the existing local/partner-profile path; this change does not replicate them.
+On non-strict servers, newly available foreign false checks and incompatible builds now enforce the same
+policy as local checks. No Client/hook setting or authentication/integrity exemption is introduced.
+
 ## In-store match across peers (2026-11-25)
 
 Opt-in `Federation.SharedInStore` (default off): one shop's cabinets that search in-store on different matchmakers meet in

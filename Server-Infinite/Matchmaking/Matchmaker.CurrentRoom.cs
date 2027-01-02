@@ -224,6 +224,7 @@ public sealed partial class Matchmaker
             seat.PilotKey = SeatPilotKey(room.RoomId, am);
             _curByAm[am] = room.RoomId;
         }
+        RememberPartnerHomes(cr);
     }
 
     /// <summary>Call under _gate (host side): a peer's unit is in the room we host.</summary>
@@ -243,6 +244,7 @@ public sealed partial class Matchmaker
             seat.Pub = i < u.Remote.Pubs.Length ? u.Remote.Pubs[i] : null;
             seat.Conn = i < u.Remote.Conns.Length ? u.Remote.Conns[i] : PlayerConn.Default;
         }
+        RememberPartnerHomes(cr);
     }
 
     /// <summary>Home side: what the host said about every seat of a cross-server room (old hosts send nothing).</summary>
@@ -264,6 +266,7 @@ public sealed partial class Matchmaker
                 seat.PilotKey = x.PilotKey is { Length: 16 } pk && pk.All(Uri.IsHexDigit) ? pk : null;
                 seat.Pub = x.Pub; seat.Conn = x.Conn;
             }
+            RememberPartnerHomes(cr);
         }
     }
 

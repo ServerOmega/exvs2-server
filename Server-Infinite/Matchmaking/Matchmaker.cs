@@ -1489,6 +1489,7 @@ public sealed partial class Matchmaker
             }
             // [2026-12-06 netcode active] a cab running a modified exe, or whose netcode is off, never queues (ErrMatchCondition, like the
             // other entry refusals). Checked after the retry shortcuts above so a unit already in a room keeps its room.
+            PreparePartnerNetcode(t, now);
             if (NetcodeGateOf(t) is var gate and not NetcodeRefusal.None)
             {
                 DiagUnit("entry-guard", "EntryMatching", "netcode-refused", t, now, e.Myclient.NodeId);
@@ -1975,7 +1976,7 @@ public sealed partial class Matchmaker
         foreach (var am in u.AmIds)
         {
             NetcodeStatus? st;
-            try { st = NetcodeStatusOf(am); } catch (Exception) { st = null; }
+            try { st = ResolvedNetcodeStatus(u, am); } catch (Exception) { st = null; }
             all.Add(NetcodeGate.Verdict(st, RequireNetcodeActive, RequireFileChecks, MinClientVersion));
         }
         return NetcodeGate.Worst(all);
@@ -2053,7 +2054,7 @@ public sealed partial class Matchmaker
         foreach (var am in u.AmIds)
         {
             string? v;
-            try { v = NetcodeFingerprint.IgnoringExactMath(NetcodeFingerprint.Clean(NetcodeProfileOf(am))); } catch (Exception) { v = null; }   // [2026-12-07] ExactMath ignored
+            try { v = NetcodeFingerprint.IgnoringExactMath(NetcodeFingerprint.Clean(ResolvedNetcodeProfile(u, am))); } catch (Exception) { v = null; }   // [2026-12-07] ExactMath ignored
             if (v is not null) set.Add(v);
         }
         return set;
